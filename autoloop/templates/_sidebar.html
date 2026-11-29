@@ -1,0 +1,22 @@
+{% set nav_active = active|default('overview') %}
+<aside class="side">
+  <div class="brand">
+    <div class="logo">AA</div>
+    <div>
+      <div class="bname">agent-autoloop</div>
+      <div class="bver">任务管理</div>
+    </div>
+  </div>
+  <nav class="menu">
+    <a class="nav{% if nav_active == 'overview' %} on{% endif %}" data-panel="overview" href="/">概览</a>
+    <a class="nav{% if nav_active == 'goals' %} on{% endif %}" data-panel="goals" href="/v3/">目标</a>
+    <a class="nav{% if nav_active == 'rules' %} on{% endif %}" data-panel="rules" href="/?panel=rules">自动化任务 <span class="badge" id="navRules">0</span></a>
+    <a class="nav{% if nav_active == 'jobs' %} on{% endif %}" data-panel="jobs" href="/?panel=jobs">执行记录 <span class="badge" id="navJobs">0</span></a>
+    <a class="nav{% if nav_active == 'cards' %} on{% endif %}" data-panel="cards" href="/?panel=cards">待拍板 <span class="badge warn" id="navCards">0</span></a>
+    {% if current_role == 'admin' %}
+    <a class="nav{% if nav_active == 'settings' %} on{% endif %}" data-panel="settings" href="/?panel=settings">系统参数</a>
+    <a class="nav{% if nav_active == 'tokens' %} on{% endif %}" data-panel="tokens" href="/?panel=tokens">访问令牌</a>
+    <a class="nav{% if nav_active == 'admin' %} on{% endif %}" data-panel="admin" href="/admin">系统管理</a>
+    {% endif %}
+  </nav>
+</aside>

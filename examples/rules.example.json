@@ -1,0 +1,67 @@
+{
+  "rules": [
+    {
+      "name": "daily-standup",
+      "when": {
+        "cron": "0 9 * * 1-5"
+      },
+      "agent": "icode",
+      "cwd": "/path/to/project",
+      "prompt": "现在是早会时间。请查看最近一天的项目改动和待办，用 5 条以内要点汇报。",
+      "parallel": 1,
+      "agentType": "Explore"
+    },
+    {
+      "name": "review-pr",
+      "when": {
+        "sources": [
+          "http"
+        ],
+        "types": [
+          "pr.opened"
+        ],
+        "objects": [
+          "repo-1",
+          "service-*"
+        ]
+      },
+      "agent": "icode",
+      "cwd": "/path/to/project",
+      "prompt": "有新 PR 需要评审：{object}。请先看代码差异，找出明显问题；拿不准是否放行的再问我。",
+      "parallel": 2
+    },
+    {
+      "name": "watch-dir",
+      "when": {
+        "sources": [
+          "filewatch"
+        ],
+        "dirs": [
+          "/path/to/watch"
+        ]
+      },
+      "agent": "icode",
+      "cwd": "/path/to/project",
+      "prompt": "文件 {object} 发生了变化（{type}）。请判断是否影响运行，需要人处理就发卡片问我。",
+      "parallel": 1
+    },
+    {
+      "name": "demo-ask",
+      "when": {
+        "manual": true
+      },
+      "agent": "icode",
+      "prompt": "你是演示 Agent。这一轮：先报告你准备做什么，然后发一张卡片问我是否继续（选项：继续 / 停）。"
+    },
+    {
+      "name": "setup-monitor",
+      "when": {
+        "manual": true
+      },
+      "agent": "icode",
+      "cwd": "/path/to/project",
+      "prompt": "检查当前项目有没有需要定期监控的事项（日志、磁盘、接口可用性、依赖更新）。如果有，按技能说明给自己添加合适的定时任务；拿不准时间点就发卡片问我。",
+      "skill": "skills/add-rule.md"
+    }
+  ]
+}

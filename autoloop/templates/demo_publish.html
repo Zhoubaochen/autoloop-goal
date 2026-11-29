@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>合作渠道发布台 · Mock</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f9;color:#1f2933;font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.top{background:#0f172a;color:#fff;padding:14px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:700}
+.logo{width:32px;height:32px;border-radius:9px;background:#2563eb;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800}
+.tag{font-size:10px;letter-spacing:.08em;border-radius:999px;padding:3px 8px;background:#1e293b;color:#93c5fd}
+.top a{color:#bfdbfe;text-decoration:none;font-size:12px}
+.wrap{max-width:980px;margin:0 auto;padding:22px}
+.hd{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
+.hd h1{font-size:22px;margin:0}
+.hd p{font-size:12px;color:#64748b;margin:4px 0 0}
+.status{font-size:11px;color:#1d4ed8;background:#eff6ff;border:1px solid #dbeafe;border-radius:999px;padding:5px 9px;white-space:nowrap}
+.status.on{color:#047857;background:#ecfdf5;border-color:#a7f3d0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px}
+.k{font-size:10px;letter-spacing:.06em;color:#94a3b8}
+.v{font-size:28px;font-weight:700;margin-top:4px}
+.s{font-size:11px;color:#64748b;margin-top:3px}
+.list{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px}
+.list h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;justify-content:space-between}
+.btn{border:1px solid #dbeafe;background:#fff;color:#2563eb;border-radius:8px;padding:7px 11px;font:inherit;font-size:12px;cursor:pointer}
+.btn.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid #f1f5f9}
+.row:first-of-type{border-top:0}
+.name{font-size:13px;font-weight:600}
+.meta{font-size:11px;color:#64748b;margin-top:2px}
+.pill{font-size:10px;border-radius:999px;padding:3px 8px;font-weight:600}
+.pill.online{background:#ecfdf5;color:#047857}
+.pill.pending{background:#fff7ed;color:#c2410c}
+.foot{font-size:11px;color:#64748b;line-height:1.7;margin-top:12px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f172a;color:#fff;font-size:12px;padding:8px 12px;border-radius:8px;opacity:0;transition:.2s;pointer-events:none}
+.toast.on{opacity:1}
+@media(max-width:720px){.grid{grid-template-columns:1fr}.hd{display:block}.hd h1{font-size:20px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">发</span> 合作渠道发布台 <span class="tag">MOCK 外部系统</span></div>
+  <a href="/" target="_blank">返回目标工作台</a>
+</header>
+<main class="wrap">
+  <div class="hd">
+    <div><h1>合作链接发布队列</h1><p>3 个目标站点 · 外部写入由工作台批准后触发</p></div>
+    <span class="status" id="mode">读取中</span>
+  </div>
+  <div class="grid">
+    <div class="card"><div class="k">在线链接</div><div class="v" id="online">—</div><div class="s">/ 3</div></div>
+    <div class="card"><div class="k">待发布</div><div class="v" id="pending">—</div><div class="s">需工作台批准</div></div>
+    <div class="card"><div class="k">最近动作</div><div class="v" id="last" style="font-size:17px">—</div><div class="s">Mock 记录</div></div>
+  </div>
+  <section class="list">
+    <h2>队列 <button class="btn primary" id="publish">发布剩余</button></h2>
+    <div id="rows"></div>
+    <div class="foot">这里是外部写入 Mock；工作台批准后会通过本地 HTTP 调用发布接口，再回读 4399 PV。</div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const $=id=>document.getElementById(id); let timer;
+function toast(t){$('toast').textContent=t;$('toast').classList.add('on');clearTimeout(timer);timer=setTimeout(()=>$('toast').classList.remove('on'),2200)}
+async function load(){
+  const r=await fetch('/demo-api/publish/queue',{cache:'no-store'}); const d=await r.json();
+  if(!r.ok){toast(d.error||'读取失败');return}
+  const online=d.items.filter(x=>x.status==='online').length;
+  $('online').textContent=online;
+  $('pending').textContent=d.items.filter(x=>x.status==='pending').length;
+  $('last').textContent=d.published?'已完成':'等待批准';
+  $('mode').textContent=d.published?'3/3 已发布':'待发布';
+  $('mode').className='status'+(d.published?' on':'');
+  $('publish').disabled=d.published;
+  $('rows').innerHTML=d.items.map(x=>`<div class="row"><div><div class="name">${x.name}</div><div class="meta">${x.url}</div></div><span class="pill ${x.status}">${x.status==='online'?'在线':'待发布'}</span></div>`).join('');
+}
+async function publish(){
+  $('publish').disabled=true;
+  const r=await fetch('/demo-api/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:['L2','L3']})});
+  const d=await r.json();
+  if(!r.ok){toast(d.error||'发布失败');$('publish').disabled=false;return}
+  toast('2 个链接已发布，3/3 在线'); load();
+}
+$('publish').addEventListener('click',publish);
+setInterval(load,2500); load();
+</script>
+</body>
+</html>

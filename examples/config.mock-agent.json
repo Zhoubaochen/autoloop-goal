@@ -1,0 +1,25 @@
+{
+  "agents": {
+    "mock": {
+      "use": "icode",
+      "binary": "/absolute/path/to/autoloop-goal/scripts/mock_icode.py",
+      "timeout": 3600
+    }
+  },
+  "sources": {
+    "http": {
+      "use": "http"
+    }
+  },
+  "channels": {
+    "desktop": {
+      "use": "desktop"
+    }
+  },
+  "notify": ["desktop"],
+  "hub": {
+    "host": "127.0.0.1",
+    "port": 4177,
+    "requireAuth": false
+  }
+}

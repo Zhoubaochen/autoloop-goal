@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>目标</title>
+<link rel="stylesheet" href="/static/css/base.css?v=0.20.3">
+<link rel="stylesheet" href="/static/css/mock.css?v=0.19.71">
+<style>
+.v3-shell{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.v3-tabs{display:flex;align-items:center;gap:18px;border-bottom:1px solid #e2e8f0;margin:0 0 14px;flex-wrap:wrap}
+.v3-tab{position:relative;border:0;background:none;padding:0 0 9px;font:inherit;font-size:13px;color:#64748b;border-bottom:2px solid transparent;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.v3-tab:hover{color:#2563eb}
+.v3-tab.on{color:#2563eb;font-weight:600;border-bottom-color:#2563eb}
+.v3-tab-count{min-width:18px;height:17px;padding:0 5px;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:10.5px;font-weight:400;display:inline-flex;align-items:center;justify-content:center}
+.v3-tab.on .v3-tab-count{background:#eff6ff;color:#2563eb}
+.v3-main{padding:0}
+.v3-top{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:10px}
+.v3-top h1{font-size:21px;margin:0;line-height:1.3}
+.v3-meta{font-size:12px;color:#64748b;margin-top:3px;display:flex;gap:8px;flex-wrap:wrap}
+.v3-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.v3-actionbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.v3-actionbar .v3-actions:empty{display:none}
+.header-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.v3-card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;margin-bottom:14px}
+.v3-card-h{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px}
+.v3-card-h h2{font-size:15px;margin:0;line-height:1.4}
+.v3-card-h h3{font-size:14px;margin:0;line-height:1.4}
+.v3-tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:10.5px;background:#f1f5f9;color:#64748b;white-space:nowrap}
+.v3-tag.green{background:#f0fdf4;color:#15803d}
+.v3-tag.blue{background:#eff6ff;color:#1d4ed8}
+.v3-tag.red{background:#fef2f2;color:#b91c1c}
+.v3-tag.amber{background:#fffbeb;color:#b45309}
+.v3-tag.gray{background:#f1f5f9;color:#64748b}
+.v3-sub{font-size:12.5px;line-height:1.75;color:#475569;margin:0 0 14px}
+.v3-form{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px 14px;align-items:start}
+.v3-form label{font-size:12px;color:#64748b;padding-top:8px}
+.v3-form input,.v3-form textarea,.v3-form select{border:1px solid #dbe3ee;border-radius:7px;padding:8px 10px;font:inherit;font-size:13px;background:#fff;color:#0f172a;width:100%}
+.v3-form textarea{resize:vertical;min-height:70px}
+.v3-form .hint{font-size:10.5px;color:#94a3b8;line-height:1.5;margin-top:3px}
+.v3-check-head,.v3-check-row{display:grid;grid-template-columns:44px 78px minmax(0,1.45fr) minmax(0,.9fr) 92px 44px 30px;gap:6px;align-items:center}
+.v3-check-head{font-size:10.5px;color:#94a3b8;padding:0 2px}
+.v3-check-row{padding:5px 0;border-bottom:1px solid #f1f5f9}
+.v3-check-row:last-child{border-bottom:0}
+.v3-check-row input,.v3-check-row select{padding:7px 8px;font-size:12px}
+.v3-check-row .deps{font-size:11px;color:#64748b}
+.v3-check-row .v3-check-id{background:#f8fafc;color:#64748b;text-align:center;padding-left:2px;padding-right:2px;cursor:default}
+.v3-check-desc-wrap{grid-column:2 / -1;display:flex;align-items:center;gap:8px;padding:0 0 3px}
+.v3-check-desc-wrap span{font-size:10.5px;color:#94a3b8;white-space:nowrap}
+.v3-check-desc-wrap .desc{flex:1;color:#475569}
+.v3-check-row .test{color:#0f766e;font-weight:600;white-space:nowrap}
+.v3-check-row .test:disabled{color:#94a3b8;font-weight:400}
+.v3-test-out{margin:4px 0 8px;padding:9px 11px;border:1px dashed #cbd5e1;background:#f8fafc;border-radius:8px}
+.v3-test-out-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:#64748b}
+.v3-test-out-head b{font-size:11.5px;color:#334155}
+.v3-test-out-head .tag{font-size:10.5px;padding:2px 7px;border-radius:999px}
+.v3-test-out-head .tag.green{background:#f0fdf4;color:#15803d}.v3-test-out-head .tag.red{background:#fef2f2;color:#b91c1c}
+.v3-test-out-head .cmd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;color:#64748b;word-break:break-all;min-width:0;flex:1}
+.v3-test-out-head .clear{margin-left:auto;color:#64748b}
+.v3-test-out pre{margin:7px 0 0;padding:7px 9px;background:#fff;border:1px solid #eef2f7;border-radius:5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;line-height:1.6;color:#475569;white-space:pre-wrap;word-break:break-word;max-height:200px;overflow:auto}
+.v3-test-out .errline{color:#b91c1c}
+.v3-test-out .hint{font-size:10px;color:#94a3b8;margin-top:6px}
+.v3-link{border:0;background:none;color:#2563eb;font:inherit;font-size:12px;cursor:pointer;padding:0;text-align:left}
+.v3-link:hover{text-decoration:underline}
+.v3-link.danger{color:#b91c1c}
+.v3-table{width:100%;border-collapse:collapse;font-size:12px}
+.v3-table th{font-size:10.5px;color:#64748b;font-weight:500;text-align:left;padding:8px 9px;border-bottom:1px solid #eef2f7;background:#f8fafc}
+.v3-table td{padding:9px;border-bottom:1px solid #f1f5f9;vertical-align:top;line-height:1.5}
+.v3-table tr:last-child td{border-bottom:0}
+.v3-cmd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#334155;word-break:break-all}
+.v3-muted{color:#94a3b8}.v3-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}
+.v3-status{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.v3-run-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(260px,.7fr);gap:14px;align-items:start}
+.v3-kv{display:grid;grid-template-columns:1fr 1fr;gap:0 18px;margin-top:4px}
+.v3-kv .row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #f8fafc;font-size:11.5px}
+.v3-kv .row span{color:#94a3b8}.v3-kv .row b{color:#334155;font-weight:500;text-align:right;word-break:break-all}
+.v3-change-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid #f1f5f9}
+.v3-change-head b{font-size:12px;color:#334155}.v3-change-head span{font-size:11px;color:#94a3b8}
+.v3-change{display:grid;grid-template-columns:46px minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid #f8fafc}
+.v3-change:last-child{border-bottom:0}
+.v3-change .op{font-size:10.5px;color:#64748b;padding-top:1px}
+.v3-change .path{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#334155;word-break:break-all}
+.v3-change .src{font-size:10px;color:#94a3b8;margin-top:2px}
+.v3-quote{margin:0;padding:9px 11px;border-left:3px solid #cbd5e1;background:#f8fafc;border-radius:0 8px 8px 0;font-size:12px;line-height:1.7;color:#475569;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
+.v3-process{margin-top:8px}
+.v3-step{padding:9px 0;border-top:1px solid #f1f5f9}
+.v3-step:first-child{border-top:0}
+.v3-step-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.v3-step-no{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;color:#94a3b8;width:18px}
+.v3-step-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#334155}
+.v3-step-time{font-size:10.5px;color:#94a3b8;margin-left:auto}
+.v3-step-args{margin:4px 0 0 26px;padding:5px 7px;background:#f8fafc;border-radius:5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;color:#64748b;white-space:pre-wrap;word-break:break-all;max-height:64px;overflow:auto}
+.v3-step-result{margin:5px 0 0 26px;font-size:11px;line-height:1.6;color:#475569;white-space:pre-wrap;word-break:break-word;max-height:96px;overflow:auto}
+.v3-step-result.err{color:#b91c1c}
+.v3-step-text{margin:8px 0 0 26px;padding:8px 10px;border-left:3px solid #cbd5e1;background:#f8fafc;border-radius:0 7px 7px 0;font-size:12px;line-height:1.7;color:#475569;white-space:pre-wrap;word-break:break-word}
+.v3-empty{padding:18px 0;color:#94a3b8;font-size:12px;line-height:1.7}
+.v3-error{border-left:3px solid #ef4444;background:#fef2f2;color:#991b1b;padding:9px 11px;border-radius:0 7px 7px 0;font-size:12px;line-height:1.65;margin-top:10px;word-break:break-word}
+.v3-verdict{display:flex;align-items:baseline;gap:9px;margin-bottom:5px}
+.v3-verdict h2{font-size:22px;margin:0}.v3-verdict.met h2{color:#15803d}.v3-verdict.notmet h2{color:#b91c1c}
+.v3-verdict-sub{font-size:12px;color:#64748b;line-height:1.65}
+.v3-check-pill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:10.5px}
+.v3-check-pill.pass{background:#f0fdf4;color:#15803d}.v3-check-pill.fail{background:#fef2f2;color:#b91c1c}.v3-check-pill.skipped{background:#f1f5f9;color:#64748b}
+.v3-toast{position:fixed;right:20px;bottom:20px;background:#0f172a;color:#fff;border-radius:8px;padding:9px 13px;font-size:12px;opacity:0;transform:translateY(6px);pointer-events:none;transition:.18s;z-index:10}
+.v3-toast.on{opacity:1;transform:none}.v3-toast.err{background:#991b1b}
+.v3-actions .btn{font:inherit;font-size:12.5px;border-radius:8px;padding:8px 13px;cursor:pointer;border:1px solid #dbe3ee;background:#fff;color:#334155}
+.v3-actions .btn.primary{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600}
+.v3-actions .btn:disabled{opacity:.55;cursor:default}
+.v3-goal-list{display:grid;gap:9px}
+.v3-list-card{padding:0;border:0;background:transparent}
+.v3-goal-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:13px 15px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;cursor:pointer;transition:border-color .15s,background .15s}
+.v3-goal-row:hover,.v3-goal-row:focus{border-color:#bfdbfe;background:#f8fbff;outline:none}
+.v3-goal-main{min-width:0;flex:1}
+.v3-goal-title{font-size:15px;font-weight:600;color:#0f172a;line-height:1.45;word-break:break-word}
+.v3-goal-sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:11px;color:#64748b}
+.v3-goal-ops{display:flex;align-items:center;gap:12px;flex:none;padding-top:2px}
+.v3-goal-ops .v3-link{white-space:nowrap}
+.v3-goal-empty{padding:26px 0;text-align:center;color:#94a3b8;font-size:12.5px;line-height:1.7}
+.v3-history-row.rejected td{background:#fff7f7}
+.v3-history-table{table-layout:fixed;width:100%}
+.v3-history-table col:nth-child(1){width:88px}
+.v3-history-table col:nth-child(2){width:122px}
+.v3-history-table col:nth-child(3){width:104px}
+.v3-history-table col:nth-child(5){width:252px}
+.v3-history-note{margin-top:4px;font-size:10.5px;line-height:1.55;color:#64748b;word-break:break-word}
+.v3-history-note.bad{color:#b91c1c}
+.v3-history-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.v3-history-head h2{font-size:15px;margin:0}
+.v3-history-head span{font-size:11px;color:#64748b}
+.v3-table-wrap{overflow:auto}
+@media(max-width:820px){.v3-shell{padding:18px 14px 60px}.v3-form{grid-template-columns:1fr}.v3-form label{padding-top:0}.v3-run-grid{grid-template-columns:1fr}.v3-check-head{display:none}.v3-check-row{grid-template-columns:36px 70px minmax(0,1fr);gap:6px}.v3-check-row .deps{grid-column:2 / -1}.v3-check-row .test{grid-column:2}.v3-check-row .del{grid-column:3;justify-self:end}}
+
+
+.v3-cwd-row{display:flex;gap:8px;align-items:center}
+.v3-cwd-row input{flex:1;min-width:0}
+.v3-cwd-row .btn{flex:none;white-space:nowrap}
+.v3-picker-mask{position:fixed;inset:0;background:rgba(15,23,42,.42);display:none;align-items:center;justify-content:center;padding:18px;z-index:30}
+.v3-picker-mask.on{display:flex}
+#dirPicker{z-index:34}
+.v3-picker{background:#fff;border-radius:13px;width:min(640px,100%);max-height:82vh;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(15,23,42,.28);overflow:hidden}
+.v3-picker-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px 10px}
+.v3-picker-head h3{margin:0;font-size:17px}
+.v3-picker-path{display:flex;gap:8px;align-items:baseline;margin:0 18px;padding:9px 11px;background:#f8fafc;border:1px solid #eef2f7;border-radius:7px;font-size:12px;min-width:0}
+.v3-picker-path span{color:#94a3b8;flex:none}
+.v3-picker-path code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#334155;word-break:break-all}
+.v3-picker-list{margin:10px 18px;border:1px solid #eef2f7;border-radius:8px;max-height:330px;overflow:auto;flex:1}
+.v3-dir-row{display:flex;width:100%;align-items:center;gap:10px;padding:9px 12px;border:0;border-bottom:1px solid #f8fafc;background:#fff;color:#334155;font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+.v3-dir-row:last-child{border-bottom:0}
+.v3-dir-row:hover,.v3-dir-row:focus{background:#eff6ff;outline:none}
+.v3-dir-row .ico{width:20px;color:#64748b;flex:none;font-size:13px}
+.v3-dir-row .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v3-dir-row .go{color:#94a3b8;flex:none;font-size:11px}
+.v3-dir-empty{padding:22px 12px;text-align:center;color:#94a3b8;font-size:12px}
+.v3-picker-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px 16px;border-top:1px solid #f1f5f9}
+.v3-picker-foot .sel{min-width:0;font-size:11.5px;color:#64748b;word-break:break-all}
+.v3-picker-foot .ops{display:flex;gap:8px;flex:none}
+.v3-actions .btn.danger{border-color:#fecaca;color:#b91c1c;background:#fff}
+.v3-review-flow{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 12px}
+.v3-review-flow span{font-size:10.5px;color:#94a3b8;border:1px solid #eef2f7;border-radius:999px;padding:3px 8px}
+.v3-review-flow span.done{color:#15803d;border-color:#dcfce7;background:#f0fdf4}
+.v3-review-flow span.now{color:#b45309;border-color:#fde68a;background:#fffbeb;font-weight:600}
+.v3-review-note{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:12px;line-height:1.7;padding:9px 11px;border-radius:7px;margin:8px 0}
+.v3-review-note.ok{background:#f0fdf4;color:#166534}.v3-review-note.bad{background:#fef2f2;color:#991b1b}
+.v3-review-note b{font-size:12.5px}.v3-review-note span{color:#475569;font-size:11.5px}
+.v3-review-report-head{display:flex;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid #f1f5f9}
+.v3-review-report-head b{font-size:12px;color:#334155}.v3-review-report-head span{font-size:10.5px;color:#94a3b8}
+.v3-review-report{margin:6px 0 0;padding:9px 11px;border-left:3px solid #bfdbfe;background:#f8fafc;border-radius:0 8px 8px 0;font-size:12px;line-height:1.75;color:#475569;white-space:pre-wrap;word-break:break-word;max-height:380px;overflow:auto}
+.v3-review-rule{font-size:10.5px;line-height:1.65;color:#94a3b8;margin-top:10px;padding-top:9px;border-top:1px solid #f1f5f9}
+.v3-check-actions{display:flex;align-items:center;gap:14px;margin-top:8px}
+.v3-link.gen{color:#0f766e;font-weight:600}
+.v3-check-created{font-size:10.5px;color:#15803d}
+.v3-gen{background:#fff;border-radius:14px;width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(15,23,42,.3);overflow:hidden}
+.v3-gen-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:16px 18px 12px;border-bottom:1px solid #f1f5f9}
+.v3-gen-head h3{margin:0;font-size:17px}.v3-gen-head span{display:block;font-size:11px;color:#94a3b8;margin-top:4px}
+.v3-gen-body{padding:14px 18px 8px;overflow:auto}
+.v3-gen-label{display:block;font-size:11.5px;color:#64748b;margin:0 0 5px}
+.v3-gen-body textarea{width:100%;border:1px solid #dbe3ee;border-radius:8px;padding:9px 10px;font:inherit;font-size:13px;line-height:1.6;color:#0f172a;background:#fff;resize:vertical;min-height:84px}
+.v3-gen-context{font-size:10.5px;color:#94a3b8;line-height:1.6;margin:6px 0 10px;padding:7px 9px;background:#f8fafc;border-radius:7px;white-space:pre-wrap}
+.v3-gen-cwdrow{display:flex;align-items:center;gap:8px;margin:8px 0 4px;flex-wrap:wrap}
+.v3-gen-cwdrow label{font-size:11.5px;color:#64748b;margin:0;white-space:nowrap}
+.v3-gen-cwdrow input{flex:1;min-width:220px;border:1px solid #dbe3ee;border-radius:7px;padding:7px 9px;font:inherit;font-size:12.5px}
+.v3-gen-cwdhint{font-size:10.5px;color:#94a3b8;line-height:1.5;margin:0 0 8px}
+.v3-gen-agentdir{font-size:10.5px;color:#64748b;line-height:1.6;margin:8px 0 2px;padding:7px 9px;background:#f8fafc;border-radius:7px;word-break:break-all}
+.v3-gen-agentdir code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#334155}
+.v3-gen-runrow{display:flex;align-items:center;gap:10px;margin:2px 0 8px;flex-wrap:wrap}
+.v3-gen-lang{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#64748b}
+.v3-gen-lang select{border:1px solid #dbe3ee;border-radius:7px;padding:7px 9px;font:inherit;font-size:12px;color:#0f172a;background:#fff}
+.v3-gen-status{font-size:11.5px;color:#64748b;line-height:1.5}
+.v3-gen-status.err{color:#b91c1c}
+.v3-gen-result{margin-top:12px;padding-top:12px;border-top:1px solid #f1f5f9}
+.v3-gen-result[hidden]{display:none}
+.v3-gen-grid{display:grid;grid-template-columns:100px minmax(0,1fr);gap:8px 10px;align-items:center;margin-bottom:10px}
+.v3-gen-grid label{font-size:11.5px;color:#64748b;margin:0}
+.v3-gen-grid input{border:1px solid #dbe3ee;border-radius:7px;padding:7px 9px;font:inherit;font-size:12.5px}
+.v3-gen-script{min-height:180px!important;font-family:ui-monospace,SFMono-Regular,Menlo,monospace!important;font-size:11.5px!important;line-height:1.6!important}
+.v3-gen-notes{font-size:11px;color:#94a3b8;line-height:1.6;margin-top:6px}
+.v3-gen-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px 16px;border-top:1px solid #f1f5f9;font-size:11px;color:#94a3b8}
+.v3-gen-foot>span{max-width:460px;line-height:1.5}
+.v3-gen-foot>div{display:flex;gap:8px;flex:none}
+.v3-template-bar{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid #eef2f7;font-size:12px;color:#64748b}
+.v3-template-bar select{max-width:280px;border:1px solid #dbe3ee;border-radius:7px;padding:7px 9px;font:inherit;font-size:12px;background:#fff}
+.v3-template-bar .hint{color:#94a3b8;font-size:11px}
+</style>
+</head>
+<body>
+<div class="layout">
+{% set active = 'goals' %}
+{% include '_sidebar.html' %}
+<div class="main v3-main">
+<div class="v3-shell">
+  <header class="v3-top">
+    <div>
+      <h1 id="pageTitle">目标列表</h1>
+      <div class="v3-meta" id="pageMeta"></div>
+    </div>
+    <div class="header-right">
+      {% include '_userbox.html' %}
+    </div>
+  </header>
+  <div class="v3-actionbar"><div class="v3-actions" id="actions"></div></div>
+  <main id="main"></main>
+</div>
+</div>
+</div>
+<div class="v3-picker-mask" id="dirPicker" onclick="if(event.target===this)closeDirPicker()">
+  <div class="v3-picker" role="dialog" aria-modal="true" aria-labelledby="dirPickerTitle">
+    <div class="v3-picker-head"><h3 id="dirPickerTitle">选择工作目录</h3><button class="v3-link" type="button" onclick="closeDirPicker()">关闭</button></div>
+    <div class="v3-picker-path"><span>当前</span><code id="dirPath"></code></div>
+    <div class="v3-picker-list" id="dirList"></div>
+    <div class="v3-picker-foot"><span class="sel" id="dirSel">点击目录进入，选择一个已存在的绝对路径</span><div class="ops"><button class="btn" type="button" onclick="closeDirPicker()">取消</button><button class="btn primary" type="button" onclick="useDir()">使用此目录</button></div></div>
+  </div>
+</div>
+
+<div class="v3-picker-mask" id="genCheckPicker" onclick="if(event.target===this)closeGenCheck()">
+  <div class="v3-gen" role="dialog" aria-modal="true" aria-labelledby="genCheckTitle">
+    <div class="v3-gen-head"><div><h3 id="genCheckTitle">Agent 生成验收脚本</h3><span>用自然语言描述规则，Agent 给出可编辑的脚本和检查命令</span></div><button class="v3-link" type="button" onclick="closeGenCheck()">关闭</button></div>
+    <div class="v3-gen-body">
+      <label class="v3-gen-label" for="genRule">验收规则描述</label>
+      <textarea id="genRule" placeholder="例如：检查报告里至少有 8 页，并且包含“风险”和“下一步”两个章节；如果缺少任一项就失败。"></textarea>
+      <div class="v3-gen-agentdir">Agent 运行目录（固定）：<code id="genAgentCwd"></code><br>Agent 始终在目标工作目录里执行，下面只决定脚本存到哪里。</div>
+      <div class="v3-gen-cwdrow"><label for="genCwd">脚本存放目录</label><input id="genCwd" placeholder="绝对路径"><button class="btn" type="button" onclick="openDirPicker('#genCwd')">选择</button></div>
+      <div class="v3-gen-cwdhint">默认与目标工作目录相同，也可以换到其他目录；不会改目标工作目录。目录不同时检查命令自动指向脚本绝对路径。</div>
+      <div class="v3-gen-context" id="genContext"></div>
+      <div class="v3-gen-runrow"><div class="v3-gen-lang"><label for="genLanguage">脚本语言</label><select id="genLanguage"><option value="python">Python</option><option value="shell">Shell</option></select></div><button class="btn primary" type="button" id="genRun" onclick="genCheckRun()">生成命令</button><span class="v3-gen-status" id="genStatus">Agent 会根据目标上下文生成建议</span></div>
+      <div class="v3-gen-result" id="genResult" hidden>
+        <div class="v3-gen-grid">
+          <label>脚本文件名</label><input id="genFilename" placeholder="verify_check.py">
+          <label>检查命令</label><input id="genCommand" placeholder="python3 verify_check.py">
+          <label>通过条件</label><input id="genTarget" placeholder="退出码 0">
+        </div>
+        <label class="v3-gen-label" for="genScript">脚本内容（可直接修改）</label>
+        <textarea id="genScript" class="v3-gen-script" spellcheck="false"></textarea>
+        <div class="v3-gen-notes" id="genNotes"></div>
+      </div>
+    </div>
+    <div class="v3-gen-foot"><span>确认后会把脚本写到「脚本存放目录」，Agent 运行目录始终是目标工作目录；不会改目标工作目录。</span><div><button class="btn" type="button" onclick="closeGenCheck()">取消</button><button class="btn primary" type="button" id="genConfirm" onclick="genConfirmCreate()" disabled>确认并创建</button></div></div>
+  </div>
+</div>
+
+<div class="v3-toast" id="toast"></div>
+<script>
+const ROLE = {{ current_role|tojson }};
+const CAN_EDIT = ROLE === 'admin' || ROLE === 'operator';
+const CAN_APPROVE = ROLE === 'admin' || ROLE === 'reviewer';
+const STATUS_TEXT = {ready:'待执行',running:'执行中',executed:'待验收',verifying:'验收中',awaiting_user:'待你确认',reviewing:'Agent 复核中',archived:'已归档',rejected:'已打回',met:'待你确认',not_met:'未通过',failed:'执行失败',draft:'草稿'};
+const REVIEW_TEXT = {not_run:'未复核',running:'复核中',done:'报告已出',failed:'复核失败',approved:'已归档',rejected:'已打回'};
+const CHECK_TEXT = {pass:'通过',fail:'未通过',skipped:'跳过'};
+const $ = s => document.querySelector(s);
+const state = {goal:null,poll:null,create:false,editGoal:null,view:'list',listTab:'active',list:[],history:[],historyError:''};
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function fmtTime(v){if(!v)return '';const d=new Date(v);if(isNaN(d.getTime()))return String(v);const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());}
+function toast(msg,err){const el=$('#toast');el.textContent=msg;el.className='v3-toast on'+(err?' err':'');clearTimeout(window.__toast);window.__toast=setTimeout(()=>el.className='v3-toast',2600);}
+async function api(url,opts={}){
+  const res=await fetch(url,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...opts});
+  let body={};try{body=await res.json();}catch(e){}
+  if(!res.ok||body.ok===false) throw new Error(body.error||`请求失败 (${res.status})`);
+  return body;
+}
+function stopPoll(){if(state.poll){clearInterval(state.poll);state.poll=null;}}
+async function startPoll(){
+  stopPoll();
+  state.poll=setInterval(async()=>{
+    if(!state.goal) return;
+    try{
+      const r=await api('/v3/api/goals/'+encodeURIComponent(state.goal.goal.id));
+      const h=await api('/v3/api/goals/'+encodeURIComponent(state.goal.goal.id)+'/runs');
+      state.goal=r; state.history=h.runs||[]; render();
+      if(!['running','verifying','reviewing'].includes(r.goal.status)) stopPoll();
+    }catch(e){stopPoll();toast(e.message,true);}
+  },1400);
+}
+async function setGoal(payload){
+  stopPoll();state.goal=payload;state.create=false;state.editGoal=null;state.view='detail';
+  try{const h=await api('/v3/api/goals/'+encodeURIComponent(payload.goal.id)+'/runs');state.history=h.runs||[];state.historyError='';}
+  catch(e){state.history=[];state.historyError=e.message;}
+  render();
+  if(payload&&['running','verifying','reviewing'].includes(payload.goal.status)) startPoll();
+}
+async function load(){
+  try{
+    const initialGoal=new URLSearchParams(location.search).get('goal');
+    if(initialGoal){await openGoal(initialGoal);return;}
+    const r=await api('/v3/api/goals');
+    state.list=r.goals||[];state.view='list';state.goal=null;state.create=false;state.editGoal=null;
+    render();
+  }catch(e){toast(e.message,true);state.list=[];state.view='list';state.goal=null;state.create=false;state.editGoal=null;render();}
+}
+async function loadList(){
+  const r=await api('/v3/api/goals');
+  state.list=r.goals||[];state.view='list';state.goal=null;state.create=false;state.editGoal=null;
+  render();
+}
+async function openGoal(goalId){
+  const p=await api('/v3/api/goals/'+encodeURIComponent(goalId));
+  const h=await api('/v3/api/goals/'+encodeURIComponent(goalId)+'/runs');
+  stopPoll();state.goal=p;state.history=h.runs||[];state.historyError='';
+  state.view='detail';state.create=false;state.editGoal=null;render();
+  if(['running','verifying','reviewing'].includes(p.goal.status)) startPoll();
+}
+function actions(){
+  const p=state.goal, g=p&&p.goal, r=p&&p.run;
+  const back='<button class="btn" onclick="backToList()">← 目标列表</button>';
+  const fresh=CAN_EDIT?'<button class="btn" onclick="newGoal()">新建目标</button>':'';
+  if(state.create) return '';
+  if(!g) return CAN_EDIT?'<button class="btn primary" onclick="newGoal()">新建目标</button>':'';
+  if(g.status==='ready') return back+(CAN_EDIT?'<button class="btn" onclick="editGoal()">编辑定义</button><button class="btn primary" onclick="startRun()">开始执行</button>':'');
+  if(g.status==='running'||g.status==='verifying'||g.status==='reviewing'){
+    const label=g.status==='running'?'执行中':g.status==='verifying'?'验收中':'Agent 复核中';
+    return back+'<button class="btn primary" disabled>'+label+'</button>';
+  }
+  if(g.status==='executed') return back+(CAN_EDIT?'<button class="btn primary" onclick="startVerify()">运行验证</button>'+fresh:'');
+  if(g.status==='awaiting_user'||g.status==='met'){
+    const rv=(r&&r.review)||{}; const label=rv.status==='failed'?'重试 Agent 复核':rv.status==='done'?'重新复核':'Agent 复核';
+    const reviewBtn=CAN_EDIT?'<button class="btn" onclick="startReview()">'+label+'</button>':'';
+    const decide=CAN_APPROVE?'<button class="btn primary" onclick="approveGoal()">确认归档</button><button class="btn danger" onclick="rejectGoal()">打回</button>':'';
+    return back+reviewBtn+decide+fresh;
+  }
+  if(g.status==='rejected') return back+(CAN_EDIT?'<button class="btn primary" onclick="startRun()">再跑一轮</button>'+fresh:'');
+  if(g.status==='not_met'||g.status==='failed') return back+(CAN_EDIT?'<button class="btn primary" onclick="startRunWithNote()">说明原因重跑</button><button class="btn" onclick="startRun()">直接重跑</button>':'')+fresh;
+  if(g.status==='archived') return back+fresh;
+  return back;
+}
+function newGoal(){if(!CAN_EDIT){toast('当前角色只能查看和验收，不能新建目标',true);return;}stopPoll();state.goal=null;state.create=true;state.view='create';render();}
+function backToList(){stopPoll();state.goal=null;state.create=false;state.view='list';loadList().catch(e=>toast(e.message,true));}
+async function copyGoal(goalId, ev){
+  if(ev) ev.stopPropagation();
+  const newId=window.prompt('复制成新目标，填一个新 ID：',goalId+'-copy');
+  if(newId===null)return;
+  const id=newId.trim();
+  if(!id){toast('新目标 ID 不能为空',true);return;}
+  try{
+    await api('/v3/api/goals/'+encodeURIComponent(goalId)+'/copy',{method:'POST',body:JSON.stringify({id})});
+    toast('已复制为 '+id);
+    await loadList();
+  }catch(e){toast(e.message,true);}
+}
+async function deleteGoal(goalId, ev){
+  if(ev) ev.stopPropagation();
+  if(!confirm('删除目标「'+goalId+'」？目标定义和全部轮次记录都会删除，不能恢复。'))return;
+  try{
+    await api('/v3/api/goals/'+encodeURIComponent(goalId),{method:'DELETE'});
+    toast('已删除 '+goalId);
+    await loadList();
+  }catch(e){toast(e.message,true);}
+}
+function statusTone(s){
+  if(s==='archived') return 'green';
+  if(s==='awaiting_user'||s==='met') return 'amber';
+  if(s==='not_met'||s==='failed'||s==='rejected') return 'red';
+  if(s==='reviewing'||s==='running'||s==='verifying') return 'blue';
+  return 'gray';
+}
+function cutText(v,n){const s=String(v==null?'':v);return s.length>n?s.slice(0,n)+'…':s;}
+function renderListTabs(activeN,archivedN){
+  const tab=state.listTab||'active';
+  return `<div class="v3-tabs" role="tablist">
+    <button class="v3-tab ${tab==='active'?'on':''}" type="button" role="tab" aria-selected="${tab==='active'}" onclick="switchListTab('active')">目标列表 <span class="v3-tab-count">${activeN}</span></button>
+    <button class="v3-tab ${tab==='archived'?'on':''}" type="button" role="tab" aria-selected="${tab==='archived'}" onclick="switchListTab('archived')">已归档 <span class="v3-tab-count">${archivedN}</span></button>
+    <button class="v3-tab ${tab==='mock'?'on':''}" type="button" role="tab" aria-selected="${tab==='mock'}" onclick="switchListTab('mock')">Mock 请求 <span class="v3-tab-count" id="navMock" hidden>0</span></button>
+  </div>`;
+}
+function switchListTab(tab){
+  state.listTab=tab;
+  renderList();
+  if(tab==='mock') loadMockRequests();
+}
+function goalRowsHtml(rows,emptyText){
+  return rows.length?rows.map(g=>{
+    const rej=Number(g.reject_count||0);
+    const last=g.last_run_at?`<span>最近执行 ${esc(fmtTime(g.last_run_at))}</span>`:'';
+    const archived=g.status==='archived'&&g.archived_at?`<span>归档 ${esc(fmtTime(g.archived_at))}</span>`:'';
+    return `<div class="v3-goal-row" role="button" tabindex="0" onclick="openGoal('${esc(g.id)}')" onkeydown="if(event.key==='Enter'){event.preventDefault();openGoal('${esc(g.id)}')}">
+      <div class="v3-goal-main">
+        <div class="v3-goal-title">${esc(g.title||g.id)}</div>
+        <div class="v3-goal-sub">
+          <span class="v3-tag ${statusTone(g.status)}">${esc(STATUS_TEXT[g.status]||g.status||'—')}</span>
+          <span class="v3-mono">${esc(g.id)}</span>
+          <span>${g.run_no?`第 ${esc(g.run_no)} 轮`:'未运行'}</span>
+          ${rej?`<span class="v3-tag red">打回 ${rej} 次</span>`:'<span>未打回</span>'}
+          ${last}${archived}
+        </div>
+      </div>
+      <div class="v3-goal-ops" onclick="event.stopPropagation()">
+        <button class="v3-link" type="button" onclick="copyGoal('${esc(g.id)}',event)">复制</button>
+        <button class="v3-link danger" type="button" onclick="deleteGoal('${esc(g.id)}',event)">删除</button>
+      </div>
+    </div>`;
+  }).join(''):`<div class="v3-goal-empty">${emptyText}</div>`;
+}
+function renderMockPage(tabs){
+  $('#pageTitle').textContent='Mock 请求';
+  $('#pageMeta').innerHTML='<span>mock-agent 请求台</span><span>填写响应后调用方会流式收到</span>';
+  $('#actions').innerHTML='<button class="btn" onclick="loadMockRequests(true)">刷新</button>';
+  try{mockCards.clear();}catch(e){}
+  $('#main').innerHTML=`${tabs}<section class="v3-card on" id="panel-mock">
+    <div class="mock-top">
+      <div>
+        <div class="sub-h">Mock Agent 请求台</div>
+        <div class="muted" id="mockHint">读取 mock-agent 的待处理请求；填写响应后调用方会流式收到。</div>
+      </div>
+      <div class="mock-top-ops"><button class="btn" onclick="loadMockRequests(true)">刷新</button></div>
+    </div>
+    <div id="mockWaiting"></div>
+    <div class="mock-empty" id="mockEmpty">暂无待处理请求。autoloop 触发 mock Agent 后会出现在这里。</div>
+    <div class="mock-history-h" id="mockHistoryH" hidden>最近完成</div>
+    <div id="mockHistory"></div>
+  </section>`;
+}
+function renderList(){
+  const all=state.list||[];
+  const active=all.filter(g=>g.status!=='archived');
+  const archived=all.filter(g=>g.status==='archived');
+  if((state.listTab||'active')==='mock'){
+    renderMockPage(renderListTabs(active.length,archived.length));
+    return;
+  }
+  const isArchive=state.listTab==='archived';
+  const rows=isArchive?archived:active;
+  $('#pageTitle').textContent=isArchive?'已归档目标':'目标列表';
+  $('#pageMeta').innerHTML='';
+  $('#actions').innerHTML=isArchive||!CAN_EDIT?'':'<button class="btn primary" onclick="newGoal()">新建目标</button>';
+  const body=goalRowsHtml(rows,isArchive
+    ?'还没有已归档目标。目标验收通过并确认归档后会出现在这里。'
+    :'还没有目标。点右上角「新建目标」创建第一个。');
+  $('#main').innerHTML=`${renderListTabs(active.length,archived.length)}<section class="v3-card v3-list-card">
+    <div class="v3-goal-list">${body}</div>
+  </section>`;
+}
+function runTone(s){
+  if(s==='running'||s==='verifying') return 'blue';
+  if(s==='failed') return 'red';
+  if(s==='archived'||s==='reviewed'||s==='verified') return 'green';
+  if(s==='rejected') return 'red';
+  return 'gray';
+}
+function renderHistory(){
+  const hs=(state.history||[]).slice().sort((a,b)=>Number(b.run||0)-Number(a.run||0));
+  const rejects=hs.filter(h=>h.status==='rejected'||(h.review&&h.review.status==='rejected')).length;
+  const head=`<div class="v3-history-head"><h2>执行轮次</h2><span>共 ${hs.length} 轮${rejects?` · 打回 ${rejects} 次`:' · 暂无打回'}</span></div>`;
+  if(state.historyError) return `<section class="v3-card">${head}<div class="v3-error">读取轮次记录失败：${esc(state.historyError)}</div></section>`;
+  if(!hs.length) return `<section class="v3-card">${head}<div class="v3-empty">还没有执行记录。点右上角开始执行后，每一轮都会记在这里。</div></section>`;
+  const rows=hs.map(h=>{
+    const rejected=h.status==='rejected'||(h.review&&h.review.status==='rejected');
+    const v=h.verify||{};
+    const rv=h.review||{};
+    const vText=v.verdict==='met'?'通过':v.verdict==='not_met'?'未通过':'—';
+    const vTone=v.verdict==='met'?'pass':v.verdict==='not_met'?'fail':'skipped';
+    const fb=h.feedback||{};
+    const notes=[];
+    if(rv.status==='rejected'&&rv.user_note) notes.push(`<div class="v3-history-note bad">打回原因：${esc(cutText(rv.user_note,220))}</div>`);
+    if(fb.note) notes.push(`<div class="v3-history-note">下一轮带入第 ${esc(fb.from_run||'?')} 轮原因：${esc(cutText(fb.note,220))}</div>`);
+    if(h.error) notes.push(`<div class="v3-history-note bad">执行错误：${esc(cutText(h.error,220))}</div>`);
+    const times=[h.started_at?`开始 ${fmtTime(h.started_at)}`:'',h.ended_at?`结束 ${fmtTime(h.ended_at)}`:'',h.duration_sec?`${h.duration_sec}s`:''].filter(Boolean).join(' · ');
+    return `<tr class="${rejected?'v3-history-row rejected':''}">
+      <td class="v3-mono">第 ${esc(h.run)} 轮</td>
+      <td><span class="v3-tag ${runTone(h.status)}">${esc({running:'运行中',executed:'已完成',failed:'失败',verifying:'验收中',verified:'已验收',archived:'已归档',reviewed:'已复核',rejected:'已打回'}[h.status]||h.status||'—')}</span><div class="v3-history-note">${esc(h.changes||0)} 个变更</div></td>
+      <td><span class="v3-check-pill ${vTone}">${vText}</span>${v.reason?`<div class="v3-history-note">${esc(cutText(v.reason,120))}</div>`:''}</td>
+      <td><span class="v3-tag ${rv.status==='rejected'?'red':rv.status==='approved'?'green':rv.status==='done'?'blue':'gray'}">${esc(REVIEW_TEXT[rv.status]||'未复核')}</span>${notes.join('')}</td>
+      <td><div class="v3-history-note">${esc(times||'—')}</div></td>
+    </tr>`;
+  }).join('');
+  return `<section class="v3-card">
+    ${head}
+    <div class="v3-table-wrap"><table class="v3-table v3-history-table"><colgroup><col><col><col><col><col></colgroup><thead><tr><th>轮次</th><th>执行</th><th>验收</th><th>人工确认 / 打回原因</th><th>时间</th></tr></thead><tbody>${rows}</tbody></table></div>
+  </section>`;
+}
+function renderCreate(g){
+  const edit=!!g;
+  $('#pageTitle').textContent=edit?'编辑目标定义':'新建目标';
+  $('#pageMeta').innerHTML=edit
+    ?'<span class="v3-tag">待执行</span><span>未运行过的目标可修改定义和检查规则</span>'
+    :'<span class="v3-tag">新目标</span><span>保存定义后再开始执行</span>';
+  $('#actions').innerHTML=edit?`<button class="btn" onclick="openGoal('${esc(g.id)}')">取消</button>`:'';
+  $('#main').innerHTML=`
+    <section class="v3-card">
+      <div class="v3-card-h"><h2>目标定义</h2><span class="v3-tag ${edit?'blue':'gray'}">${edit?'可编辑':'草稿'}</span></div>
+      ${edit?'':`<div class="v3-template-bar"><span>从模板开始</span><select id="f-template" onchange="applyTemplate(this.value)"><option value="">空白目标</option></select><span class="hint" id="templateHint">模板只填目标说明和检查，工作目录仍需选择。</span></div>`}
+      <div class="v3-form">
+        <label>目标 ID</label><div><input id="f-id" value="${esc(g?g.id:'')}" ${edit?'readonly':''} placeholder="例如 search_latency"><div class="hint">${edit?'复制出来的目标可改定义；ID 保存后不可改。':'保存后不可改；只允许字母、数字、下划线、点和短横线。'}</div></div>
+        <label>目标名称</label><div><input id="f-title" value="${esc(g?g.title:'')}" placeholder="例如 搜索服务延迟治理"></div>
+        <label>目标说明</label><div><textarea id="f-outcome" placeholder="用可核对的结果描述目标">${esc(g?g.outcome:'')}</textarea></div>
+        <label>工作目录</label><div><div class="v3-cwd-row"><input id="f-cwd" value="${esc(g?g.cwd:(window.__DEFAULT_CWD||''))}" placeholder="绝对路径"><button class="btn" type="button" onclick="openDirPicker()">选择</button></div><div class="hint">iCode 在这个目录执行；可手填，也可从服务端目录里选。必须已存在。</div></div>
+        <label>检查</label><div>
+          <div class="v3-check-head"><span>编号</span><span>类型</span><span>检查命令</span><span>通过条件</span><span>依赖</span><span>测试</span><span></span></div>
+          <div id="checkRows"></div>
+          <div class="v3-check-actions"><button class="v3-link" type="button" onclick="addCheck()">+ 添加检查</button><button class="v3-link gen" type="button" onclick="openGenCheck()">Agent 生成</button><span class="v3-check-created" id="checkGenHint"></span></div>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+        <button class="btn" type="button" onclick="closeDefinitionEdit()">取消</button>
+        <button class="btn primary" onclick="saveCreate()">${edit?'保存修改':'保存定义'}</button>
+      </div>
+    </section>`;
+  if(edit && Array.isArray(g.checks) && g.checks.length){
+    g.checks.forEach(c=>addCheck(c));
+  }else{
+    addCheck();
+  }
+  if(!edit) loadTemplates();
+}
+let templateCache=[];
+async function loadTemplates(){
+  try{
+    const r=await api('/v3/api/templates');
+    templateCache=r.templates||[];
+    const sel=$('#f-template'); if(!sel) return;
+    sel.innerHTML='<option value="">空白目标</option>'+templateCache.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+  }catch(e){/* 模板加载失败不挡手工建目标 */}
+}
+function applyTemplate(id){
+  const t=templateCache.find(x=>x.id===id);
+  if(!t){ if($('#templateHint')) $('#templateHint').textContent='模板只填目标说明和检查，工作目录仍需选择。'; return; }
+  const suffix = Date.now().toString(36).slice(-4);
+  $('#f-id').value = (t.id.replace(/[^A-Za-z0-9_.-]/g,'-') + '-' + suffix);
+  $('#f-title').value = t.name;
+  $('#f-outcome').value = t.outcome;
+  const rows=$('#checkRows'); rows.innerHTML='';
+  (t.checks||[]).forEach(c=>addCheck(c));
+  if($('#templateHint')) $('#templateHint').textContent='已填入「'+t.name+'」；选择工作目录后可直接保存。';
+}
+function nextCheckId(){
+  const used=new Set([...document.querySelectorAll('#checkRows .v3-check-row')].map(r=>r.querySelector('input')?.value.trim()));
+  let n=1; while(used.has('C'+n)) n++; return 'C'+n;
+}
+function addCheck(c){
+  const box=$('#checkRows'); if(!box) return;
+  const row=document.createElement('div');row.className='v3-check-row';
+  row.innerHTML=`<input value="${nextCheckId()}" readonly class="v3-check-id" title="编号自动生成，不可修改" aria-label="编号（自动生成）"><select aria-label="类型"><option value="command">命令</option><option value="metric">指标</option><option value="file">文件</option></select><input placeholder="文件：report.md, chart.png；命令：pytest tests -q" title="文件类型可填多个路径，用逗号或分号分隔；全部需存在，条件含非空时全部非空" aria-label="命令或文件路径"><input placeholder="命令：退出码 0 · 指标：&lt; 120 · 文件：非空" title="命令只看退出码，stdout/stderr 不参与判定；指标填比较式如 &lt; 120；文件写“非空”才要求非空" aria-label="通过条件"><input placeholder="C1,C2" aria-label="依赖"><button class="v3-link test" type="button" onclick="testCheck(this)">测试</button><button class="v3-link danger del" type="button" onclick="const r=this.closest('.v3-check-row');const n=r.nextElementSibling;if(n&&n.classList.contains('v3-test-out'))n.remove();r.remove()">删除</button><div class="v3-check-desc-wrap"><span>规则含义</span><input class="desc" placeholder="可选：这条规则在验什么" aria-label="规则含义"></div>`;
+  if(c){
+    const i=row.querySelectorAll('input'), s=row.querySelector('select');
+    i[0].value=c.id||''; s.value=c.type||'command';
+    i[1].value=c.cmd||''; i[2].value=c.target||'';
+    i[3].value=(c.dependsOn||[]).join(','); i[4].value=c.description||'';
+  }
+  box.appendChild(row);
+}
+function collectChecks(){
+  return [...document.querySelectorAll('#checkRows .v3-check-row')].map(r=>{
+    const i=r.querySelectorAll('input'),s=r.querySelector('select');
+    return {id:i[0].value.trim(),type:s.value,cmd:i[1].value.trim(),target:i[2].value.trim(),dependsOn:i[3].value.split(',').map(x=>x.trim()).filter(Boolean),description:i[4].value.trim()};
+  });
+}
+let genState={job:null,result:null,poll:null};
+function genContextText(){
+  const title=($('#f-title')?.value||'').trim()||'（未填写目标名称）';
+  const outcome=($('#f-outcome')?.value||'').trim()||'（未填写目标说明）';
+  const checks=collectChecks().filter(c=>c.cmd||c.target).length;
+  return `目标：${title}\n说明：${outcome}\n现有检查：${checks} 条`;
+}
+function openGenCheck(){
+  genState={job:null,result:null,poll:null};
+  $('#genRule').value=''; $('#genLanguage').value='python'; $('#genCwd').value=($('#f-cwd')?.value||'').trim()||window.__DEFAULT_CWD||''; $('#genAgentCwd').textContent=($('#f-cwd')?.value||'').trim()||'（目标工作目录为空）'; $('#genStatus').className='v3-gen-status'; $('#genStatus').textContent='Agent 会根据目标上下文生成建议';
+  $('#genResult').hidden=true; $('#genConfirm').disabled=true; $('#genRun').disabled=false;
+  $('#genContext').textContent=genContextText();
+  $('#genCheckPicker').classList.add('on'); setTimeout(()=>$('#genRule').focus(),40);
+}
+function stopGenPoll(){if(genState.poll){clearInterval(genState.poll);genState.poll=null;}}
+function closeGenCheck(){stopGenPoll();const el=$('#genCheckPicker');if(el)el.classList.remove('on');}
+function showGenResult(result){
+  genState.result=result;
+  if(result.language) $('#genLanguage').value=result.language;
+  $('#genFilename').value=result.filename||''; $('#genCommand').value=result.command||''; $('#genTarget').value=result.target||'';
+  $('#genScript').value=result.script||''; $('#genNotes').textContent=result.notes||'';
+  $('#genResult').hidden=false; $('#genConfirm').disabled=false;
+  $('#genStatus').className='v3-gen-status'; $('#genStatus').textContent='已生成建议；可以直接修改脚本、命令和通过条件。';
+}
+async function genCheckRun(){
+  const description=($('#genRule').value||'').trim();
+  if(!description){toast('先用自然语言描述验收规则',true);return;}
+  const targetCwd=($('#f-cwd').value||'').trim();
+  if(!targetCwd){toast('先填写目标的工作目录，Agent 固定在该目录运行',true);return;}
+  stopGenPoll(); genState.result=null; $('#genResult').hidden=true; $('#genConfirm').disabled=true;
+  $('#genRun').disabled=true; $('#genStatus').className='v3-gen-status'; $('#genStatus').textContent='正在等待 Agent 生成建议…';
+  try{
+    const r=await api('/v3/api/acceptance/generate',{method:'POST',body:JSON.stringify({description,language:$('#genLanguage').value,title:$('#f-title').value.trim(),outcome:$('#f-outcome').value.trim(),cwd:targetCwd,checks:collectChecks()})});
+    genState.job=r.job;
+    genState.poll=setInterval(async()=>{
+      try{
+        const s=await api('/v3/api/acceptance/generate/'+encodeURIComponent(genState.job.id));
+        if(s.job.status==='done'){stopGenPoll();$('#genRun').disabled=false;showGenResult(s.job.result||{});}
+        else if(s.job.status==='failed'){stopGenPoll();$('#genRun').disabled=false;$('#genStatus').className='v3-gen-status err';$('#genStatus').textContent=s.job.error||'Agent 生成失败';}
+      }catch(e){stopGenPoll();$('#genRun').disabled=false;$('#genStatus').className='v3-gen-status err';$('#genStatus').textContent=e.message;}
+    },1200);
+  }catch(e){$('#genRun').disabled=false;$('#genStatus').className='v3-gen-status err';$('#genStatus').textContent=e.message;}
+}
+async function testCheck(btn){
+  const row=btn.closest('.v3-check-row'); if(!row) return;
+  const sel=row.querySelector('select'), inputs=row.querySelectorAll('input');
+  const type=sel.value, cmd=inputs[1].value.trim(), target=inputs[2].value.trim();
+  if(!cmd){toast('先填检查命令或文件路径',true);return;}
+  const old=row.nextElementSibling;
+  if(old && old.classList && old.classList.contains('v3-test-out')) old.remove();
+  const panel=document.createElement('div'); panel.className='v3-test-out';
+  panel.innerHTML='<div class="v3-test-out-head"><b>手动试跑</b><span>执行中…</span></div>';
+  row.after(panel);
+  btn.disabled=true; const label=btn.textContent; btn.textContent='试跑中…';
+  try{
+    const r=await api('/v3/api/acceptance/test',{method:'POST',body:JSON.stringify({cwd:$('#f-cwd').value.trim(),type,cmd,target})});
+    const result=r.result||{}; const ok=!!result.ok;
+    const detail=result.kind==='file'
+      ? (ok?'文件检查满足':'文件检查未满足')
+      : (result.exit_code===0?'退出码 0':'退出码 '+result.exit_code);
+    const tag=result.kind==='file'
+      ? `<span class="tag ${ok?'green':'red'}">${ok?'满足':'不满足'}</span>`
+      : (ok?'<span class="tag green">可执行</span>':'<span class="tag red">有错误</span>');
+    const out=(result.stdout||'').trim(), err=(result.stderr||'').trim();
+    panel.innerHTML=`<div class="v3-test-out-head"><b>手动试跑</b>${tag}<span>${esc(detail)}</span><span>${esc(result.duration_ms||0)}ms</span><span class="cmd">${esc(result.cmd||cmd)}</span><button class="v3-link clear" type="button" onclick="this.closest('.v3-test-out').remove()">擦除</button></div>`
+      +(out?`<pre>${esc(out)}</pre>`:'')
+      +(err?`<pre class="errline">${esc(err)}</pre>`:'')
+      +(out||err?'':`<pre>（无输出）</pre>`)
+      +`<div class="hint">${result.kind==='file'?'手动试跑只检查这些文件是否存在/非空；正式是否通过仍由「运行验证」的脚本判定。':'手动试跑只看这条命令能否执行和退出码；正式是否通过仍由「运行验证」的脚本判定。'}</div>`;
+  }catch(e){
+    panel.innerHTML=`<div class="v3-test-out-head"><b>手动试跑</b><span class="tag red">失败</span><span>${esc(e.message)}</span><button class="v3-link clear" type="button" onclick="this.closest('.v3-test-out').remove()">擦除</button></div>`;
+  }finally{btn.disabled=false;btn.textContent=label;}
+}
+function findEmptyCheckRow(){
+  const rows=[...document.querySelectorAll('#checkRows .v3-check-row')];
+  return rows.find(r=>{const i=r.querySelectorAll('input');return !i[1].value.trim()&&!i[2].value.trim();})||null;
+}
+async function genConfirmCreate(){
+  if(!genState.result){toast('先生成建议',true);return;}
+  const filename=($('#genFilename').value||'').trim();
+  const command=($('#genCommand').value||'').trim();
+  const target=($('#genTarget').value||'').trim();
+  const cwd=($('#genCwd').value||'').trim();
+  const script=$('#genScript').value;
+  if(!filename||!command||!target||!script.trim()||!cwd){toast('脚本存放目录、文件名、命令、通过条件和脚本内容都不能为空',true);return;}
+  try{
+    const r=await api('/v3/api/acceptance/script',{method:'POST',body:JSON.stringify({cwd,language:$('#genLanguage').value,filename,script})});
+    let row=findEmptyCheckRow();
+    if(!row){addCheck();const rows=[...document.querySelectorAll('#checkRows .v3-check-row')];row=rows[rows.length-1];}
+    const sel=row.querySelector('select'), i=row.querySelectorAll('input');
+    const ruleDescription=($('#genRule').value||'').trim();
+    const targetCwd=($('#f-cwd').value||'').trim();
+    const scriptPath=(r.path||'').trim();
+    let finalCommand=command;
+    if(scriptPath && cwd.replace(/\/+$/,'')!==targetCwd.replace(/\/+$/,'')){
+      const parts=command.split(/\s+/);
+      const at=parts.findIndex(x=>x===filename);
+      if(at>=0){parts[at]=scriptPath; finalCommand=parts.join(' ');}
+    }
+    sel.value='command';
+    i[1].value=finalCommand; i[2].value=target; i[4].value=ruleDescription;
+    row.scrollIntoView({block:'nearest'});
+    const hint=$('#checkGenHint'); if(hint) hint.textContent='已创建脚本：'+r.path;
+    closeGenCheck(); toast('已创建 '+r.filename+'，并回填检查命令、通过条件和规则含义；目标工作目录未改');
+  }catch(e){toast(e.message,true);}
+}
+async function saveCreate(){
+  if(!CAN_EDIT){toast('当前角色不能保存目标定义',true);return;}
+  const edit=state.editGoal;
+  const body={id:$('#f-id').value.trim(),title:$('#f-title').value.trim(),outcome:$('#f-outcome').value.trim(),cwd:$('#f-cwd').value.trim(),checks:collectChecks()};
+  if(!body.id){toast('先填目标 ID',true);return;}
+  try{
+    const url=edit?('/v3/api/goals/'+encodeURIComponent(edit.id)):'/v3/api/goals';
+    const r=await api(url,{method:edit?'PUT':'POST',body:JSON.stringify(body)});
+    state.editGoal=null;setGoal(r);toast(edit?'定义和检查规则已保存':'定义已保存，可先检查再执行');
+  }catch(e){toast(e.message,true);}
+}
+function newGoal(){if(!CAN_EDIT){toast('当前角色只能查看和验收，不能新建目标',true);return;}stopPoll();state.goal=null;state.create=true;state.editGoal=null;state.view='create';render();}
+function editGoal(){if(!CAN_EDIT){toast('当前角色不能修改目标定义',true);return;}if(!state.goal)return;stopPoll();state.create=false;state.editGoal=state.goal.goal;render();}
+function closeDefinitionEdit(){if(state.editGoal){openGoal(state.editGoal.id);}else{backToList();}}
+function renderDefinition(p){
+  const g=p.goal; const editable=g.status==='ready' && CAN_EDIT;
+  return `<section class="v3-card">
+    <div class="v3-card-h"><h2>目标定义</h2><span class="v3-tag ${editable?'blue':'green'}">${editable?'待执行 · 可编辑':'规则已冻结'}</span></div>
+    <p class="v3-sub">${esc(g.outcome)}</p>
+    <table class="v3-table"><thead><tr><th>编号</th><th>类型</th><th>检查</th><th>通过条件</th><th>规则含义</th><th>依赖</th></tr></thead><tbody>
+      ${g.checks.map(c=>`<tr><td class="v3-mono">${esc(c.id)}</td><td>${esc({command:'命令',metric:'指标',file:'文件'}[c.type]||c.type)}</td><td class="v3-cmd">${esc(c.cmd)}</td><td>${esc(c.target)}</td><td class="v3-desc">${esc(c.description||'—')}</td><td>${esc((c.dependsOn||[]).join(' / ')||'—')}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="v3-meta" style="margin-top:12px"><span class="v3-mono">${esc(g.cwd)}</span><span class="v3-mono">snapshot ${esc(g.snapshot)}</span></div>
+  </section>`;
+}
+function renderProcess(r){
+  const list=r.process||[];
+  if(!list.length) return `<div class="v3-empty">session 中没有可展示的执行记录。</div>`;
+  return `<div class="v3-process">${list.map((it,i)=>{
+    if(it.kind==='text') return `<div class="v3-step"><div class="v3-step-text">${esc(it.result||'')}</div></div>`;
+    const st=it.status==='error'?'失败':it.status==='running'?'未返回':'成功';
+    const cls=it.status==='error'?'red':'green';
+    const sec=it.duration_ms?`${(it.duration_ms/1000).toFixed(1)}s`:'';
+    return `<div class="v3-step">
+      <div class="v3-step-h"><span class="v3-step-no">${String(i+1).padStart(2,'0')}</span><span class="v3-step-name">${esc(it.name||'tool')}</span><span class="v3-tag ${cls}">${st}</span>${sec?`<span class="v3-step-time">${sec}</span>`:''}</div>
+      ${it.args&&it.args!=='{}'?`<div class="v3-step-args">${esc(it.args)}</div>`:''}
+      ${it.result?`<div class="v3-step-result ${it.status==='error'?'err':''}">${esc(it.result)}</div>`:''}
+    </div>`;
+  }).join('')}</div>`;
+}
+function renderRun(p){
+  const r=p.run; if(!r) return '';
+  const running=r.status==='running';
+  const ch=r.changes||[];
+  const hasProcess=(r.process||[]).length>0;
+  return `<section class="v3-card">
+    <div class="v3-card-h"><h2>iCode 执行</h2><span class="v3-tag blue">${esc(r.agent_type||'Code')}</span></div>
+    ${r.feedback&&r.feedback.note?`<div class="v3-review-note bad"><b>已带入打回原因</b><span>来自第 ${esc(r.feedback.from_run||'?')} 轮：${esc(r.feedback.note)}</span></div>`:''}
+    <div class="v3-kv">
+      <div class="row"><span>状态</span><b>${esc({running:'运行中',executed:'已完成',failed:'失败',verifying:'验收中',verified:'已验收',archived:'已归档',reviewed:'已复核'}[r.status]||r.status)}</b></div>
+      <div class="row"><span>会话</span><b class="v3-mono">${esc(r.session||'—')}</b></div>
+      <div class="row"><span>会话轮次</span><b>${esc(r.turns||'—')}</b></div>
+      <div class="row"><span>耗时</span><b>${r.duration_sec?esc(r.duration_sec+'s'):'—'}</b></div>
+    </div>
+    ${running?`<div class="v3-empty">iCode 运行中；结束后读取 session 文件。</div>`:`
+      <div class="v3-change-head"><b>执行过程</b><span>来自 session.json</span></div>
+      ${renderProcess(r)}
+      <div class="v3-change-head"><b>本轮变更</b><span>${ch.length} 个文件</span></div>
+      ${ch.length?ch.map(c=>`<div class="v3-change"><span class="op">${esc(c.op)}</span><div><div class="path">${esc(c.path)}</div><div class="src">${esc(c.source)}${c.tool?' · '+esc(c.tool):''}</div></div></div>`).join(''):'<div class="v3-empty">session 中没有本轮文件变更。</div>'}
+      ${!hasProcess&&r.output?`<div class="v3-change-head"><b>执行器输出</b><span class="v3-tag amber">仅自述 · 不算证据</span></div><blockquote class="v3-quote">${esc(r.output)}</blockquote>`:''}
+    `}
+    ${r.error?`<div class="v3-error">${esc(r.error)}</div>`:''}
+  </section>`;
+}
+function renderVerify(p){
+  const g=p.goal,v=p.run&&p.run.verify;
+  if(!v||v.status==='idle') return '';
+  if(v.status==='running') return `<section class="v3-card"><div class="v3-card-h"><h2>验收</h2><span class="v3-tag blue">运行中</span></div><div class="v3-empty">独立验证正在取证。</div></section>`;
+  const met=v.verdict==='met';
+  const archived=g.status==='archived';
+  const pending=met&&(g.status==='awaiting_user'||g.status==='met');
+  const title=archived?'脚本通过 · 已归档':pending?'脚本通过':met?'通过':'未通过';
+  const extra=pending?' · 尚未归档，等待你拍板':archived?' · 已由你确认归档':'';
+  return `<section class="v3-card">
+    <div class="v3-verdict ${met?'met':'notmet'}"><h2>${title}</h2></div>
+    <div class="v3-verdict-sub">${esc(v.reason||'')}${extra}</div>
+    <table class="v3-table"><thead><tr><th>编号</th><th>结果</th><th>观测</th></tr></thead><tbody>
+      ${(v.checks||[]).map(c=>`<tr><td class="v3-mono">${esc(c.id)}</td><td><span class="v3-check-pill ${esc(c.status)}">${esc(CHECK_TEXT[c.status]||c.status)}</span></td><td class="v3-mono">${esc(c.observed||'')}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="v3-meta" style="margin-top:10px"><span class="v3-mono">evidence.json</span><span class="v3-mono">verify.py</span></div>
+  </section>`;
+}
+function reviewReportBlock(rv){
+  if(!rv||!rv.report) return '';
+  return `<div class="v3-review-report-head"><b>Agent 复核报告</b><span>只作第二意见 · ${esc(rv.duration_sec||'')}s</span></div><blockquote class="v3-review-report">${esc(rv.report)}</blockquote>`;
+}
+function renderReview(p){
+  const g=p.goal,r=p.run,v=r&&r.verify;
+  if(!v||v.verdict!=='met') return '';
+  const rv=(r&&r.review)||{status:'not_run'};
+  const st=rv.status||'not_run';
+  const flow=`
+    <div class="v3-review-flow">
+      <span class="done">1 脚本验收</span><span class="${st==='running'?'now':'done'}">2 Agent 复核（可选）</span>
+      <span class="${g.status==='awaiting_user'||g.status==='met'?'now':g.status==='archived'||g.status==='rejected'?'done':''}">3 你拍板</span>
+      <span class="${g.status==='archived'?'done':''}">4 归档</span>
+    </div>`;
+  let body='';
+  if(g.status==='archived'){
+    body=`<div class="v3-review-note ok"><b>已归档</b><span>你于 ${esc(fmtTime(rv.decided_at||g.archived_at||''))} 确认完成${rv.decided_with_report?'（已参考 Agent 复核报告）':'（未使用 Agent 复核，直接确认）'}。</span></div>`+reviewReportBlock(rv);
+  } else if(g.status==='rejected'){
+    body=`<div class="v3-review-note bad"><b>已打回</b><span>你于 ${esc(fmtTime(rv.decided_at||g.rejected_at||''))} 打回本轮；原因：${esc(rv.user_note||(g.reject&&g.reject.note)||'未填写')}。可以再跑一轮。</span></div>`+reviewReportBlock(rv);
+  } else if(st==='running'){
+    body=`<div class="v3-empty">Agent 正在只读复核脚本证据和工作目录产物；完成后会自动回到本页等你拍板。</div>`;
+  } else if(st==='done'){
+    body=reviewReportBlock(rv);
+  } else if(st==='failed'){
+    body=`<div class="v3-error">Agent 复核失败：${esc(rv.error||'未知错误')}<br>你可以重试，或直接确认归档 / 打回。</div>`;
+  } else {
+    body=`<div class="v3-empty">脚本已经通过。Agent 复核是可选项：你可以直接点右上角「确认归档」，也可以先让 Agent 出一份复核报告。</div>`;
+  }
+  const rule=g.status==='archived'
+    ? '归档已完成。脚本证据、Agent 报告和你的拍板记录都保留在本轮 run 目录里。'
+    : g.status==='rejected'
+    ? '本轮已打回；脚本证据保留，可以再跑一轮或新建目标。'
+    : '脚本验收是硬证据；Agent 报告只是可选的第二意见。只有你在右上角拍板「确认归档」，目标才会归档。';
+  return `<section class="v3-card">
+    <div class="v3-card-h"><h2>人工确认</h2><span class="v3-tag ${st==='done'?'blue':st==='failed'?'red':st==='approved'?'green':st==='rejected'?'red':'gray'}">${esc(REVIEW_TEXT[st]||st)}</span></div>
+    ${flow}
+    ${body}
+    <div class="v3-review-rule">${rule}</div>
+  </section>`;
+}
+function renderGoal(){
+  const p=state.goal;if(!p||!p.goal) return;
+  const g=p.goal;
+  const rejects=(state.history||[]).filter(h=>h.status==='rejected'||(h.review&&h.review.status==='rejected')).length;
+  $('#pageTitle').textContent=g.title||g.id;
+  $('#pageMeta').innerHTML=`<span class="v3-tag ${statusTone(g.status)}">${esc(STATUS_TEXT[g.status]||g.status)}</span><span class="v3-mono">${esc(g.id)}</span><span>${g.run_no?`第 ${esc(g.run_no)} 轮`:'未运行'}${rejects?` · 打回 ${rejects} 次`:''} · snapshot ${esc(g.snapshot)}</span>`;
+  $('#actions').innerHTML=actions();
+  $('#main').innerHTML=renderDefinition(p)+renderHistory()+renderRun(p)+renderVerify(p)+renderReview(p);
+}
+function render(){
+  if(state.view==='list'){renderList();return;}
+  if(state.editGoal){renderCreate(state.editGoal);return;}
+  if(state.create){renderCreate();return;}
+  if(!state.goal){renderList();return;}
+  renderGoal();
+}
+function setBusy(){const b=$('#actions .primary');if(b){b.disabled=true;b.textContent=b.textContent.includes('验收')?'验收中':'执行中';}}
+async function postRun(note){
+  if(!CAN_EDIT){toast('当前角色不能执行目标',true);return;}
+  if(!state.goal)return;setBusy();
+  try{const r=await api('/v3/api/goals/'+encodeURIComponent(state.goal.goal.id)+'/run',{method:'POST',body:JSON.stringify(note?{note}:{})});setGoal(r);toast(note?'已带着原因开始重跑':'已开始执行');}catch(e){toast(e.message,true);render();}
+}
+async function startRun(){await postRun('');}
+async function startRunWithNote(){
+  if(!state.goal)return;
+  const note=window.prompt('补充本轮没通过的原因（会写入下一轮提示词）：','');
+  if(note===null)return;
+  if(!note.trim()){toast('说明原因重跑需要填写原因',true);return;}
+  await postRun(note.trim());
+}
+async function startVerify(){
+  if(!CAN_EDIT){toast('当前角色不能运行验收',true);return;}
+  if(!state.goal)return;setBusy();
+  try{const r=await api('/v3/api/goals/'+encodeURIComponent(state.goal.goal.id)+'/verify',{method:'POST',body:'{}'});setGoal(r);toast('已开始验收');}catch(e){toast(e.message,true);render();}
+}
+async function startReview(){
+  if(!CAN_EDIT){toast('当前角色不能发起 Agent 复核',true);return;}
+  if(!state.goal)return;
+  try{const r=await api('/v3/api/goals/'+encodeURIComponent(state.goal.goal.id)+'/review',{method:'POST',body:'{}'});setGoal(r);toast('已发起 Agent 复核');}catch(e){toast(e.message,true);}
+}
+async function approveGoal(){
+  if(!CAN_APPROVE){toast('当前角色不能确认归档',true);return;}
+  if(!state.goal)return;
+  if(!confirm('确认脚本验收通过，并由你拍板归档这个目标？'))return;
+  try{const r=await api('/v3/api/goals/'+encodeURIComponent(state.goal.goal.id)+'/approve',{method:'POST',body:JSON.stringify({})});setGoal(r);toast('已确认归档');}catch(e){toast(e.message,true);}
+}
+async function rejectGoal(){
+  if(!CAN_APPROVE){toast('当前角色不能打回目标',true);return;}
+  if(!state.goal)return;
+  const note=window.prompt('打回原因（会写入本轮验收记录）：','');
+  if(note===null)return;
+  if(!note.trim()){toast('打回需要填写原因',true);return;}
+  try{const r=await api('/v3/api/goals/'+encodeURIComponent(state.goal.goal.id)+'/reject',{method:'POST',body:JSON.stringify({note:note.trim()})});setGoal(r);toast('已打回');}catch(e){toast(e.message,true);}
+}
+let dirCurrent = '', dirTarget = '#f-cwd';
+function openDirPicker(target){dirTarget=target||'#f-cwd';const start=($(dirTarget)?.value||'').trim()||window.__DEFAULT_CWD||'';$('#dirPicker').classList.add('on');loadDir(start);}
+function closeDirPicker(){const el=$('#dirPicker');if(el)el.classList.remove('on');}
+async function loadDir(path){
+  try{
+    const r=await api('/v3/api/dirs?path='+encodeURIComponent(path||''));
+    dirCurrent=r.path; $('#dirPath').textContent=r.path; $('#dirSel').textContent='确认后写入工作目录';
+    const list=$('#dirList'); list.replaceChildren();
+    if(r.parent){const up=document.createElement('button');up.type='button';up.className='v3-dir-row';up.innerHTML='<span class="ico">↰</span><span class="nm">上一级</span>';up.onclick=()=>loadDir(r.parent);list.appendChild(up);}
+    if(!r.dirs.length){list.appendChild(Object.assign(document.createElement('div'),{className:'v3-dir-empty',textContent:'这个目录下没有子目录'}));return;}
+    for(const d of r.dirs){
+      const btn=document.createElement('button');btn.type='button';btn.className='v3-dir-row';
+      const ico=document.createElement('span');ico.className='ico';ico.textContent='▸';
+      const nm=document.createElement('span');nm.className='nm';nm.textContent=d.name;nm.title=d.path;
+      const go=document.createElement('span');go.className='go';go.textContent='进入';
+      btn.append(ico,nm,go);btn.onclick=()=>loadDir(d.path);list.appendChild(btn);
+    }
+  }catch(e){toast(e.message,true);}
+}
+function useDir(){if(!dirCurrent){toast('先进入一个目录',true);return;}const input=$(dirTarget);if(input)input.value=dirCurrent;if(dirTarget==='#genCwd'){$('#genContext').textContent=genContextText();}closeDirPicker();toast('工作目录已选择：'+dirCurrent);}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeDirPicker();closeGenCheck();}});
+window.__DEFAULT_CWD={{ default_cwd|tojson }};
+load();
+</script>
+<script src="/static/js/userbox.js?v=0.20.2"></script>
+<script src="/static/js/mock.js?v=0.19.71"></script>
+</body>
+</html>

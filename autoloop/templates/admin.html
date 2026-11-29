@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>系统管理 · agent-autoloop</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}?v=0.20.3">
+<style>
+.admin-sec{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;margin-bottom:12px}
+.admin-sec h2{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;font-size:15px}
+.admin-sec h2 span{font-size:12px;font-weight:400;color:#94a3b8}
+.admin-list{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:7px}
+.admin-list li{display:flex;justify-content:space-between;gap:12px;padding:9px 11px;background:#f8fafc;border:1px solid #eef2f7;border-radius:8px;font-size:13px}
+.admin-list small{color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.admin-list .empty{justify-content:flex-start;color:#94a3b8;background:#fff;border-style:dashed}
+.ok{color:#15803d}.warn{color:#b45309}
+.admin-actions{display:flex;flex-wrap:wrap;gap:8px}
+.admin-hint{margin:10px 0 0;color:#94a3b8;font-size:12px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="layout">
+{% set active = 'admin' %}
+{% include '_sidebar.html' %}
+<main class="main">
+  <div class="hd">
+    <div>
+      <h1>系统管理</h1>
+      <div class="sub">运行状态、备份与日志、Agent 适配、目标验收模板</div>
+    </div>
+    <div class="ops-top">
+      {% include '_userbox.html' %}
+    </div>
+  </div>
+
+  <section class="admin-sec">
+    <h2>运行状态 <span id="roleText"></span></h2>
+    <div class="kpis">
+      <div class="kpi"><span>版本</span><b id="version">—</b></div>
+      <div class="kpi"><span>备份</span><b id="backupCount">—</b></div>
+      <div class="kpi"><span>Agent</span><b id="agentCount">—</b></div>
+      <div class="kpi"><span>目标模板</span><b id="templateCount">—</b></div>
+    </div>
+  </section>
+
+  <section class="admin-sec">
+    <h2>备份与日志</h2>
+    <div class="admin-actions">
+      <button class="btn primary" id="btnBackup">创建备份并下载</button>
+      <button class="btn" id="btnLogs">导出日志</button>
+      <button class="btn" id="btnRefresh">刷新</button>
+    </div>
+    <ul class="admin-list" id="backups"><li class="empty">正在读取…</li></ul>
+    <p class="admin-hint">备份包含 config、rules、数据库、令牌表与日志；不含运行中的 .venv。</p>
+  </section>
+
+  <section class="admin-sec">
+    <h2>Agent 适配器 <span>只读</span></h2>
+    <ul class="admin-list" id="agents"><li class="empty">正在读取…</li></ul>
+  </section>
+
+  <section class="admin-sec">
+    <h2>目标验收模板</h2>
+    <ul class="admin-list" id="templates"><li class="empty">正在读取…</li></ul>
+  </section>
+</main>
+</div>
+<script src="{{ url_for('static', filename='js/userbox.js') }}?v=0.20.2"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(url, opts) {
+  const res = await fetch(url, Object.assign({credentials:'same-origin',headers:{'Accept':'application/json'}}, opts||{}));
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.ok === false) throw new Error(body.error || ('HTTP ' + res.status));
+  return body;
+}
+
+function rows(el, items, render, emptyText) {
+  if (!items || !items.length) { el.innerHTML = '<li class="empty">' + esc(emptyText) + '</li>'; return; }
+  el.innerHTML = items.map(render).join('');
+}
+
+async function load() {
+  try {
+    const ov = await api('/api/admin/overview');
+    $('version').textContent = ov.version || '—';
+    $('roleText').textContent = ov.role === 'admin' ? '管理员' : (ov.role || '—');
+    $('backupCount').textContent = String((ov.backups || []).length);
+    $('agentCount').textContent = String((ov.agents || []).length);
+    $('templateCount').textContent = String((ov.goalTemplates || []).length);
+
+    rows($('backups'), ov.backups, (b) => {
+      const name = b.name || b.path || '备份';
+      const size = b.size ? (b.size / 1024).toFixed(1) + ' KB' : '';
+      return '<li><span>' + esc(name) + '</span><small>' + esc(size) + '</small></li>';
+    }, '还没有备份');
+
+    rows($('agents'), ov.agents, (a) => {
+      const ok = a.ok === true || a.exists === true || a.available === true;
+      const label = a.label || a.version || a.message || '';
+      return '<li><span>' + esc(a.name || 'agent') + '</span><small class="' + (ok ? 'ok' : 'warn') + '">' + esc(ok ? '可用' : '不可用') + (label ? ' · ' + esc(label) : '') + '</small></li>';
+    }, '没有配置 Agent');
+
+    rows($('templates'), ov.goalTemplates, (t) => {
+      return '<li><span>' + esc(t.name || t.id || '模板') + '</span><small>' + esc(t.desc || t.description || '') + '</small></li>';
+    }, '没有模板');
+  } catch (e) {
+    $('backups').innerHTML = '<li class="empty">读取失败：' + esc(e.message) + '</li>';
+  }
+}
+
+$('btnBackup').onclick = () => { window.location.href = '/api/admin/backup'; };
+$('btnLogs').onclick = () => { window.location.href = '/api/admin/logs'; };
+$('btnRefresh').onclick = load;
+load();
+</script>
+</body>
+</html>

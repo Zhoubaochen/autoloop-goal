@@ -1,0 +1,55 @@
+/* Mock 请求页：与 autoloop 其他页面共用基础样式，只加请求卡片 */
+.mock-top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+.mock-top-ops{display:flex;gap:8px}
+.mock-card{background:#fff;border:1px solid #e2e8f0;border-radius:11px;padding:14px 16px;margin:10px 0;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+.mock-card-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:#64748b}
+.mock-rid{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:#334155}
+.mock-wait{padding:1px 7px;border-radius:999px;background:#fffbeb;color:#b45309}
+.mock-meta{margin-left:auto;overflow-wrap:anywhere}
+.mock-block-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:9px 0 4px}
+.mock-block-h .mock-label{margin:0}
+.mock-more{font-size:11px;white-space:nowrap}
+.mock-md{margin:0 0 10px;padding:9px 11px;background:#f8fafc;border:1px solid #eef2f7;border-radius:7px;font-size:12px;line-height:1.65;color:#334155;overflow:auto}
+.mock-md-prompt{max-height:220px}
+.mock-md-preview{max-height:150px;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 78%,transparent);mask-image:linear-gradient(to bottom,#000 78%,transparent)}
+.mock-md h1,.mock-md h2,.mock-md h3,.mock-md h4{margin:0 0 6px;color:#0f172a;line-height:1.4}
+.mock-md h1{font-size:16px}.mock-md h2{font-size:15px}.mock-md h3{font-size:14px}.mock-md h4{font-size:12px}
+.mock-md p{margin:0 0 6px}
+.mock-md p:last-child,.mock-md ul:last-child,.mock-md ol:last-child,.mock-md pre:last-child{margin-bottom:0}
+.mock-md ul,.mock-md ol{margin:4px 0 8px;padding-left:20px}
+.mock-md li{margin:2px 0}
+.mock-md code{padding:1px 4px;border-radius:4px;background:#e8edf4;font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+.mock-md pre{margin:6px 0 8px;padding:8px 10px;border-radius:6px;background:#0f172a;color:#e2e8f0;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.mock-md pre code{padding:0;background:transparent;color:inherit;font-size:11px}
+.mock-label{display:block;margin:9px 0 4px;color:#374151;font-size:12px;font-weight:600}
+.mock-card textarea{width:100%;resize:vertical;border:1px solid #d1d5db;border-radius:7px;padding:8px 10px;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#1f2937;background:#fff;outline:none}
+.mock-card textarea:focus{border-color:#93c5fd;box-shadow:0 0 0 3px rgba(37,99,235,.10)}
+.mock-card textarea.resp{min-height:82px}
+.mock-card textarea.mut{min-height:52px}
+.mock-actions{display:flex;align-items:center;gap:9px;margin-top:9px}
+.mock-msg{font-size:11px;color:#64748b}
+.mock-msg.err{color:#b91c1c}
+.mock-msg.ok{color:#15803d}
+.mock-empty{padding:20px 16px;border:1px dashed #d1d5db;border-radius:9px;color:#64748b;font-size:12px;background:#fff}
+.mock-history-h{display:flex;align-items:center;gap:8px;margin:20px 0 8px;font-size:13px;font-weight:600;color:#334155}
+.mock-history{border:1px solid #e2e8f0;border-radius:9px;background:#fff;overflow:hidden}
+.mock-history-row{padding:10px 13px;border-top:1px solid #f1f5f9}
+.mock-history-row:first-child{border-top:0}
+.mock-history-row .mock-card-h{margin-bottom:4px}
+.mock-history-cols{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+.mock-history-col .mock-label{margin-top:0}
+.mock-history-col .mock-md{margin-bottom:0}
+@media(max-width:640px){.mock-meta{margin-left:0;width:100%}.mock-history-cols{grid-template-columns:1fr}}
+
+.mock-modal{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(15,23,42,.5)}
+.mock-modal[hidden]{display:none}
+.mock-viewer{width:min(920px,94vw);max-height:88vh;display:flex;flex-direction:column;background:#fff;border-radius:12px;box-shadow:0 20px 50px rgba(15,23,42,.25);overflow:hidden}
+.mock-viewer-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border-bottom:1px solid #e2e8f0}
+.mock-viewer-h b{font-size:13px;color:#0f172a;overflow-wrap:anywhere}
+.mock-viewer-body{padding:14px 16px 18px;overflow:auto}
+.mock-viewer-meta{margin-bottom:12px;color:#64748b;font-size:11px;overflow-wrap:anywhere}
+.mock-viewer-section{margin-bottom:14px}
+.mock-viewer-section h4{margin:0 0 6px;font-size:12px;color:#334155}
+.mock-md-full{max-height:none;overflow:visible}
+
+#navMock[hidden]{display:none}

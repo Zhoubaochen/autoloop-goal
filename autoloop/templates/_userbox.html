@@ -1,0 +1,10 @@
+<div class="userbox">
+  <button type="button" class="who" id="whoBadge" onclick="toggleUserMenu(event)" title="当前身份">
+    <span class="who-ic" id="whoIc">{% if current_role == 'admin' %}管{% elif current_role == 'operator' %}执{% elif current_role == 'reviewer' %}验{% elif current_role == 'viewer' %}只{% else %}访{% endif %}</span>
+    <span class="who-tx" id="whoTx">{% if current_role == 'admin' %}管理员{% elif current_role == 'operator' %}执行者{% elif current_role == 'reviewer' %}验收人{% elif current_role == 'viewer' %}只读{% else %}访客{% endif %}</span>
+    <span class="ucaret">▾</span>
+  </button>
+  <div class="usermenu" id="userMenu">
+    <button type="button" onclick="doLogout()">退出登录</button>
+  </div>
+</div>

@@ -1,0 +1,75 @@
+{
+  "agents": {
+    "icode": {
+      "use": "icode",
+      "binary": "icode",
+      "agent": "Code",
+      "quiet": true,
+      "timeout": 600
+    }
+  },
+  "sources": {
+    "http": {
+      "use": "http"
+    },
+    "filewatch": {
+      "use": "filewatch",
+      "dir": "/path/to/watch",
+      "interval": 1.0
+    }
+  },
+  "channels": {
+    "desktop": {
+      "use": "desktop"
+    },
+    "dingtalk": {
+      "use": "webhook",
+      "kind": "dingtalk",
+      "url": "https://oapi.dingtalk.com/robot/send?access_token=替换成你的"
+    },
+    "dingtalk_stream": {
+      "use": "dingtalk_stream",
+      "appKey": "ding...",
+      "appSecret": "替换成你的 AppSecret",
+      "agentId": "514...",
+      "useridList": [
+        "替换成 userid"
+      ],
+      "cardTemplateId": "替换成卡片模板 ID.schema",
+      "cardFields": {
+        "title": "title",
+        "markdown": "markdown",
+        "tips": "tips",
+        "btn1Text": "btn1Text",
+        "btn1Visible": "btn1Visible",
+        "btn2Text": "btn2Text",
+        "btn2Visible": "btn2Visible",
+        "btn3Text": "btn3Text",
+        "btn3Visible": "btn3Visible",
+        "btn4Text": "btn4Text",
+        "btn4Visible": "btn4Visible",
+        "btn5Text": "btn5Text",
+        "btn5Visible": "btn5Visible"
+      },
+      "allowedUserIds": [
+        "替换成管理员 userid"
+      ]
+    }
+  },
+  "notify": [
+    "desktop"
+  ],
+  "notifyResult": true,
+  "notifyLink": true,
+  "retentionDays": 30,
+  "hub": {
+    "host": "0.0.0.0",
+    "port": 4177,
+    "allowIps": [],
+    "ratePerMin": 120
+  },
+  "protocol": {
+    "mode": "auto"
+  },
+  "env": {}
+}

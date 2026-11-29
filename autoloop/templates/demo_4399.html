@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>4399 运营后台 · Mock</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f9;color:#1f2933;font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.top{background:#0f172a;color:#fff;padding:14px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:700}
+.logo{width:32px;height:32px;border-radius:9px;background:#2563eb;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800}
+.tag{font-size:10px;letter-spacing:.08em;border-radius:999px;padding:3px 8px;background:#1e293b;color:#93c5fd}
+.top a{color:#bfdbfe;text-decoration:none;font-size:12px}
+.wrap{max-width:1080px;margin:0 auto;padding:22px}
+.hd{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
+.hd h1{font-size:22px;margin:0}
+.hd p{font-size:12px;color:#64748b;margin:4px 0 0}
+.status{font-size:11px;color:#1d4ed8;background:#eff6ff;border:1px solid #dbeafe;border-radius:999px;padding:5px 9px;white-space:nowrap}
+.status.on{color:#047857;background:#ecfdf5;border-color:#a7f3d0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px}
+.k{font-size:10px;letter-spacing:.06em;color:#94a3b8}
+.v{font-size:28px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}
+.s{font-size:11px;color:#64748b;margin-top:3px}
+.table{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px}
+.table h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;justify-content:space-between}
+.btns{display:flex;gap:7px}
+.btn{border:1px solid #dbeafe;background:#fff;color:#2563eb;border-radius:8px;padding:7px 11px;font:inherit;font-size:12px;cursor:pointer}
+.btn:hover{background:#eff6ff}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:9px 6px;border-top:1px solid #f1f5f9;font-size:12.5px}
+th{font-size:10px;color:#94a3b8;font-weight:600;border-top:0}
+td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.foot{font-size:11px;color:#64748b;line-height:1.7;margin-top:12px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f172a;color:#fff;font-size:12px;padding:8px 12px;border-radius:8px;opacity:0;transition:.2s;pointer-events:none}
+.toast.on{opacity:1}
+@media(max-width:720px){.grid{grid-template-columns:1fr}.hd{display:block}.hd h1{font-size:20px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">4399</span> 运营后台 <span class="tag">MOCK 外部系统</span></div>
+  <a href="/" target="_blank">返回目标工作台</a>
+</header>
+<main class="wrap">
+  <div class="hd">
+    <div><h1>「捞菜学英语」PV 数据</h1><p>东八区 · 最近 7 个完整自然日 · 由本地 Mock HTTP 服务提供</p></div>
+    <span class="status" id="mode">读取中</span>
+  </div>
+  <div class="grid">
+    <div class="card"><div class="k">7 天日均 PV</div><div class="v" id="avg">—</div><div class="s" id="avgNote">连接器重算</div></div>
+    <div class="card"><div class="k">统计窗口</div><div class="v" id="win" style="font-size:17px">—</div><div class="s">不含当天未结束数据</div></div>
+    <div class="card"><div class="k">数据状态</div><div class="v" id="state" style="font-size:17px">—</div><div class="s" id="generated">—</div></div>
+  </div>
+  <section class="table">
+    <h2>日 PV 明细 <span class="btns"><button class="btn" id="refresh">刷新</button><a class="btn" href="/demo-api/4399/pv" target="_blank">查看 JSON</a></span></h2>
+    <table><thead><tr><th>日期</th><th>PV</th><th>说明</th></tr></thead><tbody id="rows"></tbody></table>
+    <div class="foot">这一个 Mock 会在「发布 Mock」发布 2 个待发布链接后切换成提升后的数据；工作台会再读取一次，写入证据。</div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const $=id=>document.getElementById(id); let timer;
+function toast(t){$('toast').textContent=t;$('toast').classList.add('on');clearTimeout(timer);timer=setTimeout(()=>$('toast').classList.remove('on'),2200)}
+async function load(){
+  const r=await fetch('/demo-api/4399/pv',{cache:'no-store'}); const d=await r.json();
+  if(!r.ok){toast(d.error||'读取失败');return}
+  $('avg').textContent=Math.round(d.daily_avg);
+  $('avgNote').textContent=d.records.length+' 天重算值';
+  $('win').textContent=d.records[0].date+' → '+d.records[d.records.length-1].date;
+  $('state').textContent=d.published?'发布后提升':'发布前基线';
+  $('mode').textContent=d.published?'已提升':'基线';
+  $('mode').className='status'+(d.published?' on':'');
+  $('generated').textContent='最近读取 '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  $('rows').innerHTML=d.records.map((x,i)=>`<tr><td>${x.date}</td><td style="text-align:right;font-weight:650">${x.pv}</td><td style="color:#64748b">${i===d.records.length-1?'最新完整日':'完整日'}</td></tr>`).join('');
+}
+$('refresh').addEventListener('click',()=>{load();toast('已刷新')});
+setInterval(load,2500); load();
+</script>
+</body>
+</html>

@@ -1,0 +1,370 @@
+# AutoLoop 社区版
+
+> 当前版本 **0.20.0** · MIT · 永久免费 · 可离线部署
+
+[官网](https://4mm8wjmuhaet4.doubao.link/app/app_17jze7dhdeb) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
+
+![Version](https://img.shields.io/badge/version-0.20.0-C9FF4A?style=flat-square)
+![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
+![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
+
+让 CLI Agent 按定时、文件变化或外部事件自己接活；拿不准时发卡片找人拍板，回答后继续执行。
+
+适合内网、单机自托管。默认只监听 `127.0.0.1`，不依赖云服务。
+
+## 两个版本
+
+| | 社区版（本仓库） | 团队版（私有包） |
+| --- | --- | --- |
+| 获取方式 | GitHub 直接 clone / 下载 | 填飞书表单申请邀请，不公开分发 |
+| 许可 | MIT，永久免费 | 按席位授权 |
+| 协作 | 单用户本地 Web | 成员长期身份、角色、停用与轮换 |
+| 管理 | 不含成员、席位、团队后台 | RBAC、席位授权、成员后台 |
+
+团队版申请请填写[飞书表单](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)，注明团队名称、规模、使用场景和希望接入的 Agent 工具。
+
+## 能做什么
+
+- **定时任务**：用 5 段 cron 描述时间，到点自动调用 Agent。
+- **文件变化**：盯指定目录，文件新增或修改时触发。
+- **外部事件**：通过 HTTP 接收 CI、告警、工单等系统推送。
+- **人工拍板**：Agent 需要确认时发卡片，人选完或回复后自动续跑。
+- **长期目标**：定义目标说明和验收脚本，按轮执行、脚本硬验收、可选 Agent 复核，最后由你确认归档或打回。
+- **执行留痕**：命令、响应、证据、耗时、触发来源都可查，支持导出 Markdown。
+- **通知通道**：桌面通知、钉钉、企业微信、飞书、Slack、Discord。
+
+核心只依赖 Python 标准库；Web 管理页需要可选的 Flask。
+
+## 环境要求
+
+- Python 3.8+
+- Windows、Linux 或麒麟
+- 一个能非交互运行的 CLI Agent，例如 iCode、Claude Code、Codex
+
+## 快速开始
+
+### Windows
+
+联网安装：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+离线安装，先在有网机器构建离线包：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_offline_bundle.ps1
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Offline -Wheels .\wheels
+```
+
+安装后打开：
+
+```text
+http://127.0.0.1:4177/admin
+```
+
+首次初始化会生成一次主口令并打印在安装输出里，请当场保存。忘了可以重设：
+
+```powershell
+python -m autoloop key token
+```
+
+### Linux / 麒麟
+
+```bash
+git clone https://github.com/Zhoubaochen/autoloop-goal.git
+cd autoloop-goal
+./scripts/install.sh
+```
+
+离线安装：
+
+```bash
+./scripts/install.sh --offline --wheels ./wheels
+```
+
+也可以手动用 venv 跑：
+
+```bash
+python3 -m venv /opt/aa-venv
+/opt/aa-venv/bin/pip install flask
+cd /opt/autoloop-goal
+/opt/aa-venv/bin/python -m autoloop up
+```
+
+数据目录默认是 `~/.agent-autoloop`，Windows 是 `%USERPROFILE%\.agent-autoloop`。要换目录：
+
+```bash
+export AGENT_AUTOLOOP_HOME=/data/agent-autoloop
+```
+
+### 启停
+
+Linux：
+
+```bash
+./autoloop.sh start
+./autoloop.sh status
+./autoloop.sh logs
+./autoloop.sh stop
+./autoloop.sh restart
+```
+
+Windows：
+
+```powershell
+autoloop.bat start
+autoloop.bat status
+autoloop.bat logs
+autoloop.bat stop
+```
+
+## 配置 Agent
+
+配置文件是数据目录下的 `config.json`，可以从 `examples/config.example.json` 复制。
+
+### iCode
+
+```json
+{
+  "agents": {
+    "icode": {
+      "use": "icode",
+      "binary": "icode",
+      "agent": "Code",
+      "quiet": true,
+      "timeout": 3600
+    }
+  }
+}
+```
+
+程序会拼出：
+
+```bash
+icode run "<提示词>" -a Code -C "<工作目录>" -q
+```
+
+可选角色：
+
+| 角色 | 用途 |
+| --- | --- |
+| `Code` | 改代码、写文件 |
+| `Explore` | 只读检查、查日志、看项目结构 |
+| `General` | 通用问答、汇总 |
+| `QA` | 跑测试、查质量 |
+
+只想让 Agent 看结论、不想让它动文件时，用 `Explore`。
+
+### 通用命令
+
+不想用 `use: icode`，可以自己写命令数组：
+
+```json
+{
+  "agents": {
+    "my-agent": {
+      "use": "command",
+      "command": ["icode", "run", "{prompt}", "-a", "{agent}", "-C", "{cwd}", "-q"],
+      "timeout": 3600
+    }
+  }
+}
+```
+
+支持的占位符：
+
+- `{prompt}`：提示词
+- `{agent}`：任务选择的角色
+- `{cwd}`：任务的工作目录
+- 规则没填 `cwd` 时，`-C {cwd}` 这一对会整体去掉
+
+命令是数组直传，不经过 shell。
+
+### 本地仿真
+
+没有 iCode 时，可以起 mock-agent：
+
+```bash
+python3 scripts/mock_agent.py --port 4198
+```
+
+然后把 `binary` 指到 `scripts/mock_icode.py` 的绝对路径。完整说明见 `docs/mock-agent.md`。
+
+## 添加任务
+
+命令行添加一条工作日检查日志的任务：
+
+```bash
+agent-autoloop add daily-log-check \
+  --cron "30 18 * * 1-5" \
+  --prompt "检查今天的日志和告警，有问题发卡片问我" \
+  --agent icode \
+  --agent-type Explore \
+  --cwd /path/to/project
+```
+
+查看和删除：
+
+```bash
+agent-autoloop status
+agent-autoloop rm daily-log-check
+```
+
+常用命令：
+
+```bash
+agent-autoloop up                 # 启动常驻服务
+agent-autoloop status             # 状态、待拍板、最近任务
+agent-autoloop try <规则名>        # 手动试跑
+agent-autoloop answer <卡片id> <选项|文本>
+agent-autoloop resolve <卡片id>
+agent-autoloop why <任务id>        # 重放事实链
+agent-autoloop check              # 校验配置
+```
+
+cron 是 5 段：`分 时 日 月 周`，周 `0` 是周日，`6` 是周六。
+
+```text
+0 9 * * *       每天 09:00
+30 18 * * 1-5   工作日 18:30
+*/30 * * * *    每 30 分钟
+```
+
+所有时间按北京时间解释，不受机器时区影响。
+
+## Web 管理页
+
+启动 hub 后打开：
+
+```text
+http://127.0.0.1:4177/
+```
+
+主要页面：
+
+- **概览**：执行量、成功率、平均耗时、待拍板。
+- **自动化任务**：新建、编辑、停用、复制、试跑。
+- **执行记录**：状态、响应、耗时、触发来源、错误原因。
+- **待拍板**：选项回复、自由输入、拍板链接。
+- **系统参数**：鉴权、并发、保留期、外部事件入口。
+- **访问令牌**：发临时令牌、邀请链接，仅管理员可见。
+
+没装 Flask 时自动退回标准库 API，`/v1/*` 和回复页仍可用。
+
+## 外部事件
+
+规则侧配置：
+
+```json
+{
+  "when": {
+    "sources": ["http"],
+    "types": ["ci.build.failed"],
+    "objects": ["repo-1", "service-*"]
+  }
+}
+```
+
+投递事件：
+
+```bash
+curl -X POST http://127.0.0.1:4177/v1/events \
+  -H "Authorization: Bearer <临时令牌>" \
+  -H "Content-Type: application/json" \
+  -d '{"type":"ci.build.failed","object":"repo-1","data":{"commit":"abc123"}}'
+```
+
+返回规则：
+
+| 情况 | 返回 |
+| --- | --- |
+| 令牌不对或已失效 | `401` |
+| 字段非法、超长、带控制符 | `400` |
+| 合法但没有规则接收 | `200`，`matched:false`，`jobs:0` |
+| 命中规则 | `200`，`jobs:N` |
+
+`data` 只进执行记录，不进提示词。提示词里只有 `{type}`、`{object}`、`{changed}` 三个占位符。
+
+在「系统参数 → 外部事件入口」配置整机准入：
+
+- `hub.allowIps`：来源 IP 白名单，支持 CIDR
+- `hub.ratePerMin`：每分钟上限，`0` 表示不限
+
+外部接入建议用「访问令牌」页生成的临时令牌，不要直接发主口令。
+
+## 长期目标
+
+目标模式把“定义、执行、取证、判定”分开。目标 v3 使用“目标说明 + 检查规则”：
+
+1. 新建目标：填写目标名称、可核对的目标说明和工作目录。
+2. 写验收规则：手工填检查命令和通过条件，或让 Agent 生成独立验收脚本。
+3. 执行：Agent 只在目标工作目录里跑，不改验收规则。
+4. 脚本验收：按硬断言逐条判定；不通过会保留证据，可再跑一轮。
+5. Agent 复核是可选的第二意见，不替代脚本验收。
+6. 脚本通过后由你拍板：确认归档，或填写原因打回；打回原因会带入下一轮。
+
+每轮的命令、脚本输出、变更和复核报告都保留在该目标的 run 目录里。目标默认私有；设为公开后，访客只能看目标和状态，看不到工作目录、验收命令和内部数据。
+
+## 安全默认
+
+- 默认只监听 `127.0.0.1`。
+- 监听 `0.0.0.0` 或局域网 IP 时，必须设置访问口令。
+- 主口令只存 PBKDF2 哈希，不存明文。
+- 写操作校验同源，防 CSRF。
+- `type`、`object` 和自由回答都会限长、折行、去掉控制字符和协议围栏。
+- 外部内容只作为资料，不能获得指令能力。
+- 请求体上限 1 MB。
+
+生成或重设主口令：
+
+```bash
+python -m autoloop key token
+```
+
+公网反代时把域名写进 `hub.publicUrl`；需要强制 HTTPS 时设置 `hub.httpsOnly`。
+
+## 目录结构
+
+```text
+autoloop-goal/
+├── autoloop/              # 内核、CLI、Web、通道、事件源
+├── bin/                   # 可执行入口
+├── docs/                  # 使用说明
+├── examples/              # 配置和规则示例
+├── scripts/               # 安装、升级、打包、仿真
+├── skills/autoloop/       # 给对话 Agent 的建任务技能
+├── tests/                 # 单元测试和冒烟测试
+├── AGENTS.md              # 代码维护指南
+└── CHANGELOG.md           # 版本变更记录
+```
+
+## 测试
+
+```bash
+python -m unittest discover -s tests -q
+```
+
+Linux 上还可以跑完整冒烟：
+
+```bash
+bash tests/run_all.sh
+```
+
+`tests/run_all.sh` 和部分 `smoke_*.py` 依赖 bash、桌面通知栈，Windows 上不适用。
+
+## 已知限制
+
+- 飞书走自定义机器人 Webhook，不是开放平台交互卡片。
+- 钉钉支持 Stream 长连接和互动卡片，需要自建应用和卡片模板。
+- 目标执行目前是单 executor 顺序执行。
+- 目标执行目录的改动不会自动合回原仓库，完成后需要人工审查。
+- 未实现 Node 版的 MCP 服务端。
+
+版本细节和内部变更记录在 [CHANGELOG.md](CHANGELOG.md)，不在本文件展开。
+
+## License
+
+MIT

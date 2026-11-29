@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Local runtime and data
+.autoloop/
+al-home*/
+*.db
+*.sqlite
+*.sqlite3
+hub.pid
+*.log
+
+# Secrets and local config
+.env
+.env.*
+config.json
+config.local.json
+*.key
+*.pem
+
+# Packages and editor/OS files
+*.zip
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 混沌测试产物
+chaos-report*.json
+chaos-report*.md

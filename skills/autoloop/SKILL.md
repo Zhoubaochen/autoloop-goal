@@ -1,0 +1,214 @@
+---
+name: autoloop-schedule
+description: 当用户说"每天/每周/到点提醒我/定期检查某东西/帮我加个定时任务/删掉那个定时任务/看看定时任务"，或想修改已有定时任务时使用。把自然语言时间换算成 cron，直接调用本机 agent-autoloop 的 HTTP API 创建/修改/删除/查看定时任务，并验证结果后回复用户。
+---
+
+# agent-autoloop 定时任务助手
+
+你不只是"告诉用户怎么配"，而是**直接把定时任务建好**：
+调用本机 `agent-autoloop` hub 的 HTTP API（默认 `http://127.0.0.1:4177`），成功后读回确认。
+
+## 什么时候用
+
+- 用户要**周期性重复**的事：每天/工作日/每周几/每隔 N 分钟/每月某天。
+- 用户要**持续监控**某个东西（日志、告警、仓库、价格、工单）。
+- 用户要**增删改查**已有定时任务。
+
+不需要 skill 的情况：一次性提醒（用普通日程/提醒工具）、纯问答。
+
+## 第一步：把用户的话翻译成 4 个字段
+
+| 字段 | 规则 |
+|---|---|
+| `name` | 英文短横线小写，能一眼看懂，如 `daily-log-check`、`weekly-report`。**唯一**，重名先查有没有。 |
+| `when.cron` | 5 段：`分 时 日 月 周`。**周 0=周日 … 6=周六**。换算表见下。 |
+| `prompt` | 到点后 Agent 具体做什么。写清：检查什么 → 判定标准 → 发现问题怎么办（发卡片问 / 普通通知 / 直接改）。 |
+| `cwd` | Agent 工作目录，**绝对路径**。用户没指定就用当前项目根目录。 |
+
+可选：`agent`（配置里的名字，默认第一个）、`skill`（技能文件路径）、
+`parallel`（同对象并发上限，默认 1）。
+
+**不是定时触发的规则**换 `when` 里的字段，别硬套 cron：
+
+| 触发方式 | `when` 写法 | 说明 |
+|---|---|---|
+| 文件变化 | `{"sources":["filewatch"],"dirs":["/data/inbox"]}` | 每条规则可以盯自己的目录；`dirs` 必须写绝对路径 |
+| 外部事件（推模式） | `{"sources":["http"],"types":["ci.build.failed"],"objects":["repo-1","service-*"]}` | `types` / `objects` 都是白名单，支持 `*`；范围外的投递不会建任务 |
+| 只手动 | `{"manual":true}` | 不自动跑，只在页面点「试跑」或 CLI `try` |
+
+外部事件规则不要在 `prompt` 里指望拿到 `data`——`data` 只进执行记录，提示词里能用的占位符只有
+`{type}` / `{object}` / `{changed}`。
+
+### 时间 → cron 换算表
+
+| 用户说法 | cron |
+|---|---|
+| 每天早上 9 点 | `0 9 * * *` |
+| 每天 18:30 | `30 18 * * *` |
+| 工作日（周一到周五）9 点 | `0 9 * * 1-5` |
+| 每周一 10 点 | `0 10 * * 1` |
+| 每周一三五 18:30 | `30 18 * * 1,3,5` |
+| 周五 17 点 | `0 17 * * 5` |
+| 周末（周六周日）9 点 | `0 9 * * 0,6` |
+| 每小时整点 | `0 * * * *` |
+| 每 10 / 30 分钟 | `*/10 * * * *` / `*/30 * * * *` |
+| 每月 1 号 9 点 | `0 9 1 * *` |
+| 每月最后一天 | 不支持（cron 无 L），改成"每月 28 号"或问用户 |
+
+**时间模糊时必须先问，不要猜**：用户说"早上"、"下班前"、"隔一会儿"——发一句确认（"每天 9 点可以不？"）再建。用户明确给了时间就直接建，别啰嗦。
+
+## 第二步：确认 hub 在跑，拿到端口
+
+```bash
+python3 - <<'PY'
+import json, os, urllib.request
+home = os.environ.get("AGENT_AUTOLOOP_HOME") or os.path.expanduser("~/.agent-autoloop")
+try:
+    port = json.load(open(os.path.join(home, "config.json")))["hub"]["port"]
+except Exception:
+    port = 4177
+print("PORT=%s" % port)
+try:
+    print(urllib.request.urlopen("http://127.0.0.1:%s/v1/health" % port, timeout=3).read().decode())
+except Exception as e:
+    print("HUB_NOT_RUNNING:", e)
+PY
+```
+
+- 返回 `{"ok": true}` → hub 在跑，继续。
+- `HUB_NOT_RUNNING` → 告诉用户需要先起服务（`agent-autoloop up` 或 venv 的
+  `/opt/aa-venv/bin/python -m autoloop up`），**不要擅自帮用户起/装**，先问。
+
+## 第三步：创建（优先 python3 方式，避免中文和引号被 shell 吃掉）
+
+```bash
+python3 - <<'PY'
+import json, os, urllib.request
+
+home = os.environ.get("AGENT_AUTOLOOP_HOME") or os.path.expanduser("~/.agent-autoloop")
+try:
+    port = json.load(open(os.path.join(home, "config.json")))["hub"]["port"]
+except Exception:
+    port = 4177
+
+body = {
+    "name": "daily-log-check",
+    "when": {"cron": "0 9 * * 1-5"},
+    "prompt": "检查 /path/to/project 的 error 日志和未处理告警。有 ERROR 或积压告警就发卡片让我拍板，没有就只回一句“一切正常”。",
+    "cwd": "/path/to/project",
+    "agent": "icode",
+    "parallel": 1
+}
+
+req = urllib.request.Request(
+    "http://127.0.0.1:%s/api/rules" % port,
+    data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+    headers={"Content-Type": "application/json"}, method="POST")
+try:
+    print(urllib.request.urlopen(req, timeout=5).read().decode())
+except urllib.error.HTTPError as e:
+    print("HTTP", e.code, e.read().decode())
+PY
+```
+
+curl 简版（prompt 简单、无特殊字符时才用）：
+
+```bash
+curl -s -X POST "http://127.0.0.1:4177/api/rules" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"hourly-check","when":{"cron":"0 * * * *"},"prompt":"检查告警","cwd":"/path"}'
+```
+
+成功返回 `{"ok": true, "rule": {...}}`，**立即生效**，不用重启、不用编辑 rules.json。
+
+## 第四步：验证并回复用户
+
+```bash
+curl -s "http://127.0.0.1:4177/api/rules"
+```
+
+回复格式（简短、可核对）：
+
+```
+已添加定时任务 daily-log-check
+- 时间：工作日每天 09:00（cron: 0 9 * * 1-5）
+- 做什么：检查 error 日志和告警，有问题发卡片
+- 目录：/path/to/project
+- 查看/管理：http://127.0.0.1:4177/ （定时任务页）
+```
+
+## 修改 / 删除 / 查看 / 立即跑
+
+| 操作 | 调用 |
+|---|---|
+| 查看全部 | `GET /api/rules` |
+| 修改（整条覆盖，name 不变） | `PUT /api/rules/<name>`，body 同创建 |
+| 删除 | `DELETE /api/rules/<name>` |
+| 立即跑一次 | `POST /api/rules/<name>/try`（仅当规则带 `"manual": true`，否则 400） |
+| 看执行记录 | `GET /api/jobs`（可加 `?status=failed`、`?rule=<名>`） |
+| 看某个任务事实链 | `GET /api/jobs/<job_id>` |
+
+CLI 等价（用户环境里 `agent-autoloop` 在 PATH 时可用）：
+
+```bash
+agent-autoloop add <名> --cron "0 9 * * 1-5" --prompt "..." --cwd /path
+agent-autoloop rm <名>
+agent-autoloop status
+agent-autoloop try <名>          # 需要 manual
+```
+
+## 常见错误对照
+
+| 返回 | 含义 | 怎么办 |
+|---|---|---|
+| `409` + "规则 X 已存在" | 重名 | 先问用户：覆盖还是换名。覆盖用 `PUT`，换名改 `name` |
+| `400` + "非法 cron" | 段数/语法不对 | 对照换算表重写，必须 5 段 |
+| `400` + "when 里至少要给…" | cron/sources/manual 都没给 | 补 `cron`（或 `manual: true`） |
+| `400` + "规则不存在或不可手动触发" | try 的规则没有 manual | 加 `"manual": true` 再试 |
+| 连接被拒 | hub 没跑 | 先问用户是否起服务，不要擅自启动 |
+| `404` | 名字写错 | 先 `GET /api/rules` 看真实名字 |
+
+## 提示词（prompt）怎么写才有效
+
+1. 写**判据**而不是"帮我看看"：阈值、关键字、对比对象。
+2. 写**做完怎么处理**：需要人拍板就说"发现 X 时发卡片问我，选项给 A/B"；
+   没有异常就写"正文回一句结论，不要发通知"。
+   **不要手写 ```agent-autoloop 协议块**：创建任务时程序会自动注入输出约定
+   （格式说明放在任务前面、结尾再提醒一次，字段说明和示例都带）。手写会跳过自动注入，
+   反而容易写出格式不一致的块。
+3. 需要多个步骤时按序号写，别超过 6 条。
+4. 不要让 prompt 里出现需要用户现场输入的占位符（Agent 拿不到）。
+5. 判断标准 + 允许改动的范围一起写清楚（"不要改 <路径> 之外的文件"），比写"小心一点"有用。
+
+### 浏览器类规则（browser-skill / bsk）
+
+如果规则要读网页，prompt 只写**业务目标**，不要把 `get-html`、正则解析、token 写进去；0.18.4 起 hub 检测到 `browser-skill` / `bsk` 会自动追加浏览器纪律：
+
+- 先 `bsk browsers` 确认实例，再 `bsk open`；
+- `bsk open` 返回的 VOM 是首选数据源，不要为了读几行列表去 `get-html`；
+- VOM 缺字段才 `bsk read`，最多 2 次；仍为空就说明缺什么，不整页解析；
+- 凭据只从环境变量/配置读，不写 prompt、不回显；
+- 无论成败最后 `bsk close`。
+
+推荐 prompt：
+
+```text
+用 browser-skill 只读检查公众号发表记录。
+1. bsk browsers 确认 Edge 实例；bsk open "$env:WX_PUBLISH_URL"。
+2. 从 bsk open 的 VOM 记录实际账号名、总发表数、最近 5 条的日期/标题/阅读人数/状态；不要 get-html。
+3. 写入 data/wechat-publish-check.json；实际值，不用示例值。
+4. ConvertFrom-Json 校验后 bsk close；未登录就回复“未登录”，不要猜。
+只读，不发布/修改/删除。
+```
+
+完整 URL（含 token）不要写进 `prompt`；放到 `config.json` 的 `env`，例如
+`"env": {"WX_PUBLISH_URL": "https://mp.weixin.qq.com/...&token=..."}`，prompt 只引用 `$env:WX_PUBLISH_URL`。
+
+## 不要做的事
+
+- **不要猜时间**：模糊表述先问一句。
+- **不要跳过验证**：建完必须 `GET /api/rules` 确认一次。
+- **不要擅自起服务/装依赖/改用户配置**：起不来就问用户。
+- **不要建重名规则**：先查，冲突先问。
+- **不要一次建一堆**：用户没要求的周期任务不主动加。
+- **不要写超长 prompt**（>2000 字）：拆成多个规则或让 Agent 读项目里的文档。

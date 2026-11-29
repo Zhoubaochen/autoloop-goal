@@ -1,0 +1,6 @@
+version: 0.19.69
+description: 当前版本的执行与排错说明。旧目标 v1/v2 帮助已随引擎删除。
+files:
+  - task-blocked.md
+  - actions.md
+  - validation-errors.md

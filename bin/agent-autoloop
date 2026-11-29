@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""agent-autoloop 可执行入口。
+
+麒麟内网机部署：
+  1) 把整个 autoloop-goal 目录拷到内网机，如 /opt/autoloop-goal
+  2) 创建软链：sudo ln -s /opt/autoloop-goal/bin/agent-autoloop /usr/local/bin/agent-autoloop
+  3) 或直接：python3 -m autoloop <命令>（在项目目录内）
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from autoloop.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())
