@@ -1,0 +1,373 @@
+# AutoLoop Community Edition
+
+> Current version **0.20.0** · MIT · Free forever · Offline-ready
+
+[Website](https://zhoubaochen.github.io/agent-autoloop-site/) · [WeChat article](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [Team edition application](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
+
+[English](README.en.md) · [简体中文](README.md)
+
+![Version](https://img.shields.io/badge/version-0.20.0-C9FF4A?style=flat-square)
+![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
+![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
+
+Give CLI Agents work on a schedule, on file changes, or from external events. When a decision needs a human, they send a card and wait; the run continues after you answer.
+
+Built for intranets and single-machine self-hosting. It listens on `127.0.0.1` by default and doesn't depend on cloud services.
+
+## Two editions
+
+| | Community edition (this repo) | Team edition (private package) |
+| --- | --- | --- |
+| How to get it | Clone or download from GitHub | Apply through the Feishu form; invite-only, not publicly distributed |
+| License | MIT, free forever | Per-seat license |
+| Collaboration | Single-user local web app | Long-lived member identities, roles, deactivation, and rotation |
+| Administration | No members, seats, or team admin | RBAC, seat licensing, and member admin |
+
+To apply for the team edition, fill in the [Feishu form](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb) with your team name, size, use case, and the Agent tools you want to connect.
+
+## What it does
+
+- **Scheduled tasks**: describe the schedule with five-field cron; the Agent is called automatically when the time comes.
+- **File changes**: watch a directory and trigger when files are added or modified.
+- **External events**: receive pushes from CI, alerting, ticketing, and other systems over HTTP.
+- **Human decisions**: when the Agent needs confirmation, it sends a card; the run resumes after you choose an option or reply.
+- **Long-running goals**: define a goal statement and acceptance scripts, run in rounds, enforce script-based acceptance, optionally add an Agent review, and finally approve or send back.
+- **Execution traces**: commands, responses, evidence, duration, and trigger source are all recorded, with Markdown export.
+- **Notification channels**: desktop notifications, DingTalk, WeCom, Feishu, Slack, and Discord.
+- **Zero-token agents**: `use: command` wires a local command or script in as an Agent; mock-agent simulates replies for demos, integration, and smoke tests. Neither consumes model tokens.
+
+The core only needs the Python standard library. The web admin page needs optional Flask.
+
+## Requirements
+
+- Python 3.8+
+- Windows, Linux, or Kylin
+- A CLI Agent that can run non-interactively, such as iCode, Claude Code, or Codex
+
+## Quick start
+
+### Windows
+
+Online install:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+For an offline install, first build the offline bundle on a machine with network access:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_offline_bundle.ps1
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Offline -Wheels .\wheels
+```
+
+After installation, open:
+
+```text
+http://127.0.0.1:4177/admin
+```
+
+First-time setup generates a master token and prints it in the install output. Save it immediately. If you lose it, reset it with:
+
+```powershell
+python -m autoloop key token
+```
+
+### Linux / Kylin
+
+```bash
+git clone https://github.com/Zhoubaochen/autoloop-goal.git
+cd autoloop-goal
+./scripts/install.sh
+```
+
+Offline install:
+
+```bash
+./scripts/install.sh --offline --wheels ./wheels
+```
+
+You can also run it manually in a venv:
+
+```bash
+python3 -m venv /opt/aa-venv
+/opt/aa-venv/bin/pip install flask
+cd /opt/autoloop-goal
+/opt/aa-venv/bin/python -m autoloop up
+```
+
+The default data directory is `~/.agent-autoloop`; on Windows it is `%USERPROFILE%\.agent-autoloop`. To change it:
+
+```bash
+export AGENT_AUTOLOOP_HOME=/data/agent-autoloop
+```
+
+### Start / stop
+
+Linux:
+
+```bash
+./autoloop.sh start
+./autoloop.sh status
+./autoloop.sh logs
+./autoloop.sh stop
+./autoloop.sh restart
+```
+
+Windows:
+
+```powershell
+autoloop.bat start
+autoloop.bat status
+autoloop.bat logs
+autoloop.bat stop
+```
+
+## Configure an Agent
+
+The config file is `config.json` in the data directory. Start from `examples/config.example.json`.
+
+### iCode
+
+```json
+{
+  "agents": {
+    "icode": {
+      "use": "icode",
+      "binary": "icode",
+      "agent": "Code",
+      "quiet": true,
+      "timeout": 3600
+    }
+  }
+}
+```
+
+AutoLoop builds this command:
+
+```bash
+icode run "<prompt>" -a Code -C "<working directory>" -q
+```
+
+Available roles:
+
+| Role | Purpose |
+| --- | --- |
+| `Code` | Edit code and write files |
+| `Explore` | Read-only checks, log inspection, project structure review |
+| `General` | General Q&A and summaries |
+| `QA` | Run tests and check quality |
+
+Use `Explore` when the Agent should only read and report, without changing files.
+
+### Custom command
+
+If you don't want `use: icode`, provide your own command array:
+
+```json
+{
+  "agents": {
+    "my-agent": {
+      "use": "command",
+      "command": ["icode", "run", "{prompt}", "-a", "{agent}", "-C", "{cwd}", "-q"],
+      "timeout": 3600
+    }
+  }
+}
+```
+
+Supported placeholders:
+
+- `{prompt}`: the prompt text
+- `{agent}`: the role selected for the task
+- `{cwd}`: the task's working directory
+- If a rule has no `cwd`, the `-C {cwd}` pair is removed as a whole
+
+The command array is passed directly, without a shell.
+
+### Local simulation
+
+If you don't have iCode, start mock-agent:
+
+```bash
+python3 scripts/mock_agent.py --port 4198
+```
+
+Then point `binary` at the absolute path to `scripts/mock_icode.py`. See `docs/mock-agent.md` for full instructions.
+
+## Add a task
+
+Add a weekday log-check task from the CLI:
+
+```bash
+agent-autoloop add daily-log-check \
+  --cron "30 18 * * 1-5" \
+  --prompt "Check today's logs and alerts; send me a card if anything needs a decision" \
+  --agent icode \
+  --agent-type Explore \
+  --cwd /path/to/project
+```
+
+Inspect and remove:
+
+```bash
+agent-autoloop status
+agent-autoloop rm daily-log-check
+```
+
+Common commands:
+
+```bash
+agent-autoloop up                 # start the long-running service
+agent-autoloop status             # status, pending decisions, recent tasks
+agent-autoloop try <rule-name>    # run a rule manually
+agent-autoloop answer <card-id> <option|text>
+agent-autoloop resolve <card-id>
+agent-autoloop why <task-id>      # replay the fact chain
+agent-autoloop check              # validate config
+```
+
+Cron uses five fields: `minute hour day month weekday`. Weekday `0` is Sunday and `6` is Saturday.
+
+```text
+0 9 * * *       every day at 09:00
+30 18 * * 1-5   weekdays at 18:30
+*/30 * * * *    every 30 minutes
+```
+
+All times are interpreted in Beijing time, regardless of the machine timezone.
+
+## Web admin
+
+After starting the hub, open:
+
+```text
+http://127.0.0.1:4177/
+```
+
+Main pages:
+
+- **Overview**: run volume, success rate, average duration, pending decisions.
+- **Automations**: create, edit, disable, duplicate, and trial-run rules.
+- **Runs**: status, response, duration, trigger source, and errors.
+- **Awaiting decision**: option replies, free-form answers, and decision links.
+- **System settings**: authentication, concurrency, retention, and external event ingress.
+- **Access tokens**: issue temporary tokens and invite links; admin-only.
+
+If Flask isn't installed, it falls back to the standard-library API; `/v1/*` and reply pages still work.
+
+## External events
+
+Rule-side config:
+
+```json
+{
+  "when": {
+    "sources": ["http"],
+    "types": ["ci.build.failed"],
+    "objects": ["repo-1", "service-*"]
+  }
+}
+```
+
+Send an event:
+
+```bash
+curl -X POST http://127.0.0.1:4177/v1/events \
+  -H "Authorization: Bearer <temporary-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"type":"ci.build.failed","object":"repo-1","data":{"commit":"abc123"}}'
+```
+
+Responses:
+
+| Case | Response |
+| --- | --- |
+| Missing or expired token | `401` |
+| Invalid, oversized, or control-character fields | `400` |
+| Valid but no rule accepts it | `200`, `matched:false`, `jobs:0` |
+| A rule matches | `200`, `jobs:N` |
+
+`data` is stored in run records only and never enters the prompt. The prompt only gets the `{type}`, `{object}`, and `{changed}` placeholders.
+
+Configure machine-wide admission under **System settings → External event ingress**:
+
+- `hub.allowIps`: source IP allowlist; CIDR supported
+- `hub.ratePerMin`: per-minute limit; `0` means unlimited
+
+For external integrations, use a temporary token generated on the **Access tokens** page, not the master token.
+
+## Long-running goals
+
+Goal mode separates definition, execution, evidence, and judgment. Goal v3 uses a goal statement plus check rules:
+
+1. Create a goal: enter a name, a verifiable goal statement, and a working directory.
+2. Write acceptance rules: enter check commands and pass conditions manually, or have an Agent generate an independent acceptance script.
+3. Execute: the Agent runs only inside the goal working directory and cannot modify acceptance rules.
+4. Script acceptance: hard assertions are checked one by one; failures keep their evidence and can be rerun.
+5. Agent review is an optional second opinion; it never replaces script acceptance.
+6. After scripts pass, you decide: approve and archive, or send back with a reason; the reason carries into the next round.
+
+Each round's commands, script output, changes, and review report stay in that goal's run directory. Goals are private by default. When a goal is public, visitors can see only the goal and its status, not the working directory, acceptance commands, or internal data.
+
+## Security defaults
+
+- Listens on `127.0.0.1` only by default.
+- When listening on `0.0.0.0` or a LAN IP, an access token is required.
+- The master token is stored as a PBKDF2 hash, never in plaintext.
+- Write operations validate same-origin requests to prevent CSRF.
+- `type`, `object`, and free-form answers are length-limited, line-wrapped, and stripped of control characters and protocol fences.
+- External content is treated as data only; it cannot gain instruction authority.
+- Request bodies are limited to 1 MB.
+
+Generate or reset the master token:
+
+```bash
+python -m autoloop key token
+```
+
+When behind a public reverse proxy, set the domain in `hub.publicUrl`; to force HTTPS, set `hub.httpsOnly`.
+
+## Layout
+
+```text
+autoloop-goal/
+├── autoloop/              # core, CLI, web, channels, event sources
+├── bin/                   # executable entry points
+├── docs/                  # usage docs
+├── examples/              # config and rule examples
+├── scripts/               # install, upgrade, packaging, simulation
+├── skills/autoloop/       # task-creation skill for conversational Agents
+├── tests/                 # unit and smoke tests
+├── AGENTS.md              # code maintenance guide
+└── CHANGELOG.md           # version history
+```
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -q
+```
+
+On Linux, you can also run the full smoke suite:
+
+```bash
+bash tests/run_all.sh
+```
+
+`tests/run_all.sh` and some `smoke_*.py` scripts require bash and a desktop notification stack; they don't apply on Windows.
+
+## Known limitations
+
+- Feishu uses a custom bot webhook, not Open Platform interactive cards.
+- DingTalk supports Stream long connections and interactive cards, but requires a custom app and card template.
+- Goal execution currently uses a single executor running tasks sequentially.
+- Changes made in the goal working directory are not merged back into the original repository; review them manually after completion.
+- The Node edition's MCP server is not implemented.
+
+Version details and internal changes are in [CHANGELOG.md](CHANGELOG.md) rather than this file.
+
+## License
+
+MIT

@@ -1,5 +1,7 @@
 # AutoLoop 社区版
 
+[English](README.en.md) · 简体中文
+
 > 当前版本 **0.20.0** · MIT · 永久免费 · 可离线部署
 
 [官网](https://zhoubaochen.github.io/agent-autoloop-site/) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
@@ -32,6 +34,7 @@
 - **人工拍板**：Agent 需要确认时发卡片，人选完或回复后自动续跑。
 - **长期目标**：定义目标说明和验收脚本，按轮执行、脚本硬验收、可选 Agent 复核，最后由你确认归档或打回。
 - **执行留痕**：命令、响应、证据、耗时、触发来源都可查，支持导出 Markdown。
+- **零 Token Agent**：`use: command` 把本地命令或脚本直接挂成 Agent；mock-agent 可在没有模型时模拟回复，适合演示、联调和冒烟测试。两者都不消耗模型 token。
 - **通知通道**：桌面通知、钉钉、企业微信、飞书、Slack、Discord。
 
 核心只依赖 Python 标准库；Web 管理页需要可选的 Flask。
