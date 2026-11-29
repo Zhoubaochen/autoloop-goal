@@ -2,7 +2,7 @@
 
 > 当前版本 **0.20.0** · MIT · 永久免费 · 可离线部署
 
-[官网](https://4mm8wjmuhaet4.doubao.link/app/app_17jze7dhdeb) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
+[官网](https://zhoubaochen.github.io/agent-autoloop-site/) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
 ![Version](https://img.shields.io/badge/version-0.20.0-C9FF4A?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
