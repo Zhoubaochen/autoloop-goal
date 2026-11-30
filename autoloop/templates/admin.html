@@ -612,6 +612,8 @@ loadConfig();
 const initTab = (location.hash || '').replace('#', '');
 if (initTab && document.querySelector('.admin-sec.asec[data-asec="' + initTab + '"]')) switchAdminTab(initTab);
 </script>
+<script>window.__UI_LANG = {{ ui_lang|tojson }};</script>
+<script src="{{ url_for('static', filename='js/ui-i18n.js') }}?v={{ version }}"></script>
 </body>
 </html>
 

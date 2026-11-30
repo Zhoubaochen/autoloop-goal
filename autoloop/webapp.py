@@ -53,6 +53,7 @@ except ImportError as e:  # pragma: no cover - 由调用方降级
 
 from . import __version__
 from . import authkey
+from . import i18n
 from .agent import (CommandAgentError, console_path, draft_prompt, merge_prompt,
                     response_path)
 from .prompts import (DEFAULT_PROMPT_TEMPLATES, DEFAULT_SYSTEM_PROMPT,
@@ -1060,7 +1061,8 @@ def create_app(source) -> Flask:
     @app.get("/")
     def index():
         resp = make_response(render_template("index.html", default_cwd=str(Path.cwd()),
-                               current_role=_role(), version=__version__))
+                               current_role=_role(), version=__version__,
+                               ui_lang=i18n.get_language()))
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         resp.headers["Pragma"] = "no-cache"
         return resp
@@ -1068,7 +1070,7 @@ def create_app(source) -> Flask:
     @app.get("/admin")
     def admin_page():
         resp = make_response(render_template("admin.html", current_role=_role(),
-                               version=__version__))
+                               version=__version__, ui_lang=i18n.get_language()))
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         resp.headers["Pragma"] = "no-cache"
         return resp

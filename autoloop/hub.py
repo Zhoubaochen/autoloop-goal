@@ -23,6 +23,7 @@ from .sources import cron, filewatch, http
 from .store import Store
 from .worker import Worker
 from . import platform as plat
+from . import i18n
 
 
 class Hub:
@@ -308,12 +309,14 @@ def main_serve():
     home = home_dir()
     home.mkdir(parents=True, exist_ok=True)
     cfg_path = home / "config.json"
+    i18n.configure()
     try:
         config = Config.load(cfg_path)
     except (ValueError, OSError) as e:
         error("hub", "配置加载失败，服务无法启动（修好再启动）",
               file=str(cfg_path), error=str(e))
         raise SystemExit(2)
+    i18n.configure(config.language)
     _guard_single_instance(config, home)
     try:
         hub = Hub(config, home)

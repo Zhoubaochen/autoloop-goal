@@ -7,6 +7,7 @@ from pathlib import Path
 from flask import Blueprint, current_app, jsonify, make_response, render_template, request
 
 from autoloop import __version__
+from autoloop import i18n
 from autoloop.config import home_dir
 from autoloop.security import role_allows
 
@@ -63,7 +64,8 @@ def page():
     resp = make_response(render_template("goal_v3.html",
                                          default_cwd=str(Path.cwd()),
                                          current_role=_role(),
-                                         version=__version__))
+                                         version=__version__,
+                                         ui_lang=i18n.get_language()))
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     resp.headers["Pragma"] = "no-cache"
     return resp

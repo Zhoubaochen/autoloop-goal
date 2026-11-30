@@ -2,11 +2,11 @@
 
 [English](README.en.md) · 简体中文
 
-> 当前版本 **0.20.8** · MIT · 永久免费 · 可离线部署
+> 当前版本 **0.20.9** · MIT · 永久免费 · 可离线部署
 
 [官网](https://zhoubaochen.github.io/agent-autoloop-site/) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
-![Version](https://img.shields.io/badge/version-0.20.8-C9FF4A?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.20.9-C9FF4A?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -127,6 +127,18 @@ autoloop.bat stop
 ## 配置 Agent
 
 配置文件是数据目录下的 `config.json`，可以从 `examples/config.example.json` 复制。
+
+### 界面与日志语言
+
+`config.json` 顶层加 `language`，启动时统一决定管理端默认语言和运行日志语言：
+
+```json
+{
+  "language": "en"
+}
+```
+
+支持 `zh`（默认）和 `en`。管理端右上角仍可临时切换中英文，切换结果按浏览器保存；新浏览器首次打开时使用这里的默认值。`AGENT_AUTOLOOP_LANG=en` 可在不修改配置文件时临时覆盖，适合容器或 systemd 环境。语言在进程启动时读取，修改后重启生效。
 
 ### iCode
 

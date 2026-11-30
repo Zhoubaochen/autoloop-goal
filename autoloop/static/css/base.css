@@ -665,3 +665,17 @@ tr:last-child td{border-bottom:none}
 .agent-busy-spin{width:14px;height:14px;border:2px solid rgba(255,255,255,.55);
   border-right-color:transparent;border-radius:50%;animation:al-spin .7s linear infinite;flex:0 0 auto}
 .agent-busy-elapsed{color:#cbd5e1;font-variant-numeric:tabular-nums}
+
+/* 管理端语言切换：与官网右上角 EN 按钮同高，始终垂直居中 */
+.lang-seg{display:inline-flex;align-items:center;gap:2px;height:40px;padding:3px;border:1px solid #dbe2ea;
+  border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(15,23,42,.05);flex:0 0 auto}
+.lang-seg button{height:32px;min-width:38px;padding:0 10px;border:0;border-radius:999px;background:transparent;
+  color:#64748b;font:600 12px/1 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.04em;
+  cursor:pointer;transition:background .15s ease,color .15s ease}
+.lang-seg button:hover{color:#111827}
+.lang-seg button.on{background:#111827;color:#fff}
+.lang-seg button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+@media (max-width:520px){
+  .lang-seg{height:36px;padding:3px}
+  .lang-seg button{height:28px;min-width:34px;padding:0 8px;font-size:11px}
+}

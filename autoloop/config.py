@@ -744,6 +744,7 @@ class Config:
     review_readonly: bool = True  # 复核 Job 是否在临时只读副本里跑
     system_prompt: str = DEFAULT_SYSTEM_PROMPT  # 全局系统提示词，放在所有任务最前面
     prompt_templates: dict = field(default_factory=default_prompt_templates)  # 四段可维护任务模板
+    language: str = "zh"  # 管理端与运行日志默认语言：zh / en（启动时读取）
 
     def default_agent(self) -> str:
         name = str(self.default_agent_name or "").strip()
@@ -784,6 +785,10 @@ class Config:
                     f"config.json: agents.{name}.agent 只能是 {' / '.join(ICODE_AGENTS)} 之一，"
                     f"当前是 {a.get('agent')!r}")
         hub = dict(data.get("hub", {}) or {})
+        ui = data.get("ui", {}) if isinstance(data.get("ui"), dict) else {}
+        language = str(ui.get("language") or data.get("language") or "zh").strip().lower()
+        if language not in ("zh", "en"):
+            raise ValueError("config.json: language 只能是 zh 或 en")
         prompt_templates = normalize_prompt_templates(data.get("promptTemplates", None))
         raw_system = data.get("systemPrompt", None)
         if raw_system is None:
@@ -816,4 +821,5 @@ class Config:
             review_readonly=bool(data.get("reviewReadonly", True)),
             system_prompt=system_prompt,
             prompt_templates=prompt_templates,
+            language=language,
         )

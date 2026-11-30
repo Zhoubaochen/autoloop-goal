@@ -1,12 +1,12 @@
 # AutoLoop Community Edition
 
-> Current version **0.20.8** · MIT · Free forever · Offline-ready
+> Current version **0.20.9** · MIT · Free forever · Offline-ready
 
 [Website](https://zhoubaochen.github.io/agent-autoloop-site/) · [WeChat article](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [Team edition application](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
 [English](README.en.md) · [简体中文](README.md)
 
-![Version](https://img.shields.io/badge/version-0.20.8-C9FF4A?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.20.9-C9FF4A?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -127,6 +127,18 @@ autoloop.bat stop
 ## Configure an Agent
 
 The config file is `config.json` in the data directory. Start from `examples/config.example.json`.
+
+### UI and log language
+
+Set `language` at the top level of `config.json`. It decides both the default admin UI language and the language of runtime logs at startup:
+
+```json
+{
+  "language": "en"
+}
+```
+
+Supported values are `zh` (default) and `en`. The admin UI still has a `中 / EN` switcher in the top-right; that choice is stored per browser. A browser with no saved choice uses the configured default. `AGENT_AUTOLOOP_LANG=en` overrides the config file for containers and systemd units. The language is read once at process start, so restart after changing it.
 
 ### iCode
 
@@ -371,3 +383,4 @@ Version details and internal changes are in [CHANGELOG.md](CHANGELOG.md) rather 
 ## License
 
 MIT
+

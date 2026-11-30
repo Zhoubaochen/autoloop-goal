@@ -23,6 +23,7 @@ import traceback
 from datetime import datetime
 
 from . import clock
+from . import i18n
 
 _LEVELS = {"debug": 10, "info": 20, "warn": 30, "warning": 30,
            "error": 40, "off": 100}
@@ -57,7 +58,7 @@ def _fmt_kv(kv: dict) -> str:
         return ""
     parts = []
     for k, v in kv.items():
-        text = str(v).replace("\n", " ")
+        text = i18n.translate_value(str(v)).replace("\n", " ")
         if len(text) > 300:
             text = text[:300] + "…"
         parts.append(f"{k}={text}")
@@ -68,6 +69,7 @@ def _emit(level: int, mod: str, msg: str, kv: dict, with_tb: bool = False) -> No
     if level < _level:
         return
     ts = clock.stamp()
+    msg = i18n.translate_log(msg)
     line = f"{ts} [{_TAGS.get(level, 'INFO')}] {mod} {msg}{_fmt_kv(kv)}"
     if with_tb:
         tb = traceback.format_exc().rstrip()

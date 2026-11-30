@@ -886,7 +886,9 @@
 
 
 <script>window.__DEFAULT_CWD = {{ default_cwd|tojson }};</script>
+<script>window.__UI_LANG = {{ ui_lang|tojson }};</script>
 <script src="{{ url_for('static', filename='js/userbox.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='js/ui-i18n.js') }}?v={{ version }}"></script>
 <script src="{{ url_for('static', filename='js/core.js') }}?v={{ version }}"></script>
 <script src="{{ url_for('static', filename='js/dashboard.js') }}?v={{ version }}"></script>
 <script src="{{ url_for('static', filename='js/tasks.js') }}?v={{ version }}"></script>
