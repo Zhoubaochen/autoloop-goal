@@ -43,6 +43,12 @@ class I18nConfigTest(unittest.TestCase):
         self.assertEqual(i18n.configure("zh"), "en")
         self.assertEqual(i18n.get_source(), "env")
 
+    def test_log_context_values_follow_language(self):
+        i18n.configure("en")
+        self.assertEqual(i18n.translate_value("Flask 管理页 + API"), "Flask admin page + API")
+        self.assertEqual(i18n.translate_value("后台线程"), "background thread")
+        self.assertEqual(i18n.translate_value("用户自己的中文值"), "用户自己的中文值")
+
     def test_log_messages_follow_language(self):
         i18n.configure("en")
         buf = io.StringIO()
