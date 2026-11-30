@@ -276,7 +276,9 @@
     '例如 my-agent': 'e.g. my-agent',
     '按需执行的事情写清楚要做什么': 'Describe clearly what should run on demand',
     '4 · 谁来跑、在哪跑': '4 · Who runs it and where',
+    '4 · 谁来跑、在哪跑 不填就用默认': '4 · Who runs it and where · Blank = default',
     '5 · 失败与并发': '5 · Failures and concurrency',
+    '一般不用改，默认值够用': 'typically no change; defaults are fine',
     '1 · 这是条什么规则': '1 · What this rule is',
     '2 · 什么时候跑': '2 · When it runs',
     '3 · 让它做什么': '3 · What it should do',
@@ -674,7 +676,9 @@
     '2 · 什么时候跑': '2 · When it runs',
     '3 · 让它做什么': '3 · What it should do',
     '4 · 谁来跑、在哪跑': '4 · Who runs it and where',
+    '4 · 谁来跑、在哪跑 不填就用默认': '4 · Who runs it and where · Blank = default',
     '5 · 失败与并发': '5 · Failures and concurrency',
+    '一般不用改，默认值够用': 'typically no change; defaults are fine',
     '不会自动触发，只在你点行里的「试跑」时执行一次（CLI 里用 autoloop try 规则名）。': 'Does not run automatically; runs once when you click Test run in its row (or autoloop try <rule> in the CLI).',
     '不会自动触发，只在你点行里的「试跑」时执行一次（CLI 里用': 'Does not run automatically; runs once when you click Test run in its row (CLI: ',
     '规则名）。': 'rule>).',
@@ -944,3 +948,4 @@
     boot();
   }
 })();
+

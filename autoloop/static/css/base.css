@@ -293,7 +293,7 @@ tr:last-child td{border-bottom:none}
 .mode{display:flex;flex-direction:column;gap:2px;padding:9px 11px;border:1px solid #e2e8f0;
   border-radius:10px;background:#f8fafc;cursor:pointer;font-size:12px;line-height:1.5}
 .mode input{width:auto;margin:0 5px 0 0;vertical-align:middle}
-.mode b{font-size:13px;color:#1f2933}
+.mode b{font-size:13px;color:#1f2933;margin-right:4px}
 .mode span{color:#64748b;font-size:11px}
 .mode:has(input:checked){border-color:#2563eb;background:#eff6ff}
 .mode:has(input:checked) b{color:#1d4ed8}
