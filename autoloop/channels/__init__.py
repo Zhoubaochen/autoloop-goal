@@ -35,15 +35,29 @@ class Notifier:
             except Exception:
                 exc("channel", "通道启动失败（跳过该通道）", channel=name)
 
-    def send(self, notice: dict):
+    def reload(self):
+        """配置在页面里改过后丢掉旧实例，下一次发送按新配置重建。"""
+        self._channels.clear()
+        self.start()
+
+    def deliver(self, notice: dict) -> list[dict]:
+        """发一遍并逐通道返回结果，给「测试发送」用；正常发送仍走 send。"""
         names = self.config.notify or ["desktop"]
+        results = []
         for name in names:
             try:
                 ch = self._get(name)
                 ch.send(notice)
-            except Exception:
+                results.append({"channel": name, "ok": True, "error": ""})
+            except Exception as e:
                 exc("channel", "通知发送失败（这条通知没发出去）", channel=name,
                     kind=(notice or {}).get("kind", "?"))
+                results.append({"channel": name, "ok": False,
+                                "error": str(e) or e.__class__.__name__})
+        return results
+
+    def send(self, notice: dict):
+        self.deliver(notice)
 
     def _get(self, name: str):
         if name not in self._channels:

@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AutoLoop 社区版 · IA 交互原型</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f7fb;color:#0f172a;font-size:14px;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit}
+button{cursor:pointer}
+.layout{display:flex;min-height:100vh}
+.side{width:216px;flex:0 0 216px;background:#fff;border-right:1px solid #e6ebf2;padding:20px 14px;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 22px;flex:none}
+.logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;box-shadow:0 4px 12px rgba(37,99,235,.25)}
+.bname{font-size:15px;font-weight:750;line-height:1.2}
+.bver{font-size:11px;color:#94a3b8;margin-top:2px;white-space:nowrap}
+.menu{display:flex;flex-direction:column;gap:4px}
+.nav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 11px;border-radius:9px;color:#526077;font-size:13.5px;border-left:3px solid transparent;cursor:pointer;user-select:none;white-space:nowrap}
+.nav:hover{background:#f8fafc;color:#2563eb}
+.nav.on{background:#eff6ff;color:#1d4ed8;font-weight:700;border-left-color:#2563eb}
+.nav .badge{min-width:19px;height:18px;padding:0 6px;border-radius:99px;background:#eef2f7;color:#64748b;font-size:11px;display:inline-flex;align-items:center;justify-content:center}
+.nav.on .badge{background:#dbeafe;color:#1d4ed8}
+.sidefoot{margin-top:auto;border-top:1px solid #eef2f7;padding:14px 8px 0;display:flex;align-items:center;gap:8px;color:#64748b;font-size:12px}
+.avatar{width:26px;height:26px;border-radius:50%;background:#e0ecff;color:#1d4ed8;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px}
+.main{flex:1;min-width:0;padding:24px 28px 40px;max-width:1240px}
+.hd{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}
+.hd h1{margin:0;font-size:23px;letter-spacing:-.2px}
+.hd .sub{color:#748196;font-size:12.5px;margin-top:5px}
+.hd-ops{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid #dbe3ee;background:#fff;color:#2563eb;padding:8px 13px;border-radius:8px;font-size:13px;line-height:1.2}
+.btn:hover{background:#f8fbff}
+.btn.primary{background:#2563eb;border-color:#2563eb;color:#fff;box-shadow:0 4px 12px rgba(37,99,235,.2)}
+.btn.primary:hover{background:#1d4ed8}
+.btn.ghost{color:#475569;border-color:#e2e8f0}
+.btn.sm{padding:6px 10px;font-size:12px}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.segmented{display:flex;align-items:center;gap:6px;background:#fff;border:1px solid #e6ebf2;border-radius:12px;padding:5px;margin-bottom:18px;width:max-content;max-width:100%;min-width:420px;overflow-x:auto}
+.seg{padding:9px 18px;border-radius:8px;color:#64748b;font-size:13.5px;cursor:pointer;display:flex;align-items:center;gap:8px;white-space:nowrap;user-select:none}
+.seg:hover{background:#f8fafc;color:#334155}
+.seg.on{background:#eff6ff;color:#1d4ed8;font-weight:700;box-shadow:inset 0 0 0 1px #dbeafe}
+.seg .count{min-width:18px;height:18px;border-radius:99px;background:#f1f5f9;color:#64748b;font-size:11px;display:inline-flex;align-items:center;justify-content:center;padding:0 5px}
+.seg.on .count{background:#dbeafe;color:#1d4ed8}
+.seg .count.warn{background:#fff7ed;color:#c2410c}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.kpi{background:#fff;border:1px solid #e6ebf2;border-radius:12px;padding:13px 15px}
+.kpi span{font-size:12px;color:#718096}
+.kpi b{display:block;font-size:22px;margin-top:4px;letter-spacing:-.4px}
+.kpi em{font-style:normal;font-size:11px;color:#94a3b8;margin-left:6px}
+.kpi-sub{font-size:10.5px;color:#94a3b8;margin-top:6px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-right:5px;vertical-align:1px}
+.card{background:#fff;border:1px solid #e6ebf2;border-radius:13px;overflow:hidden}
+.card-h{padding:14px 17px 12px;font-size:13.5px;font-weight:750;color:#334155;border-bottom:1px solid #f1f5f9;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.card-h .hint{font-size:11.5px;color:#94a3b8;font-weight:400}
+.toolbar{display:flex;align-items:center;gap:9px;padding:13px 15px;border-bottom:1px solid #eef2f7;flex-wrap:wrap}
+.select,.search{border:1px solid #dbe3ee;background:#fff;border-radius:8px;padding:7px 10px;color:#475569;font-size:12.5px;min-height:34px}
+.search{width:220px}
+.toolbar .right{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.table-wrap{overflow-x:auto}
+.table{width:100%;border-collapse:collapse;min-width:720px}
+th{font-size:12px;color:#718096;font-weight:600;text-align:left;padding:10px 15px;background:#fbfcfe;border-bottom:1px solid #eef2f7;white-space:nowrap}
+td{padding:13px 15px;border-bottom:1px solid #f1f5f9;vertical-align:middle;font-size:13px}
+tr:last-child td{border-bottom:none}
+.rule{display:flex;gap:10px;align-items:flex-start}
+.ric{width:32px;height:32px;border-radius:9px;background:#eff6ff;color:#2563eb;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:none}
+.rt{font-weight:650;color:#0f172a}
+.rm{font-size:11.5px;color:#94a3b8;margin-top:3px;max-width:460px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:6px;font-size:11.5px;background:#f1f5f9;color:#475569;white-space:nowrap}
+.tag.green{background:#ecfdf3;color:#15803d}
+.tag.blue{background:#eff6ff;color:#1d4ed8}
+.tag.amber{background:#fffbeb;color:#b45309}
+.tag.red{background:#fef2f2;color:#b91c1c}
+.tag.gray{background:#f1f5f9;color:#94a3b8}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569}
+.ops{display:flex;gap:8px;flex-wrap:wrap}
+.link{color:#2563eb;font-size:12.5px;cursor:pointer}
+.link.muted{color:#94a3b8}
+.section-title{font-size:14px;font-weight:750;color:#334155;margin:22px 0 9px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.set-card{background:#fff;border:1px solid #e6ebf2;border-radius:13px;overflow:hidden}
+.set-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 17px;border-bottom:1px solid #f1f5f9}
+.set-row:last-child{border-bottom:none}
+.set-label{font-size:13.5px;font-weight:650;color:#0f172a}
+.set-hint{font-size:11.5px;color:#718096;margin-top:3px;line-height:1.55;max-width:330px}
+.set-ctrl{display:flex;align-items:center;gap:7px;flex:none}
+.num{width:70px;border:1px solid #dbe3ee;border-radius:7px;padding:7px 9px;text-align:center;font-size:13px;min-height:34px}
+.savebar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;background:#fff;border:1px solid #e6ebf2;border-radius:12px;padding:13px 16px;color:#718096;font-size:12px}
+.savebar .left{display:flex;gap:8px;align-items:center}
+.savedot{width:7px;height:7px;border-radius:50%;background:#22c55e;flex:none}
+.switch{width:40px;height:23px;border-radius:99px;background:#cbd5e1;border:0;position:relative;flex:none;padding:0;transition:background .18s}
+.switch::after{content:"";position:absolute;width:17px;height:17px;border-radius:50%;background:#fff;top:3px;left:3px;transition:left .18s}
+.switch.on{background:#2563eb}
+.switch.on::after{left:20px}
+.tip{margin-top:14px;background:#f8fafc;border:1px dashed #dbe3ee;border-radius:9px;padding:10px 13px;color:#718096;font-size:11.5px;line-height:1.6}
+.decision-list{padding:14px;display:grid;gap:12px}
+.decision{border:1px solid #e6ebf2;border-radius:11px;padding:15px 16px;background:#fff}
+.decision.pending{border-left:3px solid #f59e0b}
+.decision.done{border-left-color:#22c55e;background:#fbfdfb}
+.decision-h{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.decision-title{font-size:14px;font-weight:700}
+.decision-meta{font-size:11.5px;color:#94a3b8;margin-top:4px}
+.decision-body{margin-top:10px;background:#f8fafc;border-radius:8px;padding:10px 12px;color:#475569;font-size:12.5px;line-height:1.65}
+.decision-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}
+.prev{font-size:11.5px;color:#94a3b8}
+.goal-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.goal{padding:17px;background:#fff;border:1px solid #e6ebf2;border-radius:13px}
+.goal-h{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.goal-title{font-size:15px;font-weight:750;line-height:1.4}
+.goal-sub{font-size:11.5px;color:#94a3b8;margin-top:4px}
+.kr{margin-top:15px}
+.kr-h{display:flex;justify-content:space-between;font-size:12px;color:#475569;margin-bottom:6px;gap:10px}
+.bar{height:7px;border-radius:99px;background:#eff3f8;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px;background:#2563eb}
+.bar i.green{background:#22c55e}
+.goal-foot{display:flex;justify-content:space-between;align-items:center;margin-top:15px}
+.ov-grid{display:grid;grid-template-columns:1.4fr 1fr;gap:14px}
+.mini-list{display:flex;flex-direction:column}
+.mini-row{display:flex;align-items:center;gap:10px;padding:12px 15px;border-bottom:1px solid #f1f5f9}
+.mini-row:last-child{border-bottom:none}
+.mini-ico{width:28px;height:28px;border-radius:8px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;font-size:12px;flex:none}
+.mini-main{flex:1;min-width:0}
+.mini-t{font-weight:650;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini-s{font-size:11px;color:#94a3b8;margin-top:2px}
+.agent-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:14px}
+.agent-card{border:1px solid #e6ebf2;border-radius:11px;padding:15px}
+.agent-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.agent-name{font-weight:750;font-size:14px}
+.agent-desc{font-size:11.5px;color:#718096;line-height:1.6;margin-top:8px;min-height:36px}
+.agent-meta{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.backup-row{display:flex;align-items:center;gap:12px;padding:12px 17px;border-bottom:1px solid #f1f5f9}
+.backup-row:last-child{border-bottom:none}
+.overlay{position:fixed;inset:0;background:rgba(15,23,42,.35);display:flex;align-items:center;justify-content:center;padding:20px;z-index:100}
+.modal{background:#fff;border-radius:14px;width:min(480px,100%);box-shadow:0 24px 60px rgba(15,23,42,.22);overflow:hidden}
+.modal-h{padding:17px 19px;border-bottom:1px solid #eef2f7;display:flex;justify-content:space-between;align-items:center}
+.modal-h b{font-size:15px}
+.modal-body{padding:17px 19px;display:grid;gap:13px}
+.field label{display:block;font-size:12px;color:#64748b;margin-bottom:6px}
+.field input,.field select,.field textarea{width:100%;border:1px solid #dbe3ee;border-radius:8px;padding:9px 10px;font-size:13px;color:#334155;outline:none}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:#93b4f7;box-shadow:0 0 0 3px #eff6ff}
+.modal-f{padding:13px 19px;border-top:1px solid #eef2f7;display:flex;justify-content:flex-end;gap:8px}
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,14px);background:#0f172a;color:#fff;padding:10px 16px;border-radius:9px;font-size:12.5px;box-shadow:0 10px 30px rgba(15,23,42,.25);opacity:0;pointer-events:none;transition:.2s;z-index:120;max-width:calc(100vw - 32px);text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.mock-label{position:fixed;right:18px;bottom:12px;color:#a0aec0;font-size:10px;letter-spacing:.4px}
+.dash-grid{display:grid;grid-template-columns:1.45fr .85fr;gap:14px;margin-bottom:14px}
+.dash-grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.chart-card{background:#fff;border:1px solid #e6ebf2;border-radius:13px;overflow:hidden}
+.chart-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px 0}
+.chart-title{font-size:13.5px;font-weight:750;color:#334155}
+.chart-sub{font-size:11px;color:#94a3b8;margin-top:3px}
+.range{display:flex;background:#f1f5f9;border-radius:7px;padding:2px}
+.range button{border:0;background:transparent;color:#64748b;font-size:11.5px;padding:5px 9px;border-radius:5px}
+.range button.on{background:#fff;color:#1d4ed8;font-weight:700;box-shadow:0 1px 3px rgba(15,23,42,.08)}
+.chart-body{height:190px;display:flex;align-items:flex-end;gap:12px;padding:18px 18px 12px;position:relative}
+.gridline{position:absolute;left:18px;right:18px;border-top:1px dashed #eef2f7}
+.bar-col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px;min-width:0;z-index:1}
+.bar-num{font-size:10.5px;color:#64748b;font-weight:650}
+.bar-stack{width:100%;max-width:30px;border-radius:5px 5px 2px 2px;background:#2563eb;position:relative;min-height:6px;transition:height .35s}
+.bar-stack .fails{position:absolute;top:0;left:0;right:0;background:#f87171;border-radius:5px 5px 0 0}
+.bar-label{font-size:10.5px;color:#94a3b8;white-space:nowrap}
+.donut-wrap{display:flex;align-items:center;gap:22px;padding:20px 18px 22px;flex-wrap:wrap}
+.donut{width:132px;height:132px;border-radius:50%;background:conic-gradient(#22c55e 0 80%,#f59e0b 80% 100%);display:flex;align-items:center;justify-content:center;flex:none;box-shadow:inset 0 0 0 1px rgba(15,23,42,.04)}
+.donut::before{content:"";position:absolute}
+.donut-inner{width:92px;height:92px;border-radius:50%;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 0 0 1px #f1f5f9}
+.donut-inner b{font-size:24px;letter-spacing:-.5px;line-height:1}
+.donut-inner span{font-size:10.5px;color:#94a3b8;margin-top:4px}
+.legend{display:grid;gap:9px;min-width:120px}
+.legend-row{display:flex;align-items:center;gap:8px;font-size:12px;color:#475569}
+.legend-dot{width:8px;height:8px;border-radius:2px;flex:none}
+.legend-row b{margin-left:auto;font-weight:700;color:#0f172a}
+.legend-foot{margin-top:2px;font-size:11px;color:#94a3b8;line-height:1.5}
+.goal-mini-list{padding:4px 0}
+.goal-mini-row{padding:12px 17px;border-bottom:1px solid #f1f5f9}
+.goal-mini-row:last-child{border-bottom:none}
+.goal-mini-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.goal-mini-name{font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.goal-mini-pct{font-size:12px;color:#475569;font-weight:700;flex:none}
+.goal-mini-bar{height:6px;background:#eff3f8;border-radius:99px;margin-top:8px;overflow:hidden}
+.goal-mini-bar i{display:block;height:100%;border-radius:99px;background:#2563eb}
+.goal-mini-bar i.green{background:#22c55e}
+.goal-mini-bar i.amber{background:#f59e0b}
+.goal-mini-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:10.5px;color:#94a3b8}
+.return-list{padding:2px 0}
+.return-row{display:flex;align-items:flex-start;gap:10px;padding:11px 17px;border-bottom:1px solid #f1f5f9}
+.return-row:last-child{border-bottom:none}
+.return-ico{width:24px;height:24px;border-radius:7px;background:#fff7ed;color:#c2410c;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex:none}
+.return-main{flex:1;min-width:0}
+.return-t{font-size:12.5px;font-weight:650}
+.return-s{font-size:10.5px;color:#94a3b8;margin-top:3px;line-height:1.5}
+.return-count{font-size:11px;color:#c2410c;background:#fff7ed;padding:2px 6px;border-radius:5px;white-space:nowrap}
+@media(max-width:1100px){.dash-grid,.dash-grid2{grid-template-columns:1fr}.chart-body{height:180px}.donut-wrap{gap:16px}}
+@media(max-width:760px){.dash-grid,.dash-grid2{grid-template-columns:1fr}.chart-body{gap:7px;padding:16px 10px 10px;height:170px}.bar-num{font-size:9px}.bar-label{font-size:9px}.donut-wrap{justify-content:center;padding:16px}.donut{width:118px;height:118px}.donut-inner{width:82px;height:82px}.donut-inner b{font-size:22px}.chart-head{padding:12px 14px 0}.chart-head .range{flex:none}}
+@media(max-width:1100px){.kpis{grid-template-columns:repeat(2,1fr)}.ov-grid,.goal-grid,.grid2,.agent-grid{grid-template-columns:1fr}.search{width:160px}}
+@media(max-width:760px){
+.layout{display:block}
+.side{width:100%;position:sticky;top:0;z-index:30;padding:10px 12px 8px;flex-direction:row;flex-wrap:wrap;align-items:center;gap:0;border-right:0;border-bottom:1px solid #e6ebf2;overflow:visible}
+.brand{width:100%;padding:0 4px 7px;gap:8px}.logo{width:28px;height:28px}.bname{font-size:14px}.bver{display:none}
+.menu{display:grid;grid-template-columns:repeat(4,1fr);width:100%;gap:4px;flex:none}
+.nav{border-left:0;border-bottom:3px solid transparent;border-radius:8px;padding:7px 4px;font-size:12.5px;justify-content:center;gap:4px}
+.nav.on{border-bottom-color:#2563eb}.sidefoot{display:none}
+.main{padding:16px 14px 30px;max-width:none}
+.hd{flex-direction:column;gap:10px}.hd h1{font-size:21px}.hd-ops{width:100%}.hd-ops .btn{flex:1}
+.segmented{min-width:0;width:100%}.seg{padding:8px 12px;font-size:13px;flex:1;justify-content:center}
+.kpis{grid-template-columns:1fr 1fr;gap:8px}.kpi{padding:11px 12px}.kpi b{font-size:20px}
+.toolbar{padding:11px 12px}.search{width:100%}.toolbar .right{margin-left:0;width:100%}.toolbar .right .btn{flex:1}
+.savebar{flex-direction:column;align-items:stretch}.savebar>div:last-child{display:flex;gap:8px}.savebar .btn{flex:1}
+.set-row{flex-direction:column;align-items:flex-start;gap:9px}.set-ctrl{width:100%;justify-content:flex-end}
+.decision-foot{flex-direction:column;align-items:flex-start}.decision-foot .hd-ops{width:100%}.decision-foot .btn{flex:1}
+.mock-label{display:none}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="side">
+    <div class="brand"><div class="logo">AA</div><div><div class="bname">agent-autoloop</div><div class="bver">社区版 · 交互原型</div></div></div>
+    <nav class="menu">
+      <div class="nav" data-page="overview"><span>概览</span></div>
+      <div class="nav" data-page="goals"><span>目标</span></div>
+      <div class="nav on" data-page="auto"><span>自动化任务</span><span class="badge">6</span></div>
+      <div class="nav" data-page="system"><span>系统管理</span></div>
+    </nav>
+    <div class="sidefoot"><span class="avatar">管</span><span>管理员</span></div>
+  </aside>
+  <!-- 概览 -->
+  <main class="main page" data-page-panel="overview" hidden>
+    <div class="hd">
+      <div><h1>概览</h1><div class="sub">当前系统运营指标：执行量、拍板结果、目标进度与退回情况</div></div>
+      <div class="hd-ops"><button class="btn ghost" data-toast="已刷新概览数据（原型演示）">刷新</button><button class="btn primary" data-go="auto">去自动化任务</button></div>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><span>今日执行任务</span><b>18<em>次</em></b><div class="kpi-sub">成功 15 · 失败 2 · 运行中 1</div></div>
+      <div class="kpi"><span>今日拍板</span><b>5<em>次</em></b><div class="kpi-sub">批准 4 · 退回 1</div></div>
+      <div class="kpi"><span>目标平均达成</span><b>62.5<em>%</em></b><div class="kpi-sub">2 个进行中 · 1 个有风险</div></div>
+      <div class="kpi"><span>今日退回</span><b style="color:#c2410c">1<em>次</em></b><div class="kpi-sub">本周累计退回 3 次</div></div>
+    </div>
+
+    <div class="dash-grid">
+      <div class="chart-card">
+        <div class="chart-head">
+          <div><div class="chart-title">任务执行量</div><div class="chart-sub" id="execSub">近 7 天 · 柱状堆叠为失败部分</div></div>
+          <div class="range" id="execRange"><button class="on" data-range="7">近7天</button><button data-range="30">近30天</button></div>
+        </div>
+        <div class="chart-body" id="execChart">
+          <span class="gridline" style="top:25%"></span>
+          <span class="gridline" style="top:50%"></span>
+          <span class="gridline" style="top:75%"></span>
+        </div>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-head"><div><div class="chart-title">拍板结果分布</div><div class="chart-sub">今日 5 次拍板</div></div><span class="tag green">通过率 80%</span></div>
+        <div class="donut-wrap">
+          <div class="donut"><div class="donut-inner"><b>5</b><span>今日拍板</span></div></div>
+          <div class="legend">
+            <div class="legend-row"><span class="legend-dot" style="background:#22c55e"></span><span>批准</span><b>4</b></div>
+            <div class="legend-row"><span class="legend-dot" style="background:#f59e0b"></span><span>退回</span><b>1</b></div>
+            <div class="legend-foot">本周拍板 28 次<br>退回 3 次 · 退回率 10.7%</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="dash-grid2">
+      <div class="card">
+        <div class="card-h">目标达成进度 <button class="link" data-go="goals">查看目标</button></div>
+        <div class="goal-mini-list">
+          <div class="goal-mini-row">
+            <div class="goal-mini-h"><span class="goal-mini-name">把社区版的管理入口收敛清楚</span><span class="goal-mini-pct">80%</span></div>
+            <div class="goal-mini-bar"><i class="green" style="width:80%"></i></div>
+            <div class="goal-mini-meta"><span>3 个 KR · 2 个已达成</span><span class="tag green">进行中</span></div>
+          </div>
+          <div class="goal-mini-row">
+            <div class="goal-mini-h"><span class="goal-mini-name">减少重复修改与回归成本</span><span class="goal-mini-pct">62%</span></div>
+            <div class="goal-mini-bar"><i class="amber" style="width:62%"></i></div>
+            <div class="goal-mini-meta"><span>3 个 KR · 1 个落后</span><span class="tag amber">有风险</span></div>
+          </div>
+          <div class="goal-mini-row">
+            <div class="goal-mini-h"><span class="goal-mini-name">通知到达率提升到 95%</span><span class="goal-mini-pct">45%</span></div>
+            <div class="goal-mini-bar"><i style="width:45%"></i></div>
+            <div class="goal-mini-meta"><span>2 个 KR · 均未完成</span><span class="tag blue">待确认</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-h">退回记录 <span class="tag amber">本周 3 次</span></div>
+        <div class="return-list">
+          <div class="return-row"><div class="return-ico">周</div><div class="return-main"><div class="return-t">周报汇总：发送前被退回</div><div class="return-s">原因：数据口径需补充 · 今天 10:05</div></div><span class="return-count">1 次</span></div>
+          <div class="return-row"><div class="return-ico">文</div><div class="return-main"><div class="return-t">文档变更跟进：重跑结果被退回</div><div class="return-s">原因：目录被占用，说明不完整 · 昨天 16:22</div></div><span class="return-count">2 次</span></div>
+          <div class="return-row"><div class="return-ico">P</div><div class="return-main"><div class="return-t">PR 回复草稿：措辞被退回</div><div class="return-s">原因：需要补充回滚步骤 · 11-28 15:40</div></div><span class="return-count">1 次</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-title">今日明细</div>
+    <div class="ov-grid">
+      <div class="card">
+        <div class="card-h">最近执行 <button class="link" data-go="auto" data-autotab="jobs">查看全部</button></div>
+        <div class="mini-list">
+          <div class="mini-row"><div class="mini-ico">日</div><div class="mini-main"><div class="mini-t">每日站会纪要</div><div class="mini-s">今天 09:32 · 耗时 1m 24s</div></div><span class="tag green">已完成</span></div>
+          <div class="mini-row"><div class="mini-ico">PR</div><div class="mini-main"><div class="mini-t">PR 评论监控</div><div class="mini-s">今天 08:48 · 耗时 42s</div></div><span class="tag green">已完成</span></div>
+          <div class="mini-row"><div class="mini-ico">文</div><div class="mini-main"><div class="mini-t">文档变更跟进</div><div class="mini-s">今天 07:15 · 耗时 36s</div></div><span class="tag red">失败</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h">需要你处理 <span class="tag amber">3 条待拍板</span></div>
+        <div class="mini-list">
+          <div class="mini-row"><div class="mini-ico" style="background:#fff7ed;color:#c2410c">周</div><div class="mini-main"><div class="mini-t">周报汇总</div><div class="mini-s">等待确认是否发送</div></div><button class="link" data-go="auto" data-autotab="cards">去处理</button></div>
+          <div class="mini-row"><div class="mini-ico" style="background:#fff7ed;color:#c2410c">文</div><div class="mini-main"><div class="mini-t">文档变更跟进</div><div class="mini-s">失败后需要决定是否重跑</div></div><button class="link" data-go="auto" data-autotab="cards">去处理</button></div>
+          <div class="mini-row"><div class="mini-ico" style="background:#fff7ed;color:#c2410c">P</div><div class="mini-main"><div class="mini-t">PR 回复草稿</div><div class="mini-s">等待批准回复内容</div></div><button class="link" data-go="auto" data-autotab="cards">去处理</button></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- 目标 -->
+  <main class="main page" data-page-panel="goals" hidden>
+    <div class="hd">
+      <div><h1>目标</h1><div class="sub">目标与关键结果的当前进度</div></div>
+      <div class="hd-ops"><button class="btn primary" data-toast="打开新建目标（原型演示）">+ 新建目标</button></div>
+    </div>
+    <div class="goal-grid">
+      <div class="goal">
+        <div class="goal-h"><div><div class="goal-title">把社区版的管理入口收敛清楚</div><div class="goal-sub">目标 · 截止 2026-12-15</div></div><span class="tag blue">进行中</span></div>
+        <div class="kr"><div class="kr-h"><b>左侧一级菜单 ≤ 4 项</b><span>100%</span></div><div class="bar"><i class="green" style="width:100%"></i></div></div>
+        <div class="kr"><div class="kr-h"><b>执行记录 / 待拍板并入自动化任务</b><span>80%</span></div><div class="bar"><i class="green" style="width:80%"></i></div></div>
+        <div class="kr"><div class="kr-h"><b>系统参数与令牌收进系统管理</b><span>60%</span></div><div class="bar"><i style="width:60%"></i></div></div>
+        <div class="goal-foot"><span class="prev">最近更新 今天 10:12</span><button class="btn ghost sm" data-toast="打开目标详情（原型演示）">查看详情</button></div>
+      </div>
+      <div class="goal">
+        <div class="goal-h"><div><div class="goal-title">减少重复修改与回归成本</div><div class="goal-sub">目标 · 截止 2027-01-31</div></div><span class="tag amber">待确认</span></div>
+        <div class="kr"><div class="kr-h"><b>每次发布前跑完页面回归</b><span>70%</span></div><div class="bar"><i style="width:70%"></i></div></div>
+        <div class="kr"><div class="kr-h"><b>关键流程补齐自动化测试</b><span>45%</span></div><div class="bar"><i style="width:45%"></i></div></div>
+        <div class="kr"><div class="kr-h"><b>打包产物一致性检查</b><span>90%</span></div><div class="bar"><i class="green" style="width:90%"></i></div></div>
+        <div class="goal-foot"><span class="prev">最近更新 昨天 18:40</span><button class="btn ghost sm" data-toast="打开目标详情（原型演示）">查看详情</button></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- 自动化任务 -->
+  <main class="main page" data-page-panel="auto">
+    <div class="hd">
+      <div><h1>自动化任务</h1><div class="sub">任务规则、执行记录、待拍板集中在一页，按标签切换</div></div>
+      <div class="hd-ops"><button class="btn ghost" data-toast="已生成任务备份（原型演示）">导出备份</button><button class="btn primary" data-modal="taskModal">+ 新建自动化任务</button></div>
+    </div>
+    <div class="segmented">
+      <div class="seg on" data-autotab="rules"><span>任务规则</span><span class="count" id="ruleCount">6</span></div>
+      <div class="seg" data-autotab="jobs"><span>执行记录</span><span class="count">18</span></div>
+      <div class="seg" data-autotab="cards"><span>待拍板</span><span class="count warn" id="cardCount">3</span></div>
+    </div>
+
+    <section data-apane="rules">
+      <div class="kpis">
+        <div class="kpi"><span>启用中的规则</span><b id="enabledRules">6</b></div>
+        <div class="kpi"><span>运行中</span><b><span class="dot"></span>2</b></div>
+        <div class="kpi"><span>今日执行</span><b>18<em>次</em></b></div>
+        <div class="kpi"><span>待拍板</span><b style="color:#c2410c"><span id="kpiCards">3</span><em>条</em></b></div>
+      </div>
+      <div class="card">
+        <div class="toolbar">
+          <select class="select"><option>全部触发类型</option><option>定时</option><option>文件变化</option><option>外部事件</option></select>
+          <input class="search" placeholder="任务名（模糊匹配）">
+          <div class="right"><button class="btn ghost" data-toast="打开导入任务（原型演示）">导入任务</button><button class="btn ghost" data-toast="任务列表已刷新（原型演示）">刷新</button></div>
+        </div>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>任务</th><th>触发</th><th>Agent</th><th>最近执行</th><th>状态</th><th></th></tr></thead>
+          <tbody id="ruleRows">
+            <tr><td><div class="rule"><div class="ric">日</div><div><div class="rt">每日站会纪要</div><div class="rm">汇总站会记录，整理待办与风险，发到项目群</div></div></div></td><td><span class="tag blue">定时 · 每天 09:30</span></td><td class="mono">mockagent</td><td><div>今天 09:32</div><div class="rm">耗时 1m 24s</div></td><td><span class="tag green">已完成</span></td><td><div class="ops"><button class="link" data-toast="打开「每日站会纪要」详情（原型演示）">详情</button><button class="link muted" data-toast="已停用「每日站会纪要」（原型演示）">停用</button></div></td></tr>
+            <tr><td><div class="rule"><div class="ric">PR</div><div><div class="rt">PR 评论监控</div><div class="rm">监听仓库新评论，判断是否需要回复或转任务</div></div></div></td><td><span class="tag amber">外部事件 · pull_request</span></td><td class="mono">form-check</td><td><div>今天 08:48</div><div class="rm">耗时 42s</div></td><td><span class="tag green">已完成</span></td><td><div class="ops"><button class="link" data-toast="打开「PR 评论监控」详情（原型演示）">详情</button><button class="link muted" data-toast="已停用「PR 评论监控」（原型演示）">停用</button></div></td></tr>
+            <tr><td><div class="rule"><div class="ric">周</div><div><div class="rt">周报汇总</div><div class="rm">每周五汇总本周执行结果，生成周报草稿</div></div></div></td><td><span class="tag blue">定时 · 每周五 18:00</span></td><td class="mono">mockagent</td><td><div>11-27 18:02</div><div class="rm">耗时 2m 08s</div></td><td><span class="tag amber">待拍板</span></td><td><div class="ops"><button class="link" data-go="auto" data-autotab="cards">去处理</button><button class="link muted" data-toast="已停用「周报汇总」（原型演示）">停用</button></div></td></tr>
+            <tr><td><div class="rule"><div class="ric">文</div><div><div class="rt">文档变更跟进</div><div class="rm">监控目录变更，自动生成变更说明</div></div></div></td><td><span class="tag">文件变化 · docs/</span></td><td class="mono">form-check</td><td><div>今天 07:15</div><div class="rm">耗时 36s</div></td><td><span class="tag red">失败</span></td><td><div class="ops"><button class="link" data-toast="已重跑「文档变更跟进」（原型演示）">重跑</button><button class="link muted" data-toast="已停用「文档变更跟进」（原型演示）">停用</button></div></td></tr>
+            <tr><td><div class="rule"><div class="ric">邮</div><div><div class="rt">邮件摘要</div><div class="rm">把当天未读邮件整理成摘要</div></div></div></td><td><span class="tag blue">定时 · 每天 20:00</span></td><td class="mono">mockagent</td><td><div>昨天 20:01</div><div class="rm">耗时 1m 02s</div></td><td><span class="tag green">已完成</span></td><td><div class="ops"><button class="link" data-toast="打开「邮件摘要」详情（原型演示）">详情</button><button class="link muted" data-toast="已停用「邮件摘要」（原型演示）">停用</button></div></td></tr>
+            <tr><td><div class="rule"><div class="ric">巡</div><div><div class="rt">服务巡检</div><div class="rm">每两小时检查一次服务健康状态</div></div></div></td><td><span class="tag blue">定时 · 每 2 小时</span></td><td class="mono">form-check</td><td><div>今天 10:00</div><div class="rm">耗时 18s</div></td><td><span class="tag green">运行中</span></td><td><div class="ops"><button class="link" data-toast="打开「服务巡检」详情（原型演示）">详情</button><button class="link muted" data-toast="已停用「服务巡检」（原型演示）">停用</button></div></td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="tip">切到「执行记录」看每次运行的证据链；切到「待拍板」集中处理需要你拍板的卡片。左侧不再单独占三个菜单项。</div>
+    </section>
+
+    <section data-apane="jobs" hidden>
+      <div class="kpis">
+        <div class="kpi"><span>今日执行</span><b>18<em>次</em></b></div>
+        <div class="kpi"><span>成功</span><b style="color:#15803d">15</b></div>
+        <div class="kpi"><span>失败</span><b style="color:#b91c1c">2</b></div>
+        <div class="kpi"><span>平均耗时</span><b>54<em>秒</em></b></div>
+      </div>
+      <div class="card">
+        <div class="toolbar">
+          <select class="select"><option>全部状态</option><option>成功</option><option>失败</option><option>运行中</option></select>
+          <input class="search" placeholder="任务名 / 执行 ID">
+          <div class="right"><button class="btn ghost" data-toast="执行记录已刷新（原型演示）">刷新</button></div>
+        </div>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>执行 ID</th><th>任务</th><th>开始时间</th><th>耗时</th><th>结果</th><th>证据</th><th></th></tr></thead>
+          <tbody>
+            <tr><td class="mono">run_01J9A2</td><td>每日站会纪要</td><td>今天 09:30</td><td>1m 24s</td><td><span class="tag green">成功</span></td><td><span class="tag">3 条</span></td><td><button class="link" data-toast="打开执行详情 run_01J9A2（原型演示）">详情</button></td></tr>
+            <tr><td class="mono">run_01J9A1</td><td>PR 评论监控</td><td>今天 08:47</td><td>42s</td><td><span class="tag green">成功</span></td><td><span class="tag">1 条</span></td><td><button class="link" data-toast="打开执行详情 run_01J9A1（原型演示）">详情</button></td></tr>
+            <tr><td class="mono">run_01J99Z</td><td>文档变更跟进</td><td>今天 07:15</td><td>36s</td><td><span class="tag red">失败</span></td><td><span class="tag">日志</span></td><td><button class="link" data-toast="打开失败原因（原型演示）">详情</button></td></tr>
+            <tr><td class="mono">run_01J99Y</td><td>服务巡检</td><td>今天 06:00</td><td>18s</td><td><span class="tag green">成功</span></td><td><span class="tag">2 条</span></td><td><button class="link" data-toast="打开执行详情 run_01J99Y（原型演示）">详情</button></td></tr>
+            <tr><td class="mono">run_01J99X</td><td>邮件摘要</td><td>昨天 20:00</td><td>1m 02s</td><td><span class="tag green">成功</span></td><td><span class="tag">1 条</span></td><td><button class="link" data-toast="打开执行详情 run_01J99X（原型演示）">详情</button></td></tr>
+          </tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <section data-apane="cards" hidden>
+      <div class="decision-list" id="decisionList">
+        <div class="decision pending" data-decision>
+          <div class="decision-h"><div><div class="decision-title">周报汇总：是否发送到项目群？</div><div class="decision-meta">来自「周报汇总」 · 11-27 18:02 生成</div></div><span class="tag amber">待拍板</span></div>
+          <div class="decision-body">本周共完成 12 项任务，2 项失败；周报草稿已生成，包含风险与下周计划。确认后会发送到「AutoLoop 项目群」。</div>
+          <div class="decision-foot"><span class="prev">超时未处理不会自动发送</span><div class="hd-ops"><button class="btn ghost sm" data-decide="reject">退回修改</button><button class="btn primary sm" data-decide="approve">批准并发送</button></div></div>
+        </div>
+        <div class="decision pending" data-decision>
+          <div class="decision-h"><div><div class="decision-title">文档变更跟进：失败后要不要重跑？</div><div class="decision-meta">来自「文档变更跟进」 · 今天 07:15 失败</div></div><span class="tag red">失败待处理</span></div>
+          <div class="decision-body">上次执行因目标目录被占用失败。现在目录已释放，重跑会重新生成 3 个文档的变更说明。</div>
+          <div class="decision-foot"><span class="prev">重跑会覆盖上一版变更说明</span><div class="hd-ops"><button class="btn ghost sm" data-decide="reject">先不重跑</button><button class="btn primary sm" data-decide="approve">确认重跑</button></div></div>
+        </div>
+        <div class="decision pending" data-decision>
+          <div class="decision-h"><div><div class="decision-title">PR 回复草稿：是否按这个口径回复？</div><div class="decision-meta">来自「PR 评论监控」 · 今天 08:48 生成</div></div><span class="tag amber">待拍板</span></div>
+          <div class="decision-body">草稿说明了兼容性影响和回滚方案。批准后会以当前账号回复到 PR #128。</div>
+          <div class="decision-foot"><span class="prev">回复内容会留档在本次执行记录</span><div class="hd-ops"><button class="btn ghost sm" data-decide="reject">退回修改</button><button class="btn primary sm" data-decide="approve">批准回复</button></div></div>
+        </div>
+      </div>
+      <div class="tip">在真实版本里，这一页是「自动化任务」的第二个页内 tab；处理完的卡片会从待拍板列表移除，仍在执行记录里保留证据。</div>
+    </section>
+  </main>
+
+  <!-- 系统管理 -->
+  <main class="main page" data-page-panel="system" hidden>
+    <div class="hd">
+      <div><h1>系统管理</h1><div class="sub">系统参数、访问令牌、Agent、通知通道与备份统一管理</div></div>
+      <div class="hd-ops"><button class="btn primary" data-toast="系统参数已保存（原型演示，不改真实配置）">保存修改</button></div>
+    </div>
+    <div class="segmented" style="min-width:640px">
+      <div class="seg on" data-systab="params">系统参数</div>
+      <div class="seg" data-systab="tokens">访问令牌<span class="count" id="tokenCount">2</span></div>
+      <div class="seg" data-systab="agents">Agent 管理<span class="count">2</span></div>
+      <div class="seg" data-systab="notify">通知通道</div>
+      <div class="seg" data-systab="backup">备份与日志</div>
+    </div>
+
+    <section data-syspane="params">
+      <div class="grid2">
+        <div class="set-card">
+          <div class="card-h">访问与安全 <span class="hint">保存后立即生效</span></div>
+          <div class="set-row"><div><div class="set-label">访问鉴权</div><div class="set-hint">打开后管理台要口令；关闭只适合本机自用，监听非 127.0.0.1 时不允许关闭。</div></div><div class="set-ctrl"><button class="switch on" role="switch" aria-checked="true"></button><span class="tag green">已开启</span></div></div>
+          <div class="set-row"><div><div class="set-label">主口令</div><div class="set-hint">口令和临时令牌都只存哈希，明文只在生成时显示一次。</div></div><div class="set-ctrl"><button class="btn ghost" data-toast="已重新生成主口令，旧口令即刻失效（原型演示）">重新生成</button></div></div>
+          <div class="set-row"><div><div class="set-label">监听地址</div><div class="set-hint">当前仅本机可访问。改公网地址前先确认反向代理与 HTTPS。</div></div><div class="set-ctrl"><span class="mono">127.0.0.1:4177</span></div></div>
+        </div>
+        <div class="set-card">
+          <div class="card-h">执行与保留 <span class="hint">范围与上限</span></div>
+          <div class="set-row"><div><div class="set-label">同时跑几个任务</div><div class="set-hint">默认 2，范围 1–8；调大前先确认 Agent 端和机器扛得住。</div></div><div class="set-ctrl"><input class="num" value="2" type="number" min="1" max="8"></div></div>
+          <div class="set-row"><div><div class="set-label">执行记录保留</div><div class="set-hint">超过天数的记录会在清理时删除，备份不受影响。</div></div><div class="set-ctrl"><input class="num" value="30" type="number"><span class="tag">天</span></div></div>
+          <div class="set-row"><div><div class="set-label">失败自动重试</div><div class="set-hint">失败后按间隔重试；仍失败则标记为失败并通知。</div></div><div class="set-ctrl"><input class="num" value="2" type="number"><span class="tag">次</span></div></div>
+        </div>
+      </div>
+      <div class="section-title">通知与提示</div>
+      <div class="set-card">
+        <div class="set-row"><div><div class="set-label">通知内容</div><div class="set-hint">执行结果、待拍板提醒、通知里带链接，可分别开关。</div></div><div class="set-ctrl"><span class="tag green">执行结果</span><span class="tag green">待拍板</span><span class="tag green">带链接</span></div></div>
+        <div class="set-row"><div><div class="set-label">通知通道</div><div class="set-hint">桌面、Webhook、飞书机器人；复杂通道原样保留。</div></div><div class="set-ctrl"><span class="tag blue">桌面</span><span class="tag blue">飞书机器人</span><button class="btn ghost" data-systab="notify">配置</button></div></div>
+      </div>
+      <div class="section-title">备份与日志</div>
+      <div class="set-card">
+        <div class="set-row"><div><div class="set-label">自动备份</div><div class="set-hint">每次启动自动备份规则、目标、数据库与令牌表，保留最近 30 份。</div></div><div class="set-ctrl"><span class="tag green" id="lastBackup">最近备份 18:30</span><button class="btn ghost" data-backup>立即备份</button></div></div>
+        <div class="set-row"><div><div class="set-label">日志</div><div class="set-hint">导出运行日志用于排查；不包含令牌明文和 Agent 敏感输出。</div></div><div class="set-ctrl"><button class="btn ghost" data-toast="日志已导出（原型演示）">导出日志</button></div></div>
+      </div>
+      <div class="savebar"><div class="left"><span class="savedot"></span>参数已同步到内存，标注「立即生效」的项目无需重启</div><div><button class="btn ghost" data-toast="已恢复默认参数（原型演示）">恢复默认</button><button class="btn primary" data-toast="系统参数已保存（原型演示）">保存修改</button></div></div>
+    </section>
+
+    <section data-syspane="tokens" hidden>
+      <div class="card">
+        <div class="card-h">给外部访客 / 只读集成用的令牌 <span class="hint">明文只在生成时显示一次</span></div>
+        <div class="toolbar"><input class="search" id="tokenHolder" style="width:180px" placeholder="持有人，例如 张三"><select class="select"><option>30 天</option><option>90 天</option><option>永久</option></select><div class="right"><button class="btn primary" id="genToken">生成令牌</button></div></div>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>持有人</th><th>令牌提示</th><th>状态</th><th>最近使用</th><th>次数 / 来源 IP</th><th></th></tr></thead>
+          <tbody id="tokenRows">
+            <tr><td>张三</td><td class="mono">a1b2c3d4…</td><td><span class="tag green">有效</span></td><td>今天 10:21</td><td>7 次 · <span class="mono">10.0.0.7</span></td><td><button class="link" data-revoke>撤销</button></td></tr>
+            <tr><td>CI 集成</td><td class="mono">e5f6g7h8…</td><td><span class="tag green">有效</span></td><td>昨天 18:40</td><td>142 次 · <span class="mono">10.0.0.12</span></td><td><button class="link" data-revoke>撤销</button></td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="tip">原「访问令牌」顶级页的内容整体收进系统管理，不再单独占左侧菜单。</div>
+    </section>
+
+    <section data-syspane="agents" hidden>
+      <div class="card">
+        <div class="card-h">Agent 管理 <span class="hint">新增、编辑、删除后立即生效</span></div>
+        <div class="agent-grid">
+          <div class="agent-card"><div class="agent-top"><div><div class="agent-name">mockagent</div><div class="agent-desc">默认 Agent，负责站会纪要、周报、邮件摘要等日常任务。</div></div><span class="tag green">可用</span></div><div class="agent-meta"><span class="tag">command</span><span class="tag">并发 2</span></div><div class="goal-foot"><span class="prev">最近调用 今天 09:32</span><button class="btn ghost sm" data-toast="打开 mockagent 编辑表单（原型演示）">编辑</button></div></div>
+          <div class="agent-card"><div class="agent-top"><div><div class="agent-name">form-check</div><div class="agent-desc">负责表单校验、PR 评论监控与服务巡检。</div></div><span class="tag green">可用</span></div><div class="agent-meta"><span class="tag">command</span><span class="tag">并发 1</span></div><div class="goal-foot"><span class="prev">最近调用 今天 10:00</span><button class="btn ghost sm" data-toast="打开 form-check 编辑表单（原型演示）">编辑</button></div></div>
+        </div>
+      </div>
+      <div class="hd-ops" style="margin-top:14px"><button class="btn primary" data-toast="打开新增 Agent 表单（原型演示）">+ 新增 Agent</button></div>
+    </section>
+
+    <section data-syspane="notify" hidden>
+      <div class="card">
+        <div class="card-h">通知通道 <span class="hint">保存后热更新，无需重启</span></div>
+        <div class="agent-grid">
+          <div class="agent-card"><div class="agent-top"><div><div class="agent-name">桌面通知</div><div class="agent-desc">执行结束和待拍板提醒直接弹到桌面。</div></div><span class="tag green">已启用</span></div><div class="agent-meta"><span class="tag">本地</span></div><div class="goal-foot"><button class="btn ghost sm" data-toast="测试桌面通知已发送（原型演示）">测试</button><button class="btn ghost sm" data-toast="打开桌面通知配置（原型演示）">配置</button></div></div>
+          <div class="agent-card"><div class="agent-top"><div><div class="agent-name">飞书机器人</div><div class="agent-desc">把执行结果和待拍板卡片发到项目群。</div></div><span class="tag green">已启用</span></div><div class="agent-meta"><span class="tag">webhook</span><span class="tag">AutoLoop 项目群</span></div><div class="goal-foot"><button class="btn ghost sm" data-toast="测试消息已发送到飞书（原型演示）">测试</button><button class="btn ghost sm" data-toast="打开飞书机器人配置（原型演示）">配置</button></div></div>
+        </div>
+      </div>
+      <div class="hd-ops" style="margin-top:14px"><button class="btn primary" data-toast="打开新增通知通道（原型演示）">+ 新增通道</button></div>
+    </section>
+
+    <section data-syspane="backup" hidden>
+      <div class="card">
+        <div class="card-h">备份 <span class="hint">最近 30 份</span></div>
+        <div class="backup-row"><div class="mini-main"><div class="mini-t">自动备份 · autoloop-20261130-1830.zip</div><div class="mini-s">18:30 · 3.2 MB · 包含规则、目标、数据库、令牌表</div></div><button class="link" data-toast="开始下载备份（原型演示）">下载</button></div>
+        <div class="backup-row"><div class="mini-main"><div class="mini-t">自动备份 · autoloop-20261130-1200.zip</div><div class="mini-s">12:00 · 3.1 MB</div></div><button class="link" data-toast="开始下载备份（原型演示）">下载</button></div>
+        <div class="backup-row"><div class="mini-main"><div class="mini-t">手动备份 · autoloop-20261129-1740.zip</div><div class="mini-s">昨天 17:40 · 3.0 MB</div></div><button class="link" data-toast="开始下载备份（原型演示）">下载</button></div>
+      </div>
+      <div class="hd-ops" style="margin-top:14px"><button class="btn primary" data-backup>立即备份</button><button class="btn ghost" data-toast="运行日志已导出（原型演示）">导出日志</button></div>
+    </section>
+  </main>
+</div>
+<div class="overlay" id="taskModal" hidden>
+  <div class="modal">
+    <div class="modal-h"><b>新建自动化任务</b><button class="link muted" data-close="taskModal">关闭</button></div>
+    <div class="modal-body">
+      <div class="field"><label>任务名称</label><input id="newTaskName" placeholder="例如：每日站会纪要"></div>
+      <div class="field"><label>触发方式</label><select id="newTaskTrigger"><option>定时 · 每天 09:30</option><option>文件变化 · docs/</option><option>外部事件 · pull_request</option></select></div>
+      <div class="field"><label>执行 Agent</label><select><option>mockagent</option><option>form-check</option></select></div>
+      <div class="field"><label>任务说明</label><textarea rows="3" placeholder="说明这个任务要做什么"></textarea></div>
+    </div>
+    <div class="modal-f"><button class="btn ghost" data-close="taskModal">取消</button><button class="btn primary" id="createTask">创建任务</button></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<div class="mock-label">INTERACTIVE PROTOTYPE</div>
+<script>
+(function(){
+  'use strict';
+  function toast(msg){
+    var t=document.getElementById('toast');
+    t.textContent=msg;t.classList.add('show');
+    clearTimeout(t._timer);t._timer=setTimeout(function(){t.classList.remove('show')},2400);
+  }
+  function showPage(name){
+    document.querySelectorAll('.nav').forEach(function(n){n.classList.toggle('on',n.getAttribute('data-page')===name)});
+    document.querySelectorAll('[data-page-panel]').forEach(function(p){p.hidden=p.getAttribute('data-page-panel')!==name});
+    window.scrollTo({top:0,behavior:'smooth'});
+  }
+  document.querySelectorAll('.nav').forEach(function(n){n.addEventListener('click',function(){showPage(n.getAttribute('data-page'))})});
+
+  function setAutoTab(name){
+    document.querySelectorAll('[data-autotab]').forEach(function(s){if(s.classList.contains('seg'))s.classList.toggle('on',s.getAttribute('data-autotab')===name)});
+    document.querySelectorAll('[data-apane]').forEach(function(p){p.hidden=p.getAttribute('data-apane')!==name});
+  }
+  document.querySelectorAll('[data-autotab]').forEach(function(s){s.addEventListener('click',function(){setAutoTab(s.getAttribute('data-autotab'))})});
+
+  function setSysTab(name){
+    document.querySelectorAll('[data-systab]').forEach(function(s){if(s.classList.contains('seg'))s.classList.toggle('on',s.getAttribute('data-systab')===name)});
+    document.querySelectorAll('[data-syspane]').forEach(function(p){p.hidden=p.getAttribute('data-syspane')!==name});
+  }
+  document.querySelectorAll('[data-systab]').forEach(function(s){s.addEventListener('click',function(){setSysTab(s.getAttribute('data-systab'))})});
+
+  function bindToast(el){el.addEventListener('click',function(){toast(el.getAttribute('data-toast'))})}
+  document.querySelectorAll('[data-toast]').forEach(bindToast);
+
+  document.querySelectorAll('[data-go]').forEach(function(el){
+    el.addEventListener('click',function(){
+      showPage(el.getAttribute('data-go'));
+      var tab=el.getAttribute('data-autotab');
+      if(tab)setAutoTab(tab);
+    });
+  });
+
+  document.querySelectorAll('.switch').forEach(function(sw){
+    sw.addEventListener('click',function(){
+      var on=sw.classList.toggle('on');
+      sw.setAttribute('aria-checked',on?'true':'false');
+      var label=sw.parentElement.querySelector('.tag');
+      if(label){label.textContent=on?'已开启':'已关闭';label.className=on?'tag green':'tag gray'}
+      toast(on?'访问鉴权已开启（原型演示）':'访问鉴权已关闭（原型演示）');
+    });
+  });
+
+  document.querySelectorAll('[data-decide]').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      var card=btn.closest('[data-decision]');
+      if(!card||card.classList.contains('done'))return;
+      var ok=btn.getAttribute('data-decide')==='approve';
+      card.classList.add('done');
+      var st=card.querySelector('.decision-h .tag');
+      st.textContent=ok?'已批准':'已退回';st.className=ok?'tag green':'tag gray';
+      card.querySelectorAll('button').forEach(function(b){b.disabled=true});
+      var c=document.getElementById('cardCount');
+      var k=document.getElementById('kpiCards');
+      var n=Math.max(0,parseInt(c.textContent,10)-1);
+      c.textContent=n;k.textContent=n;
+      toast(ok?'已批准，结果已写回执行记录（原型演示）':'已退回修改（原型演示）');
+    });
+  });
+
+  document.querySelectorAll('[data-modal]').forEach(function(b){
+    b.addEventListener('click',function(){document.getElementById(b.getAttribute('data-modal')).hidden=false});
+  });
+  document.querySelectorAll('[data-close]').forEach(function(b){
+    b.addEventListener('click',function(){document.getElementById(b.getAttribute('data-close')).hidden=true});
+  });
+  document.getElementById('taskModal').addEventListener('click',function(e){if(e.target===this)this.hidden=true});
+
+  document.getElementById('createTask').addEventListener('click',function(){
+    var name=document.getElementById('newTaskName').value.trim()||'未命名任务';
+    var trigger=document.getElementById('newTaskTrigger').value;
+    var tr=document.createElement('tr');
+    tr.innerHTML='<td><div class="rule"><div class="ric">新</div><div><div class="rt"></div><div class="rm">刚刚创建，等待首次执行</div></div></div></td><td><span class="tag blue"></span></td><td class="mono">mockagent</td><td><div>尚未执行</div><div class="rm">—</div></td><td><span class="tag gray">未运行</span></td><td><div class="ops"><button class="link" data-toast="打开任务详情（原型演示）">详情</button><button class="link muted" data-toast="已停用任务（原型演示）">停用</button></div></td>';
+    tr.querySelector('.rt').textContent=name;
+    tr.querySelector('.tag.blue').textContent=trigger;
+    document.getElementById('ruleRows').prepend(tr);
+    tr.querySelectorAll('[data-toast]').forEach(bindToast);
+    var rc=document.getElementById('ruleCount');var er=document.getElementById('enabledRules');
+    rc.textContent=parseInt(rc.textContent,10)+1;er.textContent=parseInt(er.textContent,10)+1;
+    document.getElementById('taskModal').hidden=true;
+    document.getElementById('newTaskName').value='';
+    toast('已创建「'+name+'」（原型演示）');
+  });
+
+  function bindRevoke(btn){
+    if(!btn)return;
+    btn.addEventListener('click',function(){
+      var tr=btn.closest('tr'),tag=tr.querySelector('.tag');
+      tag.textContent='已撤销';tag.className='tag gray';
+      btn.disabled=true;btn.textContent='已撤销';
+      toast('令牌已撤销（原型演示）');
+    });
+  }
+  document.querySelectorAll('[data-revoke]').forEach(bindRevoke);
+
+  document.getElementById('genToken').addEventListener('click',function(){
+    var holder=document.getElementById('tokenHolder').value.trim()||'未命名持有人';
+    var raw='al_'+Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,6);
+    var tr=document.createElement('tr');
+    tr.innerHTML='<td></td><td class="mono"></td><td><span class="tag green">有效</span></td><td>尚未使用</td><td>0 次 · —</td><td><button class="link" data-revoke>撤销</button></td>';
+    tr.children[0].textContent=holder;
+    tr.children[1].textContent=raw.slice(0,8)+'…';
+    document.getElementById('tokenRows').prepend(tr);
+    bindRevoke(tr.querySelector('[data-revoke]'));
+    document.getElementById('tokenCount').textContent=document.getElementById('tokenRows').children.length;
+    document.getElementById('tokenHolder').value='';
+    toast('已生成令牌 '+raw+'（仅本次显示，原型演示）');
+  });
+
+  document.querySelectorAll('[data-backup]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var el=document.getElementById('lastBackup');if(el)el.textContent='最近备份 刚刚';
+      toast('备份已完成（原型演示）');
+    });
+  });
+
+  var execData={
+    7:{labels:['11-24','11-25','11-26','11-27','11-28','11-29','11-30'],totals:[14,18,16,21,12,19,18],fails:[1,2,0,1,1,0,2],max:24,sub:'近 7 天 · 柱状堆叠为失败部分'},
+    30:{labels:['第1周','第2周','第3周','第4周','第5周'],totals:[86,92,78,101,94],fails:[6,5,7,4,6],max:110,sub:'近 30 天 · 按周汇总，柱状堆叠为失败部分'}
+  };
+  function renderExec(range){
+    var chart=document.getElementById('execChart');
+    if(!chart)return;
+    var d=execData[range];
+    chart.innerHTML='<span class="gridline" style="top:25%"></span><span class="gridline" style="top:50%"></span><span class="gridline" style="top:75%"></span>';
+    d.labels.forEach(function(label,i){
+      var col=document.createElement('div');col.className='bar-col';
+      var num=document.createElement('div');num.className='bar-num';num.textContent=d.totals[i];
+      var stack=document.createElement('div');stack.className='bar-stack';
+      stack.style.height=Math.max(8,(d.totals[i]/d.max)*100)+'%';
+      var fails=document.createElement('div');fails.className='fails';
+      fails.style.height=(d.fails[i]/d.totals[i]*100)+'%';
+      stack.appendChild(fails);
+      var lab=document.createElement('div');lab.className='bar-label';lab.textContent=label;
+      col.appendChild(num);col.appendChild(stack);col.appendChild(lab);
+      chart.appendChild(col);
+    });
+    document.getElementById('execSub').textContent=d.sub;
+  }
+  document.querySelectorAll('#execRange button').forEach(function(b){
+    b.addEventListener('click',function(){
+      document.querySelectorAll('#execRange button').forEach(function(x){x.classList.remove('on')});
+      b.classList.add('on');
+      renderExec(b.getAttribute('data-range'));
+    });
+  });
+  renderExec('7');
+
+  showPage('auto');setAutoTab('rules');setSysTab('params');
+})();
+</script>
+</body>
+</html>

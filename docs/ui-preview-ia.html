@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AutoLoop 社区版 · IA 调整预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f7fb;color:#0f172a;font-size:14px}
+button{font:inherit}
+.layout{display:flex;min-height:100vh}
+.side{width:216px;flex:0 0 216px;background:#fff;border-right:1px solid #e6ebf2;padding:20px 14px;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 22px}
+.logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;letter-spacing:.5px;box-shadow:0 4px 12px rgba(37,99,235,.25)}
+.bname{font-size:15px;font-weight:750;line-height:1.2}
+.bver{font-size:11px;color:#94a3b8;margin-top:2px}
+.menu{display:flex;flex-direction:column;gap:4px}
+.nav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 11px;border-radius:9px;color:#526077;text-decoration:none;font-size:13.5px;border-left:3px solid transparent;cursor:pointer}
+.nav:hover{background:#f8fafc;color:#2563eb}
+.nav.on{background:#eff6ff;color:#1d4ed8;font-weight:700;border-left-color:#2563eb}
+.nav .badge{min-width:19px;height:18px;padding:0 6px;border-radius:99px;background:#eef2f7;color:#64748b;font-size:11px;display:inline-flex;align-items:center;justify-content:center}
+.nav.on .badge{background:#dbeafe;color:#1d4ed8}
+.badge.warn{background:#fff7ed;color:#c2410c}
+.sidefoot{margin-top:auto;border-top:1px solid #eef2f7;padding:14px 8px 0;display:flex;align-items:center;gap:8px;color:#64748b;font-size:12px}
+.avatar{width:26px;height:26px;border-radius:50%;background:#e0ecff;color:#1d4ed8;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px}
+.main{flex:1;min-width:0;padding:24px 28px 40px;max-width:1240px}
+.hd{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}
+.hd h1{margin:0;font-size:23px;letter-spacing:-.2px}
+.hd .sub{color:#748196;font-size:12.5px;margin-top:5px}
+.hd-ops{display:flex;gap:9px;align-items:center}
+.btn{border:1px solid #dbe3ee;background:#fff;color:#2563eb;padding:8px 13px;border-radius:8px;cursor:pointer;font-size:13px;line-height:1.2}
+.btn.primary{background:#2563eb;border-color:#2563eb;color:#fff;box-shadow:0 4px 12px rgba(37,99,235,.2)}
+.btn.ghost{color:#475569;border-color:#e2e8f0}
+.segmented{display:flex;align-items:center;gap:6px;background:#fff;border:1px solid #e6ebf2;border-radius:12px;padding:5px;margin-bottom:18px;width:max-content;min-width:420px}
+.seg{position:relative;padding:9px 18px;border-radius:8px;color:#64748b;font-size:13.5px;cursor:pointer;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.seg:hover{background:#f8fafc;color:#334155}
+.seg.on{background:#eff6ff;color:#1d4ed8;font-weight:700;box-shadow:inset 0 0 0 1px #dbeafe}
+.seg .count{min-width:18px;height:18px;border-radius:99px;background:#f1f5f9;color:#64748b;font-size:11px;display:inline-flex;align-items:center;justify-content:center;padding:0 5px}
+.seg.on .count{background:#dbeafe;color:#1d4ed8}
+.seg .count.warn{background:#fff7ed;color:#c2410c}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.kpi{background:#fff;border:1px solid #e6ebf2;border-radius:12px;padding:13px 15px}
+.kpi span{font-size:12px;color:#718096}
+.kpi b{display:block;font-size:22px;margin-top:4px;letter-spacing:-.4px}
+.kpi em{font-style:normal;font-size:11px;color:#94a3b8;margin-left:6px}
+.kpi .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-right:5px;vertical-align:1px}
+.card{background:#fff;border:1px solid #e6ebf2;border-radius:13px;overflow:hidden}
+.toolbar{display:flex;align-items:center;gap:9px;padding:13px 15px;border-bottom:1px solid #eef2f7;flex-wrap:wrap}
+.select,.search{border:1px solid #dbe3ee;background:#fff;border-radius:8px;padding:7px 10px;color:#475569;font-size:12.5px}
+.search{width:220px}
+.toolbar .right{margin-left:auto;display:flex;gap:8px}
+.table{width:100%;border-collapse:collapse}
+th{font-size:12px;color:#718096;font-weight:600;text-align:left;padding:10px 15px;background:#fbfcfe;border-bottom:1px solid #eef2f7;white-space:nowrap}
+td{padding:13px 15px;border-bottom:1px solid #f1f5f9;vertical-align:middle;font-size:13px}
+tr:last-child td{border-bottom:none}
+.rule{display:flex;gap:10px;align-items:flex-start}
+.ric{width:32px;height:32px;border-radius:9px;background:#eff6ff;color:#2563eb;display:flex;align-items:center;justify-content:center;font-size:14px;flex:none}
+.rt{font-weight:650;color:#0f172a}
+.rm{font-size:11.5px;color:#94a3b8;margin-top:3px;max-width:460px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:6px;font-size:11.5px;background:#f1f5f9;color:#475569;white-space:nowrap}
+.tag.green{background:#ecfdf3;color:#15803d}
+.tag.blue{background:#eff6ff;color:#1d4ed8}
+.tag.amber{background:#fffbeb;color:#b45309}
+.tag.red{background:#fef2f2;color:#b91c1c}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569}
+.ops{display:flex;gap:8px}
+.link{color:#2563eb;font-size:12.5px;text-decoration:none;cursor:pointer}
+.link.muted{color:#94a3b8}
+.section-title{font-size:14px;font-weight:750;color:#334155;margin:22px 0 9px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.set-card{background:#fff;border:1px solid #e6ebf2;border-radius:13px;overflow:hidden}
+.card-h{padding:14px 17px 10px;font-size:13.5px;font-weight:750;color:#334155;border-bottom:1px solid #f1f5f9;display:flex;justify-content:space-between;align-items:center}
+.card-h .hint{font-size:11.5px;color:#94a3b8;font-weight:400}
+.set-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 17px;border-bottom:1px solid #f1f5f9}
+.set-row:last-child{border-bottom:none}
+.set-label{font-size:13.5px;font-weight:650;color:#0f172a}
+.set-hint{font-size:11.5px;color:#718096;margin-top:3px;line-height:1.55;max-width:330px}
+.set-ctrl{display:flex;align-items:center;gap:7px;flex:none}
+.select.wide{min-width:128px}
+.num{width:70px;border:1px solid #dbe3ee;border-radius:7px;padding:7px 9px;text-align:center;font-size:13px}
+.savebar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;background:#fff;border:1px solid #e6ebf2;border-radius:12px;padding:13px 16px;color:#718096;font-size:12px}
+.savebar .left{display:flex;gap:8px;align-items:center}
+.savedot{width:7px;height:7px;border-radius:50%;background:#22c55e}
+.tokenbox{padding:15px 17px;border-bottom:1px solid #f1f5f9;display:flex;justify-content:space-between;align-items:center;gap:16px;background:#fbfcfe}
+.tokenbox .left{display:flex;align-items:center;gap:9px;color:#475569;font-size:12px}
+.switch{width:38px;height:22px;border-radius:99px;background:#2563eb;position:relative;flex:none}
+.switch::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;top:3px;right:3px}
+.tip{margin-top:14px;background:#f8fafc;border:1px dashed #dbe3ee;border-radius:9px;padding:10px 13px;color:#718096;font-size:11.5px;line-height:1.6}
+.mock-label{position:fixed;right:18px;bottom:12px;color:#a0aec0;font-size:10px;letter-spacing:.4px}
+@media(max-width:1100px){.kpis{grid-template-columns:repeat(2,1fr)}.grid2{grid-template-columns:1fr}.search{width:160px}}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">AA</div>
+      <div><div class="bname">agent-autoloop</div><div class="bver">社区版 · 任务管理</div></div>
+    </div>
+    <nav class="menu">
+      <a class="nav" data-nav="overview"><span>概览</span></a>
+      <a class="nav" data-nav="goals"><span>目标</span></a>
+      <a class="nav" data-nav="auto"><span>自动化任务</span><span class="badge">6</span></a>
+      <a class="nav" data-nav="system"><span>系统管理</span></a>
+    </nav>
+    <div class="sidefoot"><span class="avatar">管</span><span>管理员</span></div>
+  </aside>
+
+  <main class="main" id="page-auto">
+    <div class="hd">
+      <div>
+        <h1>自动化任务</h1>
+        <div class="sub">任务规则、执行记录、待拍板集中在一页，按标签切换</div>
+      </div>
+      <div class="hd-ops">
+        <button class="btn ghost">导出备份</button>
+        <button class="btn primary">+ 新建自动化任务</button>
+      </div>
+    </div>
+
+    <div class="segmented">
+      <div class="seg on"><span>任务规则</span><span class="count">6</span></div>
+      <div class="seg"><span>执行记录</span><span class="count">18</span></div>
+      <div class="seg"><span>待拍板</span><span class="count warn">3</span></div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><span>启用中的规则</span><b>6</b></div>
+      <div class="kpi"><span>运行中</span><b><span class="dot"></span>2</b></div>
+      <div class="kpi"><span>今日执行</span><b>18<em>次</em></b></div>
+      <div class="kpi"><span>待拍板</span><b style="color:#c2410c">3<em>条</em></b></div>
+    </div>
+
+    <div class="card">
+      <div class="toolbar">
+        <select class="select"><option>全部触发类型</option><option>定时</option><option>文件变化</option><option>外部事件</option></select>
+        <input class="search" placeholder="任务名（模糊匹配）">
+        <div class="right">
+          <button class="btn ghost">导入任务</button>
+          <button class="btn ghost">刷新</button>
+        </div>
+      </div>
+      <table class="table">
+        <thead><tr><th>任务</th><th>触发</th><th>Agent</th><th>最近执行</th><th>状态</th><th></th></tr></thead>
+        <tbody>
+          <tr>
+            <td><div class="rule"><div class="ric">日</div><div><div class="rt">每日站会纪要</div><div class="rm">汇总站会记录，整理待办与风险，发到项目群</div></div></div></td>
+            <td><span class="tag blue">定时 · 每天 09:30</span></td>
+            <td class="mono">mockagent</td>
+            <td><div>今天 09:32</div><div class="rm">耗时 1m 24s</div></td>
+            <td><span class="tag green">已完成</span></td>
+            <td><div class="ops"><a class="link">详情</a><a class="link muted">停用</a></div></td>
+          </tr>
+          <tr>
+            <td><div class="rule"><div class="ric">PR</div><div><div class="rt">PR 评论监控</div><div class="rm">监听仓库新评论，判断是否需要回复或转任务</div></div></div></td>
+            <td><span class="tag amber">外部事件 · pull_request</span></td>
+            <td class="mono">form-check</td>
+            <td><div>今天 08:48</div><div class="rm">耗时 42s</div></td>
+            <td><span class="tag green">已完成</span></td>
+            <td><div class="ops"><a class="link">详情</a><a class="link muted">停用</a></div></td>
+          </tr>
+          <tr>
+            <td><div class="rule"><div class="ric">周</div><div><div class="rt">周报汇总</div><div class="rm">每周五汇总本周执行结果，生成周报草稿</div></div></div></td>
+            <td><span class="tag blue">定时 · 每周五 18:00</span></td>
+            <td class="mono">mockagent</td>
+            <td><div>11-27 18:02</div><div class="rm">耗时 2m 08s</div></td>
+            <td><span class="tag amber">待拍板</span></td>
+            <td><div class="ops"><a class="link">去处理</a><a class="link muted">停用</a></div></td>
+          </tr>
+          <tr>
+            <td><div class="rule"><div class="ric">文</div><div><div class="rt">文档变更跟进</div><div class="rm">监控目录变更，自动生成变更说明</div></div></div></td>
+            <td><span class="tag">文件变化 · docs/</span></td>
+            <td class="mono">form-check</td>
+            <td><div>今天 07:15</div><div class="rm">耗时 36s</div></td>
+            <td><span class="tag red">失败</span></td>
+            <td><div class="ops"><a class="link">重跑</a><a class="link muted">停用</a></div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="tip">切到「执行记录」看每次运行的证据链；切到「待拍板」集中处理需要你拍板的卡片。左侧不再单独占三个菜单项。</div>
+  </main>
+
+  <main class="main" id="page-system" hidden>
+    <div class="hd">
+      <div>
+        <h1>系统管理</h1>
+        <div class="sub">系统参数、访问令牌、Agent、通知通道与备份统一管理</div>
+      </div>
+      <div class="hd-ops"><button class="btn primary">保存修改</button></div>
+    </div>
+
+    <div class="segmented" style="min-width:640px">
+      <div class="seg on">系统参数</div>
+      <div class="seg">访问令牌<span class="count">2</span></div>
+      <div class="seg">Agent 管理<span class="count">2</span></div>
+      <div class="seg">通知通道</div>
+      <div class="seg">备份与日志</div>
+    </div>
+
+    <div class="grid2">
+      <div class="set-card">
+        <div class="card-h">访问与安全 <span class="hint">保存后立即生效</span></div>
+        <div class="set-row">
+          <div><div class="set-label">访问鉴权</div><div class="set-hint">打开后管理台要口令；关闭只适合本机自用，监听非 127.0.0.1 时不允许关闭。</div></div>
+          <div class="set-ctrl"><div class="switch"></div><span class="tag green">已开启</span></div>
+        </div>
+        <div class="set-row">
+          <div><div class="set-label">主口令</div><div class="set-hint">口令和临时令牌都只存哈希，明文只在生成时显示一次。</div></div>
+          <div class="set-ctrl"><button class="btn ghost">重新生成</button></div>
+        </div>
+        <div class="set-row">
+          <div><div class="set-label">监听地址</div><div class="set-hint">当前仅本机可访问。改公网地址前先确认反向代理与 HTTPS。</div></div>
+          <div class="set-ctrl"><span class="mono">127.0.0.1:4177</span></div>
+        </div>
+      </div>
+
+      <div class="set-card">
+        <div class="card-h">执行与保留 <span class="hint">范围与上限</span></div>
+        <div class="set-row">
+          <div><div class="set-label">同时跑几个任务</div><div class="set-hint">默认 2，范围 1–8；调大前先确认 Agent 端和机器扛得住。</div></div>
+          <div class="set-ctrl"><input class="num" value="2"></div>
+        </div>
+        <div class="set-row">
+          <div><div class="set-label">执行记录保留</div><div class="set-hint">超过天数的记录会在清理时删除，备份不受影响。</div></div>
+          <div class="set-ctrl"><input class="num" value="30"><span class="tag">天</span></div>
+        </div>
+        <div class="set-row">
+          <div><div class="set-label">失败自动重试</div><div class="set-hint">失败后按间隔重试；仍失败则标记为失败并通知。</div></div>
+          <div class="set-ctrl"><input class="num" value="2"><span class="tag">次</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-title">通知与提示</div>
+    <div class="set-card">
+      <div class="set-row">
+        <div><div class="set-label">通知内容</div><div class="set-hint">执行结果、待拍板提醒、通知里带链接，可分别开关。</div></div>
+        <div class="set-ctrl"><span class="tag green">执行结果</span><span class="tag green">待拍板</span><span class="tag green">带链接</span></div>
+      </div>
+      <div class="set-row">
+        <div><div class="set-label">通知通道</div><div class="set-hint">桌面、Webhook、飞书机器人；复杂通道原样保留。</div></div>
+        <div class="set-ctrl"><span class="tag blue">桌面</span><span class="tag blue">飞书机器人</span><button class="btn ghost">配置</button></div>
+      </div>
+    </div>
+
+    <div class="section-title">备份与日志</div>
+    <div class="set-card">
+      <div class="set-row">
+        <div><div class="set-label">自动备份</div><div class="set-hint">每次启动自动备份规则、目标、数据库与令牌表，保留最近 30 份。</div></div>
+        <div class="set-ctrl"><span class="tag green">最近备份 18:30</span><button class="btn ghost">立即备份</button></div>
+      </div>
+      <div class="set-row">
+        <div><div class="set-label">日志</div><div class="set-hint">导出运行日志用于排查；不包含令牌明文和 Agent 敏感输出。</div></div>
+        <div class="set-ctrl"><button class="btn ghost">导出日志</button></div>
+      </div>
+    </div>
+
+    <div class="savebar"><div class="left"><span class="savedot"></span>参数已同步到内存，标注「立即生效」的项目无需重启</div><div><button class="btn ghost">恢复默认</button><button class="btn primary">保存修改</button></div></div>
+  </main>
+</div>
+<div class="mock-label">UI PREVIEW · 1440</div>
+<script>
+const view = new URLSearchParams(location.search).get('view') || 'auto';
+const navAuto = document.querySelector('[data-nav="auto"]');
+const navSys = document.querySelector('[data-nav="system"]');
+const pageAuto = document.getElementById('page-auto');
+const pageSys = document.getElementById('page-system');
+if(view === 'system'){
+  navAuto.classList.remove('on'); navSys.classList.add('on');
+  pageAuto.hidden = true; pageSys.hidden = false;
+}else{
+  navAuto.classList.add('on'); navSys.classList.remove('on');
+  pageAuto.hidden = false; pageSys.hidden = true;
+}
+</script>
+</body>
+</html>

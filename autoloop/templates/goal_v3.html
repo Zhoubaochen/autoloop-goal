@@ -4,18 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>目标</title>
-<link rel="stylesheet" href="/static/css/base.css?v=0.20.3">
+<link rel="stylesheet" href="/static/css/base.css?v={{ version }}">
 <link rel="stylesheet" href="/static/css/mock.css?v=0.19.71">
 <style>
-.v3-shell{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
-.v3-tabs{display:flex;align-items:center;gap:18px;border-bottom:1px solid #e2e8f0;margin:0 0 14px;flex-wrap:wrap}
-.v3-tab{position:relative;border:0;background:none;padding:0 0 9px;font:inherit;font-size:13px;color:#64748b;border-bottom:2px solid transparent;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
-.v3-tab:hover{color:#2563eb}
-.v3-tab.on{color:#2563eb;font-weight:600;border-bottom-color:#2563eb}
-.v3-tab-count{min-width:18px;height:17px;padding:0 5px;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:10.5px;font-weight:400;display:inline-flex;align-items:center;justify-content:center}
-.v3-tab.on .v3-tab-count{background:#eff6ff;color:#2563eb}
-.v3-main{padding:0}
-.v3-top{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:10px}
+.v3-shell{max-width:none;margin:0;padding:0}
+.v3-listtabs{margin-bottom:14px}
+.v3-listtabs[hidden]{display:none}
+.v3-top{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:14px}
 .v3-top h1{font-size:21px;margin:0;line-height:1.3}
 .v3-meta{font-size:12px;color:#64748b;margin-top:3px;display:flex;gap:8px;flex-wrap:wrap}
 .v3-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -102,8 +97,6 @@
 .v3-check-pill.pass{background:#f0fdf4;color:#15803d}.v3-check-pill.fail{background:#fef2f2;color:#b91c1c}.v3-check-pill.skipped{background:#f1f5f9;color:#64748b}
 .v3-toast{position:fixed;right:20px;bottom:20px;background:#0f172a;color:#fff;border-radius:8px;padding:9px 13px;font-size:12px;opacity:0;transform:translateY(6px);pointer-events:none;transition:.18s;z-index:10}
 .v3-toast.on{opacity:1;transform:none}.v3-toast.err{background:#991b1b}
-.v3-actions .btn{font:inherit;font-size:12.5px;border-radius:8px;padding:8px 13px;cursor:pointer;border:1px solid #dbe3ee;background:#fff;color:#334155}
-.v3-actions .btn.primary{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600}
 .v3-actions .btn:disabled{opacity:.55;cursor:default}
 .v3-goal-list{display:grid;gap:9px}
 .v3-list-card{padding:0;border:0;background:transparent}
@@ -127,7 +120,7 @@
 .v3-history-head h2{font-size:15px;margin:0}
 .v3-history-head span{font-size:11px;color:#64748b}
 .v3-table-wrap{overflow:auto}
-@media(max-width:820px){.v3-shell{padding:18px 14px 60px}.v3-form{grid-template-columns:1fr}.v3-form label{padding-top:0}.v3-run-grid{grid-template-columns:1fr}.v3-check-head{display:none}.v3-check-row{grid-template-columns:36px 70px minmax(0,1fr);gap:6px}.v3-check-row .deps{grid-column:2 / -1}.v3-check-row .test{grid-column:2}.v3-check-row .del{grid-column:3;justify-self:end}}
+@media(max-width:820px){.v3-form{grid-template-columns:1fr}.v3-form label{padding-top:0}.v3-run-grid{grid-template-columns:1fr}.v3-check-head{display:none}.v3-check-row{grid-template-columns:36px 70px minmax(0,1fr);gap:6px}.v3-check-row .deps{grid-column:2 / -1}.v3-check-row .test{grid-column:2}.v3-check-row .del{grid-column:3;justify-self:end}}
 
 
 .v3-cwd-row{display:flex;gap:8px;align-items:center}
@@ -216,6 +209,11 @@
       {% include '_userbox.html' %}
     </div>
   </header>
+  <div class="autotabs v3-listtabs" id="listTabs" role="tablist" hidden>
+    <button class="autotab" id="ltabActive" type="button" role="tab" onclick="switchListTab('active')">目标列表<span class="cnt" id="ltabActiveCount">0</span></button>
+    <button class="autotab" id="ltabArchived" type="button" role="tab" onclick="switchListTab('archived')">已归档<span class="cnt" id="ltabArchivedCount">0</span></button>
+    <button class="autotab" id="ltabMock" type="button" role="tab" onclick="switchListTab('mock')">Mock 请求</button>
+  </div>
   <div class="v3-actionbar"><div class="v3-actions" id="actions"></div></div>
   <main id="main"></main>
 </div>
@@ -319,9 +317,9 @@ async function openGoal(goalId){
 function actions(){
   const p=state.goal, g=p&&p.goal, r=p&&p.run;
   const back='<button class="btn" onclick="backToList()">← 目标列表</button>';
-  const fresh=CAN_EDIT?'<button class="btn" onclick="newGoal()">新建目标</button>':'';
+  const fresh=CAN_EDIT?'<button class="btn" onclick="newGoal()">+ 新建目标</button>':'';
   if(state.create) return '';
-  if(!g) return CAN_EDIT?'<button class="btn primary" onclick="newGoal()">新建目标</button>':'';
+  if(!g) return CAN_EDIT?'<button class="btn primary" onclick="newGoal()">+ 新建目标</button>':'';
   if(g.status==='ready') return back+(CAN_EDIT?'<button class="btn" onclick="editGoal()">编辑定义</button><button class="btn primary" onclick="startRun()">开始执行</button>':'');
   if(g.status==='running'||g.status==='verifying'||g.status==='reviewing'){
     const label=g.status==='running'?'执行中':g.status==='verifying'?'验收中':'Agent 复核中';
@@ -370,13 +368,19 @@ function statusTone(s){
   return 'gray';
 }
 function cutText(v,n){const s=String(v==null?'':v);return s.length>n?s.slice(0,n)+'…':s;}
-function renderListTabs(activeN,archivedN){
-  const tab=state.listTab||'active';
-  return `<div class="v3-tabs" role="tablist">
-    <button class="v3-tab ${tab==='active'?'on':''}" type="button" role="tab" aria-selected="${tab==='active'}" onclick="switchListTab('active')">目标列表 <span class="v3-tab-count">${activeN}</span></button>
-    <button class="v3-tab ${tab==='archived'?'on':''}" type="button" role="tab" aria-selected="${tab==='archived'}" onclick="switchListTab('archived')">已归档 <span class="v3-tab-count">${archivedN}</span></button>
-    <button class="v3-tab ${tab==='mock'?'on':''}" type="button" role="tab" aria-selected="${tab==='mock'}" onclick="switchListTab('mock')">Mock 请求 <span class="v3-tab-count" id="navMock" hidden>0</span></button>
-  </div>`;
+function setListTabs(show,activeN,archivedN,tab){
+  const box=$('#listTabs');if(!box)return;
+  box.hidden=!show;
+  if(!show)return;
+  const cur=tab||state.listTab||'active';
+  const ids={active:'#ltabActive',archived:'#ltabArchived',mock:'#ltabMock'};
+  Object.keys(ids).forEach(k=>{
+    const b=$(ids[k]);if(!b)return;
+    b.classList.toggle('on',k===cur);
+    b.setAttribute('aria-selected',k===cur?'true':'false');
+  });
+  $('#ltabActiveCount').textContent=activeN;
+  $('#ltabArchivedCount').textContent=archivedN;
 }
 function switchListTab(tab){
   state.listTab=tab;
@@ -406,12 +410,12 @@ function goalRowsHtml(rows,emptyText){
     </div>`;
   }).join(''):`<div class="v3-goal-empty">${emptyText}</div>`;
 }
-function renderMockPage(tabs){
+function renderMockPage(){
   $('#pageTitle').textContent='Mock 请求';
-  $('#pageMeta').innerHTML='<span>mock-agent 请求台</span><span>填写响应后调用方会流式收到</span>';
+  $('#pageMeta').innerHTML='';
   $('#actions').innerHTML='<button class="btn" onclick="loadMockRequests(true)">刷新</button>';
   try{mockCards.clear();}catch(e){}
-  $('#main').innerHTML=`${tabs}<section class="v3-card on" id="panel-mock">
+  $('#main').innerHTML=`<section class="v3-card on" id="panel-mock">
     <div class="mock-top">
       <div>
         <div class="sub-h">Mock Agent 请求台</div>
@@ -429,19 +433,21 @@ function renderList(){
   const all=state.list||[];
   const active=all.filter(g=>g.status!=='archived');
   const archived=all.filter(g=>g.status==='archived');
-  if((state.listTab||'active')==='mock'){
-    renderMockPage(renderListTabs(active.length,archived.length));
+  const listTab=state.listTab||'active';
+  setListTabs(true,active.length,archived.length,listTab);
+  if(listTab==='mock'){
+    renderMockPage();
     return;
   }
-  const isArchive=state.listTab==='archived';
+  const isArchive=listTab==='archived';
   const rows=isArchive?archived:active;
   $('#pageTitle').textContent=isArchive?'已归档目标':'目标列表';
   $('#pageMeta').innerHTML='';
-  $('#actions').innerHTML=isArchive||!CAN_EDIT?'':'<button class="btn primary" onclick="newGoal()">新建目标</button>';
+  $('#actions').innerHTML=isArchive||!CAN_EDIT?'':'<button class="btn" onclick="newGoal()">+ 新建目标</button>';
   const body=goalRowsHtml(rows,isArchive
     ?'还没有已归档目标。目标验收通过并确认归档后会出现在这里。'
-    :'还没有目标。点右上角「新建目标」创建第一个。');
-  $('#main').innerHTML=`${renderListTabs(active.length,archived.length)}<section class="v3-card v3-list-card">
+    :'还没有目标。点上方「新建目标」创建第一个。');
+  $('#main').innerHTML=`<section class="v3-card v3-list-card">
     <div class="v3-goal-list">${body}</div>
   </section>`;
 }
@@ -485,6 +491,7 @@ function renderHistory(){
 }
 function renderCreate(g){
   const edit=!!g;
+  setListTabs(false);
   $('#pageTitle').textContent=edit?'编辑目标定义':'新建目标';
   $('#pageMeta').innerHTML=edit
     ?'<span class="v3-tag">待执行</span><span>未运行过的目标可修改定义和检查规则</span>'
@@ -790,6 +797,7 @@ function renderReview(p){
 }
 function renderGoal(){
   const p=state.goal;if(!p||!p.goal) return;
+  setListTabs(false);
   const g=p.goal;
   const rejects=(state.history||[]).filter(h=>h.status==='rejected'||(h.review&&h.review.status==='rejected')).length;
   $('#pageTitle').textContent=g.title||g.id;
@@ -866,7 +874,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeDirPicker();cl
 window.__DEFAULT_CWD={{ default_cwd|tojson }};
 load();
 </script>
-<script src="/static/js/userbox.js?v=0.20.2"></script>
-<script src="/static/js/mock.js?v=0.19.71"></script>
+<script src="/static/js/userbox.js?v={{ version }}"></script>
+<script src="/static/js/mock.js?v={{ version }}"></script>
 </body>
 </html>

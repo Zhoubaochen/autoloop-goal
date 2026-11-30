@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>agent-autoloop · 任务管理</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}?v=0.20.3">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}?v={{ version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/mock.css') }}?v=0.19.71">
 </head>
 <body>
@@ -23,36 +23,63 @@
       </div>
     </div>
 
+    <div class="autotabs" id="autoTabs"{% if active not in ['rules', 'jobs', 'cards'] %} style="display:none"{% endif %}>
+      <button class="autotab{% if active == 'rules' %} on{% endif %}" data-panel="rules" onclick="switchPanel('rules')">任务规则</button>
+      <button class="autotab{% if active == 'jobs' %} on{% endif %}" data-panel="jobs" onclick="switchPanel('jobs')">执行记录</button>
+      <button class="autotab{% if active == 'cards' %} on{% endif %}" data-panel="cards" onclick="switchPanel('cards')">待拍板<span class="cnt" id="autoCardsCount">0</span></button>
+    </div>
+
     <!-- 概览 -->
     <div class="panel on" id="panel-overview">
-      <div class="kpis" id="dashKpi"></div>
-      <div class="quick" style="margin:10px 0 0">
-        <button class="btn admin-only" onclick="openForm()">新建自动化任务</button>
-        <button class="btn" onclick="switchPanel('cards')">处理待拍板</button>
-        <button class="btn" onclick="loadOverview()">刷新</button>
+      <div class="dash-top">
+        <div class="kpis ops" id="dashKpi"></div>
+        <div class="quick" style="margin:0 0 0 auto">
+          <button class="btn admin-only" onclick="openForm()">新建自动化任务</button>
+          <button class="btn" onclick="switchPanel('cards')">处理待拍板</button>
+          <button class="btn" onclick="loadOverview()">刷新</button>
+        </div>
       </div>
       <div class="dash-grid">
         <div class="dash-card">
-          <div class="dash-h">近 7 天执行
-            <span class="dash-legend">
-              <span><i style="background:#16a34a"></i>完成</span>
-              <span><i style="background:#dc2626"></i>失败</span>
-              <span><i style="background:#94a3b8"></i>停止</span>
+          <div class="dash-h">任务执行量
+            <span class="dash-range" id="dashRange">
+              <button class="on" data-days="7" onclick="setDashDays(7)">近 7 天</button>
+              <button data-days="30" onclick="setDashDays(30)">近 30 天</button>
             </span>
           </div>
           <div id="dashTrend"></div>
+          <div class="dash-legend" style="margin-top:2px">
+            <span><i style="background:#16a34a"></i>完成</span>
+            <span><i style="background:#dc2626"></i>失败</span>
+            <span><i style="background:#94a3b8"></i>停止</span>
+            <span><i style="background:#cbd5e1"></i>排队/运行</span>
+          </div>
         </div>
-        <div class="dash-card">
-          <div class="dash-h">状态分布</div>
-          <div id="dashStatus"></div>
-        </div>
-      </div>
-      <div class="dash-grid answerers">
         <div class="dash-card admin-only" id="dashAnswererCard">
-          <div class="dash-h">拍板人分布
+          <div class="dash-h">拍板分布
             <span class="dash-legend" id="dashAnswererSub">近 7 天</span>
           </div>
           <div id="dashAnswerers"></div>
+        </div>
+      </div>
+      <div class="dash-grid">
+        <div class="dash-card">
+          <div class="dash-h">目标达成进度
+            <span class="dash-legend">按最近一轮验收检查计算</span>
+          </div>
+          <div id="dashGoalProgress"></div>
+        </div>
+        <div class="dash-card">
+          <div class="dash-h">退回记录
+            <span class="dash-legend" id="dashRejectSub">最近打回</span>
+          </div>
+          <div id="dashRejects"></div>
+        </div>
+      </div>
+      <div class="dash-grid answerers">
+        <div class="dash-card">
+          <div class="dash-h">状态分布</div>
+          <div id="dashStatus"></div>
         </div>
         <div class="dash-card">
           <div class="dash-h">按任务
@@ -93,11 +120,6 @@
 
     <!-- 执行记录 -->
     <div class="panel" id="panel-jobs">
-      <div class="jtabs">
-        <div class="jtab on" id="jtabJobs" onclick="switchJobsTab('jobs')">执行记录<span class="cnt" id="jtabJobsCount">0</span></div>
-        <div class="jtab admin-only" id="jtabAnswers" onclick="switchJobsTab('answers')">拍板记录<span class="cnt" id="jtabAnswersCount">0</span></div>
-        <div class="jtab-sum" id="jobTabSummary"></div>
-      </div>
       <div class="guest-only muted" style="font-size:12px;margin-bottom:8px">
         当前是临时口令，只显示「公开」规则的执行记录；私有规则对你不可见。
       </div>
@@ -124,15 +146,6 @@
         <input id="jobRuleFilter" placeholder="按任务名筛选" oninput="jobFilterChanged()"
           style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;width:180px">
       </div>
-      <div id="answerFilterBar" style="display:none;gap:8px;margin-bottom:10px;flex-wrap:wrap">
-        <select id="answerHolderFilter" onchange="answerFilterChanged(true)"
-          style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;max-width:220px">
-          <option value="">全部拍板人</option>
-        </select>
-        <input id="answerQ" placeholder="按任务名 / 执行编号筛选" oninput="answerFilterChanged(false)"
-          style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;width:220px">
-        <span class="muted" style="font-size:12px;margin-left:auto;align-self:center">按拍板时间倒序</span>
-      </div>
       <div id="jobsBox"></div>
     </div>
 
@@ -156,7 +169,24 @@
 
     <!-- 待拍板 -->
     <div class="panel" id="panel-cards">
+      <div class="jtabs">
+        <div class="jtab on" id="ctabPending" onclick="switchCardsTab('pending')">待处理<span class="cnt" id="ctabPendingCount">0</span></div>
+        <div class="jtab admin-only" id="ctabAnswers" data-legacy="jtabAnswers" onclick="switchCardsTab('answers')">拍板记录<span class="cnt" id="ctabAnswersCount">0</span></div>
+        <div class="jtab-sum" id="cardsTabSummary"></div>
+      </div>
       <div id="cardsBox"></div>
+      <div id="cardsAnswerArea" style="display:none">
+        <div id="answerFilterBar" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+          <select id="answerHolderFilter" onchange="answerFilterChanged(true)"
+            style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;max-width:220px">
+            <option value="">全部拍板人</option>
+          </select>
+          <input id="answerQ" placeholder="按任务名 / 执行编号筛选" oninput="answerFilterChanged(false)"
+            style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;width:220px">
+          <span class="muted" style="font-size:12px;margin-left:auto;align-self:center">按拍板时间倒序</span>
+        </div>
+        <div id="cardsAnswerBox"></div>
+      </div>
     </div>
 
     <!-- 访问令牌 -->
@@ -856,20 +886,21 @@
 
 
 <script>window.__DEFAULT_CWD = {{ default_cwd|tojson }};</script>
-<script src="{{ url_for('static', filename='js/userbox.js') }}?v=0.20.2"></script>
-<script src="{{ url_for('static', filename='js/core.js') }}?v=0.20.2"></script>
-<script src="{{ url_for('static', filename='js/dashboard.js') }}?v=0.19.68"></script>
-<script src="{{ url_for('static', filename='js/tasks.js') }}?v=0.19.68"></script>
-<script src="{{ url_for('static', filename='js/mock.js') }}?v=0.19.71"></script>
+<script src="{{ url_for('static', filename='js/userbox.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='js/core.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='js/dashboard.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='js/tasks.js') }}?v={{ version }}"></script>
+<script src="{{ url_for('static', filename='js/mock.js') }}?v={{ version }}"></script>
 <div id="agentBusy" class="agent-busy" hidden aria-live="polite"><span class="agent-busy-spin"></span><span id="agentBusyText">Agent 正在处理…</span><span id="agentBusyElapsed" class="agent-busy-elapsed"></span></div>
 <script>
 window.addEventListener('DOMContentLoaded',function(){
-  const panel=new URLSearchParams(location.search).get('panel');
-  if(panel && typeof switchPanel==='function'){ switchPanel(panel); }
+  const panel=new URLSearchParams(location.search).get('panel') || 'overview';
+  if(typeof switchPanel==='function'){ switchPanel(panel); }
 });
 </script>
 </body>
 </html>
+
 
 
 

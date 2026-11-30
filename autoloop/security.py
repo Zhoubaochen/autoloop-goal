@@ -139,13 +139,15 @@ class Guard:
                  extra_hosts: tuple[str, ...] = (), token_provider=None,
                  require_auth: bool = True, local_key: str = "",
                  token_ever_provider=None, session_reader=None,
-                 source_key: str = ""):
+                 source_key: str = "", usage_recorder=None):
         self.bind = (bind_host or "").strip().lower()
         self.port = int(port or 0)
         self.token_hash = (token_hash or "").strip()
         self.local_key = (local_key or "").strip()
         self.provider = token_provider
         self.ever_provider = token_ever_provider
+        # 临时令牌校验通过时回调 webapp，记最近使用时间 / 来源 IP / 次数
+        self.usage_recorder = usage_recorder
         # sid -> 会话记录（sessions.SessionStore.get），由 webapp 注入
         self.session_reader = session_reader
         # 外部事件入口（/v1/events）专用的 sourceKey：只对那一条路径算有效凭据，
@@ -159,6 +161,7 @@ class Guard:
         # 口令校验一次要几十毫秒，同机反复请求（尤其 /v1/*）不能每次都算：
         # 验过一次就记下来（admin / guest / 不认），口令或令牌表变了就清空
         self._verified: dict[str, str] = {}
+        self._verified_tid: dict[str, str] = {}
         self._temp_sig = ""
 
     def set_require_auth(self, value: bool) -> None:
@@ -168,6 +171,7 @@ class Guard:
         """运行时换了主口令（页面里生成新的），哈希与缓存一起换掉。"""
         self.token_hash = (value or "").strip()
         self._verified.clear()
+        self._verified_tid.clear()
 
     def set_local_key(self, value: str) -> None:
         self.local_key = (value or "").strip()
@@ -212,10 +216,13 @@ class Guard:
         if sig != self._temp_sig:
             self._temp_sig = sig
             self._verified.clear()
+            self._verified_tid.clear()
         cached = self._verified.get(got)
         if cached is not None:
+            self._record_use(self._verified_tid.get(got))
             return cached
         role = ""
+        matched_id = ""
         if self.local_key and _same_text(got, self.local_key):
             role = "admin"
         elif self.token_hash and _verify(got, self.token_hash):
@@ -227,11 +234,25 @@ class Guard:
                     continue
                 if _verify(got, str(rec.get("tokenHash") or "")):
                     role = "guest"
+                    matched_id = str(rec.get("id") or "")
                     break
         if len(self._verified) > 64:
             self._verified.clear()
+            self._verified_tid.clear()
         self._verified[got] = role
+        if matched_id:
+            self._verified_tid[got] = matched_id
+            self._record_use(matched_id)
         return role
+
+    def _record_use(self, token_id: str) -> None:
+        """令牌使用回调不能影响鉴权：记失败最多丢统计，不能让请求 500。"""
+        if not token_id or self.usage_recorder is None:
+            return
+        try:
+            self.usage_recorder(str(token_id))
+        except Exception:
+            pass
 
     def is_admin_key(self, got: str) -> bool:
         """这个明文串是不是主口令（或本机 CLI 密钥）。"""

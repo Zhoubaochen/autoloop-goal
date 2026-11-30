@@ -1,10 +1,11 @@
 // 概览、规则、执行记录与任务配置：从原 index.html 拆分，保持原始执行顺序
 // ---------------- 概览仪表盘 ----------------
 function dashTrendSvg(daily){
-  const W = 720, H = 180, PL = 30, PB = 26, PT = 16, GAP = 12;
+  const W = 720, H = 180, PL = 30, PB = 26, PT = 16;
   const n = daily.length || 1;
+  const GAP = n > 14 ? 2 : 12;
   const slot = (W - PL - 8 - GAP * (n - 1)) / n;
-  const bw = Math.max(8, Math.min(46, slot * 0.58));   // 柱子别太肥，按槽位居中
+  const bw = Math.max(6, Math.min(46, slot * 0.58));   // 柱子别太肥，按槽位居中
   const max = Math.max(1, Math.max.apply(null, daily.map(d=>d.total||0)));
   const unit = (H - PB - PT) / max;
   let bars = '', labels = '';
@@ -29,8 +30,11 @@ function dashTrendSvg(daily){
         + '" text-anchor="middle" font-size="11" fill="#64748b">' + d.total + '</text>';
     bars += '<g><title>' + d.date + ' 共 ' + d.total + ' 次（完成 ' + d.done
       + ' / 失败 ' + d.failed + ' / 停止 ' + d.cancelled + '）</title>' + seg + '</g>';
-    labels += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - PB + 16)
-      + '" text-anchor="middle" font-size="10" fill="#94a3b8">' + d.label + '</text>';
+    const showLabel = n <= 14 || i === 0 || i === n - 1 || (n - i - 1) % 5 === 0;
+    if(showLabel){
+      labels += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - PB + 16)
+        + '" text-anchor="middle" font-size="10" fill="#94a3b8">' + d.label + '</text>';
+    }
   });
   return '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto" role="img">'
     + '<line x1="' + PL + '" y1="' + (H - PB) + '" x2="' + (W - 8) + '" y2="' + (H - PB)
@@ -81,7 +85,7 @@ function dashAnswerers(d){
   const rows = d.byAnswerer || [];
   const total = rows.reduce(function(a, r){ return a + (r.count || 0); }, 0);
   if(!rows.length)
-    return '<div class="muted" style="font-size:12px;padding:18px 0">近 7 天还没有拍板记录</div>';
+    return '<div class="muted" style="font-size:12px;padding:18px 0">本周期还没有拍板记录</div>';
   // 排行顺序直接决定颜色，4 个人不会撞成同色；拍板记录表沿用这张映射
   ANSWERER_COLOR_MAP = {};
   rows.forEach(function(r, i){
@@ -158,24 +162,73 @@ function closeAnswererRecords(){
   document.getElementById('answererMask').classList.remove('on');
 }
 
+let DASH_DAYS = 7;
+const GOAL_STATUS_TEXT = {
+  draft: '草稿', ready: '待执行', running: '执行中', executed: '待验收',
+  verifying: '验收中', awaiting_user: '待你确认', reviewing: 'Agent 复核中',
+  archived: '已归档', rejected: '已打回', met: '待你确认',
+  not_met: '未通过', failed: '执行失败'
+};
+
+function setDashDays(days){
+  DASH_DAYS = (days === 30) ? 30 : 7;
+  document.querySelectorAll('#dashRange button').forEach(function(b){
+    b.classList.toggle('on', Number(b.dataset.days) === DASH_DAYS);
+  });
+  loadDashboard();
+}
+
+function dashGoalProgress(rows){
+  if(!rows || !rows.length)
+    return '<div class="empty" style="padding:18px 0">还没有目标，去「目标」页创建一个。</div>';
+  return rows.slice(0, 4).map(function(g){
+    const pct = Math.max(0, Math.min(100, Number(g.progress) || 0));
+    const state = GOAL_STATUS_TEXT[g.status] || g.status || '—';
+    const checks = g.checkTotal
+      ? ('验收项 ' + (g.passed || 0) + '/' + g.checkTotal)
+      : '还没有验收数据';
+    return '<div class="goalprog-row">'
+      + '<div class="goalprog-head"><b>' + esc(g.title || g.id) + '</b><em>' + pct + '%</em></div>'
+      + '<div class="goalprog-bar"><i style="width:' + pct + '%"></i></div>'
+      + '<div class="goalprog-meta"><span>' + esc(state) + '</span><span>' + esc(checks)
+      + (g.rejectCount ? ' · 退回 ' + g.rejectCount + ' 次' : '') + '</span></div>'
+      + '</div>';
+  }).join('');
+}
+
+function dashRejects(rows){
+  if(!rows || !rows.length)
+    return '<div class="empty" style="padding:18px 0">最近没有目标被退回。</div>';
+  return rows.map(function(r){
+    const at = r.at ? String(r.at).slice(0, 16).replace('T', ' ') : '—';
+    return '<div class="reject-row">'
+      + '<div class="reject-title">' + esc(r.title || r.goalId || '目标') + '</div>'
+      + '<div class="reject-note">' + esc(r.note || '未填写退回原因') + '</div>'
+      + '<div class="reject-meta"><span>第 ' + esc(r.run || '—') + ' 轮</span><span>' + esc(at) + '</span>'
+      + '<span class="tagline">已退回</span></div>'
+      + '</div>';
+  }).join('');
+}
+
 async function loadDashboard(){
   try{
-    const d = await api('/api/dashboard?days=7');
+    const d = await api('/api/dashboard?days=' + DASH_DAYS);
     const sm = d.summary || {};
     const t = sm.today || {};
+    const ans = d.answerStats || {};
+    const gs = d.goalStats || {};
     const kpi = document.getElementById('dashKpi');
     if(kpi) kpi.innerHTML =
-      '<div class="kpi"><span>今日执行</span><b>' + (t.total || 0) + '</b>'
-        + '<em>完成 ' + (t.done || 0) + ' · 失败 ' + (t.failed || 0) + '</em></div>'
-    + '<div class="kpi"><span>成功率</span><b>' + Math.round((sm.successRate || 0) * 100) + '%</b>'
-        + '<em>完成 ' + (sm.done || 0) + ' / 已结束 '
-        + ((sm.done || 0) + (sm.failed || 0) + (sm.cancelled || 0)) + '</em></div>'
-    + '<div class="kpi"><span>在跑 / 排队</span><b>' + (sm.running || 0) + ' / ' + (sm.queued || 0) + '</b>'
-        + '<em>并发上限在「系统参数」里改</em></div>'
-    + '<div class="kpi"><span>平均耗时</span><b>'
-        + (sm.avgSeconds ? sm.avgSeconds.toFixed(1) + 's' : '—') + '</b><em>只算已完成的任务</em></div>'
-    + '<div class="kpi' + (sm.waiting ? ' warn' : '') + '"><span>等拍板</span><b>'
-        + (sm.waiting || 0) + '</b><em>需要你回复</em></div>';
+      '<div class="kpi"><span>今日执行任务</span><b>' + (t.total || 0) + '</b>'
+        + '<em>成功 ' + (t.done || 0) + ' · 失败 ' + (t.failed || 0)
+        + ' · 运行中 ' + (sm.running || 0) + ' · 等拍板 ' + (sm.waiting || 0) + '</em></div>'
+    + '<div class="kpi"><span>今日拍板</span><b>' + (ans.today || 0) + '</b>'
+        + '<em>本周 ' + (ans.week || 0) + ' 次 · 近 ' + DASH_DAYS + ' 天 ' + (d.answerTotal || 0) + ' 次</em></div>'
+    + '<div class="kpi"><span>目标平均达成</span><b>' + (gs.avgProgress || 0) + '%</b>'
+        + '<em>' + (gs.total || 0) + ' 个目标 · 进行中 ' + (gs.active || 0) + '</em></div>'
+    + '<div class="kpi' + ((gs.rejectToday || 0) ? ' warn' : '') + '"><span>今日退回</span><b>'
+        + (gs.rejectToday || 0) + '</b><em>本周 ' + (gs.rejectWeek || 0)
+        + ' 次 · 累计 ' + (gs.rejectTotal || 0) + ' 次</em></div>';
     const trend = document.getElementById('dashTrend');
     if(trend) trend.innerHTML = dashTrendSvg(d.daily || []);
     const st = document.getElementById('dashStatus');
@@ -185,7 +238,13 @@ async function loadDashboard(){
     const an = document.getElementById('dashAnswerers');
     if(an) an.innerHTML = dashAnswerers(d);
     const ansSub = document.getElementById('dashAnswererSub');
-    if(ansSub) ansSub.textContent = '近 7 天 · 共 ' + (d.answerTotal || 0) + ' 次';
+    if(ansSub) ansSub.textContent = '近 ' + DASH_DAYS + ' 天 · 共 ' + (d.answerTotal || 0) + ' 次';
+    const gp = document.getElementById('dashGoalProgress');
+    if(gp) gp.innerHTML = dashGoalProgress(d.goals || []);
+    const rj = document.getElementById('dashRejects');
+    if(rj) rj.innerHTML = dashRejects(d.rejects || []);
+    const rjSub = document.getElementById('dashRejectSub');
+    if(rjSub) rjSub.textContent = '累计 ' + (gs.rejectTotal || 0) + ' 次';
   }catch(e){}
 }
 
@@ -199,9 +258,10 @@ function applyState(d){
     setWho(d.role, d.holder);
   }
   const st = d.status || {}, js = (st && st.job_status) || {};
-  document.getElementById('navRules').textContent = (st.rules || []).length;
-  document.getElementById('navJobs').textContent = st.jobs;
-  document.getElementById('navCards').textContent = (d.open_cards||[]).length;
+  const navRulesEl = document.getElementById('navRules');
+  if(navRulesEl) navRulesEl.textContent = (st.rules || []).length;
+  const autoCardsEl = document.getElementById('autoCardsCount');
+  if(autoCardsEl) autoCardsEl.textContent = (d.open_cards||[]).length;
   const kpi = document.getElementById('dashKpi');
   // 仪表盘还没加载完时先给个占位，避免首屏空一块
   if(kpi && !kpi.innerHTML)
@@ -732,6 +792,7 @@ function pagerBar(d){
 
 let jobPage = 1, jobSize = 20;
 let JOB_TAB = 'jobs';
+let CARDS_TAB = 'pending';
 let ANSWER_PAGE = 1, ANSWER_SIZE = 20, ANSWER_TOTAL = 0, JOB_TOTAL = 0;
 let ANSWER_Q_TIMER = null;
 
@@ -740,36 +801,44 @@ function jobFilterChanged(){ jobPage = 1; loadJobs(); }
 function setAnswerSize(v){ ANSWER_SIZE = Number(v)||20; ANSWER_PAGE = 1; loadAnswers(); }
 
 function updateJobTabMeta(){
-  const jc = document.getElementById('jtabJobsCount');
-  const ac = document.getElementById('jtabAnswersCount');
-  if(jc) jc.textContent = JOB_TOTAL;
+  const ac = document.getElementById('ctabAnswersCount');
   if(ac) ac.textContent = ANSWER_TOTAL;
-  const sm = document.getElementById('jobTabSummary');
+  const sm = document.getElementById('cardsTabSummary');
   if(sm){
-    sm.textContent = (JOB_TAB === 'answers')
+    sm.textContent = (CARDS_TAB === 'answers')
       ? '共 ' + ANSWER_TOTAL + ' 次拍板'
-      : '共 ' + JOB_TOTAL + ' 个任务';
+      : '';
   }
 }
 
-function switchJobsTab(tab){
+function switchCardsTab(tab){
   if(tab === 'answers' && ROLE !== 'admin'){ toast('拍板记录只对主口令开放'); return; }
-  JOB_TAB = (tab === 'answers') ? 'answers' : 'jobs';
-  const jt = document.getElementById('jtabJobs');
-  const at = document.getElementById('jtabAnswers');
-  if(jt) jt.classList.toggle('on', JOB_TAB === 'jobs');
-  if(at) at.classList.toggle('on', JOB_TAB === 'answers');
-  const jf = document.getElementById('jobFilterBar');
-  const af = document.getElementById('answerFilterBar');
-  if(jf) jf.style.display = (JOB_TAB === 'jobs') ? 'flex' : 'none';
-  if(af) af.style.display = (JOB_TAB === 'answers') ? 'flex' : 'none';
-  document.getElementById('jobsBox').innerHTML = '';
+  CARDS_TAB = (tab === 'answers') ? 'answers' : 'pending';
+  const pt = document.getElementById('ctabPending');
+  const at = document.getElementById('ctabAnswers');
+  if(pt) pt.classList.toggle('on', CARDS_TAB === 'pending');
+  if(at) at.classList.toggle('on', CARDS_TAB === 'answers');
+  const box = document.getElementById('cardsBox');
+  const area = document.getElementById('cardsAnswerArea');
+  if(box) box.style.display = (CARDS_TAB === 'pending') ? '' : 'none';
+  if(area) area.style.display = (CARDS_TAB === 'answers') ? '' : 'none';
   updateJobTabMeta();
-  if(JOB_TAB === 'answers') loadAnswers(); else loadJobs();
+  if(CARDS_TAB === 'answers') loadAnswers(); else loadCards();
+}
+
+// 兼容旧调用：拍板记录已经是「待拍板」页内的二级页签
+function switchJobsTab(tab){
+  if(tab === 'answers'){
+    if(ROLE !== 'admin'){ toast('拍板记录只对主口令开放'); return; }
+    switchPanel('cards');
+    switchCardsTab('answers');
+    return;
+  }
+  switchPanel('jobs');
 }
 
 function loadJobsTab(){
-  if(JOB_TAB === 'answers') loadAnswers(); else loadJobs();
+  loadJobs();
 }
 
 function answerFilterChanged(immediate){
@@ -781,6 +850,7 @@ function answerFilterChanged(immediate){
 
 async function loadAnswers(page){
   if(page) ANSWER_PAGE = page; else page = ANSWER_PAGE;
+  const ansBox = document.getElementById('cardsAnswerBox') || document.getElementById('jobsBox');
   const holderEl = document.getElementById('answerHolderFilter');
   const qEl = document.getElementById('answerQ');
   const holder = holderEl ? holderEl.value : '';
@@ -803,10 +873,10 @@ async function loadAnswers(page){
       holderEl.value = cur;
     }
     updateJobTabMeta();
-    const sm = document.getElementById('jobTabSummary');
+    const sm = document.getElementById('cardsTabSummary');
     if(sm) sm.textContent = '共 ' + ANSWER_TOTAL + ' 次拍板 · ' + (d.people || 0) + ' 位拍板人';
     if(!d.answers.length){
-      document.getElementById('jobsBox').innerHTML =
+      ansBox.innerHTML =
         '<div class="empty">还没有拍板记录。</div>';
       return;
     }
@@ -826,7 +896,7 @@ async function loadAnswers(page){
         + '<td><button class="btn sm" onclick="viewJob(\'' + esc(r.job_id) + '\')">查看</button></td>'
         + '</tr>';
     }).join('');
-    document.getElementById('jobsBox').innerHTML =
+    ansBox.innerHTML =
       '<div style="overflow-x:auto"><table class="ans-table"><thead><tr>'
       + '<th>时间</th><th>拍板人</th><th>规则</th><th>执行编号</th><th>拍板内容</th><th>IP</th><th>操作</th>'
       + '</tr></thead><tbody>' + rows + '</tbody></table></div>'
@@ -834,7 +904,7 @@ async function loadAnswers(page){
       + '共 ' + ANSWER_TOTAL + ' 条拍板记录 · 点任务或「查看」打开执行记录详情</div>'
       + answerPagerBar(d);
   }catch(e){
-    document.getElementById('jobsBox').innerHTML =
+    ansBox.innerHTML =
       '<div class="empty">加载失败：' + esc(e.message) + '</div>';
   }
 }
@@ -1228,6 +1298,8 @@ async function loadCards(){
     const d = await api('/api/state');
     applyState(d);
     const cards = d.open_cards || [];
+    const pendingCountEl = document.getElementById('ctabPendingCount');
+    if(pendingCountEl) pendingCountEl.textContent = cards.length;
 
     // 先把页面上已经输入的内容收进草稿（焦点可能不在输入框上，比如刚点了别处）
     Array.from(document.querySelectorAll('#cardsBox input')).forEach(function(el){

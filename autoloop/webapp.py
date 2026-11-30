@@ -33,6 +33,7 @@ import io
 import json
 import mimetypes
 import os
+import re
 import secrets
 import socket
 import threading
@@ -45,7 +46,7 @@ from pathlib import Path
 
 try:
     from flask import (Flask, jsonify, redirect, render_template, request,
-                       Response, send_file)
+                       Response, send_file, make_response)
     from werkzeug.exceptions import HTTPException
 except ImportError as e:  # pragma: no cover - 由调用方降级
     raise ImportError("需要 flask：pip install flask") from e
@@ -70,7 +71,7 @@ from .config import (AGENT_TIMEOUT_MAX, BACKUP_KEEP, BACKUP_KEEP_LIMIT, save_fil
                      MAX_CONCURRENT_LIMIT, _max_concurrent, cron_matches,
                      home_dir, next_cron_time, normalize_icode_agent,
                      upcoming_cron_times,
-                     save_agents_timeout, save_config_value, load_json,
+                     save_agents_timeout, save_config_value, save_config_values, load_json,
                      normalize_rule_dirs)
 from .sources.filewatch import parse_dirs as filewatch_parse_dirs
 from .ingress import check_event_fields, parse_ips
@@ -263,6 +264,74 @@ def _agent_timeout(cfg) -> int:
         except (TypeError, ValueError):
             continue
     return DEFAULT_AGENT_TIMEOUT
+
+
+def _split_agent_command(raw) -> list[str]:
+    """页面里命令按「一行一个参数」填，避免 Windows 路径里的空格被拆坏。"""
+    if isinstance(raw, list):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n")
+    return [line.strip() for line in text.split("\n") if line.strip()]
+
+
+def _agent_spec_from_body(body: dict) -> dict:
+    """校验并归一化一个 Agent 配置；不写盘，也不改动传入对象。"""
+    body = body if isinstance(body, dict) else {}
+    name = str(body.get("name") or "").strip()
+    if not name or not re.fullmatch(r"[\w.-]{1,40}", name, re.UNICODE):
+        raise ValueError("Agent 名称只能包含字母、数字、下划线、点或短横线，长度 1–40")
+    adapter = adapter_registry.normalise(body.get("adapter") or "")
+    raw_use = str(body.get("use") or "command").strip().lower()
+    if raw_use not in ("command", "icode"):
+        raise ValueError("use 只能是 command 或 icode")
+    use = "icode" if adapter == "icode" or raw_use == "icode" else "command"
+    if body.get("adapter") and not adapter:
+        raise ValueError("适配器不认识；可选 claude-code / codex / icode / opencode")
+    command = _split_agent_command(body.get("command"))
+    if use == "command" and not adapter and not command:
+        raise ValueError("自定义 Agent 需要命令；也可以直接选一个标准适配器")
+    spec = {"use": use}
+    if adapter:
+        spec["adapter"] = adapter
+    if command:
+        spec["command"] = command
+    if body.get("agent") is not None and str(body.get("agent")).strip():
+        agent = normalize_icode_agent(body.get("agent"))
+        if not agent:
+            raise ValueError("iCode Agent 只能是 " + " / ".join(ICODE_AGENTS) + " 之一")
+        spec["agent"] = agent
+    timeout = body.get("timeout")
+    if timeout not in (None, ""):
+        try:
+            timeout = int(timeout)
+        except (TypeError, ValueError):
+            raise ValueError("超时要填整数秒")
+        if timeout < 10 or timeout > AGENT_TIMEOUT_MAX:
+            raise ValueError(f"超时要在 10 到 {AGENT_TIMEOUT_MAX} 秒之间")
+        spec["timeout"] = timeout
+    return {"name": name, "spec": spec}
+
+
+def _channel_spec_from_body(body: dict) -> tuple[str, dict]:
+    """校验一个通知通道；只开放页面能完整管理的 desktop / webhook / feishu。"""
+    body = body if isinstance(body, dict) else {}
+    name = str(body.get("name") or "").strip()
+    if not name or not re.fullmatch(r"[\w.-]{1,40}", name, re.UNICODE):
+        raise ValueError("通道名称只能包含字母、数字、下划线、点或短横线，长度 1–40")
+    use = str(body.get("use") or "webhook").strip().lower()
+    if use not in ("desktop", "webhook", "feishu"):
+        raise ValueError("通道类型只能是 desktop / webhook / feishu")
+    if use == "desktop":
+        return name, {"use": "desktop"}
+    url = str(body.get("url") or body.get("webhook") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("Webhook 地址要以 http:// 或 https:// 开头")
+    if use == "feishu":
+        return name, {"use": "feishu", "webhook": url}
+    kind = str(body.get("kind") or "dingtalk").strip().lower()
+    if kind not in ("dingtalk", "wecom", "slack", "discord"):
+        raise ValueError("Webhook 类型只能是 dingtalk / wecom / slack / discord")
+    return name, {"use": "webhook", "kind": kind, "url": url}
 
 
 def _validate_rule(body: dict) -> dict:
@@ -587,6 +656,17 @@ def create_app(source) -> Flask:
     # 登录失败限速（5 分钟 20 次）与「带凭据但没通过」的限速（5 分钟 200 次）
     login_limiter = Limiter(limit=20, window=300)
     probe_limiter = Limiter(limit=200, window=300)
+
+    def _record_token_use(tid: str) -> None:
+        """同一个请求里 Guard 可能多次判角色，使用次数只记一次。"""
+        try:
+            if request.environ.get("_al_token_used") == tid:
+                return
+            request.environ["_al_token_used"] = tid
+            token_store.touch(home_dir(), tid, request.remote_addr or "")
+        except (RuntimeError, AttributeError):
+            return
+
     guard = Guard(getattr(source, "host", "127.0.0.1"),
                   getattr(source, "port", 4177),
                   getattr(source, "access_token_hash", ""),
@@ -597,7 +677,8 @@ def create_app(source) -> Flask:
                   local_key=getattr(source, "cli_key", ""),
                   token_ever_provider=lambda: token_store.ever(home_dir()),
                   session_reader=sessions.get,
-                  source_key=getattr(source, "source_key", ""))
+                  source_key=getattr(source, "source_key", ""),
+                  usage_recorder=_record_token_use)
     app.extensions["al_guard"] = guard
     app.extensions["al_sessions"] = sessions
     app.extensions["al_source"] = source
@@ -978,12 +1059,19 @@ def create_app(source) -> Flask:
 
     @app.get("/")
     def index():
-        return render_template("index.html", default_cwd=str(Path.cwd()),
-                               current_role=_role())
+        resp = make_response(render_template("index.html", default_cwd=str(Path.cwd()),
+                               current_role=_role(), version=__version__))
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        resp.headers["Pragma"] = "no-cache"
+        return resp
 
     @app.get("/admin")
     def admin_page():
-        return render_template("admin.html", current_role=_role())
+        resp = make_response(render_template("admin.html", current_role=_role(),
+                               version=__version__))
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        resp.headers["Pragma"] = "no-cache"
+        return resp
 
     @app.get("/api/admin/overview")
     def api_admin_overview():
@@ -994,10 +1082,226 @@ def create_app(source) -> Flask:
             "role": _role(),
             "backups": backup_store.list_backups(home_dir()),
             "adapters": adapter_registry.listing(),
+            "defaultAgent": (source.kernel.config.default_agent()
+                             if hasattr(source.kernel.config, "default_agent") else ""),
             "agents": [{"name": name, **adapter_registry.doctor(conf or {})}
                        for name, conf in agents.items()],
             "goalTemplates": goal_templates.listing(),
         })
+
+    @app.get("/api/admin/agents")
+    def api_admin_agents():
+        cfg = source.kernel.config
+        agents = dict(getattr(cfg, "agents", {}) or {})
+        default = cfg.default_agent() if hasattr(cfg, "default_agent") else ""
+        return jsonify({"ok": True, "defaultAgent": default,
+                        "agents": [{"name": name, "config": conf or {},
+                                    "isDefault": name == default,
+                                    **adapter_registry.doctor(conf or {})}
+                                   for name, conf in agents.items()],
+                        "adapters": adapter_registry.listing(),
+                        "agentTimeout": _agent_timeout(cfg),
+                        "agentTimeoutMax": AGENT_TIMEOUT_MAX})
+
+    @app.post("/api/admin/agents")
+    def api_admin_agents_create():
+        cfg = source.kernel.config
+        body = request.get_json(silent=True) or {}
+        try:
+            parsed = _agent_spec_from_body(body)
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        name, spec = parsed["name"], parsed["spec"]
+        agents = copy.deepcopy(dict(getattr(cfg, "agents", {}) or {}))
+        if name in agents:
+            return jsonify({"ok": False, "error": f"Agent {name} 已存在"}), 409
+        agents[name] = spec
+        default = name if body.get("setDefault") else (
+            cfg.default_agent() if hasattr(cfg, "default_agent")
+            else next(iter(agents.keys()), ""))
+        if default not in agents:
+            default = name
+        try:
+            save_config_values(home_dir(), {"agents": agents, "defaultAgent": default})
+        except OSError as e:
+            return jsonify({"ok": False, "error": f"写配置失败：{e}"}), 500
+        cfg.agents = agents
+        cfg.default_agent_name = default
+        info("webapp", "新增 Agent", name=name, default=default)
+        return jsonify({"ok": True, "name": name, "agent": {
+            "name": name, "config": spec, "isDefault": name == default,
+            **adapter_registry.doctor(spec)}, "defaultAgent": default,
+            "message": f"Agent {name} 已保存，新任务立即可用"})
+
+    @app.put("/api/admin/agents/<name>")
+    def api_admin_agents_update(name: str):
+        cfg = source.kernel.config
+        agents = copy.deepcopy(dict(getattr(cfg, "agents", {}) or {}))
+        if name not in agents:
+            return jsonify({"ok": False, "error": f"没有 Agent {name}"}), 404
+        body = request.get_json(silent=True) or {}
+        edit_keys = {"use", "adapter", "command", "agent", "timeout"}
+        if any(k in body for k in edit_keys):
+            payload = dict(agents[name])
+            for key in edit_keys:
+                if key in body:
+                    payload[key] = body[key]
+            if "adapter" in body and "command" not in body:
+                payload.pop("command", None)
+            if "command" in body and "adapter" not in body:
+                payload.pop("adapter", None)
+            payload["name"] = name
+            try:
+                spec = _agent_spec_from_body(payload)["spec"]
+            except ValueError as e:
+                return jsonify({"ok": False, "error": str(e)}), 400
+            agents[name] = spec
+        else:
+            spec = agents[name]
+        default = name if body.get("setDefault") else (
+            cfg.default_agent() if hasattr(cfg, "default_agent") else "")
+        if default not in agents:
+            default = next(iter(agents.keys()), "")
+        try:
+            save_config_values(home_dir(), {"agents": agents, "defaultAgent": default})
+        except OSError as e:
+            return jsonify({"ok": False, "error": f"写配置失败：{e}"}), 500
+        cfg.agents = agents
+        cfg.default_agent_name = default
+        info("webapp", "更新 Agent", name=name, default=default)
+        return jsonify({"ok": True, "name": name, "agent": {
+            "name": name, "config": spec, "isDefault": name == default,
+            **adapter_registry.doctor(spec)}, "defaultAgent": default,
+            "message": f"Agent {name} 已更新，新任务立即生效"})
+
+    @app.delete("/api/admin/agents/<name>")
+    def api_admin_agents_delete(name: str):
+        cfg = source.kernel.config
+        agents = copy.deepcopy(dict(getattr(cfg, "agents", {}) or {}))
+        if name not in agents:
+            return jsonify({"ok": False, "error": f"没有 Agent {name}"}), 404
+        if len(agents) <= 1:
+            return jsonify({"ok": False, "error": "至少要保留一个 Agent，不能删最后一个"}), 400
+        default = cfg.default_agent() if hasattr(cfg, "default_agent") else ""
+        if name == default:
+            return jsonify({"ok": False,
+                            "error": "这是默认 Agent，先把别的 Agent 设为默认再删"}), 409
+        used_by = [r for r in list(getattr(source.kernel, "rules", {}).values())
+                   if str(getattr(r, "agent", "") or "") == name]
+        force = str(request.args.get("force") or "").lower() in ("1", "true", "yes")
+        if used_by and not force:
+            return jsonify({"ok": False,
+                            "error": "这些规则还在用它：" + "、".join(r.name for r in used_by)
+                                     + "；删除后它们会回落到默认 Agent。确认请带上 force=1"}), 409
+        agents.pop(name)
+        if default not in agents:
+            default = next(iter(agents.keys()), "")
+        try:
+            save_config_values(home_dir(), {"agents": agents, "defaultAgent": default})
+        except OSError as e:
+            return jsonify({"ok": False, "error": f"写配置失败：{e}"}), 500
+        cfg.agents = agents
+        cfg.default_agent_name = default
+        info("webapp", "删除 Agent", name=name, default=default)
+        return jsonify({"ok": True, "defaultAgent": default,
+                        "message": f"Agent {name} 已删除；引用它的规则会回落到默认 Agent"})
+
+    @app.get("/api/admin/notify")
+    def api_admin_notify_get():
+        cfg = source.kernel.config
+        channels = dict(getattr(cfg, "channels", {}) or {})
+        rows = []
+        for name, spec in channels.items():
+            spec = spec if isinstance(spec, dict) else {}
+            use = str(spec.get("use") or name)
+            rows.append({"name": name, "use": use,
+                         "kind": spec.get("kind", ""),
+                         "url": spec.get("url") or spec.get("webhook") or "",
+                         "locked": use not in ("desktop", "webhook", "feishu")})
+        return jsonify({"ok": True, "channels": rows,
+                        "notify": list(getattr(cfg, "notify", []) or []),
+                        "notifyResult": bool(getattr(cfg, "notify_result", True)),
+                        "notifyAnswer": bool(getattr(cfg, "notify_answer", True)),
+                        "notifyLink": bool(getattr(cfg, "notify_link", True)),
+                        "supported": ["desktop", "webhook", "feishu"]})
+
+    @app.post("/api/admin/notify")
+    def api_admin_notify_save():
+        cfg = source.kernel.config
+        body = request.get_json(silent=True) or {}
+        rows = body.get("channels")
+        if not isinstance(rows, list):
+            return jsonify({"ok": False, "error": "channels 要传数组"}), 400
+        old = dict(getattr(cfg, "channels", {}) or {})
+        channels, errors = {}, []
+        for row in rows:
+            if not isinstance(row, dict):
+                errors.append("通道项要是对象")
+                continue
+            try:
+                name, spec = _channel_spec_from_body(row)
+            except ValueError as e:
+                errors.append(str(e))
+                continue
+            if name in channels:
+                errors.append(f"通道名 {name} 重复")
+                continue
+            channels[name] = spec
+        for name, spec in old.items():
+            use = str((spec or {}).get("use", name))
+            if use not in ("desktop", "webhook", "feishu"):
+                channels.setdefault(name, spec)
+        if errors:
+            return jsonify({"ok": False, "error": "；".join(errors)}), 400
+        notify = body.get("notify")
+        if notify is None:
+            notify = list(getattr(cfg, "notify", []) or [])
+        if not isinstance(notify, list):
+            return jsonify({"ok": False, "error": "notify 要传数组"}), 400
+        notify = [str(x).strip() for x in notify if str(x).strip()]
+        unknown = [x for x in notify if x not in channels]
+        if unknown:
+            return jsonify({"ok": False,
+                            "error": "发送列表里有未配置的通道：" + "、".join(unknown)}), 400
+        flags = {}
+        for key, attr in (("notifyResult", "notify_result"),
+                          ("notifyAnswer", "notify_answer"),
+                          ("notifyLink", "notify_link")):
+            if key in body:
+                flags[key] = bool(body.get(key))
+        values = {"channels": channels, "notify": notify}
+        values.update(flags)
+        try:
+            save_config_values(home_dir(), values)
+        except OSError as e:
+            return jsonify({"ok": False, "error": f"写配置失败：{e}"}), 500
+        cfg.channels = channels
+        cfg.notify = notify
+        for key, attr in (("notifyResult", "notify_result"),
+                          ("notifyAnswer", "notify_answer"),
+                          ("notifyLink", "notify_link")):
+            if key in flags:
+                setattr(cfg, attr, flags[key])
+        notifier = getattr(source, "notifier", None)
+        if notifier is not None and hasattr(notifier, "reload"):
+            notifier.reload()
+        info("webapp", "通知通道已更新", channels=",".join(channels.keys()),
+             notify=",".join(notify))
+        return jsonify({"ok": True, "channels": channels, "notify": notify,
+                        "message": "通知通道已保存，下一条通知立即按新配置发送"})
+
+    @app.post("/api/admin/notify/test")
+    def api_admin_notify_test():
+        body = request.get_json(silent=True) or {}
+        notifier = getattr(source, "notifier", None)
+        if notifier is None:
+            return jsonify({"ok": False, "error": "当前进程没有通知器（CLI 模式下不可测）"}), 400
+        text = str(body.get("text") or "agent-autoloop 通知通道测试：收到这条说明配置可用。")
+        results = notifier.deliver({"kind": "notice", "text": text[:200], "card": None})
+        ok = all(r.get("ok") for r in results)
+        return jsonify({"ok": ok, "results": results,
+                        "message": ("测试通知已发出" if ok
+                                    else "有通道发送失败，看看地址或机器人权限")})
 
     @app.get("/api/admin/backup")
     def api_admin_backup():
@@ -2741,12 +3045,21 @@ def create_app(source) -> Flask:
         # 拍板人分布：只给管理员看（姓名 + IP 不适合出现在临时令牌的只读视图里）
         by_answerer = {}
         answer_total = 0
+        answer_daily = {k: 0 for k in day_keys}
+        answer_today = answer_week = 0
+        week_start = (today - timedelta(days=6)).isoformat()
         if request.environ.get("al_role") == "admin":
             for rec in source.kernel.answer_records():
                 at = clock.parse(rec.get("answered_at") or "")
                 if at is None:
                     continue
                 key = at.date().isoformat()
+                if key in answer_daily:
+                    answer_daily[key] += 1
+                if key == today.isoformat():
+                    answer_today += 1
+                if week_start <= key <= today.isoformat():
+                    answer_week += 1
                 if key not in daily:
                     continue
                 name = str(rec.get("answered_by") or "未记录")
@@ -2761,6 +3074,63 @@ def create_app(source) -> Flask:
             a["last"] = clock.fmt(a["last"]) if a["last"] else ""
             answerers_out.append(a)
         answerers_out.sort(key=lambda x: (-x["count"], x["name"]))
+
+        # 目标达成进度 + 打回记录：只给管理员，避免把目标标题和打回原因带给临时令牌
+        goal_rows, reject_rows = [], []
+        goal_avg = 0
+        reject_today = reject_week = reject_total = 0
+        if request.environ.get("al_role") == "admin":
+            try:
+                from .goal_v3.web import _svc as _goal_svc
+                svc = _goal_svc()
+                goals = svc.list()
+                for g in goals:
+                    gid = str(g.get("id") or "")
+                    runs = svc.runs(gid) if gid else []
+                    last = runs[-1] if runs else {}
+                    checks = (last.get("verify") or {}).get("checks") or []
+                    total_checks = len(checks)
+                    passed = sum(1 for c in checks if c.get("status") == "pass")
+                    status = str(g.get("status") or "")
+                    if status in ("archived", "approved", "met"):
+                        pct = 100
+                    elif total_checks:
+                        pct = round(passed * 100 / total_checks)
+                    else:
+                        pct = 0
+                    goal_rows.append({
+                        "id": gid, "title": g.get("title") or gid,
+                        "status": status, "progress": pct,
+                        "passed": passed, "checkTotal": total_checks,
+                        "rejectCount": int(g.get("reject_count") or 0),
+                        "updatedAt": g.get("updated_at") or "",
+                    })
+                    goal_avg += pct
+                    for idx, r in enumerate(runs, 1):
+                        review = r.get("review") or {}
+                        if r.get("status") != "rejected" and review.get("status") != "rejected":
+                            continue
+                        decided = str(review.get("decided_at") or r.get("updated_at") or "")
+                        at = clock.parse(decided)
+                        note = str(review.get("user_note") or (g.get("reject") or {}).get("note") or "")
+                        reject_rows.append({
+                            "goalId": gid, "title": g.get("title") or gid,
+                            "run": r.get("run_no") or idx,
+                            "note": note, "at": decided,
+                        })
+                        reject_total += 1
+                        key = at.date().isoformat() if at else ""
+                        if key == today.isoformat():
+                            reject_today += 1
+                        if week_start <= key <= today.isoformat():
+                            reject_week += 1
+                if goal_rows:
+                    goal_avg = round(goal_avg / len(goal_rows))
+                reject_rows.sort(key=lambda x: x.get("at") or "", reverse=True)
+                reject_rows = reject_rows[:8]
+            except Exception:
+                pass
+
         return jsonify({
             "ok": True,
             "days": days,
@@ -2771,6 +3141,16 @@ def create_app(source) -> Flask:
             "statusCounts": counts,
             "byAnswerer": answerers_out,
             "answerTotal": answer_total,
+            "answerDaily": [{"date": k, "count": answer_daily[k]} for k in day_keys],
+            "answerStats": {"today": answer_today, "week": answer_week,
+                            "total": sum(answer_daily.values())},
+            "goals": goal_rows,
+            "goalStats": {"total": len(goal_rows), "avgProgress": goal_avg,
+                          "active": sum(1 for g in goal_rows
+                                        if g["status"] not in ("archived", "rejected")),
+                          "rejectToday": reject_today, "rejectWeek": reject_week,
+                          "rejectTotal": reject_total},
+            "rejects": reject_rows,
         })
 
     # ---------------- API：拍板准确性评分 ----------------

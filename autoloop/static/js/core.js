@@ -5,11 +5,11 @@ const PAGE_INFO = {
   goals:    ['目标定义', ''],
   workbench:['目标', ''],
   rules:    ['自动化任务', ''],
-  jobs:     ['执行记录', ''],
-  cards:    ['待拍板', '点选项直接回复，任务自动续跑'],
+  jobs:     ['自动化任务', ''],
+  cards:    ['自动化任务', ''],
   mock:     ['Mock 请求', ''],
-  settings: ['系统参数', ''],
-  tokens:   ['访问令牌', ''],
+  settings: ['系统管理', ''],
+  tokens:   ['系统管理', ''],
   visits:   ['访客记录', '']
 };
 let editingName = null;
@@ -141,7 +141,20 @@ function switchPanel(name){
     toast('这一页要主口令：临时令牌只能查看任务和回答拍板');
     return;
   }
-  document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('on', n.dataset.panel===name));
+  // 页内按钮切换（如「处理待拍板」）也要同步地址栏，刷新或复制链接才不会回到旧页
+  try{
+    const url = new URL(location.href);
+    if(name === 'overview') url.searchParams.delete('panel');
+    else url.searchParams.set('panel', name);
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }catch(e){}
+  const inAuto = (name === 'rules' || name === 'jobs' || name === 'cards');
+  document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('on', n.dataset.panel===(inAuto ? 'rules' : name)));
+  const autoBar = document.getElementById('autoTabs');
+  if(autoBar){
+    autoBar.style.display = inAuto ? '' : 'none';
+    autoBar.querySelectorAll('.autotab').forEach(b=>b.classList.toggle('on', b.dataset.panel===name));
+  }
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('on'));
   const p = document.getElementById('panel-'+name);
   if(p) p.classList.add('on');
@@ -154,7 +167,7 @@ function switchPanel(name){
   if(foot) foot.style.display = (false) ? 'none' : '';
   if(name==='rules'){ loadRules(); }
   if(name==='jobs') loadJobsTab();
-  if(name==='cards') loadCards();
+  if(name==='cards'){ if(typeof switchCardsTab === 'function') switchCardsTab('pending'); else loadCards(); }
   if(name==='mock') loadMockRequests();
   if(name==='overview') loadOverview();
   if(name==='settings') loadConfig();

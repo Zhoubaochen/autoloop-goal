@@ -22,6 +22,7 @@ import json
 import os
 import secrets
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -32,6 +33,11 @@ HINT_LEN = 8
 MAX_DAYS = 3650
 _TOKEN_FILE = "tokens.json"
 _lock = threading.Lock()
+# 使用情况：访客可能一次刷新打十几个接口，不能每个请求都重写 tokens.json。
+# 内存里按 30 秒聚合一次再落盘；进程内列表能立刻看到，重启最多丢一个窗口。
+_pending: dict[tuple[str, str], dict] = {}
+_flushed: dict[tuple[str, str], float] = {}
+TOUCH_WINDOW = 30.0
 
 
 def tokens_path(home) -> Path:
@@ -153,6 +159,9 @@ def create(home, holder: str, days: int) -> tuple[dict, str]:
         "createdAt": _fmt(now),
         "expiresAt": _fmt(now + timedelta(days=days)) if days else None,
         "revokedAt": None,
+        "lastUsedAt": None,
+        "lastIp": "",
+        "useCount": 0,
     }
     with _lock:
         items = load(home)
@@ -205,6 +214,48 @@ def left_days(rec: dict, now: datetime | None = None) -> int | None:
     return (exp - now).days
 
 
+def touch(home, tid: str, ip: str = "") -> None:
+    """记一次使用：内存先聚合，最多每 30 秒落盘一次。"""
+    tid = str(tid or "").strip()
+    if not tid:
+        return
+    key = (str(Path(home).resolve()).lower(), tid)
+    now = _now()
+    with _lock:
+        items = load(home)
+        rec = next((r for r in items if str(r.get("id") or "") == tid), None)
+        if rec is None:
+            return
+        p = _pending.setdefault(key, {"n": 0, "lastAt": None, "lastIp": ""})
+        p["n"] = int(p.get("n") or 0) + 1
+        p["lastAt"] = _fmt(now)
+        if ip:
+            p["lastIp"] = str(ip)[:64]
+        last = _flushed.get(key, 0.0)
+        if time.time() - last < TOUCH_WINDOW:
+            return
+        rec["useCount"] = int(rec.get("useCount") or 0) + int(p.get("n") or 0)
+        rec["lastUsedAt"] = p.get("lastAt")
+        rec["lastIp"] = p.get("lastIp") or rec.get("lastIp") or ""
+        try:
+            _save(home, items)
+        except OSError:
+            return
+        _pending[key] = {"n": 0, "lastAt": None, "lastIp": ""}
+        _flushed[key] = time.time()
+
+
+def touch_hash(home, token_hash: str, ip: str = "") -> None:
+    """邀请码换会话票时只知道令牌哈希，按哈希找到记录再记一次使用。"""
+    token_hash = str(token_hash or "").strip()
+    if not token_hash:
+        return
+    for rec in load(home):
+        if str(rec.get("tokenHash") or "") == token_hash:
+            touch(home, str(rec.get("id") or ""), ip)
+            return
+
+
 def listing(home) -> list[dict]:
     """给页面用的视图：带 status 与剩余天数，最新建的排前面。
 
@@ -213,6 +264,11 @@ def listing(home) -> list[dict]:
     now = _now()
     out = []
     for rec in load(home):
+        key = (str(Path(home).resolve()).lower(), str(rec.get("id") or ""))
+        p = _pending.get(key) or {}
+        last_used = p.get("lastAt") or rec.get("lastUsedAt")
+        last_ip = p.get("lastIp") or rec.get("lastIp") or ""
+        use_count = int(rec.get("useCount") or 0) + int(p.get("n") or 0)
         out.append({
             "id": rec.get("id", ""),
             "tokenHint": str(rec.get("tokenHint") or ""),
@@ -222,6 +278,9 @@ def listing(home) -> list[dict]:
             "revokedAt": rec.get("revokedAt"),
             "status": status(rec, now),
             "leftDays": left_days(rec, now),
+            "lastUsedAt": last_used,
+            "lastIp": last_ip,
+            "useCount": use_count,
         })
     out.sort(key=lambda x: x.get("createdAt") or "", reverse=True)
     return out

@@ -131,7 +131,7 @@ class GoalV3Test(unittest.TestCase):
         r = self.client.get("/v3/")
         self.assertEqual(r.status_code, 200)
         html = r.get_data(as_text=True)
-        for marker in ("目标定义", "iCode 执行", "选择工作目录", "Agent 复核", "确认归档", "Agent 生成", "脚本语言", "手动试跑", "stdout/stderr 不参与判定", "规则含义", "编号自动生成", "Agent 运行目录", "脚本存放目录", "不会改目标工作目录", "目标列表", "已归档", "Mock 请求", "执行轮次", "复制", "删除", "编辑定义", "保存修改"):
+        for marker in ("目标定义", "iCode 执行", "选择工作目录", "Agent 复核", "确认归档", "Agent 生成", "脚本语言", "手动试跑", "stdout/stderr 不参与判定", "规则含义", "编号自动生成", "Agent 运行目录", "脚本存放目录", "不会改目标工作目录", "目标列表", "已归档", "Mock 请求", "执行轮次", "复制", "删除", "编辑定义", "保存修改", 'id="listTabs"', 'class="autotab'):
             self.assertIn(marker, html)
 
         body = {

@@ -651,9 +651,15 @@ def set_rule_enabled(home: Path, name: str, enabled: bool) -> bool:
 
 def save_config_value(home: Path, key: str, value) -> dict:
     """只改顶层一个键，其它内容原样保留；写临时文件再替换，避免写坏配置。"""
+    return save_config_values(home, {key: value})
+
+
+def save_config_values(home: Path, values: dict) -> dict:
+    """一次原子写入多个顶层键，避免「保存一半」把配置写成两套状态。"""
     path = home / "config.json"
     data = load_json(path) if path.exists() else {}
-    data[key] = value
+    for key, value in (values or {}).items():
+        data[key] = value
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
@@ -718,6 +724,7 @@ def _ever_tokens(home) -> bool:
 @dataclass
 class Config:
     agents: dict = field(default_factory=dict)       # name -> {use, command, timeout}
+    default_agent_name: str = ""                     # 默认 Agent；空 = 取第一个
     channels: dict = field(default_factory=dict)     # name -> {use, ...}
     sources: dict = field(default_factory=dict)      # name -> {use, ...}
     hub: dict = field(default_factory=dict)          # {listen, publicUrl, keys}
@@ -739,6 +746,9 @@ class Config:
     prompt_templates: dict = field(default_factory=default_prompt_templates)  # 四段可维护任务模板
 
     def default_agent(self) -> str:
+        name = str(self.default_agent_name or "").strip()
+        if name and name in self.agents:
+            return name
         return next(iter(self.agents.keys()), "")
 
     def reviewer_agent(self) -> str:
@@ -782,6 +792,7 @@ class Config:
             system_prompt = str(raw_system or "").strip()[:MAX_SYSTEM_PROMPT]
         return cls(
             agents=agents,
+            default_agent_name=str(data.get("defaultAgent") or "").strip(),
             channels=dict(data.get("channels", {}) or {}),
             sources=dict(data.get("sources", {}) or {}),
             hub=hub,

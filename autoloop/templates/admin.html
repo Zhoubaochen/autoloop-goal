@@ -4,9 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>系统管理 · agent-autoloop</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}?v=0.20.3">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}?v={{ version }}">
 <style>
 .admin-sec{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;margin-bottom:12px}
+.admin-sec.asec{display:none}
+.admin-sec.asec.on{display:block}
+.admin-tabs{display:flex;align-items:center;gap:5px;background:#fff;border:1px solid #e2e8f0;
+  border-radius:10px;padding:4px;margin:0 0 14px;width:max-content;max-width:100%;overflow-x:auto}
+.admin-tabs button{border:0;background:transparent;color:#64748b;font:inherit;font-size:13px;
+  padding:8px 16px;border-radius:7px;cursor:pointer;white-space:nowrap}
+.admin-tabs button:hover{background:#f8fafc;color:#334155}
+.admin-tabs button.on{background:#eff6ff;color:#1d4ed8;font-weight:700;box-shadow:inset 0 0 0 1px #dbeafe}
+.cfg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.cfg-item label{display:block;margin:0 0 4px;font-size:12px;color:#334155;font-weight:600}
+.cfg-item input,.cfg-item select{width:100%;box-sizing:border-box;border:1px solid #dbe3ec;
+  border-radius:7px;padding:7px 9px;font:inherit;font-size:13px;background:#fff}
+.cfg-item small{display:block;margin-top:4px;color:#94a3b8;font-size:11px;line-height:1.5}
 .admin-sec h2{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;font-size:15px}
 .admin-sec h2 span{font-size:12px;font-weight:400;color:#94a3b8}
 .admin-list{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:7px}
@@ -14,8 +27,35 @@
 .admin-list small{color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .admin-list .empty{justify-content:flex-start;color:#94a3b8;background:#fff;border-style:dashed}
 .ok{color:#15803d}.warn{color:#b45309}
-.admin-actions{display:flex;flex-wrap:wrap;gap:8px}
+.admin-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .admin-hint{margin:10px 0 0;color:#94a3b8;font-size:12px;line-height:1.6}
+.tableWrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #eef2f7;vertical-align:top}
+th{color:#64748b;font-weight:600;background:#f8fafc;white-space:nowrap}
+td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569;word-break:break-all}
+.badge{display:inline-block;padding:2px 7px;border-radius:5px;font-size:11px;background:#eef2f7;color:#64748b}
+.badge.ok{background:#dcfce7;color:#15803d}
+.badge.warn{background:#fef3c7;color:#b45309}
+.badge.err{background:#fee2e2;color:#b91c1c}
+.btn.sm{padding:4px 9px;font-size:12px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px}
+@media(max-width:980px){.split{grid-template-columns:1fr}}
+.editor{background:#f8fafc;border:1px solid #eef2f7;border-radius:10px;padding:12px}
+.editor h3{margin:0 0 10px;font-size:13px;color:#334155}
+.editor label{display:block;margin:8px 0 4px;font-size:12px;color:#64748b}
+.editor input,.editor select,.editor textarea,.chRow input,.chRow select{width:100%;box-sizing:border-box;border:1px solid #dbe3ec;border-radius:7px;padding:7px 9px;font:inherit;font-size:13px;background:#fff}
+.editor textarea{resize:vertical;font-family:ui-monospace,Consolas,monospace}
+.editor .check{display:flex;align-items:center;gap:6px;margin-top:12px;color:#475569}
+.editor .check input{width:auto}
+.chRow{display:grid;grid-template-columns:1fr 110px 1.4fr 110px 34px;gap:6px;align-items:center;margin-bottom:6px}
+.chRow .del{border:1px solid #e2e8f0;background:#fff;border-radius:6px;cursor:pointer;height:32px}
+@media(max-width:760px){.chRow{grid-template-columns:1fr 1fr;}.chRow .del{grid-column:2;justify-self:end;width:34px}
+  .admin-tabs{width:100%;flex-wrap:wrap}.admin-tabs button{flex:1 1 30%;padding:8px 6px;font-size:12.5px}}
+.checks{display:flex;flex-wrap:wrap;gap:12px;margin:9px 0;font-size:13px;color:#475569}
+.checks label{display:flex;align-items:center;gap:5px}
+.checks input{width:auto}
+.muted{color:#94a3b8}
 </style>
 </head>
 <body>
@@ -26,14 +66,78 @@
   <div class="hd">
     <div>
       <h1>系统管理</h1>
-      <div class="sub">运行状态、备份与日志、Agent 适配、目标验收模板</div>
     </div>
     <div class="ops-top">
       {% include '_userbox.html' %}
     </div>
   </div>
 
-  <section class="admin-sec">
+  <div class="admin-tabs" id="adminTabs">
+    <button class="on" data-asec="params">系统参数</button>
+    <button data-asec="status">运行状态</button>
+    <button data-asec="agents">Agent 管理</button>
+    <button data-asec="notify">通知通道</button>
+    <button data-asec="tokens">访问令牌</button>
+    <button data-asec="backup">备份与日志</button>
+  </div>
+
+  <section class="admin-sec asec on" data-asec="params">
+    <h2>系统参数 <span>保存后立即生效</span></h2>
+    <div class="cfg-grid">
+      <div class="cfg-item">
+        <label for="cfgAuth">访问鉴权</label>
+        <select id="cfgAuth">
+          <option value="on">要求口令（推荐）</option>
+          <option value="off">关闭（仅本机回环）</option>
+        </select>
+        <small>监听地址不是 127.0.0.1 时不允许关闭。</small>
+      </div>
+      <div class="cfg-item">
+        <label for="maxConc">并发数</label>
+        <input id="maxConc" type="number" min="1" max="8" step="1" value="2">
+        <small>同时跑几个任务，默认 2，上限以服务返回为准。</small>
+      </div>
+      <div class="cfg-item">
+        <label for="agentTimeout">单任务超时（秒）</label>
+        <input id="agentTimeout" type="number" min="10" max="86400" step="1" value="600">
+        <small>超时判失败，默认 600 秒。</small>
+      </div>
+      <div class="cfg-item">
+        <label for="retentionDays">执行记录保留天数</label>
+        <input id="retentionDays" type="number" min="0" max="3650" step="1" value="30">
+        <small>0 = 永不清理；下次启动时清理。</small>
+      </div>
+      <div class="cfg-item">
+        <label for="backupKeep">自动备份保留份数</label>
+        <input id="backupKeep" type="number" min="1" max="365" step="1" value="30">
+        <small>超过份数的旧备份会自动轮转。</small>
+      </div>
+      <div class="cfg-item">
+        <label for="logLevel">日志级别</label>
+        <select id="logLevel">
+          <option value="debug">debug</option>
+          <option value="info">info</option>
+          <option value="warn">warn</option>
+          <option value="error">error</option>
+          <option value="off">off（不打日志）</option>
+        </select>
+        <small>排查问题切 debug，查完记得切回 info。</small>
+      </div>
+      <div class="cfg-item" style="grid-column:1/-1">
+        <label for="negativeOptions">自定义否定词</label>
+        <input id="negativeOptions" type="text" placeholder="例如：先不做, 下次再说">
+        <small>逗号分隔；留空只用内置词表。</small>
+      </div>
+    </div>
+    <div class="admin-actions" style="margin-top:12px">
+      <button class="btn primary" id="cfgSave">保存系统参数</button>
+      <span class="muted" id="cfgHint"></span>
+    </div>
+    <div class="admin-hint" id="cfgAuthNote" style="display:none"></div>
+    <p class="admin-hint">提示词模板、文件监控扫描间隔、外部事件入口准入等高级参数，仍可在 <a href="/?panel=settings">高级系统参数</a> 中调整。</p>
+  </section>
+
+  <section class="admin-sec asec" data-asec="status">
     <h2>运行状态 <span id="roleText"></span></h2>
     <div class="kpis">
       <div class="kpi"><span>版本</span><b id="version">—</b></div>
@@ -43,7 +147,86 @@
     </div>
   </section>
 
-  <section class="admin-sec">
+  <section class="admin-sec asec" data-asec="agents">
+    <h2>Agent 管理 <span>保存后新任务立即生效</span></h2>
+    <div class="split">
+      <div class="tableWrap">
+        <table>
+          <thead><tr><th>名称</th><th>类型</th><th>命令</th><th>超时</th><th>操作</th></tr></thead>
+          <tbody id="agentRows"><tr><td colspan="5" class="muted">正在读取…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="editor">
+        <h3 id="agentFormTitle">新增 Agent</h3>
+        <label>名称</label>
+        <input id="agName" placeholder="例如 my-agent" autocomplete="off">
+        <label>适配器（留空则用自定义命令）</label>
+        <input id="agAdapter" list="adapterList" placeholder="claude-code / codex / icode / opencode" autocomplete="off">
+        <datalist id="adapterList"></datalist>
+        <label>命令（一行一个参数，含空格的路径不会被拆坏）</label>
+        <textarea id="agCommand" rows="4" placeholder="python&#10;C:\path with space\agent.py"></textarea>
+        <label>超时（秒）</label>
+        <input id="agTimeout" type="number" min="10" placeholder="默认 600">
+        <label class="check"><input id="agDefault" type="checkbox">设为默认 Agent</label>
+        <div class="admin-actions" style="margin-top:12px">
+          <button class="btn primary" id="agSave">保存</button>
+          <button class="btn" id="agReset">清空 / 新增</button>
+          <span class="muted" id="agHint"></span>
+        </div>
+      </div>
+    </div>
+    <p class="admin-hint">删除被规则引用的 Agent 会先提示；确认后会回落到默认 Agent。至少要保留一个 Agent。</p>
+  </section>
+
+  <section class="admin-sec asec" data-asec="notify">
+    <h2>通知通道 <span>保存后下一条通知立即生效</span></h2>
+    <div id="channelRows"></div>
+    <div class="admin-actions" style="margin-top:8px">
+      <button class="btn" id="chAdd">添加通道</button>
+    </div>
+    <div class="checks" id="notifyChecks"></div>
+    <div class="checks">
+      <label><input type="checkbox" id="flagResult">发送执行结果</label>
+      <label><input type="checkbox" id="flagAnswer">发送待拍板提醒</label>
+      <label><input type="checkbox" id="flagLink">通知里带链接</label>
+    </div>
+    <div class="admin-actions">
+      <button class="btn primary" id="chSave">保存通知配置</button>
+      <button class="btn" id="chTest">测试发送</button>
+      <span class="muted" id="chHint"></span>
+    </div>
+    <p class="admin-hint">桌面、通用 Webhook、飞书机器人可在页面编辑；钉钉 Stream 等复杂通道只展示、原样保留。</p>
+  </section>
+
+  <section class="admin-sec asec" data-asec="tokens">
+    <h2>访问令牌 <span>使用次数按 30 秒窗口聚合</span></h2>
+    <div class="admin-actions" style="margin-bottom:10px">
+      <input id="tokHolder" placeholder="持有人 / 用途" autocomplete="off"
+        style="padding:7px 10px;border:1px solid #dbe3ec;border-radius:7px;font:inherit;font-size:13px;width:180px">
+      <select id="tokDays" style="padding:7px 10px;border:1px solid #dbe3ec;border-radius:7px;font:inherit;font-size:13px">
+        <option value="30">30 天</option>
+        <option value="7">7 天</option>
+        <option value="90">90 天</option>
+        <option value="0">永久</option>
+      </select>
+      <button class="btn primary" id="tokCreate">生成令牌</button>
+      <span class="muted" id="tokHint"></span>
+    </div>
+    <div id="tokNew" class="admin-hint" style="display:none;margin:0 0 10px">
+      刚生成的令牌（只显示这一次）：
+      <code id="tokNewValue" style="user-select:all"></code>
+      <button class="btn sm" id="tokCopy">复制</button>
+    </div>
+    <div class="tableWrap">
+      <table>
+        <thead><tr><th>持有人</th><th>令牌提示</th><th>状态</th><th>有效期</th><th>最近使用</th><th>次数 / 来源 IP</th><th>操作</th></tr></thead>
+        <tbody id="tokenRows"><tr><td colspan="7" class="muted">正在读取…</td></tr></tbody>
+      </table>
+    </div>
+    <p class="admin-hint">令牌明文只在生成时显示一次。撤销后会话与邀请链接立即失效。</p>
+  </section>
+
+  <section class="admin-sec asec" data-asec="backup">
     <h2>备份与日志</h2>
     <div class="admin-actions">
       <button class="btn primary" id="btnBackup">创建备份并下载</button>
@@ -53,19 +236,9 @@
     <ul class="admin-list" id="backups"><li class="empty">正在读取…</li></ul>
     <p class="admin-hint">备份包含 config、rules、数据库、令牌表与日志；不含运行中的 .venv。</p>
   </section>
-
-  <section class="admin-sec">
-    <h2>Agent 适配器 <span>只读</span></h2>
-    <ul class="admin-list" id="agents"><li class="empty">正在读取…</li></ul>
-  </section>
-
-  <section class="admin-sec">
-    <h2>目标验收模板</h2>
-    <ul class="admin-list" id="templates"><li class="empty">正在读取…</li></ul>
-  </section>
 </main>
 </div>
-<script src="{{ url_for('static', filename='js/userbox.js') }}?v=0.20.2"></script>
+<script src="{{ url_for('static', filename='js/userbox.js') }}?v={{ version }}"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -77,12 +250,340 @@ async function api(url, opts) {
   return body;
 }
 
-function rows(el, items, render, emptyText) {
-  if (!items || !items.length) { el.innerHTML = '<li class="empty">' + esc(emptyText) + '</li>'; return; }
+function rows(el, items, render, emptyText, span) {
+  if (!items || !items.length) { el.innerHTML = '<tr><td colspan="' + (span||6) + '" class="muted">' + esc(emptyText) + '</td></tr>'; return; }
   el.innerHTML = items.map(render).join('');
 }
 
-async function load() {
+/* ---------- 页内分区 ---------- */
+function switchAdminTab(name) {
+  const bar = $('adminTabs');
+  if (!bar) return;
+  bar.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.asec === name));
+  document.querySelectorAll('.admin-sec.asec').forEach(sec => {
+    sec.classList.toggle('on', sec.dataset.asec === name);
+  });
+  try { history.replaceState(null, '', location.pathname + (name === 'params' ? '' : '#' + name)); } catch (e) {}
+}
+
+$('adminTabs').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-asec]');
+  if (btn) switchAdminTab(btn.dataset.asec);
+});
+
+/* ---------- 系统参数 ---------- */
+let cfgCache = null;
+
+async function loadConfig() {
+  try {
+    const d = await api('/api/config');
+    cfgCache = d;
+    const setVal = (id, v) => { const el = $(id); if (el) el.value = v; };
+    setVal('cfgAuth', d.requireAuth ? 'on' : 'off');
+    setVal('maxConc', d.maxConcurrent || 2);
+    setVal('agentTimeout', d.agentTimeout || 600);
+    setVal('retentionDays', d.retentionDays == null ? 30 : d.retentionDays);
+    setVal('backupKeep', d.backupKeep || 30);
+    setVal('logLevel', d.logLevel || 'info');
+    setVal('negativeOptions', (d.negativeOptions || []).join(', '));
+    if ($('maxConc') && d.maxConcurrentLimit) $('maxConc').max = d.maxConcurrentLimit;
+    if ($('agentTimeout') && d.agentTimeoutMax) $('agentTimeout').max = d.agentTimeoutMax;
+    if ($('backupKeep') && d.backupKeepLimit) $('backupKeep').max = d.backupKeepLimit;
+  } catch (e) {
+    if ($('cfgHint')) $('cfgHint').textContent = '读取失败：' + e.message;
+  }
+}
+
+$('cfgSave').onclick = async () => {
+  const max = parseInt($('maxConc').max || 8, 10);
+  const n = parseInt($('maxConc').value, 10);
+  const days = parseInt($('retentionDays').value, 10);
+  const timeout = parseInt($('agentTimeout').value, 10);
+  const keep = parseInt($('backupKeep').value, 10);
+  if (!(n >= 1) || n > max) { $('cfgHint').textContent = '并发数要在 1 到 ' + max + ' 之间'; return; }
+  if (isNaN(days) || days < 0 || days > 3650) { $('cfgHint').textContent = '保留天数要在 0 到 3650 之间'; return; }
+  if (isNaN(timeout) || timeout < 10) { $('cfgHint').textContent = '单任务超时要大于 10 秒'; return; }
+  if (isNaN(keep) || keep < 1) { $('cfgHint').textContent = '备份保留份数至少为 1'; return; }
+  const neg = ($('negativeOptions').value || '').trim()
+    ? $('negativeOptions').value.split(/[,，、]/).map(s => s.trim()).filter(Boolean) : [];
+  const body = {
+    maxConcurrent: n,
+    agentTimeout: timeout,
+    retentionDays: days,
+    backupKeep: keep,
+    logLevel: $('logLevel').value,
+    requireAuth: $('cfgAuth').value !== 'off',
+    negativeOptions: neg
+  };
+  if (cfgCache) {
+    Object.keys(body).forEach((k) => {
+      if (JSON.stringify(body[k]) === JSON.stringify(cfgCache[k])) delete body[k];
+    });
+  }
+  if (!Object.keys(body).length) { $('cfgHint').textContent = '没有改动'; return; }
+  $('cfgHint').textContent = '保存中…';
+  try {
+    const d = await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    $('cfgHint').textContent = d.message || '已保存';
+    if (d.generatedToken) {
+      $('cfgAuthNote').style.display = '';
+      $('cfgAuthNote').textContent = '已生成主口令：' + d.generatedToken + '（明文只显示这一次，换设备时用它登录）';
+    }
+    await loadConfig();
+  } catch (e) { $('cfgHint').textContent = '保存失败：' + e.message; }
+};
+
+function whenText(v) {
+  if (!v) return '从未';
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return String(v);
+  return d.toLocaleString('zh-CN', {hour12:false});
+}
+
+let agents = [];
+let editingAgent = '';
+
+function resetAgentForm() {
+  editingAgent = '';
+  $('agentFormTitle').textContent = '新增 Agent';
+  $('agName').value = '';
+  $('agName').disabled = false;
+  $('agAdapter').value = '';
+  $('agCommand').value = '';
+  $('agTimeout').value = '';
+  $('agDefault').checked = false;
+  $('agHint').textContent = '';
+}
+
+async function loadAgents() {
+  try {
+    const d = await api('/api/admin/agents');
+    agents = d.agents || [];
+    $('adapterList').innerHTML = (d.adapters || []).map(a => {
+      const v = a.id || a.name || a.key || '';
+      return v ? '<option value="' + esc(v) + '">' + esc(a.label || v) + '</option>' : '';
+    }).join('');
+    if (!$('agTimeout').value) $('agTimeout').placeholder = '默认 ' + (d.agentTimeout || 600);
+    rows($('agentRows'), agents, (a) => {
+      const cfg = a.config || {};
+      const type = cfg.adapter ? ('适配器 · ' + cfg.adapter) : (cfg.use === 'icode' ? 'iCode' : '自定义命令');
+      const command = Array.isArray(cfg.command) ? cfg.command.join(' ') : (cfg.command || '');
+      const timeout = cfg.timeout || d.agentTimeout || 600;
+      return '<tr>'
+        + '<td><b>' + esc(a.name) + '</b>' + (a.isDefault ? ' <span class="badge ok">默认</span>' : '') + '</td>'
+        + '<td>' + esc(type) + '</td>'
+        + '<td><code>' + esc(command || '—') + '</code></td>'
+        + '<td>' + esc(timeout) + 's</td>'
+        + '<td class="admin-actions">'
+        + '<button class="btn sm" data-edit="' + esc(a.name) + '">编辑</button>'
+        + (a.isDefault ? '' : '<button class="btn sm" data-default="' + esc(a.name) + '">设为默认</button>')
+        + '<button class="btn sm" data-del="' + esc(a.name) + '">删除</button>'
+        + '</td></tr>';
+    }, '没有配置 Agent', 5);
+  } catch (e) {
+    $('agentRows').innerHTML = '<tr><td colspan="5" class="muted">读取失败：' + esc(e.message) + '</td></tr>';
+  }
+}
+
+function editAgent(name) {
+  const a = agents.find(x => x.name === name);
+  if (!a) return;
+  const cfg = a.config || {};
+  editingAgent = name;
+  $('agentFormTitle').textContent = '编辑 Agent · ' + name;
+  $('agName').value = name;
+  $('agName').disabled = true;
+  $('agAdapter').value = cfg.adapter || '';
+  $('agCommand').value = Array.isArray(cfg.command) ? cfg.command.join('\n') : (cfg.command || '');
+  $('agTimeout').value = cfg.timeout || '';
+  $('agDefault').checked = !!a.isDefault;
+  $('agHint').textContent = '';
+  $('agentFormTitle').scrollIntoView({block:'center'});
+}
+
+$('agReset').onclick = resetAgentForm;
+
+$('agSave').onclick = async () => {
+  const body = {
+    name: $('agName').value.trim(),
+    adapter: $('agAdapter').value.trim(),
+    command: $('agCommand').value,
+    timeout: $('agTimeout').value,
+    setDefault: $('agDefault').checked
+  };
+  if (!body.name) { $('agHint').textContent = '先填名称'; return; }
+  try {
+    if (editingAgent) {
+      delete body.name;
+      await api('/api/admin/agents/' + encodeURIComponent(editingAgent), {method:'PUT', body:JSON.stringify(body)});
+      $('agHint').textContent = '已更新，新任务立即生效';
+    } else {
+      await api('/api/admin/agents', {method:'POST', body:JSON.stringify(body)});
+      $('agHint').textContent = '已新增，新任务立即生效';
+      resetAgentForm();
+    }
+    await Promise.all([loadAgents(), loadOverview()]);
+  } catch (e) { $('agHint').textContent = e.message; }
+};
+
+$('agentRows').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.edit) { editAgent(btn.dataset.edit); return; }
+  if (btn.dataset.default) {
+    try {
+      await api('/api/admin/agents/' + encodeURIComponent(btn.dataset.default), {method:'PUT', body:JSON.stringify({setDefault:true})});
+      await loadAgents();
+    } catch (e) { alert(e.message); }
+    return;
+  }
+  if (btn.dataset.del) {
+    const name = btn.dataset.del;
+    if (!confirm('删除 Agent ' + name + '？')) return;
+    try {
+      await api('/api/admin/agents/' + encodeURIComponent(name), {method:'DELETE'});
+    } catch (e) {
+      if (!/force=1/.test(e.message)) { alert(e.message); return; }
+      if (!confirm(e.message + '\n\n仍要删除？')) return;
+      try { await api('/api/admin/agents/' + encodeURIComponent(name) + '?force=1', {method:'DELETE'}); }
+      catch (e2) { alert(e2.message); return; }
+    }
+    if (editingAgent === name) resetAgentForm();
+    await Promise.all([loadAgents(), loadOverview()]);
+  }
+});
+
+/* ---------- 通知通道 ---------- */
+let channelRows = [];
+let notifyNames = [];
+
+const USES = [['desktop','桌面'],['webhook','Webhook'],['feishu','飞书机器人']];
+const KINDS = [['dingtalk','钉钉'],['wecom','企业微信'],['slack','Slack'],['discord','Discord']];
+
+function channelRowHtml(ch, i) {
+  return '<div class="chRow" data-index="' + i + '">'
+    + '<input class="chName" value="' + esc(ch.name||'') + '" placeholder="通道名称">'
+    + '<select class="chUse">' + USES.map(([v,l]) => '<option value="'+v+'"' + ((ch.use||'webhook')===v?' selected':'') + '>'+l+'</option>').join('') + '</select>'
+    + '<input class="chUrl" value="' + esc(ch.url||'') + '" placeholder="http(s):// 地址">'
+    + '<select class="chKind">' + KINDS.map(([v,l]) => '<option value="'+v+'"' + ((ch.kind||'dingtalk')===v?' selected':'') + '>'+l+'</option>').join('') + '</select>'
+    + '<button class="del" title="删除">×</button>'
+    + '</div>';
+}
+
+function renderChannels() {
+  const editable = channelRows.filter(c => !c.locked);
+  $('channelRows').innerHTML = editable.map((c,i) => channelRowHtml(c,i)).join('')
+    + channelRows.filter(c => c.locked).map(c => '<div class="admin-list"><li><span>' + esc(c.name) + '</span><small>复杂通道 · 原样保留</small></li></div>').join('');
+  const all = channelRows;
+  $('notifyChecks').innerHTML = all.length ? all.map(c => '<label><input type="checkbox" class="notifyPick" value="' + esc(c.name) + '"' + (notifyNames.includes(c.name)?' checked':'') + '>' + esc(c.name) + '</label>').join('') : '<span class="muted">还没有通知通道</span>';
+  $('channelRows').querySelectorAll('.del').forEach(btn => {
+    btn.onclick = () => { channelRows.splice(Number(btn.closest('.chRow').dataset.index), 1); renderChannels(); };
+  });
+}
+
+$('chAdd').onclick = () => {
+  channelRows.push({name:'', use:'webhook', url:'', kind:'dingtalk', locked:false});
+  renderChannels();
+};
+
+function collectChannels() {
+  return Array.from($('channelRows').querySelectorAll('.chRow')).map(row => ({
+    name: row.querySelector('.chName').value.trim(),
+    use: row.querySelector('.chUse').value,
+    url: row.querySelector('.chUrl').value.trim(),
+    kind: row.querySelector('.chKind').value
+  }));
+}
+
+async function loadNotify() {
+  try {
+    const d = await api('/api/admin/notify');
+    channelRows = (d.channels || []).slice();
+    notifyNames = (d.notify || []).slice();
+    $('flagResult').checked = d.notifyResult !== false;
+    $('flagAnswer').checked = d.notifyAnswer !== false;
+    $('flagLink').checked = d.notifyLink !== false;
+    renderChannels();
+  } catch (e) { $('channelRows').innerHTML = '<div class="muted">读取失败：' + esc(e.message) + '</div>'; }
+}
+
+$('chSave').onclick = async () => {
+  const channels = collectChannels();
+  const notify = Array.from(document.querySelectorAll('.notifyPick:checked')).map(x => x.value);
+  try {
+    await api('/api/admin/notify', {method:'POST', body:JSON.stringify({
+      channels, notify,
+      notifyResult: $('flagResult').checked,
+      notifyAnswer: $('flagAnswer').checked,
+      notifyLink: $('flagLink').checked
+    })});
+    $('chHint').textContent = '已保存，下一条通知立即生效';
+    await loadNotify();
+  } catch (e) { $('chHint').textContent = e.message; }
+};
+
+$('chTest').onclick = async () => {
+  try {
+    const d = await api('/api/admin/notify/test', {method:'POST', body:JSON.stringify({})});
+    $('chHint').textContent = d.message + ((d.results||[]).map(r => r.channel + (r.ok?' ✓':' ✗ ' + (r.error||''))).join('；'));
+  } catch (e) { $('chHint').textContent = e.message; }
+};
+
+/* ---------- 令牌 ---------- */
+async function loadTokens() {
+  try {
+    const d = await api('/api/tokens');
+    rows($('tokenRows'), d.items || [], (t) => {
+      const st = t.status === 'active' ? '<span class="badge ok">有效</span>' : '<span class="badge err">' + esc(t.status || '失效') + '</span>';
+      const days = t.expiresAt ? esc(String(t.leftDays ?? '—') + ' 天') : '永久';
+      return '<tr>'
+        + '<td>' + esc(t.holder || '—') + '</td>'
+        + '<td><code>' + esc(t.tokenHint || t.tip || '—') + '</code></td>'
+        + '<td>' + st + '</td>'
+        + '<td>' + days + '</td>'
+        + '<td>' + esc(whenText(t.lastUsedAt)) + '</td>'
+        + '<td>' + esc(String(t.useCount || 0)) + ' 次' + (t.lastIp ? ' · <code>' + esc(t.lastIp) + '</code>' : '') + '</td>'
+        + '<td>' + (t.status === 'active' ? '<button class="btn sm" data-revoke="' + esc(t.id) + '">撤销</button>' : '<span class="muted">—</span>') + '</td>'
+        + '</tr>';
+    }, '还没有访问令牌', 7);
+  } catch (e) {
+    $('tokenRows').innerHTML = '<tr><td colspan="7" class="muted">读取失败：' + esc(e.message) + '</td></tr>';
+  }
+}
+
+$('tokCreate').onclick = async () => {
+  const holder = ($('tokHolder').value || '').trim();
+  if (!holder) { $('tokHint').textContent = '先填持有人 / 用途'; return; }
+  const days = parseInt($('tokDays').value, 10) || 0;
+  $('tokHint').textContent = '生成中…';
+  try {
+    const d = await api('/api/tokens', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({holder:holder, days:days})});
+    $('tokNewValue').textContent = d.token || '';
+    $('tokNew').style.display = '';
+    $('tokHolder').value = '';
+    $('tokHint').textContent = '已生成，请把明文发给对方';
+    await loadTokens();
+  } catch (e) { $('tokHint').textContent = '生成失败：' + e.message; }
+};
+
+$('tokCopy').onclick = async () => {
+  const text = $('tokNewValue').textContent || '';
+  if (!text) return;
+  try { await navigator.clipboard.writeText(text); $('tokHint').textContent = '已复制'; }
+  catch (e) { $('tokHint').textContent = '复制失败，请手动选中'; }
+};
+
+$('tokenRows').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-revoke]');
+  if (!btn) return;
+  if (!confirm('撤销这个令牌？对方的会话和邀请链接会立即失效。')) return;
+  try { await api('/api/tokens/' + encodeURIComponent(btn.dataset.revoke) + '/revoke', {method:'POST'}); await loadTokens(); }
+  catch (e) { alert(e.message); }
+});
+
+/* ---------- 概览 / 备份 ---------- */
+async function loadOverview() {
   try {
     const ov = await api('/api/admin/overview');
     $('version').textContent = ov.version || '—';
@@ -90,22 +591,9 @@ async function load() {
     $('backupCount').textContent = String((ov.backups || []).length);
     $('agentCount').textContent = String((ov.agents || []).length);
     $('templateCount').textContent = String((ov.goalTemplates || []).length);
-
-    rows($('backups'), ov.backups, (b) => {
-      const name = b.name || b.path || '备份';
-      const size = b.size ? (b.size / 1024).toFixed(1) + ' KB' : '';
-      return '<li><span>' + esc(name) + '</span><small>' + esc(size) + '</small></li>';
-    }, '还没有备份');
-
-    rows($('agents'), ov.agents, (a) => {
-      const ok = a.ok === true || a.exists === true || a.available === true;
-      const label = a.label || a.version || a.message || '';
-      return '<li><span>' + esc(a.name || 'agent') + '</span><small class="' + (ok ? 'ok' : 'warn') + '">' + esc(ok ? '可用' : '不可用') + (label ? ' · ' + esc(label) : '') + '</small></li>';
-    }, '没有配置 Agent');
-
-    rows($('templates'), ov.goalTemplates, (t) => {
-      return '<li><span>' + esc(t.name || t.id || '模板') + '</span><small>' + esc(t.desc || t.description || '') + '</small></li>';
-    }, '没有模板');
+    $('backups').innerHTML = (ov.backups || []).length
+      ? ov.backups.map(b => '<li><span>' + esc(b.name || b.path || '备份') + '</span><small>' + esc(b.size ? (b.size/1024).toFixed(1)+' KB' : '') + '</small></li>').join('')
+      : '<li class="empty">还没有备份</li>';
   } catch (e) {
     $('backups').innerHTML = '<li class="empty">读取失败：' + esc(e.message) + '</li>';
   }
@@ -113,8 +601,17 @@ async function load() {
 
 $('btnBackup').onclick = () => { window.location.href = '/api/admin/backup'; };
 $('btnLogs').onclick = () => { window.location.href = '/api/admin/logs'; };
-$('btnRefresh').onclick = load;
-load();
+$('btnRefresh').onclick = () => { loadOverview(); loadAgents(); loadNotify(); loadTokens(); loadConfig(); };
+
+resetAgentForm();
+loadOverview();
+loadAgents();
+loadNotify();
+loadTokens();
+loadConfig();
+const initTab = (location.hash || '').replace('#', '');
+if (initTab && document.querySelector('.admin-sec.asec[data-asec="' + initTab + '"]')) switchAdminTab(initTab);
 </script>
 </body>
 </html>
+
