@@ -258,10 +258,14 @@ function applyState(d){
     setWho(d.role, d.holder);
   }
   const st = d.status || {}, js = (st && st.job_status) || {};
-  const navRulesEl = document.getElementById('navRules');
-  if(navRulesEl) navRulesEl.textContent = (st.rules || []).length;
+  const cards = d.open_cards || [];
+  const navCardsEl = document.getElementById('navCards');
+  if(navCardsEl){
+    navCardsEl.textContent = cards.length;
+    navCardsEl.style.display = cards.length ? '' : 'none';
+  }
   const autoCardsEl = document.getElementById('autoCardsCount');
-  if(autoCardsEl) autoCardsEl.textContent = (d.open_cards||[]).length;
+  if(autoCardsEl) autoCardsEl.textContent = cards.length;
   const kpi = document.getElementById('dashKpi');
   // 仪表盘还没加载完时先给个占位，避免首屏空一块
   if(kpi && !kpi.innerHTML)

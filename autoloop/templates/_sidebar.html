@@ -10,7 +10,7 @@
   <nav class="menu">
     <a class="nav{% if nav_active == 'overview' %} on{% endif %}" data-panel="overview" href="/">概览</a>
     <a class="nav{% if nav_active == 'goals' %} on{% endif %}" data-panel="goals" href="/v3/">目标</a>
-    <a class="nav{% if nav_active in ['rules', 'jobs', 'cards'] %} on{% endif %}" data-panel="rules" href="/?panel=rules">自动化任务 <span class="badge" id="navRules">0</span></a>
+    <a class="nav{% if nav_active in ['rules', 'jobs', 'cards'] %} on{% endif %}" data-panel="rules" href="/?panel=rules">自动化任务 <span class="badge warn" id="navCards" style="display:none">0</span></a>
     {% if current_role == 'admin' %}
     <a class="nav{% if nav_active in ['admin', 'settings', 'tokens'] %} on{% endif %}" data-panel="admin" href="/admin">系统管理</a>
     {% endif %}
@@ -19,16 +19,17 @@
 <script>
 (function () {
   function paint(count) {
-    var el = document.getElementById('navRules');
-    if (el) el.textContent = String(count);
+    var el = document.getElementById('navCards');
+    if (!el) return;
+    el.textContent = String(count);
+    el.style.display = count > 0 ? '' : 'none';
   }
   function refresh() {
     fetch('/api/state', {headers: {'Accept': 'application/json'}, cache: 'no-store'})
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
-        if (!d || !d.status) return;
-        var rules = d.status.rules || [];
-        paint(rules.length);
+        if (!d) return;
+        paint((d.open_cards || []).length);
       })
       .catch(function () {});
   }
