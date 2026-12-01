@@ -16,3 +16,27 @@
     {% endif %}
   </nav>
 </aside>
+<script>
+(function () {
+  function paint(count) {
+    var el = document.getElementById('navRules');
+    if (el) el.textContent = String(count);
+  }
+  function refresh() {
+    fetch('/api/state', {headers: {'Accept': 'application/json'}, cache: 'no-store'})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.status) return;
+        var rules = d.status.rules || [];
+        paint(rules.length);
+      })
+      .catch(function () {});
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', refresh);
+  } else {
+    refresh();
+  }
+  window.addEventListener('focus', refresh);
+})();
+</script>

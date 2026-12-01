@@ -168,6 +168,9 @@ function switchPanel(name){
   if(name==='rules'){ loadRules(); }
   if(name==='jobs') loadJobsTab();
   if(name==='cards'){ if(typeof switchCardsTab === 'function') switchCardsTab('pending'); else loadCards(); }
+  // 直接打开「自动化任务」下的页签时，概览的 loadOverview 不会跑，
+  // 侧边栏的规则数就永远停在模板里的 0；这里补一次状态刷新。
+  if(name !== 'overview' && typeof loadState === 'function') loadState();
   if(name==='mock') loadMockRequests();
   if(name==='overview') loadOverview();
   if(name==='settings') loadConfig();
