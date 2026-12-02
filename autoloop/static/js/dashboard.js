@@ -332,18 +332,79 @@ function previewCron(){
   const el = document.getElementById('f_cronPrev');
   if(!el) return;
   if(cronPrevTimer) clearTimeout(cronPrevTimer);
+  const mode = currentMode();
   const expr = document.getElementById('f_cron').value.trim();
-  if(!expr){ el.textContent = '还没填 cron；先填一个，下面会显示这个时段已有多少任务。'; el.style.color = '#94a3b8'; return; }
+  if(mode !== 'cron'){ renderRuleSchedule(mode, null, null); el.textContent = ''; return; }
+  if(!expr){ renderRuleSchedule('cron', null, null); el.textContent = '还没填 cron；先填一个，下面会显示这个时段已有多少任务。'; el.style.color = '#94a3b8'; return; }
+  renderRuleSchedule('cron', null, 'loading');
   el.textContent = '正在算下次执行时间…';
   el.style.color = '#94a3b8';
   cronPrevTimer = setTimeout(async ()=>{
     try{
       const d = await api('/api/cron/preview?count=5&expr='+encodeURIComponent(expr));
-      if(d.empty){ el.textContent = '这个表达式永远不会命中（检查日/月/周组合）'; el.style.color = '#b42318'; return; }
+      if(d.empty){ el.textContent = '这个表达式永远不会命中（检查日/月/周组合）'; el.style.color = '#b42318'; renderRuleSchedule('cron', null, 'empty'); return; }
       el.textContent = '接下来 5 次：' + (d.times||[]).map(fmtNext).join(' · ');
       el.style.color = '';
-    }catch(e){ el.textContent = 'cron 写错了：'+e.message; el.style.color = '#b42318'; }
+      renderRuleSchedule('cron', d.times || [], null);
+    }catch(e){ el.textContent = 'cron 写错了：'+e.message; el.style.color = '#b42318'; renderRuleSchedule('cron', null, e.message); }
   }, 500);
+}
+
+function fmtScheduleRow(iso){
+  const m=String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/);
+  if(!m) return null;
+  const dt=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
+  const wk=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getUTCDay()];
+  return {date:m[2]+'.'+m[3], week:wk, time:m[4]};
+}
+
+function renderRuleSchedule(mode, times, err){
+  const box=document.getElementById('rsTitle'); if(!box) return;
+  const modeEl=document.getElementById('rsMode'), exprEl=document.getElementById('rsExpr'), listEl=document.getElementById('rsList'), untilEl=document.getElementById('rsUntil');
+  const labels={manual:'MANUAL',file:'FILE',http:'EVENT',cron:'CRON'};
+  if(modeEl) modeEl.textContent=labels[mode]||'MANUAL';
+  if(mode==='manual'){
+    box.textContent='只手动触发';
+    if(exprEl) exprEl.textContent='不会自动跑；点「试跑」才执行一次';
+    if(listEl) listEl.innerHTML='<div class="rs-empty">没有自动触发计划</div>';
+    if(untilEl) untilEl.textContent='—';
+    return;
+  }
+  if(mode==='file'){
+    box.textContent='文件变化触发';
+    if(exprEl) exprEl.textContent='目录内新增、修改、删除文件时执行';
+    if(listEl) listEl.innerHTML='<div class="rs-empty">等待文件事件</div>';
+    if(untilEl) untilEl.textContent='—';
+    return;
+  }
+  if(mode==='http'){
+    box.textContent='外部事件触发';
+    if(exprEl) exprEl.textContent='POST 到事件入口时执行';
+    if(listEl) listEl.innerHTML='<div class="rs-empty">等待外部事件</div>';
+    if(untilEl) untilEl.textContent='—';
+    return;
+  }
+  const cronRaw=document.getElementById('f_cron')?.value.trim()||'';
+  if(err==='loading'){
+    box.textContent='正在计算…'; if(exprEl) exprEl.textContent=cronRaw; if(listEl) listEl.innerHTML=''; if(untilEl) untilEl.textContent='—'; return;
+  }
+  if(err){
+    box.textContent=err==='empty'?'不会命中':'表达式有误';
+    if(exprEl) exprEl.textContent=cronRaw;
+    if(listEl) listEl.innerHTML='<div class="rs-empty">改好 cron 后这里会列出接下来 5 次</div>';
+    if(untilEl) untilEl.textContent='—'; return;
+  }
+  const rows=(times||[]).map(fmtScheduleRow).filter(Boolean);
+  if(!rows.length){
+    box.textContent='等待 cron'; if(exprEl) exprEl.textContent=cronRaw||'还没填 cron';
+    if(listEl) listEl.innerHTML='<div class="rs-empty">填好 cron 后列出接下来 5 次</div>'; if(untilEl) untilEl.textContent='—'; return;
+  }
+  box.textContent='下一次 '+rows[0].date+' '+rows[0].time;
+  if(exprEl) exprEl.textContent=cronRaw;
+  if(listEl) listEl.innerHTML=rows.map(function(r,i){return '<div class="rs-row'+(i===0?' next':'')+'"><span>'+r.date+' '+r.week+'</span><b>'+r.time+'</b><i>'+(i===0?'NEXT':'')+'</i></div>';}).join('');
+  const t0=times&&times[0]?new Date(times[0]).getTime():0;
+  const mins=t0?Math.max(0,Math.round((t0-Date.now())/60000)):0;
+  if(untilEl) untilEl.textContent = !t0 ? '—' : (mins<1?'now':(mins<60?mins+'m':Math.floor(mins/60)+'h '+String(mins%60).padStart(2,'0')+'m'));
 }
 
 function fmtNext(iso){
@@ -485,6 +546,7 @@ function applyMode(){
     hint.innerHTML = '按 cron 到点自动跑；下面会显示「接下来 5 次」帮你确认表达式没写反。';
     if(prompt) prompt.placeholder = '检查今天的日志和告警，有问题发卡片问我';
   }
+  previewCron();
 }
 
 function fwDirs(d){
@@ -824,7 +886,9 @@ function switchCardsTab(tab){
   if(at) at.classList.toggle('on', CARDS_TAB === 'answers');
   const box = document.getElementById('cardsBox');
   const area = document.getElementById('cardsAnswerArea');
+  const strip = document.getElementById('decisionStrip');
   if(box) box.style.display = (CARDS_TAB === 'pending') ? '' : 'none';
+  if(strip) strip.style.display = (CARDS_TAB === 'pending') ? '' : 'none';
   if(area) area.style.display = (CARDS_TAB === 'answers') ? '' : 'none';
   updateJobTabMeta();
   if(CARDS_TAB === 'answers') loadAnswers(); else loadCards();
@@ -1265,7 +1329,7 @@ function cardAnswerBlock(c, prefix, from){
     + (hasOpts?'<span class="muted" style="font-size:12px">或</span>':'')
     + '<input id="'+esc(prefix+c.id)+'" value="'+val+'" '
     + 'oninput="'+(prefix === 'ans_' ? 'cardDraft(this,\''+esc(c.id)+'\')' : '')+'" '
-    + 'placeholder="'+(hasOpts?'输入其它描述作为回复…':'输入回复内容…')+'" '
+    + 'placeholder="'+(document.documentElement.lang==='en'?(hasOpts?'Type another reply…':'Type a reply…'):(hasOpts?'输入其它描述作为回复…':'输入回复内容…'))+'" '
     + 'onkeydown="answerKey(event,\''+esc(c.id)+'\',\''+prefix+'\',\''+from+'\')" '
     + 'style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;width:'+(hasOpts?300:240)+'px">'
     + '<button class="btn sm primary" onclick="answerText(\''+esc(c.id)+'\',\''+prefix+'\',\''+from+'\')">回复</button>'
@@ -1304,6 +1368,18 @@ async function loadCards(){
     const cards = d.open_cards || [];
     const pendingCountEl = document.getElementById('ctabPendingCount');
     if(pendingCountEl) pendingCountEl.textContent = cards.length;
+    const decOpen=document.getElementById('decOpen'), decWait=document.getElementById('decWait'), decRules=document.getElementById('decRules');
+    if(decOpen) decOpen.textContent = cards.length;
+    if(decRules) decRules.textContent = new Set(cards.map(function(c){return c.rule;}).filter(Boolean)).size;
+    if(decWait){
+      let oldest=null;
+      cards.forEach(function(c){ const t=Date.parse(c.created||''); if(!isNaN(t) && (!oldest || t<oldest)) oldest=t; });
+      if(!oldest){ decWait.textContent='—'; }
+      else{
+        const mins=Math.max(0,Math.round((Date.now()-oldest)/60000));
+        decWait.textContent = mins<60 ? mins+'m' : (Math.floor(mins/60)+'h '+String(mins%60).padStart(2,'0')+'m');
+      }
+    }
 
     // 先把页面上已经输入的内容收进草稿（焦点可能不在输入框上，比如刚点了别处）
     Array.from(document.querySelectorAll('#cardsBox input')).forEach(function(el){

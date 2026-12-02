@@ -5,57 +5,55 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>系统管理 · agent-autoloop</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}?v={{ version }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ledger.css') }}?v={{ version }}">
 <style>
-.admin-sec{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;margin-bottom:12px}
+.admin-sec{background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:18px 20px;margin-bottom:0}
 .admin-sec.asec{display:none}
 .admin-sec.asec.on{display:block}
-.admin-tabs{display:flex;align-items:center;gap:5px;background:#fff;border:1px solid #e2e8f0;
-  border-radius:10px;padding:4px;margin:0 0 14px;width:max-content;max-width:100%;overflow-x:auto}
-.admin-tabs button{border:0;background:transparent;color:#64748b;font:inherit;font-size:13px;
-  padding:8px 16px;border-radius:7px;cursor:pointer;white-space:nowrap}
-.admin-tabs button:hover{background:#f8fafc;color:#334155}
-.admin-tabs button.on{background:#eff6ff;color:#1d4ed8;font-weight:700;box-shadow:inset 0 0 0 1px #dbeafe}
-.cfg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
-.cfg-item label{display:block;margin:0 0 4px;font-size:12px;color:#334155;font-weight:600}
-.cfg-item input,.cfg-item select{width:100%;box-sizing:border-box;border:1px solid #dbe3ec;
-  border-radius:7px;padding:7px 9px;font:inherit;font-size:13px;background:#fff}
-.cfg-item small{display:block;margin-top:4px;color:#94a3b8;font-size:11px;line-height:1.5}
-.admin-sec h2{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;font-size:15px}
-.admin-sec h2 span{font-size:12px;font-weight:400;color:#94a3b8}
+.cfg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px 18px}
+.cfg-item label{display:block;margin:0 0 6px;font-size:12px;color:var(--ink-2);font-weight:600}
+.cfg-item input,.cfg-item select{width:100%;box-sizing:border-box;border:1px solid var(--line);
+  border-radius:2px;padding:8px 9px;font:inherit;font-size:13px;background:var(--surface)}
+.cfg-item small{display:block;margin-top:5px;color:var(--muted);font-size:12px;line-height:1.6}
+.admin-sec h2{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 16px;
+  padding:0 0 10px;border-bottom:1px solid var(--line-2);font-size:14px;font-weight:500;color:var(--ink)}
+.admin-sec h2 span{font-family:inherit;text-transform:none;letter-spacing:0;font-size:12px;font-weight:400;color:var(--muted)}
 .admin-list{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:7px}
-.admin-list li{display:flex;justify-content:space-between;gap:12px;padding:9px 11px;background:#f8fafc;border:1px solid #eef2f7;border-radius:8px;font-size:13px}
-.admin-list small{color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.admin-list .empty{justify-content:flex-start;color:#94a3b8;background:#fff;border-style:dashed}
-.ok{color:#15803d}.warn{color:#b45309}
+.admin-list li{display:flex;justify-content:space-between;gap:12px;padding:9px 11px;background:var(--surface-2);border:1px solid var(--line-2);border-radius:2px;font-size:13px}
+.admin-list small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.admin-list .empty{justify-content:flex-start;color:var(--muted);background:var(--surface);border-style:dashed}
+.ok{color:var(--ok)}.warn{color:var(--warn)}
 .admin-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.admin-hint{margin:10px 0 0;color:#94a3b8;font-size:12px;line-height:1.6}
-.tableWrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #eef2f7;vertical-align:top}
-th{color:#64748b;font-weight:600;background:#f8fafc;white-space:nowrap}
-td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569;word-break:break-all}
-.badge{display:inline-block;padding:2px 7px;border-radius:5px;font-size:11px;background:#eef2f7;color:#64748b}
-.badge.ok{background:#dcfce7;color:#15803d}
-.badge.warn{background:#fef3c7;color:#b45309}
-.badge.err{background:#fee2e2;color:#b91c1c}
+.admin-hint{margin:10px 0 0;color:var(--muted);font-size:12px;line-height:1.65}.tableWrap{overflow-x:auto}
+.admin-sec table{width:100%;border-collapse:collapse;background:transparent}
+.admin-sec th,.admin-sec td{background:transparent!important;border-radius:0!important;box-shadow:none!important;
+  text-align:left;padding:10px;border-bottom:1px solid var(--line-2);vertical-align:top}
+.admin-sec th{font-family:"Fragment Mono",monospace;font-size:11px!important;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--muted)!important;font-weight:500;white-space:nowrap}
+.admin-sec td{font-size:13px!important;color:var(--ink)}
+td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--muted);word-break:break-all}
+.badge{display:inline-block;padding:3px 7px;border-radius:2px;font-family:"Fragment Mono",monospace;
+  font-size:9px;letter-spacing:.06em;text-transform:uppercase;background:var(--surface-2);color:var(--muted);border:1px solid var(--line)}
+.badge.ok{background:var(--ok-soft);color:var(--ok);border-color:#BFD4C6}
+.badge.warn{background:var(--warn-soft);color:var(--warn);border-color:#E5CFB2}
+.badge.err{background:var(--bad-soft);color:var(--bad);border-color:#E2C3BC}
 .btn.sm{padding:4px 9px;font-size:12px}
 .split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px}
 @media(max-width:980px){.split{grid-template-columns:1fr}}
-.editor{background:#f8fafc;border:1px solid #eef2f7;border-radius:10px;padding:12px}
-.editor h3{margin:0 0 10px;font-size:13px;color:#334155}
-.editor label{display:block;margin:8px 0 4px;font-size:12px;color:#64748b}
-.editor input,.editor select,.editor textarea,.chRow input,.chRow select{width:100%;box-sizing:border-box;border:1px solid #dbe3ec;border-radius:7px;padding:7px 9px;font:inherit;font-size:13px;background:#fff}
+.editor{background:var(--surface-2);border:1px solid var(--line-2);border-radius:2px;padding:14px}
+.editor h3{margin:0 0 10px;font-size:13px;color:var(--ink-2)}
+.editor label{display:block;margin:8px 0 4px;font-size:12px;color:var(--muted)}
+.editor input,.editor select,.editor textarea,.chRow input,.chRow select{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:2px;padding:8px 9px;font:inherit;font-size:13px;background:var(--surface)}
 .editor textarea{resize:vertical;font-family:ui-monospace,Consolas,monospace}
-.editor .check{display:flex;align-items:center;gap:6px;margin-top:12px;color:#475569}
+.editor .check{display:flex;align-items:center;gap:6px;margin-top:12px;color:var(--ink-2)}
 .editor .check input{width:auto}
 .chRow{display:grid;grid-template-columns:1fr 110px 1.4fr 110px 34px;gap:6px;align-items:center;margin-bottom:6px}
-.chRow .del{border:1px solid #e2e8f0;background:#fff;border-radius:6px;cursor:pointer;height:32px}
-@media(max-width:760px){.chRow{grid-template-columns:1fr 1fr;}.chRow .del{grid-column:2;justify-self:end;width:34px}
-  .admin-tabs{width:100%;flex-wrap:wrap}.admin-tabs button{flex:1 1 30%;padding:8px 6px;font-size:12.5px}}
-.checks{display:flex;flex-wrap:wrap;gap:12px;margin:9px 0;font-size:13px;color:#475569}
+.chRow .del{border:1px solid var(--line);background:var(--surface);border-radius:2px;cursor:pointer;height:32px}
+@media(max-width:760px){.chRow{grid-template-columns:1fr 1fr;}.chRow .del{grid-column:2;justify-self:end;width:34px}}
+.checks{display:flex;flex-wrap:wrap;gap:12px;margin:9px 0;font-size:13px;color:var(--ink-2)}
 .checks label{display:flex;align-items:center;gap:5px}
 .checks input{width:auto}
-.muted{color:#94a3b8}
+@media(min-width:1500px){.admin-sec{padding:20px 24px}.admin-sec h2{font-size:15px}.admin-sec th{font-size:12px!important}.admin-sec td{font-size:14px!important}}
 </style>
 </head>
 <body>
@@ -63,22 +61,37 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
 {% set active = 'admin' %}
 {% include '_sidebar.html' %}
 <main class="main">
-  <div class="hd">
-    <div>
-      <h1>系统管理</h1>
-    </div>
+  <div class="topbar">
+    <div class="crumb">AUTOLOOP / <b>系统</b></div>
     <div class="ops-top">
+      <div class="searchbox">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+        <input id="globalSearch" placeholder="搜索规则或执行编号" aria-label="搜索规则或执行编号"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();adminGlobalSearch(this.value)}">
+        <kbd>⌘K</kbd>
+      </div>
+      <span class="local-pill"><i></i>LOCAL</span>
+      <button class="icon-btn" type="button" title="通知" onclick="location.href='/?panel=cards'">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+      </button>
       {% include '_userbox.html' %}
     </div>
   </div>
+  <div class="hd">
+    <div>
+      <div class="eyebrow">SYSTEM / <b>RUNTIME &amp; ACCESS</b></div>
+      <h1>系统</h1>
+      <div class="sub">运行与访问 · 仅影响本机</div>
+    </div>
+  </div>
 
-  <div class="admin-tabs" id="adminTabs">
-    <button class="on" data-asec="params">系统参数</button>
-    <button data-asec="status">运行状态</button>
-    <button data-asec="agents">Agent 管理</button>
-    <button data-asec="notify">通知通道</button>
-    <button data-asec="tokens">访问令牌</button>
-    <button data-asec="backup">备份与日志</button>
+  <div class="autotabs admin-tabs" id="adminTabs">
+    <button class="autotab on" data-asec="params">系统参数</button>
+    <button class="autotab" data-asec="status">运行状态</button>
+    <button class="autotab" data-asec="agents">Agent 管理</button>
+    <button class="autotab" data-asec="notify">通知通道</button>
+    <button class="autotab" data-asec="tokens">访问令牌</button>
+    <button class="autotab" data-asec="backup">备份与日志</button>
   </div>
 
   <section class="admin-sec asec on" data-asec="params">
@@ -202,8 +215,8 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
     <h2>访问令牌 <span>使用次数按 30 秒窗口聚合</span></h2>
     <div class="admin-actions" style="margin-bottom:10px">
       <input id="tokHolder" placeholder="持有人 / 用途" autocomplete="off"
-        style="padding:7px 10px;border:1px solid #dbe3ec;border-radius:7px;font:inherit;font-size:13px;width:180px">
-      <select id="tokDays" style="padding:7px 10px;border:1px solid #dbe3ec;border-radius:7px;font:inherit;font-size:13px">
+        style="padding:8px 9px;border:1px solid var(--line);border-radius:2px;font:inherit;font-size:13px;width:180px">
+      <select id="tokDays" style="padding:8px 9px;border:1px solid var(--line);border-radius:2px;font:inherit;font-size:13px">
         <option value="30">30 天</option>
         <option value="7">7 天</option>
         <option value="90">90 天</option>
@@ -602,6 +615,11 @@ async function loadOverview() {
 $('btnBackup').onclick = () => { window.location.href = '/api/admin/backup'; };
 $('btnLogs').onclick = () => { window.location.href = '/api/admin/logs'; };
 $('btnRefresh').onclick = () => { loadOverview(); loadAgents(); loadNotify(); loadTokens(); loadConfig(); };
+
+function adminGlobalSearch(q){
+  q = String(q || '').trim();
+  location.href = '/?panel=jobs' + (q ? '&q=' + encodeURIComponent(q) : '');
+}
 
 resetAgentForm();
 loadOverview();

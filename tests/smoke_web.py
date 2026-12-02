@@ -70,13 +70,13 @@ def main() -> int:
     # 1) 页面（含侧边菜单导航与概览）
     r = c.get("/")
     html = r.get_data(as_text=True)
-    assert_ok(r.status_code == 200 and "任务管理" in html,
+    assert_ok(r.status_code == 200 and "autoloop" in html,
               f"GET / 失败: {r.status_code}")
     for marker in ('data-panel="overview"', 'data-panel="rules"',
                    'data-panel="jobs"', 'data-panel="cards"',
                    'id="panel-overview"', 'id="panel-rules"', "概览"):
         assert_ok(marker in html, f"页面缺少导航元素: {marker}")
-    static_css = ("base.css", "mock.css")
+    static_css = ("base.css", "ledger.css", "mock.css")
     static_js = ("core.js", "dashboard.js", "tasks.js", "mock.js")
     css_blob = ""
     for name in static_css:

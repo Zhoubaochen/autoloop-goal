@@ -4,9 +4,9 @@ const PAGE_INFO = {
   overview: ['概览', ''],
   goals:    ['目标定义', ''],
   workbench:['目标', ''],
-  rules:    ['自动化任务', ''],
-  jobs:     ['自动化任务', ''],
-  cards:    ['自动化任务', ''],
+  rules:    ['自动化', ''],
+  jobs:     ['执行记录', ''],
+  cards:    ['待拍板', ''],
   mock:     ['Mock 请求', ''],
   settings: ['系统管理', ''],
   tokens:   ['系统管理', ''],
@@ -148,12 +148,17 @@ function switchPanel(name){
     else url.searchParams.set('panel', name);
     history.replaceState(null, '', url.pathname + url.search + url.hash);
   }catch(e){}
-  const inAuto = (name === 'rules' || name === 'jobs' || name === 'cards');
-  document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('on', n.dataset.panel===(inAuto ? 'rules' : name)));
+  const inAuto = (name === 'rules' || name === 'jobs');
+  document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('on', n.dataset.panel===name));
   const autoBar = document.getElementById('autoTabs');
   if(autoBar){
     autoBar.style.display = inAuto ? '' : 'none';
     autoBar.querySelectorAll('.autotab').forEach(b=>b.classList.toggle('on', b.dataset.panel===name));
+  }
+  const crumb = document.getElementById('crumbNow');
+  if(crumb){
+    const CRUMB = {overview:'工作台', rules:'自动化 / 任务规则', jobs:'自动化 / 执行记录', cards:'待拍板', settings:'系统 / 系统参数', tokens:'系统 / 访问令牌', mock:'Mock 请求'};
+    crumb.textContent = CRUMB[name] || (PAGE_INFO[name] && PAGE_INFO[name][0]) || '工作台';
   }
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('on'));
   const p = document.getElementById('panel-'+name);
@@ -178,6 +183,15 @@ function switchPanel(name){
 }
 function switchTab(el){
   switchPanel(el.dataset.panel);
+}
+// 顶栏全局搜索：先落到执行记录，再按规则名筛；空串恢复全部。
+function globalSearch(q){
+  q = String(q || '').trim();
+  switchPanel('jobs');
+  setTimeout(function(){
+    const f = document.getElementById('jobRuleFilter');
+    if(f){ f.value = q; jobFilterChanged(); }
+  }, 0);
 }
 // 刷新当前面板；保存、删除后和页面“刷新”按钮共用。
 function refreshAll(btn){
@@ -593,3 +607,14 @@ async function jobAct(el){
   }catch(e){ alert('操作失败：'+e.message); }
 }
 
+
+
+// 当前页轮询：只刷新正在看的页签，后台标签页不请求。
+function pollTick(){
+  if(document.hidden) return;
+  const nav = document.querySelector('.menu .nav.on');
+  const p = nav ? nav.dataset.panel : 'overview';
+  if(p === 'overview'){ loadDashboard(); loadState(); }
+  if(p === 'cards'){ loadCards(); }
+}
+if(!window.__AUTOLOOP_POLL){ window.__AUTOLOOP_POLL = setInterval(pollTick, 10000); }

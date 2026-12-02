@@ -11,9 +11,68 @@
   var DEFAULT_LANG = window.__UI_LANG === 'en' ? 'en' : 'zh';
   var stored = '';
   try { stored = localStorage.getItem(KEY) || ''; } catch (e) {}
-  var lang = stored === 'en' || stored === 'zh' ? stored : DEFAULT_LANG;
+  var qlang = ''; try { qlang = new URLSearchParams(location.search).get('lang') || ''; } catch (e) {}
+  var lang = qlang === 'en' || qlang === 'zh' ? qlang : (stored === 'en' || stored === 'zh' ? stored : DEFAULT_LANG);
 
   var EN = {
+    '工作台': 'Workspace',
+    '自动化': 'Automation',
+    '系统': 'System',
+    '任务规则': 'Task rules',
+    '搜索规则或执行编号': 'Search rules or run IDs',
+    '搜索目标或目标编号': 'Search goals or goal IDs',
+    '内容发布包': 'Content release bundle',
+    'PPT / 汇报交付': 'PPT / report delivery',
+    'Bug 修复交付': 'Bug-fix delivery',
+    '竞品监控': 'Competitor monitoring',
+    '执行范围': 'Execution scope',
+    '验收契约': 'Acceptance contract',
+    '还没有目标名称': 'Untitled goal',
+    '等待填写可核对的结果': 'Waiting for a verifiable outcome',
+    '执行后写入证据包': 'Evidence bundle written after run',
+    '保存后手动触发第一轮': 'Save, then start the first round manually',
+    '定义检查': 'Definition checks',
+    '还差 2 项': '2 items remaining',
+    '目标说明可判定': 'Goal statement is checkable',
+    '至少一条检查': 'At least one check',
+    '每条检查有通过条件': 'Every check has a pass condition',
+    '交付物在执行后确认': 'Deliverables confirmed after run',
+    '通知对象已设置': 'Notification target configured',
+    '保存后立即生效 · 仅影响本机': 'Applies immediately · this machine only',
+    '运行与访问 · 仅影响本机': 'Runtime & access · this machine only',
+    '规则说明': 'Rule overview',
+    '执行内容': 'What it does',
+    '运行保护': 'Run safeguards',
+    '只手动触发': 'Manual only',
+    '不会自动跑；点「试跑」才执行一次': 'Does not run automatically; runs once when you click Test run',
+    '没有自动触发计划': 'No automatic schedule',
+    'dry-run 不写入执行记录': 'Dry runs are not recorded in run history',
+    '还没有访问令牌': 'No access tokens yet',
+    '还没有备份': 'No backups yet',
+    '通知': 'Notifications',
+    '目标执行': 'Goal run',
+    '证据': 'Evidence',
+    '证据包': 'Evidence bundle',
+    '全部状态': 'All statuses',
+    '全部来源': 'All sources',
+    '展开每一轮': 'Expand each round',
+    '按任务名筛选': 'Filter by task name',
+    '刷新': 'Refresh',
+    '来源': 'Source',
+    '状态': 'Status',
+    '创建': 'Created',
+    '操作': 'Actions',
+    '本地服务在线': 'Local service online',
+    '执行失败': 'Failed',
+    '最近没有目标被退回。': 'No goals have been returned recently.',
+    '机器已给出判定，等你拍板': 'The machine has made a verdict; awaiting your decision',
+    '最早一张卡的等待时长': 'Wait time of the oldest open card',
+    '涉及自动化规则数': 'Automation rules involved',
+    '还没有自动化任务，点右上角「+ 新建自动化任务」添加。': 'No automation rules yet. Click “+ New automation task” in the top-right to add one.',
+    '目标账本': 'Goal ledger',
+    '非空': 'Not empty',
+    '交付文件存在且非空': 'Deliverable exists and is not empty',
+    '运行环境可用': 'Runtime available',
     /* 导航 / 页面 / 通用 */
     '概览': 'Overview',
     '目标': 'Goals',
@@ -137,6 +196,18 @@
     '未通过': 'Not passed',
     '通过': 'Passed',
     '待执行': 'Pending run',
+    '未运行': 'Not run',
+    '本次拍板准确性': 'Decision accuracy',
+    '未评分': 'Not rated',
+    '1–2 分偏低，会记录提示词反馈': '1–2 means low; prompt feedback will be recorded',
+    '或': 'or',
+    '回复': 'Reply',
+    '不在选项里就直接写，回车发送': 'Not in the options? Type it and press Enter',
+    '查看执行链详情': 'View execution chain',
+    '打开完整记录': 'Open full run',
+    '观测': 'Observed',
+    '存在': 'exists',
+    '条件': 'target',
     '草稿': 'Draft',
     '规则已冻结': 'Rule locked',
     '待处理': 'Pending',
@@ -200,6 +271,17 @@
     '触发': 'Trigger',
     '状态': 'Status',
     '操作': 'Actions',
+    '本地服务在线': 'Local service online',
+    '执行失败': 'Failed',
+    '最近没有目标被退回。': 'No goals have been returned recently.',
+    '机器已给出判定，等你拍板': 'The machine has made a verdict; awaiting your decision',
+    '最早一张卡的等待时长': 'Wait time of the oldest open card',
+    '涉及自动化规则数': 'Automation rules involved',
+    '还没有自动化任务，点右上角「+ 新建自动化任务」添加。': 'No automation rules yet. Click “+ New automation task” in the top-right to add one.',
+    '目标账本': 'Goal ledger',
+    '非空': 'Not empty',
+    '交付文件存在且非空': 'Deliverable exists and is not empty',
+    '运行环境可用': 'Runtime available',
     '来源': 'Source',
     '类型': 'Type',
     '事件': 'Event',
@@ -381,6 +463,20 @@
     '管理员': 'Admin',
     '执行者': 'Operator',
     '验收人': 'Reviewer',
+    '重新复核': 'Re-check',
+    '确认归档': 'Archive',
+    '打回': 'Return',
+    '报告已出': 'Report ready',
+    '尚未归档，等待你拍板': 'Not archived yet — awaiting your decision',
+    '人工确认': 'Human review',
+    '脚本通过': 'Script passed',
+    'Agent 复核报告': 'Agent review report',
+    '只作第二意见': 'Second opinion only',
+    '脚本验收是硬证据；Agent 报告只是可选的第二意见。只有你在右上角拍板「确认归档」，目标才会归档。': 'Script acceptance is hard evidence; the Agent report is an optional second opinion. The goal is archived only after you confirm “Archive” in the top-right corner.',
+    '编辑定义': 'Edit definition',
+    '开始执行': 'Start run',
+    '待执行 · 可编辑': 'Pending run · editable',
+    '还没有执行记录。点右上角开始执行后，每一轮都会记在这里。': 'No runs yet. After you start a run in the top-right corner, every round will appear here.',
     '只读': 'Viewer',
     '访客': 'Guest',
     '当前身份': 'Current role',
@@ -528,10 +624,122 @@
     '总': 'total',
     '共': 'Total',
     '第': 'No.',
-    '页': 'page'
+    '页': 'page',
+
+    /* run detail / decisions / automation */
+    '靠事件触发': 'Event-triggered',
+    '已停用': 'Disabled',
+    '还没有拍板记录。': 'No decisions yet.',
+    '本周期还没有拍板记录': 'No decisions this period',
+    '本次拍板准确性': 'Decision accuracy',
+    '本次拍板哪里不准确': 'What was inaccurate in this decision?',
+    '智能优化时必填': 'Required for smart optimization',
+    '先说清本次拍板哪里不准确': 'Describe what was inaccurate in this decision first',
+    'Agent 正在分析这次拍板…': 'Agent is analyzing this decision…',
+    '分析不会修改规则；结果还要你确认': 'Analysis does not modify rules; you still confirm the result',
+    '触发来源：': 'Triggered by:',
+    '事件': 'Event',
+    '对象': 'Object',
+    '查看步骤详情 ›': 'View step details ›',
+    '触发 IP 未记录': 'Trigger IP not recorded',
+    '打开触发本次执行的目标步骤处理过程': 'Open the goal step process that triggered this run',
+    '本轮交付物': 'Deliverables this run',
+    '只有确认交付才算本轮产物': 'Only confirmed deliverables count as output',
+    '账本': 'Ledger',
+    '下载交付清单': 'Download manifest',
+    '打包交付文件': 'Bundle deliverables',
+    '本轮确认交付': 'Confirmed this run',
+    '新建': 'Created',
+    '复制路径': 'Copy path',
+    '查看改动 ·': 'View changes ·',
+    '确认口径': 'Confirmation rule',
+    '不使用 git status 或工作区快照把所有变化都算成本次执行动到的文件。': 'Does not use git status or workspace snapshots to count every change as touched by this run.',
+    '执行轨迹': 'Execution trace',
+    '发给 Agent 的请求': 'Request sent to the Agent',
+    '错误': 'Error',
+    '用户手动停止（正在终止 Agent…）': 'Stopped manually (terminating the Agent…)',
+    '请求 Agent 到拿到响应的时间，不含等拍板': 'Time from request to Agent response, excluding decision wait',
+    '执行日志': 'Run log',
+    'iCode 运行输出': 'iCode output',
+    '执行输出': 'Execution output',
+    '连接中…': 'Connecting…',
+    '下载完整日志': 'Download full log',
+    '技术细节（命令 / 提示词 / 事实链）': 'Technical details (command / prompt / fact chain)',
+    '执行命令（提示词用 {prompt} 占位）': 'Execution command (use {prompt} as placeholder)',
+    '所属目标 / 执行步骤': 'Goal / execution step',
+    '（独立执行，不属于目标）': '(standalone run, not part of a goal)',
+    '本轮错误': 'Error this round',
+    '完整响应文件': 'Full response file',
+    '下载全文': 'Download full text',
+    '本轮原始响应（含回执块）': 'Raw response this round (with receipt block)',
+    '事实链（why）': 'Fact chain (why)',
+    '每一轮执行都留档；关闭不丢证据。': 'Every run is archived; closing keeps the evidence.',
+    '每一轮执行都留档，关闭不丢证据': 'Every run is archived; closing does not lose evidence',
+    '正在读取…': 'Loading…',
+    '刚生成的令牌（只显示这一次）：': 'Newly generated token (shown only once):',
+    '华为 iCode': 'Huawei iCode',
+    '新建自动化规则': 'New automation rule',
+    '搜目标': 'Search goals',
+    '搜索目标': 'Search goals',
+    '周报 / 资料整理': 'Weekly report / Filing',
+    '返回修改': 'Back to edit',
+    '关闭错误提示': 'Dismiss error',
+    '证据台': 'Evidence desk',
+    '文件监控': 'File watch',
+    '投递地址': 'Ingress URL',
+    '发个测试事件': 'Send a test event',
+    '丢个测试文件验证': 'Drop a test file to verify',
+    '· 事件': '· Event',
+    '· 对象': '· Object',
+    '· 1 轮': '· 1 round',
+    '执行日志 · iCode 的 stdout / stderr · 可下载完整日志': 'Run log · iCode stdout / stderr · full log downloadable',
+    '展开回看这一轮 iCode 输出 · 手动刷新': 'Expand this round’s iCode output · refresh manually',
+    '执行证据 2 条': 'Run evidence · 2',
+    '所有新任务最前面': 'Above all new tasks',
+    '恢复默认只填回文本，点保存才生效。': 'Restore default only fills the text; click Save to apply.',
+    '可下载完整日志': 'Download full log',
+    '盯哪些目录': 'Watch directories'
   };
 
   var PATTERNS = [
+    [/^· (\d+) 轮(.*)$/, function (m) { return '· ' + m[1] + ' rounds' + translateCore(m[2]); }],
+    [/^执行证据 (\d+) 条$/, function (m) { return 'Run evidence · ' + m[1]; }],
+    [/^· iCode 的 stdout \/ stderr · 可下载完整日志$/, function () { return '· iCode stdout / stderr · full log downloadable'; }],
+    [/^共 (\d+) 次拍板 · (\d+) 位拍板人$/, function (m) { return m[1] + ' decisions · ' + m[2] + ' reviewers'; }],
+    [/^共 (\d+) 次拍板$/, function (m) { return m[1] + ' decisions'; }],
+    [/^近 7 天 · 共 (\d+) 次拍板$/, function (m) { return 'Last 7 days · ' + m[1] + ' decisions'; }],
+    [/^目标执行 · (.+) · 创建 (.+)$/, function (m) { return 'Goal run · ' + translateCore(m[1]) + ' · Created ' + m[2]; }],
+    [/^确认 (\d+)$/, function (m) { return 'Confirmed ' + m[1]; }],
+    [/^(\d+) 字符$/, function (m) { return m[1] + ' chars'; }],
+    [/^耗时 (\d+) 分 (\d+) 秒$/, function (m) { return 'Duration ' + m[1] + 'm ' + m[2] + 's'; }],
+    [/^展开全文（共 (\d+) 字符 \/ (\d+) 行）$/, function (m) { return 'Expand full text (' + m[1] + ' chars / ' + m[2] + ' lines)'; }],
+    [/^(\d+) 个$/, function (m) { return m[1] + ' items'; }],
+    [/^([^/]+?)\s*\/\s*(.+)$/, function (m) { return translateCore(m[1].trim()) + ' / ' + translateCore(m[2].trim()); }],
+    [/^(\d+) 条检查$/, function (m) { return m[1] + ' checks'; }],
+    [/^(\d+) 项$/, function (m) { return m[1] + ' items'; }],
+    [/^证据 (\d+) 条$/, function (m) { return 'Evidence · ' + m[1]; }],
+    [/^(\d+) 条证据$/, function (m) { return m[1] + ' evidence items'; }],    [/^下一轮带入第 (\d+) 轮原因：(.+)$/, function (m) { return 'Carried from round ' + m[1] + ': ' + translateCore(m[2]); }],
+    [/^下一轮带入第 \? 轮原因：(.+)$/, function (m) { return 'Carried from first round: ' + translateCore(m[1]); }],
+    [/^来自第 (\d+) 轮：(.+)$/, function (m) { return 'From round ' + m[1] + ': ' + translateCore(m[2]); }],
+    [/^执行错误：(.+)$/, function (m) { return 'Execution error: ' + translateCore(m[1]); }],
+    [/^(.+?) · 共 (\d+) 轮 · 总耗时 (\d+) 秒$/, function (m) { return m[1] + ' · ' + m[2] + ' rounds · ' + m[3] + ' sec total'; }],
+    [/^耗时 (\d+) 秒$/, function (m) { return 'Duration ' + m[1] + ' sec'; }],
+    [/^(.+) · 条件 (.+)$/, function (m) { return translateCore(m[1]) + ' · target ' + m[2]; }],
+    [/^第 (\d+) 轮 · 打回 (\d+) 次 · snapshot ([0-9a-f]+)$/i, function (m) { return 'Round ' + m[1] + ' · returned ' + m[2] + '× · snapshot ' + m[3]; }],
+    [/^共 (\d+) 轮 · 打回 (\d+) 次$/, function (m) { return m[1] + ' rounds · ' + m[2] + ' returns'; }],
+    [/^打回原因：(.+)$/, function (m) { return 'Return reason: ' + translateCore(m[1]); }],
+    [/^结论：(.+)$/, function (m) { return 'Verdict: ' + translateCore(m[1]); }],
+    [/^已核对项：(.+)$/, function (m) { return 'Verified: ' + translateCore(m[1]); }],
+    [/^证据缺口：(.+)$/, function (m) { return 'Evidence gaps: ' + translateCore(m[1]); }],
+    [/^未覆盖风险：(.+)$/, function (m) { return 'Uncovered risks: ' + translateCore(m[1]); }],
+    [/^最小下一步：(.+)$/, function (m) { return 'Next step: ' + translateCore(m[1]); }],
+    [/^只作第二意见 · ([\d.]+)s$/, function (m) { return 'Second opinion only · ' + m[1] + 's'; }],
+    [/^(\d+) 脚本验收$/, function (m) { return m[1] + ' Script check'; }],
+    [/^(\d+) Agent 复核（可选）$/, function (m) { return m[1] + ' Agent review (optional)'; }],
+    [/^(\d+) 你拍板$/, function (m) { return m[1] + ' Your decision'; }],
+    [/^(\d+) 归档$/, function (m) { return m[1] + ' Archive'; }],
+    [/^(.+) · 尚未归档，等待你拍板$/, function (m) { return translateCore(m[1]) + ' · Not archived yet — awaiting your decision'; }],
+    [/^未运行 · snapshot (.+)$/i, function (m) { return 'Not run · snapshot ' + m[1]; }],
     [/^第 (\d+) 轮(?: · snapshot ([0-9a-f]+))?$/i, function (m) { return 'Round ' + m[1] + (m[2] ? ' · snapshot ' + m[2] : ''); }],
     [/^打回 (\d+) 次$/, function (m) { return 'Returned ' + m[1] + '×'; }],
     [/^最近执行 (.+)$/, function (m) { return 'Last run ' + m[1]; }],
@@ -682,6 +890,11 @@
     '不会自动触发，只在你点行里的「试跑」时执行一次（CLI 里用 autoloop try 规则名）。': 'Does not run automatically; runs once when you click Test run in its row (or autoloop try <rule> in the CLI).',
     '不会自动触发，只在你点行里的「试跑」时执行一次（CLI 里用': 'Does not run automatically; runs once when you click Test run in its row (CLI: ',
     '规则名）。': 'rule>).',
+    '内置否定词（只读，固定生效）： 否、不、不要、不用、不需要、不继续、不做了、不用了、算了、取消、拒绝、不同意、不行、不通过、驳回、暂停、暂缓、稍后、先不、先别、别、停止、终止、跳过、结束、放弃、维持现状、no、n、cancel、stop、skip、reject': 'Built-in negative words (read-only, always active): no, not, do not, no need, not needed, do not continue, stop doing it, no longer needed, forget it, cancel, reject, disagree, will not work, not approved, send back, pause, defer, later, not now, do not, stop, terminate, skip, end, give up, keep as is, no, n, cancel, stop, skip, reject',
+    '当前实际每 5 秒扫一次（未运行，共 0 个目录）': 'Currently scanning every 5 seconds (not running, 0 directories)',
+    '一行一个，支持网段（如 10.0.0.0/8）；留空 = 不限来源， 填了就只接受这些地址的投递，写错的条目一律不放行。': 'One per line; CIDR ranges supported (e.g. 10.0.0.0/8). Blank = any source. When filled, only deliveries from these addresses are accepted; malformed entries never pass.',
+    '对话和没有自带回执约定的自动化任务共用。必须保留 agent-autoloop 标记，否则回执无法解析。': 'Shared by chat and automation tasks without their own receipt contract. You must keep the agent-autoloop marker, otherwise receipts cannot be parsed.',
+    '并发数是「全局同时在跑几条」；自动化任务里每条任务自己的「同对象并发」是另一回事， 管的是同一个规则对同一个对象允许几条在途（默认 1，超过的事件会被拒绝并记原因）。 这里的改动会写进 config.json（maxConcurrent / retentionDays / backupKeep / logLevel / negativeOptions / hub.requireAuth / hub.allowIps / hub.ratePerMin / promptTemplates， agent 超时写在各 agents.<name>.timeout）， 也可以在文件里直接改。并发数、单任务超时、日志级别、否定词、访问鉴权保存后马上生效； 保留天数和备份份数在下一次启动时生效；提示词模板和系统提示词只影响之后新建的任务。': 'Concurrency is the global number of simultaneous runs. The per-object concurrency inside automation rules is different: it limits in-flight runs for the same rule and object (default 1; excess events are rejected with a reason). Changes here are written to config.json (maxConcurrent / retentionDays / backupKeep / logLevel / negativeOptions / hub.requireAuth / hub.allowIps / hub.ratePerMin / promptTemplates; agent timeouts live in each agents.<name>.timeout) and can also be edited in the file. Concurrency, task timeout, log level, negative words and access control apply immediately; retention and backup counts apply at the next start; prompt templates and system prompt affect only new tasks.',
     '29 天': '29 days'
   };
 
@@ -705,6 +918,10 @@
       var m = core.match(PATTERNS[i][0]);
       if (m) return PATTERNS[i][1](m);
     }
+    try {
+      if (!window.__i18nMisses) window.__i18nMisses = [];
+      if (window.__i18nMisses.indexOf(core) < 0) window.__i18nMisses.push(core);
+    } catch (e) {}
     return core;
   }
 
@@ -715,6 +932,10 @@
     var core = normalize(raw);
     var out = translateCore(core);
     if (out === core) return raw;
+    out = out.replace(/\b1 (items|files|changes|checks|goals|rounds|decisions|reviewers|evidence items)\b/g, function (_, w) {
+      var one = {items:'item', files:'file', changes:'change', checks:'check', goals:'goal', rounds:'round', decisions:'decision', reviewers:'reviewer', 'evidence items':'evidence item'};
+      return '1 ' + one[w];
+    });
     return lead + out + trail;
   }
 
@@ -874,7 +1095,7 @@
     seg.className = 'lang-seg';
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', 'Language');
-    seg.innerHTML = '<button type="button" data-lang="zh">中</button>' +
+    seg.innerHTML = '<button type="button" data-lang="zh">ZH</button>' +
                     '<button type="button" data-lang="en">EN</button>';
     host.insertBefore(seg, host.firstChild);
     seg.addEventListener('click', function (e) {
@@ -948,4 +1169,3 @@
     boot();
   }
 })();
-
