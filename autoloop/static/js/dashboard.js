@@ -824,7 +824,9 @@ function switchCardsTab(tab){
   if(at) at.classList.toggle('on', CARDS_TAB === 'answers');
   const box = document.getElementById('cardsBox');
   const area = document.getElementById('cardsAnswerArea');
+  const strip = document.getElementById('decisionStrip');
   if(box) box.style.display = (CARDS_TAB === 'pending') ? '' : 'none';
+  if(strip) strip.style.display = (CARDS_TAB === 'pending') ? '' : 'none';
   if(area) area.style.display = (CARDS_TAB === 'answers') ? '' : 'none';
   updateJobTabMeta();
   if(CARDS_TAB === 'answers') loadAnswers(); else loadCards();
@@ -1265,7 +1267,7 @@ function cardAnswerBlock(c, prefix, from){
     + (hasOpts?'<span class="muted" style="font-size:12px">或</span>':'')
     + '<input id="'+esc(prefix+c.id)+'" value="'+val+'" '
     + 'oninput="'+(prefix === 'ans_' ? 'cardDraft(this,\''+esc(c.id)+'\')' : '')+'" '
-    + 'placeholder="'+(hasOpts?'输入其它描述作为回复…':'输入回复内容…')+'" '
+    + 'placeholder="'+(document.documentElement.lang==='en'?(hasOpts?'Type another reply…':'Type a reply…'):(hasOpts?'输入其它描述作为回复…':'输入回复内容…'))+'" '
     + 'onkeydown="answerKey(event,\''+esc(c.id)+'\',\''+prefix+'\',\''+from+'\')" '
     + 'style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;width:'+(hasOpts?300:240)+'px">'
     + '<button class="btn sm primary" onclick="answerText(\''+esc(c.id)+'\',\''+prefix+'\',\''+from+'\')">回复</button>'
@@ -1304,6 +1306,18 @@ async function loadCards(){
     const cards = d.open_cards || [];
     const pendingCountEl = document.getElementById('ctabPendingCount');
     if(pendingCountEl) pendingCountEl.textContent = cards.length;
+    const decOpen=document.getElementById('decOpen'), decWait=document.getElementById('decWait'), decRules=document.getElementById('decRules');
+    if(decOpen) decOpen.textContent = cards.length;
+    if(decRules) decRules.textContent = new Set(cards.map(function(c){return c.rule;}).filter(Boolean)).size;
+    if(decWait){
+      let oldest=null;
+      cards.forEach(function(c){ const t=Date.parse(c.created||''); if(!isNaN(t) && (!oldest || t<oldest)) oldest=t; });
+      if(!oldest){ decWait.textContent='—'; }
+      else{
+        const mins=Math.max(0,Math.round((Date.now()-oldest)/60000));
+        decWait.textContent = mins<60 ? mins+'m' : (Math.floor(mins/60)+'h '+String(mins%60).padStart(2,'0')+'m');
+      }
+    }
 
     // 先把页面上已经输入的内容收进草稿（焦点可能不在输入框上，比如刚点了别处）
     Array.from(document.querySelectorAll('#cardsBox input')).forEach(function(el){

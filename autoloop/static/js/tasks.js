@@ -786,7 +786,18 @@ async function viewJob(id){
       : '';
 
     const stoppable = ['queued','running','waiting'].indexOf(shownStatus) >= 0;
-    document.getElementById('jobDetail').innerHTML =
+    const durSec = Number(j.run_sec || 0);
+    const durText = durSec ? (durSec < 60 ? durSec.toFixed(1)+'s' : Math.floor(durSec/60)+'m '+String(Math.round(durSec%60)).padStart(2,'0')+'s') : '—';
+    const artifactN = (d.deliverables && d.deliverables.counts && d.deliverables.counts.confirmed) || 0;
+    const jdSummary = '<div class="jd-summary">'
+      + '<div class="jd-kpi"><span>STATUS</span><b class="'+(shownStatus==='failed'?'bad':(shownStatus==='done'?'ok':''))+'">'+esc((shownStatus||'').toUpperCase())+'</b><em>'+esc(triggerTag(j).replace(/<[^>]+>/g,''))+'</em></div>'
+      + '<div class="jd-kpi"><span>DURATION</span><b>'+esc(durText)+'</b><em>'+esc(j.start_label||j.started||'')+'</em></div>'
+      + '<div class="jd-kpi"><span>ROUNDS</span><b>'+rounds.length+'</b><em>hop '+esc(String(j.hop||1))+'</em></div>'
+      + '<div class="jd-kpi"><span>ARTIFACTS</span><b>'+artifactN+'</b><em>confirmed files</em></div>'
+      + '</div>';
+    const footMeta = document.getElementById('jdFootMeta');
+    if(footMeta) footMeta.textContent = 'RUN '+j.id+' · ' + (document.documentElement.lang==='en' ? 'every run is archived; closing keeps the evidence' : '每一轮执行都留档，关闭不丢证据');
+    document.getElementById('jobDetail').innerHTML = jdSummary +
       '<div class="jd-head"><span class="mono jd-id">'+esc(j.id)+'</span>'+statusTag(shownStatus, j.stop_confirmed)
         + '<span class="muted">'+esc(j.rule)+' · '+esc(j.trigger_label||'')
         + ' · 创建 '+esc(j.created)+'</span>'

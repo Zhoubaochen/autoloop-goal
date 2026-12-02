@@ -6,6 +6,7 @@
 <title>目标</title>
 <link rel="stylesheet" href="/static/css/base.css?v={{ version }}">
 <link rel="stylesheet" href="/static/css/mock.css?v=0.19.71">
+<link rel="stylesheet" href="/static/css/ledger.css?v={{ version }}">
 <style>
 .v3-shell{max-width:none;margin:0;padding:0}
 .v3-listtabs{margin-bottom:14px}
@@ -200,14 +201,28 @@
 {% include '_sidebar.html' %}
 <div class="main v3-main">
 <div class="v3-shell">
+  <div class="topbar">
+    <div class="crumb">AUTOLOOP / <b>目标账本</b></div>
+    <div class="ops-top">
+      <div class="searchbox">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+        <input id="goalSearch" placeholder="搜索目标或目标编号" aria-label="搜索目标" oninput="filterGoalRows(this.value)">
+        <kbd>⌘K</kbd>
+      </div>
+      <span class="local-pill"><i></i>LOCAL</span>
+      <button class="icon-btn" type="button" title="待拍板" onclick="location.href='/?panel=cards'">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+      </button>
+      {% include '_userbox.html' %}
+    </div>
+  </div>
   <header class="v3-top">
     <div>
+      <div class="eyebrow">PORTFOLIO / <b>GOAL LEDGER</b></div>
       <h1 id="pageTitle">目标列表</h1>
       <div class="v3-meta" id="pageMeta"></div>
     </div>
-    <div class="header-right">
-      {% include '_userbox.html' %}
-    </div>
+    <div class="header-right"></div>
   </header>
   <div class="autotabs v3-listtabs" id="listTabs" role="tablist" hidden>
     <button class="autotab" id="ltabActive" type="button" role="tab" onclick="switchListTab('active')">目标列表<span class="cnt" id="ltabActiveCount">0</span></button>
@@ -429,6 +444,12 @@ function renderMockPage(){
     <div id="mockHistory"></div>
   </section>`;
 }
+function filterGoalRows(q){
+  q=String(q||'').trim().toLowerCase();
+  document.querySelectorAll('.v3-goal-row').forEach(function(row){
+    row.style.display = !q || row.textContent.toLowerCase().indexOf(q)>=0 ? '' : 'none';
+  });
+}
 function renderList(){
   const all=state.list||[];
   const active=all.filter(g=>g.status!=='archived');
@@ -501,6 +522,13 @@ function renderCreate(g){
     <section class="v3-card">
       <div class="v3-card-h"><h2>目标定义</h2><span class="v3-tag ${edit?'blue':'gray'}">${edit?'可编辑':'草稿'}</span></div>
       ${edit?'':`<div class="v3-template-bar"><span>从模板开始</span><select id="f-template" onchange="applyTemplate(this.value)"><option value="">空白目标</option></select><span class="hint" id="templateHint">模板只填目标说明和检查，工作目录仍需选择。</span></div>`}
+      <div class="flowsteps goal-flowsteps">
+        <div class="fstep on"><b>01</b><span>目标说明</span></div>
+        <div class="fstep"><b>02</b><span>执行范围</span></div>
+        <div class="fstep"><b>03</b><span>验收契约</span></div>
+        <div class="fstep"><b>04</b><span>交付物</span></div>
+      </div>
+      <div class="goal-cols"><div class="goal-main">
       <div class="v3-form">
         <label>目标 ID</label><div><input id="f-id" value="${esc(g?g.id:'')}" ${edit?'readonly':''} placeholder="例如 search_latency"><div class="hint">${edit?'复制出来的目标可改定义；ID 保存后不可改。':'保存后不可改；只允许字母、数字、下划线、点和短横线。'}</div></div>
         <label>目标名称</label><div><input id="f-title" value="${esc(g?g.title:'')}" placeholder="例如 搜索服务延迟治理"></div>
@@ -511,6 +539,18 @@ function renderCreate(g){
           <div id="checkRows"></div>
           <div class="v3-check-actions"><button class="v3-link" type="button" onclick="addCheck()">+ 添加检查</button><button class="v3-link gen" type="button" onclick="openGenCheck()">Agent 生成</button><span class="v3-check-created" id="checkGenHint"></span></div>
         </div>
+      </div>
+      </div>
+      <aside class="goal-side">
+        <div class="goal-contract">
+          <div class="gc-head"><span>CONTRACT / <b>DRAFT</b></span><em>保存前自检</em></div>
+          <div class="gc-row"><i>01</i><div><b>目标可核对</b><p>说明写结果，不写动作；验收能落到文件或命令。</p></div></div>
+          <div class="gc-row"><i>02</i><div><b>范围已锁定</b><p>工作目录已存在；Agent 只在这个目录内执行。</p></div></div>
+          <div class="gc-row"><i>03</i><div><b>每条检查有出口</b><p>命令看退出码，文件看存在与非空，指标写比较式。</p></div></div>
+          <div class="gc-foot"><span class="local-pill"><i></i>LOCAL ONLY</span><span>保存后即可开跑</span></div>
+        </div>
+        <div class="goal-side-note">保存定义只锁定契约，不调用 Agent。第一轮执行会按这里的检查逐条验收，证据回到目标详情。</div>
+      </aside>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
         <button class="btn" type="button" onclick="closeDefinitionEdit()">取消</button>

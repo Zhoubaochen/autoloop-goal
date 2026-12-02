@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>系统管理 · agent-autoloop</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}?v={{ version }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ledger.css') }}?v={{ version }}">
 <style>
 .admin-sec{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;margin-bottom:12px}
 .admin-sec.asec{display:none}
@@ -63,12 +64,17 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
 {% set active = 'admin' %}
 {% include '_sidebar.html' %}
 <main class="main">
+  <div class="topbar">
+    <div class="crumb">AUTOLOOP / <b>系统</b></div>
+    <div class="ops-top">
+      <span class="local-pill"><i></i>LOCAL</span>
+      {% include '_userbox.html' %}
+    </div>
+  </div>
   <div class="hd">
     <div>
-      <h1>系统管理</h1>
-    </div>
-    <div class="ops-top">
-      {% include '_userbox.html' %}
+      <div class="eyebrow">SYSTEM / <b>RUNTIME &amp; ACCESS</b></div>
+      <h1>系统</h1>
     </div>
   </div>
 

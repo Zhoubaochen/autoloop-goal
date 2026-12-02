@@ -1,20 +1,33 @@
 {% set nav_active = active|default('overview') %}
 <aside class="side">
   <div class="brand">
-    <div class="logo">AA</div>
+    <div class="brandmark" aria-hidden="true"></div>
     <div>
-      <div class="bname">agent-autoloop</div>
-      <div class="bver">任务管理</div>
+      <div class="bname">autoloop</div>
+      <div class="bver">Goal / Evidence Desk</div>
     </div>
   </div>
   <nav class="menu">
     <a class="nav{% if nav_active == 'overview' %} on{% endif %}" data-panel="overview" href="/">概览</a>
     <a class="nav{% if nav_active == 'goals' %} on{% endif %}" data-panel="goals" href="/v3/">目标</a>
-    <a class="nav{% if nav_active in ['rules', 'jobs', 'cards'] %} on{% endif %}" data-panel="rules" href="/?panel=rules">自动化任务 <span class="badge warn" id="navCards" style="display:none">0</span></a>
+    <a class="nav{% if nav_active == 'cards' %} on{% endif %}" data-panel="cards" href="/?panel=cards">待拍板<span class="badge warn" id="navCards" style="display:none">0</span></a>
+    <a class="nav{% if nav_active in ['rules', 'jobs'] %} on{% endif %}" data-panel="rules" href="/?panel=rules">自动化</a>
     {% if current_role == 'admin' %}
-    <a class="nav{% if nav_active in ['admin', 'settings', 'tokens'] %} on{% endif %}" data-panel="admin" href="/admin">系统管理</a>
+    <a class="nav{% if nav_active in ['admin', 'settings', 'tokens'] %} on{% endif %}" data-panel="admin" href="/admin">系统</a>
     {% endif %}
   </nav>
+  <div class="rail-runtime">
+    <div class="rail-live"><span><i></i>本地服务在线</span><b id="railClock">--:--</b></div>
+    <div class="rail-meta">{{ version }} · {{ request.host }}</div>
+    <div class="rail-meta">evidence store · local</div>
+  </div>
+  <div class="rail-user">
+    <div class="rail-avatar">{% if current_role == 'admin' %}管{% elif current_role == 'operator' %}执{% elif current_role == 'reviewer' %}验{% elif current_role == 'viewer' %}只{% else %}访{% endif %}</div>
+    <div>
+      <b>{% if current_role == 'admin' %}管理员{% elif current_role == 'operator' %}执行者{% elif current_role == 'reviewer' %}验收人{% elif current_role == 'viewer' %}只读{% else %}访客{% endif %}</b>
+      <small>Owner · Local</small>
+    </div>
+  </div>
 </aside>
 <script>
 (function () {
@@ -33,10 +46,17 @@
       })
       .catch(function () {});
   }
+  function clock(){
+    var el=document.getElementById('railClock');
+    if(!el) return;
+    var d=new Date();
+    el.textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+  }
+  function boot(){ refresh(); clock(); setInterval(clock, 30000); }
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', refresh);
+    document.addEventListener('DOMContentLoaded', boot);
   } else {
-    refresh();
+    boot();
   }
   window.addEventListener('focus', refresh);
 })();

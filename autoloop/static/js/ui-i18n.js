@@ -137,6 +137,18 @@
     '未通过': 'Not passed',
     '通过': 'Passed',
     '待执行': 'Pending run',
+    '未运行': 'Not run',
+    '本次拍板准确性': 'Decision accuracy',
+    '未评分': 'Not rated',
+    '1–2 分偏低，会记录提示词反馈': '1–2 means low; prompt feedback will be recorded',
+    '或': 'or',
+    '回复': 'Reply',
+    '不在选项里就直接写，回车发送': 'Not in the options? Type it and press Enter',
+    '查看执行链详情': 'View execution chain',
+    '打开完整记录': 'Open full run',
+    '观测': 'Observed',
+    '存在': 'exists',
+    '条件': 'target',
     '草稿': 'Draft',
     '规则已冻结': 'Rule locked',
     '待处理': 'Pending',
@@ -381,6 +393,20 @@
     '管理员': 'Admin',
     '执行者': 'Operator',
     '验收人': 'Reviewer',
+    '重新复核': 'Re-check',
+    '确认归档': 'Archive',
+    '打回': 'Return',
+    '报告已出': 'Report ready',
+    '尚未归档，等待你拍板': 'Not archived yet — awaiting your decision',
+    '人工确认': 'Human review',
+    '脚本通过': 'Script passed',
+    'Agent 复核报告': 'Agent review report',
+    '只作第二意见': 'Second opinion only',
+    '脚本验收是硬证据；Agent 报告只是可选的第二意见。只有你在右上角拍板「确认归档」，目标才会归档。': 'Script acceptance is hard evidence; the Agent report is an optional second opinion. The goal is archived only after you confirm “Archive” in the top-right corner.',
+    '编辑定义': 'Edit definition',
+    '开始执行': 'Start run',
+    '待执行 · 可编辑': 'Pending run · editable',
+    '还没有执行记录。点右上角开始执行后，每一轮都会记在这里。': 'No runs yet. After you start a run in the top-right corner, every round will appear here.',
     '只读': 'Viewer',
     '访客': 'Guest',
     '当前身份': 'Current role',
@@ -532,6 +558,28 @@
   };
 
   var PATTERNS = [
+    [/^下一轮带入第 (\d+) 轮原因：(.+)$/, function (m) { return 'Carried from round ' + m[1] + ': ' + translateCore(m[2]); }],
+    [/^下一轮带入第 \? 轮原因：(.+)$/, function (m) { return 'Carried from first round: ' + translateCore(m[1]); }],
+    [/^来自第 (\d+) 轮：(.+)$/, function (m) { return 'From round ' + m[1] + ': ' + translateCore(m[2]); }],
+    [/^执行错误：(.+)$/, function (m) { return 'Execution error: ' + translateCore(m[1]); }],
+    [/^(.+?) · 共 (\d+) 轮 · 总耗时 (\d+) 秒$/, function (m) { return m[1] + ' · ' + m[2] + ' rounds · ' + m[3] + ' sec total'; }],
+    [/^耗时 (\d+) 秒$/, function (m) { return 'Duration ' + m[1] + ' sec'; }],
+    [/^(.+) · 条件 (.+)$/, function (m) { return translateCore(m[1]) + ' · target ' + m[2]; }],
+    [/^第 (\d+) 轮 · 打回 (\d+) 次 · snapshot ([0-9a-f]+)$/i, function (m) { return 'Round ' + m[1] + ' · returned ' + m[2] + '× · snapshot ' + m[3]; }],
+    [/^共 (\d+) 轮 · 打回 (\d+) 次$/, function (m) { return m[1] + ' rounds · ' + m[2] + ' returns'; }],
+    [/^打回原因：(.+)$/, function (m) { return 'Return reason: ' + translateCore(m[1]); }],
+    [/^结论：(.+)$/, function (m) { return 'Verdict: ' + translateCore(m[1]); }],
+    [/^已核对项：(.+)$/, function (m) { return 'Verified: ' + translateCore(m[1]); }],
+    [/^证据缺口：(.+)$/, function (m) { return 'Evidence gaps: ' + translateCore(m[1]); }],
+    [/^未覆盖风险：(.+)$/, function (m) { return 'Uncovered risks: ' + translateCore(m[1]); }],
+    [/^最小下一步：(.+)$/, function (m) { return 'Next step: ' + translateCore(m[1]); }],
+    [/^只作第二意见 · ([\d.]+)s$/, function (m) { return 'Second opinion only · ' + m[1] + 's'; }],
+    [/^(\d+) 脚本验收$/, function (m) { return m[1] + ' Script check'; }],
+    [/^(\d+) Agent 复核（可选）$/, function (m) { return m[1] + ' Agent review (optional)'; }],
+    [/^(\d+) 你拍板$/, function (m) { return m[1] + ' Your decision'; }],
+    [/^(\d+) 归档$/, function (m) { return m[1] + ' Archive'; }],
+    [/^(.+) · 尚未归档，等待你拍板$/, function (m) { return translateCore(m[1]) + ' · Not archived yet — awaiting your decision'; }],
+    [/^未运行 · snapshot (.+)$/i, function (m) { return 'Not run · snapshot ' + m[1]; }],
     [/^第 (\d+) 轮(?: · snapshot ([0-9a-f]+))?$/i, function (m) { return 'Round ' + m[1] + (m[2] ? ' · snapshot ' + m[2] : ''); }],
     [/^打回 (\d+) 次$/, function (m) { return 'Returned ' + m[1] + '×'; }],
     [/^最近执行 (.+)$/, function (m) { return 'Last run ' + m[1]; }],
@@ -874,7 +922,7 @@
     seg.className = 'lang-seg';
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', 'Language');
-    seg.innerHTML = '<button type="button" data-lang="zh">中</button>' +
+    seg.innerHTML = '<button type="button" data-lang="zh">ZH</button>' +
                     '<button type="button" data-lang="en">EN</button>';
     host.insertBefore(seg, host.firstChild);
     seg.addEventListener('click', function (e) {

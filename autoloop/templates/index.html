@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>agent-autoloop · 任务管理</title>
+<title>agent-autoloop · 证据台</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}?v={{ version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/mock.css') }}?v=0.19.71">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ledger.css') }}?v={{ version }}">
 </head>
 <body>
 <div class="layout">
@@ -13,20 +14,33 @@
   {% include '_sidebar.html' %}
 
   <main class="main">
-    <div class="hd">
-      <div>
-        <h1 id="pageTitle">概览</h1>
-        <div class="sub" id="pageSub"></div>
-      </div>
+    <div class="topbar">
+      <div class="crumb">AUTOLOOP / <b id="crumbNow">工作台</b></div>
       <div class="ops-top">
+        <div class="searchbox">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+          <input id="globalSearch" placeholder="搜索规则或执行编号" aria-label="搜索规则或执行编号"
+            onkeydown="if(event.key==='Enter'){event.preventDefault();globalSearch(this.value)}">
+          <kbd>⌘K</kbd>
+        </div>
+        <span class="local-pill"><i></i>LOCAL</span>
+        <button class="icon-btn" type="button" title="通知" onclick="switchPanel('cards')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+        </button>
         {% include '_userbox.html' %}
       </div>
     </div>
+    <div class="hd">
+      <div>
+        <div class="eyebrow">WORKSPACE / <b>EVIDENCE DESK</b></div>
+        <h1 id="pageTitle">概览</h1>
+        <div class="sub" id="pageSub"></div>
+      </div>
+    </div>
 
-    <div class="autotabs" id="autoTabs"{% if active not in ['rules', 'jobs', 'cards'] %} style="display:none"{% endif %}>
+    <div class="autotabs" id="autoTabs"{% if active not in ['rules', 'jobs'] %} style="display:none"{% endif %}>
       <button class="autotab{% if active == 'rules' %} on{% endif %}" data-panel="rules" onclick="switchPanel('rules')">任务规则</button>
       <button class="autotab{% if active == 'jobs' %} on{% endif %}" data-panel="jobs" onclick="switchPanel('jobs')">执行记录</button>
-      <button class="autotab{% if active == 'cards' %} on{% endif %}" data-panel="cards" onclick="switchPanel('cards')">待拍板<span class="cnt" id="autoCardsCount">0</span></button>
     </div>
 
     <!-- 概览 -->
@@ -174,6 +188,11 @@
         <div class="jtab on" id="ctabPending" onclick="switchCardsTab('pending')">待处理<span class="cnt" id="ctabPendingCount">0</span></div>
         <div class="jtab admin-only" id="ctabAnswers" data-legacy="jtabAnswers" onclick="switchCardsTab('answers')">拍板记录<span class="cnt" id="ctabAnswersCount">0</span></div>
         <div class="jtab-sum" id="cardsTabSummary"></div>
+      </div>
+      <div class="decision-strip" id="decisionStrip">
+        <div class="dstat"><span>OPEN DECISIONS</span><b id="decOpen">0</b><em>机器已给出判定，等你拍板</em></div>
+        <div class="dstat"><span>LONGEST WAIT</span><b id="decWait">—</b><em>最早一张卡的等待时长</em></div>
+        <div class="dstat"><span>SOURCE RULES</span><b id="decRules">0</b><em>涉及自动化规则数</em></div>
       </div>
       <div id="cardsBox"></div>
       <div id="cardsAnswerArea" style="display:none">
@@ -490,8 +509,21 @@
 </div>
 
 <div class="mask" id="formMask">
-  <div class="modal" style="max-width:740px">
-    <h3 id="formTitle">新建规则</h3>
+  <div class="modal rule-modal">
+    <div class="rule-modal-head">
+      <div>
+        <div class="eyebrow">AUTOMATION / NEW RULE</div>
+        <h3 id="formTitle">新建自动化规则</h3>
+      </div>
+      <div class="rule-modal-note">保存后立即生效 · 仅影响本机</div>
+    </div>
+    <div class="flowsteps">
+      <div class="fstep on"><b>01</b><span>规则说明</span></div>
+      <div class="fstep"><b>02</b><span>触发方式</span></div>
+      <div class="fstep"><b>03</b><span>执行内容</span></div>
+      <div class="fstep"><b>04</b><span>运行保护</span></div>
+    </div>
+    <div class="rule-cols"><div class="rule-col">
     <div class="fsec">1 · 这是条什么规则</div>
     <div class="field">
       <label>任务名 <span class="req">必填</span></label>
@@ -631,6 +663,7 @@
       <div class="sughint">来自拍板反馈和临时口令用户的建议。勾选后让 Agent 与当前提示词整合，采纳后下一次执行生效。</div>
     </div>
 
+    </div><aside class="rule-col rule-side">
     <div class="fsec">4 · 谁来跑、在哪跑 <span class="flabel">不填就用默认</span></div>
     <div class="row2">
       <div class="field">
@@ -708,6 +741,7 @@
       重试次数用完才算「最终失败」；连续失败到上限会把规则自动停用并发通知（巡检类规则建议填 3）。
     </div>
     </div>
+    </aside></div>
     <input type="hidden" id="f_sources">
     <div class="foot">
       <button class="btn" onclick="closeForm()">取消</button>
@@ -776,9 +810,11 @@
 
 <div class="mask" id="jobMask">
   <div class="modal wide">
+    <div class="modal-eyebrow">RUN / EVIDENCE DESK</div>
     <h3>执行详情</h3>
     <div id="jobDetail"></div>
     <div class="foot">
+      <span class="jd-foot-meta" id="jdFootMeta">每一轮执行都留档；关闭不丢证据。</span>
       <button class="btn" onclick="closeJob()">关闭</button>
     </div>
   </div>
