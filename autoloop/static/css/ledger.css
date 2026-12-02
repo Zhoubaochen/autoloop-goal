@@ -374,3 +374,46 @@ tr:hover td{background:#FBF8EE}
 #jobsBox table th:nth-child(6),#jobsBox table td:nth-child(6){width:46px;text-align:center}
 #jobsBox table a{color:var(--deep)}
 #jobsBox table th:nth-child(7),#jobsBox table td:nth-child(7){white-space:nowrap}
+/* 目标定义：黑色契约预览 + 定义检查 */
+.gc-title{font-size:24px;line-height:1.32;color:#F3F0E4;font-weight:600;letter-spacing:-.02em;margin:20px 0 18px;min-height:64px}
+.gc-kv{display:grid;grid-template-columns:74px minmax(0,1fr);gap:8px;align-items:start;border-top:1px solid #2E362B;padding:8px 0;font-family:"Fragment Mono",monospace;font-size:7.5px}
+.gc-kv span{color:#7F8A79;letter-spacing:.1em}
+.gc-kv i{font-style:normal;color:#D7DDD0;word-break:break-all;line-height:1.5}
+.gc-kv i.mono{font-family:"Fragment Mono",monospace}
+.gc-score{display:flex;align-items:flex-end;gap:14px;border-top:1px solid #2E362B;margin-top:16px;padding-top:14px}
+.gc-score b{font-family:"Barlow",sans-serif;font-size:50px;line-height:.9;color:#F3F0E4;font-weight:600;letter-spacing:-.04em}
+.gc-score span{display:block;font-family:"Fragment Mono",monospace;font-size:7px;letter-spacing:.12em;color:#8F9788}
+.gc-score small{display:block;font-size:8px;color:#6F786B;margin-top:4px}
+.goal-checkcard{margin-top:14px;border:1px solid var(--line);background:var(--surface)}
+.gcc-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--line)}
+.gcc-head b{font-size:12px;font-weight:500}
+.gcc-head span{font-family:"Fragment Mono",monospace;font-size:7px;letter-spacing:.1em;color:var(--muted)}
+.gcc-row{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;padding:9px 14px;border-bottom:1px solid var(--line)}
+.gcc-row:last-child{border-bottom:0}
+.gcc-row i{width:12px;height:12px;border-radius:50%;border:1px solid var(--line);display:block;position:relative}
+.gcc-row.ok i{background:var(--ok);border-color:var(--ok)}
+.gcc-row.ok i:after{content:"✓";position:absolute;inset:0;font-size:8px;line-height:10px;text-align:center;color:#fff}
+.gcc-row.todo i{background:var(--warn-soft,#F4E7D4);border-color:#D9B27C}
+.gcc-row b{font-size:9.5px;font-weight:500;color:var(--ink)}
+.gcc-row em{font-style:normal;font-family:"Fragment Mono",monospace;font-size:7px;color:var(--faint)}
+/* 规则定义：黑色日程预览 */
+.rule-schedule{border:1px solid var(--ink);background:var(--ink);color:#ECE9DD;padding:16px 17px 14px;margin-bottom:18px}
+.rs-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-family:"Fragment Mono",monospace;font-size:7px;letter-spacing:.12em;color:#8F9788}
+.rs-head b{color:#F3F0E4;font-weight:400}
+.rs-head em{font-style:normal;color:#7F8A79}
+.rs-title{font-size:25px;line-height:1.25;color:#F5F2E6;font-weight:600;letter-spacing:-.02em;margin:16px 0 5px;min-height:32px}
+.rs-sub{font-family:"Fragment Mono",monospace;font-size:7.5px;color:#93A08C;word-break:break-all;min-height:12px}
+.rs-list{margin-top:12px;border-top:1px solid #2E362B}
+.rs-row{display:grid;grid-template-columns:1fr 52px 42px;align-items:center;gap:6px;border-bottom:1px solid #2E362B;padding:7px 1px;font-family:"Fragment Mono",monospace;font-size:8px;color:#9EA697}
+.rs-row.next{color:#F3F0E4}
+.rs-row b{font-family:"Barlow",sans-serif;font-size:12px;font-weight:500;text-align:right}
+.rs-row i{font-style:normal;font-size:6.5px;letter-spacing:.08em;color:#6F786B;text-align:right}
+.rs-row.next i{color:#C9D0C2}
+.rs-empty{font-family:"Fragment Mono",monospace;font-size:8px;color:#6F786B;padding:12px 0;border-bottom:1px solid #2E362B}
+.rs-foot{display:flex;align-items:flex-end;gap:12px;padding-top:12px}
+.rs-foot b{font-family:"Barlow",sans-serif;font-size:30px;line-height:.9;color:#F5F2E6;font-weight:600;letter-spacing:-.03em}
+.rs-foot span{display:block;font-family:"Fragment Mono",monospace;font-size:6.5px;letter-spacing:.12em;color:#7F8A79}
+.rs-foot small{display:block;font-size:8px;color:#6F786B;margin-top:3px}
+@media(max-width:1100px){.rule-schedule{margin-bottom:12px}}
+.gcc-row.later i{background:transparent;border-color:#C9CFC1}
+.gcc-row.later b{color:var(--muted)}

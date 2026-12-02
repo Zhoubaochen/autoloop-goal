@@ -543,13 +543,23 @@ function renderCreate(g){
       </div>
       <aside class="goal-side">
         <div class="goal-contract">
-          <div class="gc-head"><span>CONTRACT / <b>DRAFT</b></span><em>保存前自检</em></div>
-          <div class="gc-row"><i>01</i><div><b>目标可核对</b><p>说明写结果，不写动作；验收能落到文件或命令。</p></div></div>
-          <div class="gc-row"><i>02</i><div><b>范围已锁定</b><p>工作目录已存在；Agent 只在这个目录内执行。</p></div></div>
-          <div class="gc-row"><i>03</i><div><b>每条检查有出口</b><p>命令看退出码，文件看存在与非空，指标写比较式。</p></div></div>
-          <div class="gc-foot"><span class="local-pill"><i></i>LOCAL ONLY</span><span>保存后即可开跑</span></div>
+          <div class="gc-head"><span>CONTRACT / <b id="gcId">G-NEW</b></span><em>DRAFT</em></div>
+          <div class="gc-title" id="gcTitle">还没有目标名称</div>
+          <div class="gc-kv"><span>OUTCOME</span><i id="gcOutcome">等待填写可核对的结果</i></div>
+          <div class="gc-kv"><span>CWD</span><i class="mono" id="gcCwd">未选择工作目录</i></div>
+          <div class="gc-kv"><span>CHECKS</span><i id="gcChecks">1 条检查</i></div>
+          <div class="gc-kv"><span>ARTIFACTS</span><i>执行后写入证据包</i></div>
+          <div class="gc-score"><b id="gcScore">0/6</b><div><span>DEFINITION COMPLETE</span><small>保存后手动触发第一轮</small></div></div>
         </div>
-        <div class="goal-side-note">保存定义只锁定契约，不调用 Agent。第一轮执行会按这里的检查逐条验收，证据回到目标详情。</div>
+        <div class="goal-checkcard">
+          <div class="gcc-head"><b>定义检查</b><span id="gccReady">2 项待补</span></div>
+          <div class="gcc-row" id="gcc1"><i></i><b>目标说明可判定</b><em>OUTCOME</em></div>
+          <div class="gcc-row" id="gcc2"><i></i><b>工作目录已选择</b><em>SCOPE</em></div>
+          <div class="gcc-row" id="gcc3"><i></i><b>至少一条检查</b><em>CHECKS</em></div>
+          <div class="gcc-row" id="gcc4"><i></i><b>每条检查有通过条件</b><em>CONDITION</em></div>
+          <div class="gcc-row later" id="gcc5"><i></i><b>交付物在执行后确认</b><em>ARTIFACTS</em></div>
+          <div class="gcc-row later" id="gcc6"><i></i><b>通知对象已设置</b><em>OWNER</em></div>
+        </div>
       </aside>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
@@ -562,7 +572,36 @@ function renderCreate(g){
   }else{
     addCheck();
   }
+  $('#main').oninput=syncGoalPreview;
+  $('#main').onchange=syncGoalPreview;
+  syncGoalPreview();
   if(!edit) loadTemplates();
+}
+function syncGoalPreview(){
+  if(!$('#gcTitle')) return;
+  const id=($('#f-id')?.value||'').trim() || 'G-NEW';
+  const title=($('#f-title')?.value||'').trim() || '还没有目标名称';
+  const outcome=($('#f-outcome')?.value||'').trim() || '等待填写可核对的结果';
+  const cwd=($('#f-cwd')?.value||'').trim() || '未选择工作目录';
+  let checks=[];
+  try{ checks=collectChecks(); }catch(e){}
+  const checkCount=checks.length;
+  const hasCheck=checks.some(c=>c.cmd);
+  const hasTarget=checkCount>0 && checks.every(c=>c.target);
+  const pass={1:outcome.length>=8,2:!!cwd && cwd!=='未选择工作目录',3:hasCheck,4:hasTarget};
+  const score=Object.keys(pass).filter(k=>pass[k]).length;
+  $('#gcId').textContent=id;
+  $('#gcTitle').textContent=title;
+  $('#gcOutcome').textContent=outcome;
+  $('#gcCwd').textContent=cwd;
+  $('#gcChecks').textContent=checkCount+' 条检查';
+  $('#gcScore').textContent=score+'/6';
+  Object.keys(pass).forEach(function(k){
+    const row=$('#gcc'+k); if(!row) return;
+    row.classList.toggle('ok',pass[k]); row.classList.toggle('todo',!pass[k]);
+  });
+  const need = Math.max(0, 4-score);
+  $('#gccReady').textContent = need ? ('还差 '+need+' 项') : 'READY TO SAVE';
 }
 let templateCache=[];
 async function loadTemplates(){
@@ -591,7 +630,7 @@ function nextCheckId(){
 function addCheck(c){
   const box=$('#checkRows'); if(!box) return;
   const row=document.createElement('div');row.className='v3-check-row';
-  row.innerHTML=`<input value="${nextCheckId()}" readonly class="v3-check-id" title="编号自动生成，不可修改" aria-label="编号（自动生成）"><select aria-label="类型"><option value="command">命令</option><option value="metric">指标</option><option value="file">文件</option></select><input placeholder="文件：report.md, chart.png；命令：pytest tests -q" title="文件类型可填多个路径，用逗号或分号分隔；全部需存在，条件含非空时全部非空" aria-label="命令或文件路径"><input placeholder="命令：退出码 0 · 指标：&lt; 120 · 文件：非空" title="命令只看退出码，stdout/stderr 不参与判定；指标填比较式如 &lt; 120；文件写“非空”才要求非空" aria-label="通过条件"><input placeholder="C1,C2" aria-label="依赖"><button class="v3-link test" type="button" onclick="testCheck(this)">测试</button><button class="v3-link danger del" type="button" onclick="const r=this.closest('.v3-check-row');const n=r.nextElementSibling;if(n&&n.classList.contains('v3-test-out'))n.remove();r.remove()">删除</button><div class="v3-check-desc-wrap"><span>规则含义</span><input class="desc" placeholder="可选：这条规则在验什么" aria-label="规则含义"></div>`;
+  row.innerHTML=`<input value="${nextCheckId()}" readonly class="v3-check-id" title="编号自动生成，不可修改" aria-label="编号（自动生成）"><select aria-label="类型"><option value="command">命令</option><option value="metric">指标</option><option value="file">文件</option></select><input placeholder="文件：report.md, chart.png；命令：pytest tests -q" title="文件类型可填多个路径，用逗号或分号分隔；全部需存在，条件含非空时全部非空" aria-label="命令或文件路径"><input placeholder="命令：退出码 0 · 指标：&lt; 120 · 文件：非空" title="命令只看退出码，stdout/stderr 不参与判定；指标填比较式如 &lt; 120；文件写“非空”才要求非空" aria-label="通过条件"><input placeholder="C1,C2" aria-label="依赖"><button class="v3-link test" type="button" onclick="testCheck(this)">测试</button><button class="v3-link danger del" type="button" onclick="const r=this.closest('.v3-check-row');const n=r.nextElementSibling;if(n&&n.classList.contains('v3-test-out'))n.remove();r.remove();setTimeout(syncGoalPreview,0)">删除</button><div class="v3-check-desc-wrap"><span>规则含义</span><input class="desc" placeholder="可选：这条规则在验什么" aria-label="规则含义"></div>`;
   if(c){
     const i=row.querySelectorAll('input'), s=row.querySelector('select');
     i[0].value=c.id||''; s.value=c.type||'command';
@@ -599,6 +638,7 @@ function addCheck(c){
     i[3].value=(c.dependsOn||[]).join(','); i[4].value=c.description||'';
   }
   box.appendChild(row);
+  setTimeout(syncGoalPreview,0);
 }
 function collectChecks(){
   return [...document.querySelectorAll('#checkRows .v3-check-row')].map(r=>{
