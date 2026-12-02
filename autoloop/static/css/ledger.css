@@ -444,3 +444,25 @@ tr:hover td{background:#FBF8EE}
 @media (min-width:1500px){ body{zoom:1.10} }
 @media (min-width:1800px){ body{zoom:1.25} }
 @media (min-width:2200px){ body{zoom:1.40} }
+
+/* ---------- 提高浅色工作区文字对比度 ---------- */
+:root{
+  --ink-2:#2E342B;
+  --muted:#565D50;
+  --faint:#7A8174;
+}
+.field label,.cfg-item label,.editor label{color:#444B40;font-size:10px}
+thead th,table th{color:#565D50!important;font-size:9px!important}
+.hint,.fhint,.set-hint,.admin-hint{color:#4F564A}
+.mono,.v3-mono{color:#4F564A}
+.crumb{color:#565D50}
+.tag,.v3-tag{color:#565D50}
+
+/* ---------- 再压一档：浅底上的辅助文字统一到可读对比度 ---------- */
+:root{--muted:#3F463B;--faint:#666D60}
+.field label,.cfg-item label,.editor label{color:#333A30}
+thead th,table th{color:#3F463B!important}
+.hint,.fhint,.set-hint,.admin-hint{color:#3F463B}
+.mono,.v3-mono{color:#3F463B}
+.crumb{color:#3F463B}
+.tag,.v3-tag{color:#3F463B}
