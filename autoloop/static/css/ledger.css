@@ -466,3 +466,25 @@ thead th,table th{color:#3F463B!important}
 .mono,.v3-mono{color:#3F463B}
 .crumb{color:#3F463B}
 .tag,.v3-tag{color:#3F463B}
+
+/* ---------- 字段标签与表单正文整体上调，覆盖早期 8px/11px 的 !important ---------- */
+.v3-form{grid-template-columns:150px minmax(0,1fr)!important;gap:16px 20px!important}
+.v3-form label,.field label,.cfg-item label,.editor label{
+  font-size:13px!important;line-height:1.5;font-weight:500;
+  letter-spacing:.02em;text-transform:none;color:#2F362C!important;
+}
+.v3-form input,.v3-form textarea,.v3-form select{font-size:14px!important;padding:10px 11px!important;line-height:1.6!important}
+.v3-form .hint,.v3-form .fhint{font-size:13px!important;line-height:1.6!important}
+.v3-check-head{font-size:11px!important;color:#3F463B!important}
+.v3-check-row{font-size:13px!important}
+.v3-check-row select,.v3-check-row input{font-size:13px!important;padding:8px 9px!important}
+.v3-table th{font-size:11px!important;color:#3F463B!important}
+.v3-table td{font-size:13px!important}
+.hint,.fhint,.set-hint,.admin-hint{font-size:12px!important;line-height:1.65!important;color:#3F463B!important}
+@media (min-width:1500px){
+  .v3-form label,.field label,.cfg-item label,.editor label{font-size:14px!important}
+  .v3-form input,.v3-form textarea,.v3-form select{font-size:15px!important}
+  .v3-form{grid-template-columns:160px minmax(0,1fr)!important}
+}
+.v3-check-head{font-size:12px!important}
+@media (min-width:1500px){.v3-check-head{font-size:13px!important}}
