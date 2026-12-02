@@ -439,3 +439,8 @@ tr:hover td{background:#FBF8EE}
   .hd h1{font-size:46px}
   .btn{font-size:13px}
 }
+
+/* ---------- 宽屏整体放大，解决高分辨率下字号偏小 ---------- */
+@media (min-width:1500px){ body{zoom:1.10} }
+@media (min-width:1800px){ body{zoom:1.25} }
+@media (min-width:2200px){ body{zoom:1.40} }
