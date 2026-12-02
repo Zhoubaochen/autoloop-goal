@@ -417,3 +417,25 @@ tr:hover td{background:#FBF8EE}
 @media(max-width:1100px){.rule-schedule{margin-bottom:12px}}
 .gcc-row.later i{background:transparent;border-color:#C9CFC1}
 .gcc-row.later b{color:var(--muted)}
+
+/* ---------- 宽屏：解除 1320 限宽，放大基础字号 ---------- */
+@media (min-width:1500px){
+  body{font-size:14px}
+  .main{max-width:none;margin:0;padding:0 40px 64px}
+  .topbar .searchbox{max-width:560px}
+  .hd h1{font-size:42px}
+  table{font-size:12px}
+  .hint,.fhint,.set-hint,.admin-hint{font-size:11px}
+  .btn{font-size:12px}
+  .nav{font-size:14px}
+  .kpi b,.stat b{font-size:38px}
+  .goal-cols{grid-template-columns:minmax(0,1fr) 400px}
+}
+@media (min-width:1800px){
+  body{font-size:15px}
+  .main{padding:0 52px 72px}
+  table{font-size:13px}
+  .hint,.fhint,.set-hint,.admin-hint{font-size:12px}
+  .hd h1{font-size:46px}
+  .btn{font-size:13px}
+}
