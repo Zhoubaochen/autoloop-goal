@@ -488,3 +488,19 @@ thead th,table th{color:#3F463B!important}
 }
 .v3-check-head{font-size:12px!important}
 @media (min-width:1500px){.v3-check-head{font-size:13px!important}}
+
+/* ---------- 系统页标签、KPI 与页脚元信息统一可读字号 ---------- */
+.admin-tabs button{font-size:13px!important;color:#3F463B!important;letter-spacing:.02em!important}
+.admin-tabs button.on{font-size:13px!important;color:var(--ink)!important}
+.admin-sec h2{font-size:11px!important;color:#3F463B!important}
+.kpi span{font-size:13px!important;color:#3F463B!important}
+.v3-goal-sub,.v3-link,.v3-tag{font-size:11px!important}
+@media (min-width:1500px){
+  .admin-tabs button{font-size:14px!important}
+  .admin-sec h2,.kpi span{font-size:12px!important}
+  .v3-goal-sub,.v3-link,.v3-tag{font-size:12px!important}
+}
+.admin-sec table th{font-size:11px!important;color:#3F463B!important}
+.admin-sec table td{font-size:13px!important}
+.admin-sec .muted,.admin-sec .hint{color:#3F463B!important;font-size:12px!important}
+@media (min-width:1500px){.admin-sec table th{font-size:12px!important}.admin-sec table td{font-size:14px!important}}
