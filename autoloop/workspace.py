@@ -1,14 +1,11 @@
-"""执行目录事实包：给 Agent 一份可核对的文件/仓库状态，避免凭记忆下结论。
+"""执行目录事实包：只给最少的状态，避免把 diff / 文件清单塞进提示词。
 
-只放状态、差异摘要、关键清单和最近改动，不塞文件正文；总量截断。
-文件里的文字仍按不可信数据处理。
+只放路径、git 分支与 HEAD、未提交改动数量、关键文件；文件内容不进提示词。
 """
 
 from __future__ import annotations
 
-import os
 import subprocess
-from datetime import datetime
 from pathlib import Path
 
 from .protocol import now_iso
@@ -22,8 +19,8 @@ def _git(work: str, args: list[str], timeout: int = 30):
         return None
 
 
-def workspace_facts(work: str, limit: int = 3200, label: str = "执行目录") -> str:
-    """采集执行目录事实；work 不存在时明确返回原因，不编造。"""
+def workspace_facts(work: str, limit: int = 800, label: str = "执行目录") -> str:
+    """采集执行目录的最小事实；work 不存在时明确返回原因，不编造。"""
     if not work or not Path(work).is_dir():
         return f"{label}不存在或未指定：{work or '(空)'}"
     lines = [f"采集时间：{now_iso()}", f"{label}：{work}"]
@@ -35,28 +32,10 @@ def workspace_facts(work: str, limit: int = 3200, label: str = "执行目录") -
             lines.append(f"git 分支：{branch.stdout.strip() or '(detached)'}")
         if head is not None and head.returncode == 0:
             lines.append(f"HEAD：{head.stdout.strip()}")
-        status = _git(work, ["status", "--short", "--untracked-files=all"])
+        status = _git(work, ["status", "--porcelain"])
         if status is not None and status.returncode == 0:
-            rows = [x for x in status.stdout.splitlines() if x.strip()]
-            lines.append("git status：")
-            lines.append("\n".join(f"  {x[:180]}" for x in rows[:35])
-                         or f"  ({label}干净)")
-            if len(rows) > 35:
-                lines.append(f"  …另有 {len(rows) - 35} 条未列出")
-        stat = _git(work, ["diff", "--stat", "--no-color"])
-        if stat is not None and stat.returncode == 0 and stat.stdout.strip():
-            rows = stat.stdout.strip().splitlines()
-            lines.append("未提交差异（diff --stat）：")
-            lines.append("\n".join(f"  {x[:180]}" for x in rows[-25:]))
-    try:
-        names = sorted(os.listdir(work))
-    except OSError:
-        names = []
-    if names:
-        lines.append("顶层条目（最多 40 个）：")
-        lines.append("\n".join(
-            "  " + (x[:80] + "/" if (Path(work) / x).is_dir() else x[:80])
-            for x in names[:40]))
+            changed = len([x for x in status.stdout.splitlines() if x.strip()])
+            lines.append(f"未提交改动：{changed} 项（不展开文件名）")
     keys = ["README.md", "AGENTS.md", "package.json", "pyproject.toml",
             "requirements.txt", "Cargo.toml", "go.mod", "Makefile",
             "pytest.ini", "tox.ini", "compose.yml", "docker-compose.yml"]
@@ -66,34 +45,6 @@ def workspace_facts(work: str, limit: int = 3200, label: str = "执行目录") -
     for sub in ("tests", "test", "src", "app"):
         if (Path(work) / sub).is_dir():
             lines.append(f"目录存在：{sub}/")
-    recent = []
-    count = 0
-    skip = {".git", "node_modules", "__pycache__", ".venv", "venv", ".next", "dist"}
-    try:
-        for root, dirs, files in os.walk(work):
-            dirs[:] = [d for d in dirs if d not in skip]
-            for name in files:
-                if name.endswith((".pyc", ".log", ".tmp")):
-                    continue
-                p = Path(root) / name
-                try:
-                    st = p.stat()
-                except OSError:
-                    continue
-                recent.append((st.st_mtime, str(p.relative_to(work))))
-                count += 1
-                if count >= 300:
-                    break
-            if count >= 300:
-                break
-    except OSError:
-        pass
-    if recent:
-        recent.sort(reverse=True)
-        lines.append("最近改动（前 15 个）：")
-        lines.append("\n".join(
-            f"  {rel}  {datetime.fromtimestamp(mt).strftime('%m-%d %H:%M')}"
-            for mt, rel in recent[:15]))
     text = "\n".join(lines)
     if len(text) > limit:
         text = text[:limit] + "\n…（事实包已截断）"

@@ -20,7 +20,7 @@ from autoloop.store import Store  # noqa: E402
 
 class AutomationGuardrailTest(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.home = Path(self._tmp.name) / "home"
         self.home.mkdir()
         self.work = Path(self._tmp.name) / "work"
