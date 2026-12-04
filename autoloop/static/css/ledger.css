@@ -202,7 +202,9 @@ tr:hover td{background:#FBF8EE}
 .dash-card svg text{font-family:"Fragment Mono",monospace!important}
 
 /* ---------- 规则列表 ---------- */
-.ruletable col.admin-only{visibility:collapse}
+/* 只给只读身份（guest）折叠操作列；管理员一律显示。
+   之前这条没限身份，宽屏下「操作」列被算成 0 宽，按钮溢出到表格外被裁掉 */
+body.guest .ruletable col.admin-only{visibility:collapse}
 .ruletable td,.ruletable th{white-space:nowrap}
 .rulecard{border:0!important;border-bottom:1px solid var(--line)!important;padding:14px 0!important}
 .rulefilter input,.rulefilter select{height:32px;font-size:10px}
