@@ -227,6 +227,16 @@ th{background:#f8fafc;color:#475569;font-size:12px;font-weight:600;white-space:n
 
 /* 定时任务表：固定行高，长内容单行省略，鼠标悬停看全文 */
 .ruletable{table-layout:fixed}
+/* 规则表放在可横向滚动的包裹层里，窄窗口不再把溢出的单元格裁掉 */
+.ruletable-scroll{overflow-x:auto;overflow-y:hidden;border-radius:12px;background:#fff}
+.ruletable{table-layout:fixed;min-width:1020px;overflow:visible}
+@media (max-width:1100px){
+  .ruletable{min-width:0}
+  .ruletable colgroup{display:none}
+  .ruletable th:nth-child(n+4):nth-child(-n+7),
+  .ruletable td:nth-child(n+4):nth-child(-n+7){display:none}
+  .ruletable thead th:last-child{width:234px}
+}
 .ruletable td{height:44px;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ruletable td.rule-name{overflow:visible;text-overflow:clip;white-space:normal;line-height:1.7;padding-top:6px;padding-bottom:6px}
 .ruletable th{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

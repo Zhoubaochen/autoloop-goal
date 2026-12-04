@@ -251,7 +251,10 @@ async function loadDashboard(){
 // /api/state 一次性带回「身份 + 计数 + 待拍板卡片」，所以这里只管把数据贴到界面；
 // 拉取由调用方决定（loadState / loadCards 各拉一次，别再让两边各发一个请求）
 function applyState(d){
-  if(d.role && d.role !== ROLE){ setRole(d.role); }
+  // 每次都按服务端角色对齐：只在「变了」时才设会把页面停在旧身份上
+  // （先用访客链接打开、再在主口令下登录，body.guest 就永远摘不掉，
+  //  规则表的操作列被 CSS 隐藏，看起来像按钮被删了）
+  if(d.role){ setRole(d.role); }
   if((d.role || '') !== HOLDER_ROLE || (d.holder || '') !== HOLDER){
     HOLDER_ROLE = d.role || '';
     HOLDER = d.holder || '';
@@ -772,13 +775,13 @@ async function loadRules(){
           + '<td class="ops">'+adminOps+'</td></tr>';
     }).join('');
     document.getElementById('rulesBox').innerHTML =
-      '<table class="ruletable">'
+      '<div class="ruletable-scroll"><table class="ruletable">'
       + '<colgroup><col style="width:16%"><col style="width:13%"><col style="width:10%">'
       + '<col style="width:7%"><col style="width:8%"><col style="width:8%"><col>'
       + '<col class="admin-only" style="width:278px"></colgroup>'
       + '<thead><tr><th>名称</th><th>触发</th><th>下次执行</th><th>范围</th><th>Agent</th>'
       + '<th>评分</th><th>提示词</th>'
-      + '<th class="admin-only">操作</th></tr></thead><tbody>'+rows+'</tbody></table>';
+      + '<th class="admin-only">操作</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
   }catch(e){ document.getElementById('rulesBox').innerHTML =
     '<div class="empty">加载失败：'+esc(e.message)+'</div>'; }
 }
