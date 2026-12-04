@@ -240,7 +240,10 @@ th{background:#f8fafc;color:#475569;font-size:12px;font-weight:600;white-space:n
 .ruletable td{height:44px;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ruletable td.rule-name{overflow:visible;text-overflow:clip;white-space:normal;line-height:1.7;padding-top:6px;padding-bottom:6px}
 .ruletable th{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ruletable td.ops{white-space:nowrap}
+/* 操作列允许换行：不管窗口多窄，五个按钮都会折到下一行显示，不会被单元格的 overflow:hidden + ellipsis 吞掉 */
+.ruletable td.ops{white-space:normal;overflow:visible;text-overflow:clip}
+.ruletable td.ops .admin-only{display:flex;flex-wrap:wrap;gap:4px 6px}
+.ruletable td.ops .btn{margin:0}
 .ruletable b.link{cursor:pointer;color:#2563eb}
 .ruletable b.link:hover{text-decoration:underline}
 /* 窗口窄时先让出「目录」列，把宽度留给提示词 */
