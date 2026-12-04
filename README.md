@@ -2,7 +2,7 @@
 
 [English](README.en.md) · 简体中文
 
-> 当前版本 **0.20.14** · MIT · 永久免费 · 可离线部署
+> 当前版本 **0.20.19** · MIT · 永久免费 · 可离线部署
 
 [官网](https://zhoubaochen.github.io/agent-autoloop-site/) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 

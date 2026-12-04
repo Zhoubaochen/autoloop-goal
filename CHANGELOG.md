@@ -1,4 +1,13 @@
-# agent-autoloop 版本修改说明（0.3.23 → 0.20.18）
+## 0.20.19 — 工具轨不再跟着页面滚
+- 修复：宽屏下左侧工具轨随页面滚动（左下菜单区滚出视口）。根因是 `body{zoom:1.10/1.25/1.40}`
+  与 `position:sticky` 冲突——Chromium 按 zoom 缩放计算 sticky 偏移，滚动后侧栏 top 变负；
+  且 `height:100vh` 被放大 1.25 倍后比视口高 225px。
+- 改为 `position:fixed; top:0; bottom:0` + `.layout{padding-left:244px}`，宽度与高度都不再受 zoom 影响；
+  760px 以下仍是贴顶横排菜单。
+- 修复：0.20.18 发布包内 `autoloop/__init__.py` 被误清空（写文件时先截断后读取），
+  导致 `python -m autoloop` 报 `cannot import name '__version__'`，已补回全文。
+
+# agent-autoloop 版本修改说明（0.3.23 → 0.20.19）
 
 日期：2026-11-29
 

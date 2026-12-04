@@ -37,10 +37,13 @@ h1,h2,h3{letter-spacing:-.02em}
 h1,h2{font-family:"Barlow","Source Han Sans SC VF",sans-serif}
 
 /* ---------- 工具轨 ---------- */
-.layout{display:flex;min-height:100vh;background:var(--paper)}
+.layout{display:flex;min-height:100vh;background:var(--paper);padding-left:244px}
+/* 工具轨固定不随页面滚动：不能用 sticky。宽屏 body 上有 zoom（1.10/1.25/1.40），
+   Chromium 会把 sticky 的偏移按 zoom 缩放算，导致侧栏跟着页面一起滚（top 变负）；
+   改成 fixed + 由 top/bottom 撑高，既不受 zoom 影响，也不会出现 100vh 被放大后超高的问题。 */
 .side{width:244px;flex:0 0 244px;background:var(--rail);border-right:1px solid var(--rail-line);
   padding:22px 16px 18px;display:flex;flex-direction:column;gap:0;color:var(--rail-text);
-  position:sticky;top:0;height:100vh;overflow:auto;z-index:12}
+  position:fixed;top:0;bottom:0;left:0;height:auto;max-height:100vh;overflow:auto;z-index:12}
 .brand{display:flex;align-items:center;gap:11px;padding:0 4px 22px;border-bottom:1px solid var(--rail-line);margin-bottom:18px}
 .brand .logo,.brandmark{
   width:34px;height:34px;flex:none;border-radius:9px;border:1px solid #2E362B;
@@ -265,8 +268,9 @@ body.guest .ruletable col.admin-only{visibility:collapse}
   .main{padding:0 18px 48px}
 }
 @media(max-width:760px){
-  .layout{display:block}
-  .side{width:auto;position:sticky;height:auto;padding:12px 12px 10px;border-right:0;border-bottom:1px solid var(--rail-line)}
+  .layout{display:block;padding-left:0}
+  .side{width:auto;position:sticky;top:0;bottom:auto;left:auto;height:auto;max-height:none;
+    padding:12px 12px 10px;border-right:0;border-bottom:1px solid var(--rail-line)}
   .brand{border-bottom:0;margin:0;padding:0 0 8px}
   .bname{font-size:16px}
   .menu{flex-direction:row;overflow-x:auto;gap:3px}

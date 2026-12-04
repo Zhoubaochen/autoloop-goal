@@ -87,7 +87,7 @@ class TestContractPlacement(unittest.TestCase):
         self.assertLess(text.index("把今天的待办"), text.index("最后提醒"),
                         "任务应该夹在格式说明和最后提醒之间")
         self.assertIn("agent-autoloop", text)
-        self.assertIn("不设行数上限", text)
+        self.assertIn("长度按信息量决定", text)
         self.assertNotIn("最多 8 行", text, "提示词不应再限制正文最多 8 行")
         self.assertLess(len(text), 1600, "契约太长，通用 Agent 会把它当另一份需求")
 
