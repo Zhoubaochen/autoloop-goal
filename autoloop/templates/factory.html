@@ -37,6 +37,9 @@
 .fx-table td{padding:13px 10px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
 .fx-table tr.click{cursor:pointer}
 .fx-table tr.click:hover td{background:#FAFBFC}
+.fx-run{height:26px;padding:0 10px;font-size:12.5px;line-height:24px;border:1px solid var(--line);
+  border-radius:2px;background:#fff;color:var(--ink);cursor:pointer}
+.fx-run:hover{border-color:var(--ink)}
 .fx-tmain{font-size:13.5px;font-weight:500}
 .fx-tid{display:block;margin-top:2px;font-size:12px;color:var(--muted);font-family:"Fragment Mono",monospace}
 .fx-src{font:11.5px "Fragment Mono",monospace;color:var(--muted);white-space:nowrap}
@@ -215,6 +218,8 @@ const TONE={queued:'',implementing:'blue',ci_running:'amber',reviewing:'amber',
   changes_requested:'red',ready_to_merge:'green',merged:'green',blocked:'red'};
 const LABEL_EN={queued:'Queued',implementing:'Implementing',ci_running:'Gate running',reviewing:'Reviewing',
   changes_requested:'Changes requested',ready_to_merge:'Ready to merge',merged:'Merged',blocked:'Blocked'};
+/* 这几种状态可以直接再开一轮；跑动中、已合并的只给「查看」 */
+const CANRUN=['queued','blocked','changes_requested'];
 
 function $(id){return document.getElementById(id);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));}
@@ -310,14 +315,14 @@ function renderDash(){
   </div>
   <div class="fx-card">${rows.length?`<table class="fx-table">
     <tr><th style="width:34%">${T('工单','Ticket')}</th><th>${T('作者','Author')}</th><th>${T('状态','Status')}</th>
-      <th>${T('改动','Changes')}</th><th>${T('尝试','Attempts')}</th><th>${T('更新','Updated')}</th></tr>
+      <th>${T('改动','Changes')}</th><th>${T('尝试','Attempts')}</th><th style="width:88px">${T('操作','Action')}</th></tr>
     ${rows.map(t=>`<tr class="click" onclick="openTicket('${esc(t.id)}')">
       <td><span class="fx-tmain">${esc(t.title)}</span><span class="fx-tid">${esc(t.id)}<span style="margin:0 6px">·</span>${srcTag(t)}</span></td>
       <td>${esc(who(t.author))}</td>
       <td><span class="fx-tag ${TONE[t.status]||''}">${L(t.status)}</span></td>
       <td style="font-family:'Fragment Mono',monospace;color:var(--muted)">${t.pr&&t.pr.files?t.pr.files+' '+T('文件','files'):'—'}</td>
       <td>${t.attempts?t.attempts+' '+T('次','x'):'—'}</td>
-      <td style="font-family:'Fragment Mono',monospace;color:var(--muted)">${esc(fmt(t.updated_at).slice(11))}</td></tr>`).join('')}
+      <td>${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="event.stopPropagation();runAttempt('${esc(t.id)}')">${T('跑一轮','Run')}</button>`:`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('查看','Open')}</button>`}</td></tr>`).join('')}
   </table>`:`<div class="fx-empty">${S.filter==='review'?T('没有待你复核的工单','Nothing to review'):T('没有匹配的工单','No tickets')}</div>`}</div>`;
 }
 function filtered(){
