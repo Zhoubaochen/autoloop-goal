@@ -204,3 +204,44 @@ def api_merge(pid: str, tid: str):
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify({"ok": True, **payload})
+
+
+@bp.get("/api/projects/<pid>/issues")
+def api_issues(pid: str):
+    """远程 issue 列表（只读）；已导入的带 ticket 字段。"""
+    try:
+        payload = _svc().gitee_issues(pid, request.args.get("state") or "open",
+                                      int(request.args.get("page") or 1))
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **payload})
+
+
+@bp.post("/api/projects/<pid>/issues/import")
+def api_import_issues(pid: str):
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = _svc().import_issues(pid, payload.get("numbers") or [], actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **result})
+
+
+@bp.post("/api/projects/<pid>/issues/sync")
+def api_sync_issues(pid: str):
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = _svc().sync_all_issues(pid, force=bool(payload.get("force")), actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **result})
+
+
+@bp.post("/api/projects/<pid>/tickets/<tid>/issue-sync")
+def api_sync_ticket_issue(pid: str, tid: str):
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = _svc().sync_issue(pid, tid, force=bool(payload.get("force")), actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **result})

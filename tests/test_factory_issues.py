@@ -1,0 +1,160 @@
+"""Gitee issue 当工单来源：来源标记、导入去重、同步覆盖与冲突。
+
+不打真的 Gitee：把取数函数换成字典，验证的是我们自己的判定逻辑。
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from autoloop.factory import issues as gitee
+from autoloop.factory.service import FactoryError, FactoryService
+
+CTX = {"host": "gitee.com", "owner": "autoloop_goal", "repo": "autoloop",
+       "repo_path": "autoloop_goal/autoloop", "token": "fake-token"}
+
+REMOTE: dict[int, dict] = {}
+
+
+def _issue(number: int, title: str, body: str, state: str = "open") -> dict:
+    return {"number": number, "title": title, "body": body, "state": state,
+            "updated_at": "2026-12-01T10:00:00+08:00",
+            "url": f"https://gitee.com/autoloop_goal/autoloop/issues/{number}",
+            "labels": [], "user": "zhoubaochen", "comments": 0}
+
+
+def _git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(["git", "-C", str(repo), "-c", "user.name=t",
+                           "-c", "user.email=t@t.t", *args],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr or proc.stdout)
+    return proc.stdout.strip()
+
+
+@pytest.fixture()
+def repo(tmp_path: Path) -> Path:
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-b", "main")
+    (path / "README.md").write_text("demo\n", encoding="utf-8")
+    _git(path, "add", "-A")
+    _git(path, "commit", "-m", "init")
+    return path
+
+
+@pytest.fixture()
+def svc(tmp_path: Path, repo: Path, monkeypatch) -> FactoryService:
+    REMOTE.clear()
+    REMOTE.update({1: _issue(1, "登录页 500", "点登录报 500\r\n抓包看是 userId 为空"),
+                   2: _issue(2, "导出按钮无效", "点导出没反应")})
+    monkeypatch.setattr(gitee, "get_issue", lambda ctx, n: dict(REMOTE[int(n)]))
+    monkeypatch.setattr(gitee, "list_issues",
+                        lambda ctx, state="open", page=1, per_page=20: (
+                            [dict(v) for v in sorted(REMOTE.values(), key=lambda x: -x["number"])],
+                            len(REMOTE)))
+    monkeypatch.setattr(FactoryService, "_issue_ctx", lambda self, project: dict(CTX))
+    service = FactoryService(tmp_path / "factory", python_venv="")
+    service.create_project({"id": "demo", "name": "demo", "repo": str(repo)}, actor="local")
+    return service
+
+
+def test_parse_remote_reads_https_token_and_ssh_without():
+    with_token = gitee.parse_remote("https://zhoubaochen:abc123@gitee.com/autoloop_goal/autoloop.git")
+    assert with_token == {"host": "gitee.com", "owner": "autoloop_goal",
+                           "repo": "autoloop", "token": "abc123"}
+    plain = gitee.parse_remote("git@gitee.com:autoloop_goal/autoloop.git")
+    assert plain["owner"] == "autoloop_goal" and plain["repo"] == "autoloop"
+    assert plain["token"] == ""
+    assert gitee.parse_remote("git@github.com:Zhoubaochen/autoloop-goal.git") is None
+    assert gitee._clean_url("https://u:tok@gitee.com/a/b.git") == "https://***@gitee.com/a/b.git"
+
+
+def test_issues_list_marks_imported(svc: FactoryService):
+    first = svc.gitee_issues("demo", state="open")
+    assert [x["number"] for x in first["issues"]] == [2, 1]
+    assert all(x["ticket"] == "" for x in first["issues"])
+    svc.import_issues("demo", [1], actor="local")
+    again = svc.gitee_issues("demo", state="open")
+    assert {x["number"]: x["ticket"] for x in again["issues"]} == {1: "issue_1", 2: ""}
+
+
+def test_import_creates_issue_ticket_and_skips_duplicate(svc: FactoryService):
+    result = svc.import_issues("demo", ["#1", 2], actor="local")
+    assert result["created"] == ["issue_1", "issue_2"]
+    assert result["skipped"] == []
+    ticket = svc.get_ticket("demo", "issue_1")["ticket"]
+    assert ticket["title"] == "登录页 500"
+    assert ticket["brief"] == "点登录报 500\n抓包看是 userId 为空"
+    assert ticket["source"]["kind"] == "issue"
+    assert ticket["source"]["issue"]["number"] == 1
+    # 摘要里也要带来源，列表页靠它标 Gitee #1
+    summary = next(t for t in svc.get_project("demo")["tickets"] if t["id"] == "issue_1")
+    assert summary["source"] == {"kind": "issue", "number": 1,
+                                 "url": "https://gitee.com/autoloop_goal/autoloop/issues/1",
+                                 "state": "open",
+                                 "issue_updated_at": "2026-12-01T10:00:00+08:00",
+                                 "synced_at": summary["source"]["synced_at"]}
+
+    again = svc.import_issues("demo", [1], actor="local")
+    assert again["created"] == [] and again["skipped"][0]["reason"] == "already"
+
+
+def test_manual_ticket_has_manual_source_and_cannot_sync(svc: FactoryService):
+    ticket = svc.create_ticket("demo", {"title": "手写一条", "acceptance": ["能跑"]}, actor="local")
+    assert ticket["source"] == {"kind": "manual"}
+    summary = next(t for t in svc.get_project("demo")["tickets"] if t["id"] == ticket["id"])
+    assert summary["source"] == {"kind": "manual"}
+    with pytest.raises(FactoryError) as exc:
+        svc.sync_issue("demo", ticket["id"])
+    assert exc.value.code == "ticket_not_issue"
+
+
+def test_sync_pulls_title_and_body(svc: FactoryService):
+    svc.import_issues("demo", [1], actor="local")
+    REMOTE[1] = _issue(1, "登录页 500（已定位）", "userId 为空导致 500")
+    result = svc.sync_issue("demo", "issue_1", actor="local")
+    assert result["conflict"] is False
+    assert sorted(result["fields"]) == ["brief", "title"]
+    ticket = svc.get_ticket("demo", "issue_1")["ticket"]
+    assert ticket["title"] == "登录页 500（已定位）"
+    assert ticket["brief"] == "userId 为空导致 500"
+
+
+def test_sync_refuses_when_local_edited_unless_forced(svc: FactoryService):
+    svc.import_issues("demo", [1], actor="local")
+    # 本地补了验收口径（改说明），算人工改动
+    svc.update_ticket("demo", "issue_1", {"brief": "点登录报 500（本地补：只在 SSO 下复现）"})
+    REMOTE[1] = _issue(1, "登录页 500", "远程又改了描述")
+    blocked = svc.sync_issue("demo", "issue_1", actor="local")
+    assert blocked["conflict"] is True
+    assert svc.get_ticket("demo", "issue_1")["ticket"]["brief"].startswith("点登录报 500（本地补")
+    forced = svc.sync_issue("demo", "issue_1", force=True, actor="local")
+    assert forced["conflict"] is False
+    assert svc.get_ticket("demo", "issue_1")["ticket"]["brief"] == "远程又改了描述"
+
+
+def test_sync_rejects_running_ticket(svc: FactoryService):
+    svc.import_issues("demo", [2], actor="local")
+    ticket = svc.store.load_ticket("demo", "issue_2")
+    ticket["status"] = "implementing"
+    svc.store.save_ticket(ticket)
+    with pytest.raises(FactoryError) as exc:
+        svc.sync_issue("demo", "issue_2")
+    assert exc.value.code == "ticket_running"
+
+
+def test_sync_all_reports_conflicts_and_errors(svc: FactoryService):
+    svc.import_issues("demo", [1, 2], actor="local")
+    svc.update_ticket("demo", "issue_1", {"brief": "本地改成别的说法"})
+    REMOTE[1] = _issue(1, "登录页 500", "远程新描述")
+    svc.create_ticket("demo", {"title": "手写", "acceptance": []}, actor="local")
+    result = svc.sync_all_issues("demo", actor="local")
+    by_ticket = {r["ticket"]: r for r in result["results"]}
+    assert set(by_ticket) == {"issue_1", "issue_2"}  # 人工工单不参与
+    assert by_ticket["issue_1"]["conflict"] is True
+    assert by_ticket["issue_2"]["fields"] == []  # 没改动就是跳过
+    assert result["conflicts"] == 1 and result["updated"] == 0

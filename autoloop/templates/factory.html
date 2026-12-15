@@ -15,10 +15,12 @@
 .fx-ch h2{font-size:15.5px;margin:0;font-weight:500;line-height:1.4}
 .fx-cb{padding:14px 18px 16px}
 .fx-title{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:14px}
+.fx-title>div:first-child{min-width:0;flex:1 1 auto}
 .fx-title h1{font-size:23px;margin:0 0 6px;font-weight:600;letter-spacing:.2px}
-.fx-meta{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.fx-meta{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted);min-width:0}
+.fx-meta span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
 .fx-meta b{color:var(--ink);font-weight:500}
-.fx-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:4px}
+.fx-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:4px;flex:none}
 .fx-tools .btn{white-space:nowrap}
 .fx-net{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .fx-net b{color:var(--ink);font-weight:500}
@@ -37,6 +39,20 @@
 .fx-table tr.click:hover td{background:#FAFBFC}
 .fx-tmain{font-size:13.5px;font-weight:500}
 .fx-tid{display:block;margin-top:2px;font-size:12px;color:var(--muted);font-family:"Fragment Mono",monospace}
+.fx-src{font:11.5px "Fragment Mono",monospace;color:var(--muted);white-space:nowrap}
+.fx-src.issue{color:var(--blue-deep)}
+.fx-iss{padding:0}
+.fx-iss .row{display:flex;gap:10px;align-items:flex-start;padding:11px 20px;border-bottom:1px solid var(--line);cursor:pointer;font-size:13px}
+.fx-iss .row:hover{background:#FAFBFC}
+.fx-iss .row.on{background:var(--blue-soft)}
+.fx-iss .row.done{cursor:default;color:var(--muted);background:var(--surface)}
+.fx-iss .n{flex:none;width:42px;font:12px "Fragment Mono",monospace;color:var(--muted);padding-top:1px}
+.fx-iss .t{flex:1;min-width:0}
+.fx-iss .t b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-iss .t .m{display:block;margin-top:3px;font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-iss .r{flex:none;font-size:12.5px;color:var(--muted);padding-top:1px}
+.fx-iss .r.on{color:var(--blue-deep)}
+.fx-sheet .sf-note{flex:1;align-self:center;font-size:12.5px;color:var(--muted)}
 .fx-tag{display:inline-block;font-size:11.5px;padding:2px 8px;border:1px solid var(--line-strong);border-radius:2px;color:var(--muted);background:var(--surface);white-space:nowrap;line-height:1.6}
 .fx-tag.green{border-color:#C8DCC2;background:#F1F8EF;color:var(--ok)}
 .fx-tag.blue{border-color:#C7D8FF;background:#EEF3FF;color:var(--blue-deep)}
@@ -190,7 +206,8 @@
 const ACTOR_KEY='fx_actor';
 const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detail:null,
   prechecks:[],actor:localStorage.getItem(ACTOR_KEY)||'local',users:[],q:'',filter:'all',
-  timer:null,sheet:false,errcode:'',errhint:'',projEditing:false};
+  timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
+  issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null};
 
 const LABEL={queued:'排队',implementing:'实现中',ci_running:'门禁中',reviewing:'复核中',
   changes_requested:'待改',ready_to_merge:'可合并',merged:'已合并',blocked:'阻塞'};
@@ -230,7 +247,7 @@ function render(){
   if(S.view==='projects'){renderProjects();}
   else if(S.view==='dash'){renderDash();}
   else {renderTicket();}
-  $('sheet').innerHTML=S.sheet?renderSheet():'';
+  $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():renderSheet()):'';
   renderCrumb();
   const sel=$('actorSelect');
   if(sel.options.length!==S.users.length){
@@ -268,15 +285,16 @@ function renderDash(){
   const rows=filtered();
   $('view').innerHTML=`<div class="fx-title">
     <div><h1>${esc(p.name||p.id||'')}</h1>
-      <div class="fx-meta"><span>${T('仓库','Repo')} <b>${esc(p.repo||'')}</b></span>
+      <div class="fx-meta"><span title="${esc(p.repo||'')}">${T('仓库','Repo')} <b>${esc(p.repo||'')}</b></span>
       <span>${T('基线','Base')} <b>${esc(p.baseBranch||'main')}</b></span>
       <span>Agent <b>${esc(p.agent||'默认')}</b></span>
-      <span>${T('预算','Budget')} <b>${p.budget||3}</b></span>
-      <span>${T('项目 owner','Owner')} <b>${esc(who(p.owner||'local'))}</b></span></div>
+      <span>${T('预算','Budget')} <b>${p.budget||3}</b></span></div>
     </div>
     <div class="fx-tools">
       <span class="fx-sw" onclick="toggleHumanReview()"><span class="track ${p.requireHumanReview?'on':''}"></span>${T('要求他人复核','Others must approve')}</span>
-      <button class="btn" type="button" onclick="openProjForm()">${T('编辑项目','Edit project')}</button>
+      <button class="btn" type="button" onclick="openIssueSheet()">${T('拉取','Pull')}</button>
+      <button class="btn" type="button" onclick="syncAllIssues()">${T('同步','Sync')}</button>
+      <button class="btn" type="button" onclick="openProjForm()">${T('编辑','Edit')}</button>
       <button class="btn primary" type="button" onclick="openTicketForm()">${T('新建工单','New ticket')}</button>
     </div></div>
   <div class="fx-kpis">
@@ -294,7 +312,7 @@ function renderDash(){
     <tr><th style="width:34%">${T('工单','Ticket')}</th><th>${T('作者','Author')}</th><th>${T('状态','Status')}</th>
       <th>${T('改动','Changes')}</th><th>${T('尝试','Attempts')}</th><th>${T('更新','Updated')}</th></tr>
     ${rows.map(t=>`<tr class="click" onclick="openTicket('${esc(t.id)}')">
-      <td><span class="fx-tmain">${esc(t.title)}</span><span class="fx-tid">${esc(t.id)}</span></td>
+      <td><span class="fx-tmain">${esc(t.title)}</span><span class="fx-tid">${esc(t.id)}<span style="margin:0 6px">·</span>${srcTag(t)}</span></td>
       <td>${esc(who(t.author))}</td>
       <td><span class="fx-tag ${TONE[t.status]||''}">${L(t.status)}</span></td>
       <td style="font-family:'Fragment Mono',monospace;color:var(--muted)">${t.pr&&t.pr.files?t.pr.files+' '+T('文件','files'):'—'}</td>
@@ -330,6 +348,7 @@ function renderTicket(){
   $('view').innerHTML=`<div class="fx-title">
     <div><h1>${esc(t.title||'')}</h1>
       <div class="fx-net"><span>${esc(netLine({...t,attemptsDetail:ats}))}</span>
+      ${issueLine(t)}
       ${last.commit?`<span>· ${T('第','round ')}${last.attempt}${T(' 次','')}</span>`:''}
       ${t.human_review&&t.human_review.reviewer?`<span>· ${esc(who(t.human_review.reviewer))} ${t.human_review.decision==='approve'?T('已批准','approved'):T('已打回','changes requested')}</span>`:''}
       <a href="#diff" onclick="jumpDiff();return false;">${T('看 diff →','See diff →')}</a></div>
@@ -337,8 +356,9 @@ function renderTicket(){
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
       <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.length}/${p.budget||3}</span>
       <button class="btn" type="button" onclick="toast('编辑工单面板未接')">${T('编辑工单','Edit ticket')}</button>
+      ${srcOf(t)&&t.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()">${T('同步','Sync')}</button>`:''}
       <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${t.status==='merged'?'disabled':''}>${T('再跑一轮','Run again')}</button>
-      <button class="btn primary" type="button" onclick="openSheet()" ${t.status==='merged'?'disabled':''}>${T('合并到 main','Merge to main')}</button>
+      <button class="btn primary" type="button" onclick="openSheet()" ${t.status==='merged'?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
     </div></div>
   ${renderFlow(t,p)}
   <div class="fx-cols">
@@ -442,6 +462,87 @@ function errorBlock(code,msg,hint){
     <p>${esc(msg)}</p>${hint?`<p class="nx">${T('下一步：','Next: ')}${esc(hint)}</p>`:''}</div>`;
 }
 function jumpDiff(){const el=$('diff');if(el)el.scrollIntoView({block:'center',behavior:'smooth'});}
+
+/* ---------- Gitee issue 来源 ---------- */
+function srcOf(t){const s=(t&&t.source)||{};return s.kind==='issue'&&s.number?s:null;}
+function srcTag(t){
+  const s=srcOf(t);
+  if(!s)return `<span class="fx-src">${T('人工','Manual')}</span>`;
+  return `<span class="fx-src issue">Gitee #${s.number}${s.state&&s.state!=='open'?T(' · 已关闭',' · closed'):''}</span>`;
+}
+function issueLine(t){
+  const s=srcOf(t);
+  if(!s)return `<span>· ${T('人工添加','Manual')}</span>`;
+  const link=s.url?`<a href="${esc(s.url)}" target="_blank" rel="noopener">#${s.number}</a>`:`#${s.number}`;
+  const st=s.state==='open'?T('开放','open'):(s.state?T('已关闭','closed'):'');
+  const at=s.synced_at?` · ${T('同步于','synced')} ${fmt(s.synced_at).slice(5)}`:'';
+  return `<span>· Gitee ${link}${st?' · '+st:''}${at}</span>`;
+}
+function openIssueSheet(){
+  S.sheet='issue';S.issues=null;S.issuePick=[];S.issueErr=null;render();loadIssues();
+}
+function loadIssues(){
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/issues?state=${S.issueState}`)
+    .then(d=>{S.issues=d.issues||[];S.issueRepo=d.repo||'';S.issueErr=null;render();})
+    .catch(e=>{S.issues=[];S.issueErr={code:e.code||'issue_failed',message:e.message,hint:e.hint||''};render();});
+}
+function setIssueState(v){S.issueState=v;S.issuePick=[];S.issues=null;render();loadIssues();}
+function toggleIssue(n){const i=S.issuePick.indexOf(n);if(i>=0)S.issuePick.splice(i,1);else S.issuePick.push(n);render();}
+function renderIssueSheet(){
+  const rows=S.issues;
+  const list=rows===null?`<div class="fx-empty">${T('读取中','Loading')}</div>`
+    :rows.length?`<div class="fx-iss" style="max-height:54vh;overflow:auto">`+rows.map(x=>{
+      const done=!!x.ticket,on=S.issuePick.includes(x.number);
+      const first=String(x.body||'').split('\n').find(l=>l.trim())||'—';
+      return `<div class="row ${done?'done':''} ${on?'on':''}" ${done?'':`onclick="toggleIssue(${x.number})"`}>
+        <div class="n">#${x.number}</div>
+        <div class="t"><b>${esc(x.title)}</b><span class="m">${esc(first.slice(0,96))}</span></div>
+        <div class="r ${done||on?'on':''}">${done?T('已导入','imported'):(on?T('已选','picked'):T('选','pick'))}</div></div>`;
+    }).join('')+`</div>`
+    :`<div class="fx-empty">${T('这里没有 issue','No issues here')}</div>`;
+  return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeSheet()"><div class="fx-sheet" style="width:680px">
+    <div class="sh"><h2>${T('从 Gitee 拉取','Pull from Gitee')}</h2><div class="sub">${esc(S.issueRepo||'')}</div>
+      <div class="fx-pills" style="margin-top:10px">
+        <span class="fx-pill ${S.issueState==='open'?'on':''}" onclick="setIssueState('open')">${T('开放','Open')}</span>
+        <span class="fx-pill ${S.issueState==='all'?'on':''}" onclick="setIssueState('all')">${T('全部','All')}</span>
+      </div></div>
+    ${S.issueErr?errorBlock(S.issueErr.code,S.issueErr.message,S.issueErr.hint):''}
+    ${list}
+    <div class="sf"><span class="sf-note">${S.issuePick.length?S.issuePick.length+' '+T('条已选','picked'):''}</span>
+      <button class="btn" type="button" onclick="closeSheet()">${T('取消','Cancel')}</button>
+      <button class="btn primary" type="button" onclick="importIssues()" ${S.issuePick.length?'':'disabled'}>${T('导入','Import')}</button></div>
+  </div></div>`;
+}
+function importIssues(){
+  if(!S.issuePick.length)return;
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/issues/import`,
+      {method:'POST',body:JSON.stringify({numbers:S.issuePick,actor:S.actor})})
+    .then(d=>{S.sheet=false;const made=d.created||[];S.issuePick=[];render();
+      toast(T('导入 ','Imported ')+made.length+T(' 条',''));
+      return loadProject().then(()=>{if(made.length)openTicket(made[0]);});})
+    .catch(e=>sayErr(e));
+}
+function syncAllIssues(){
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/issues/sync`,
+      {method:'POST',body:JSON.stringify({actor:S.actor})})
+    .then(d=>{const u=d.updated||0,c=d.conflicts||0,f=d.failed||0;
+      toast(`${u} ${T('条已更新','updated')}${c?` · ${c} ${T('条有本地改动','local edits')}`:''}${f?` · ${f} ${T('条失败','failed')}`:''}`);
+      loadProject();})
+    .catch(e=>sayErr(e));
+}
+function syncTicket(force){
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/issue-sync`,
+      {method:'POST',body:JSON.stringify({actor:S.actor,force:!!force})})
+    .then(d=>{
+      if(d.conflict){
+        if(confirm(T('工单标题或说明被本地改过，仍用 Gitee 上的覆盖？','Local edits found. Overwrite from Gitee?')))return syncTicket(true);
+        return;
+      }
+      toast(d.fields&&d.fields.length?T('已同步','Synced'):T('没有变化','No change'));
+      loadTicket();
+    })
+    .catch(e=>sayErr(e));
+}
 
 /* ---------- 合并确认 ---------- */
 function renderSheet(){
