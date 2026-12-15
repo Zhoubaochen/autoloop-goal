@@ -593,7 +593,7 @@ function sayErr(e){
 /* ---------- 编辑工单面板 ---------- */
 function renderEditSheet(){
   const t=S.detail||{};
-  return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeEditSheet()"><div class="fx-sheet">
+  return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeEditSheet()"><div class="fx-sheet" onkeydown="if(event.key==='Escape')closeEditSheet()">
     <div class="sh"><h2>${T('编辑工单','Edit ticket')} ${esc(t.id||'')}</h2>
       <div class="sub">${esc(t.status?L(t.status):'')}</div></div>
     <div class="fx-form" style="padding:4px 20px 0">
@@ -606,7 +606,7 @@ function renderEditSheet(){
     </div>
     ${S.errcode?errorBlock(S.errcode,S.errmsg||S.errcode,S.errhint||''):''}
     <div class="sf"><button class="btn" type="button" onclick="closeEditSheet()">${T('取消','Cancel')}</button>
-      <button class="btn primary" type="button" onclick="saveTicketEdit()">${T('保存','Save')}</button></div>
+      <button class="btn primary" id="eSave" type="button" onclick="saveTicketEdit()">${T('保存','Save')}</button></div>
   </div></div>`;
 }
 function openTicketEdit(){
@@ -615,16 +615,25 @@ function openTicketEdit(){
     toast(T('跑动中或已合并的工单不能改','Cannot edit now'));return;
   }
   S.sheet='ticketEdit';S.errcode='';render();
+  const el=$('eTitle');if(el){el.focus();el.setSelectionRange(el.value.length,el.value.length);}
 }
 function closeEditSheet(){S.sheet=false;S.errcode='';render();}
 function saveTicketEdit(){
+  const el=$('eTitle');
+  if(!el.value.trim()){
+    toast(T('标题不能为空','Title is required'));
+    el.style.borderColor='#c0392b';el.focus();return;
+  }
+  el.style.borderColor='';
   const ac=$('eAc').value.split('\n').map(s=>s.trim()).filter(Boolean);
+  const btn=$('eSave');if(btn)btn.disabled=true;
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}`,
       {method:'PATCH',body:JSON.stringify({
         title:$('eTitle').value.trim(),brief:$('eBrief').value.trim(),acceptance:ac,actor:S.actor})})
     .then(()=>{S.sheet=false;S.errcode='';toast(T('工单已保存','Saved'));
       return Promise.all([loadTicket(),loadProject()]);})
-    .catch(e=>{S.errcode=e.code||'ticket_save_failed';S.errmsg=e.message;S.errhint=e.hint||'';render();});
+    .catch(e=>{S.errcode=e.code||'ticket_save_failed';S.errmsg=e.message;S.errhint=e.hint||'';
+      if($('eSave'))$('eSave').disabled=false;render();});
 }
 
 /* ---------- 动作 ---------- */
