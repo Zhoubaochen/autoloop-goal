@@ -28,7 +28,7 @@ from .store import FactoryStore
 RUNNING_STATUS = {"implementing", "ci_running", "reviewing"}
 
 MAX_PROMPT_DIFF = 20000
-DEFAULT_BUDGET = 3
+DEFAULT_BUDGET = 10
 
 # 合并被拦时的文案：code -> (一句话原因, 下一步)
 MERGE_BLOCKERS = {

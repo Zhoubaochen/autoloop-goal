@@ -172,7 +172,7 @@
         <label>名称</label><input id="pName" placeholder="autoloop-goal 仓库">
         <label>仓库路径</label><input id="pRepo" placeholder="C:\path\to\git-repo">
         <label>基线分支</label><input id="pBase" placeholder="留空取当前分支">
-        <label>每次预算</label><input id="pBudget" type="number" min="1" max="20" value="3">
+        <label>每次预算</label><input id="pBudget" type="number" min="1" max="20" value="10">
         <label>执行 Agent</label><input id="pAgent" placeholder="留空用系统默认 Agent">
         <label>Agent 复核</label>
         <select id="pReview"><option value="1">需要（Agent 复核通过才可合并）</option><option value="0">关闭（门禁通过即可合并）</option></select>
@@ -293,7 +293,7 @@ function renderDash(){
       <div class="fx-meta"><span title="${esc(p.repo||'')}">${T('仓库','Repo')} <b>${esc(p.repo||'')}</b></span>
       <span>${T('基线','Base')} <b>${esc(p.baseBranch||'main')}</b></span>
       <span>Agent <b>${esc(p.agent||'默认')}</b></span>
-      <span>${T('预算','Budget')} <b>${p.budget||3}</b></span></div>
+      <span>${T('预算','Budget')} <b>${p.budget||10}</b></span></div>
     </div>
     <div class="fx-tools">
       <span class="fx-sw" onclick="toggleHumanReview()"><span class="track ${p.requireHumanReview?'on':''}"></span>${T('要求他人复核','Others must approve')}</span>
@@ -359,7 +359,7 @@ function renderTicket(){
       <a href="#diff" onclick="jumpDiff();return false;">${T('看 diff →','See diff →')}</a></div>
     </div>
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
-      <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.length}/${p.budget||3}</span>
+      <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.length}/${p.budget||10}</span>
       <button class="btn" type="button" onclick="openTicketEdit()">${T('编辑工单','Edit ticket')}</button>
       ${srcOf(t)&&t.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()">${T('同步','Sync')}</button>`:''}
       <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${t.status==='merged'?'disabled':''}>${T('再跑一轮','Run again')}</button>
@@ -686,7 +686,7 @@ function openProjForm(){
   $('projForm').hidden=false;
   $('projFormTitle').textContent=p?T('编辑项目','Edit project'):T('新建项目','New project');
   if(p){$('pId').value=p.id;$('pId').disabled=true;$('pName').value=p.name||'';$('pRepo').value=p.repo||'';
-    $('pBase').value=p.baseBranch||'';$('pBudget').value=p.budget||3;$('pAgent').value=p.agent||'';
+    $('pBase').value=p.baseBranch||'';$('pBudget').value=p.budget||10;$('pAgent').value=p.agent||'';
     $('pReview').value=p.requireReview===false?'0':'1';$('pHumanReview').value=p.requireHumanReview?'1':'0';
     $('pChecks').value=(p.checks||[]).map(c=>`${c.cmd||''}|${c.target||'退出码 0'}`).join('\n');}
   else {$('pId').value='';$('pId').disabled=false;$('pName').value='';$('pRepo').value='';$('pBase').value='';
