@@ -163,7 +163,8 @@ def normalise(raw: dict) -> dict:
             names.append(name[:24])
     user = raw.get("user") if isinstance(raw.get("user"), dict) else {}
     return {
-        "number": int(raw.get("number") or 0),
+        # Gitee 的编号是 IL32YO 这类字母数字串，不是整数
+        "number": str(raw.get("number") or "").strip()[:32],
         "title": str(raw.get("title") or "").strip()[:200],
         "body": str(raw.get("body") or "").replace("\r\n", "\n").strip(),
         "state": str(raw.get("state") or "").strip().lower()[:12],
@@ -184,18 +185,14 @@ def list_issues(ctx: dict, state: str = "open", page: int = 1, per_page: int = 2
     if not isinstance(rows, list):
         raise IssueError("issue_bad_json", "Gitee 返回的 issue 列表格式不对", 502)
     items = [normalise(x) for x in rows if isinstance(x, dict)]
-    # issue 编号倒序（最新在前）比 updated_at 更稳定好读
-    items.sort(key=lambda x: x["number"], reverse=True)
+    # 编号是字母数字串，按数值排会抛 TypeError；Gitee 已按更新倒序返回，保持原序即可
     return items, len(items)
 
 
-def get_issue(ctx: dict, number: int) -> dict:
-    try:
-        number = int(number)
-    except (TypeError, ValueError):
-        raise IssueError("issue_number_invalid", "issue 编号必须是数字", 400) from None
-    if number <= 0:
-        raise IssueError("issue_number_invalid", "issue 编号必须是正整数", 400)
+def get_issue(ctx: dict, number: str) -> dict:
+    number = str(number or "").strip().lstrip("#").strip()
+    if not number:
+        raise IssueError("issue_number_invalid", "issue 编号不能为空", 400)
     raw = _request(ctx, f"issues/{number}")
     if not isinstance(raw, dict):
         raise IssueError("issue_not_found", f"Gitee 上没有 #{number}", 404)

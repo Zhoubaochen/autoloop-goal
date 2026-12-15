@@ -464,7 +464,14 @@ function errorBlock(code,msg,hint){
 function jumpDiff(){const el=$('diff');if(el)el.scrollIntoView({block:'center',behavior:'smooth'});}
 
 /* ---------- Gitee issue 来源 ---------- */
-function srcOf(t){const s=(t&&t.source)||{};return s.kind==='issue'&&s.number?s:null;}
+/* 列表拿到的是摘要（number 在顶层），详情拿到的是落盘结构（number 在 issue 里） */
+function srcOf(t){
+  const s=(t&&t.source)||{};
+  const inner=s.issue||{};
+  const number=s.number||inner.number||'';
+  if(s.kind!=='issue'||!number)return null;
+  return {...inner,...s,number,url:s.url||inner.url||'',state:s.state||inner.state||''};
+}
 function srcTag(t){
   const s=srcOf(t);
   if(!s)return `<span class="fx-src">${T('人工','Manual')}</span>`;

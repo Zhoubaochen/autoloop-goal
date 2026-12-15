@@ -325,7 +325,7 @@ class FactoryService:
         issue = src.get("issue") if isinstance(src.get("issue"), dict) else {}
         return {
             "kind": "issue",
-            "number": int(issue.get("number") or 0),
+            "number": str(issue.get("number") or "").strip(),
             "url": str(issue.get("url") or ""),
             "state": str(issue.get("state") or ""),
             "issue_updated_at": str(issue.get("issue_updated_at") or ""),
@@ -341,13 +341,10 @@ class FactoryService:
                 return existing["source"]
             return {"kind": "manual"}
         issue = src.get("issue") if isinstance(src.get("issue"), dict) else {}
-        try:
-            number = int(issue.get("number") or src.get("issueNumber") or 0)
-        except (TypeError, ValueError):
-            number = 0
-        if number <= 0:
+        number = str(issue.get("number") or src.get("issueNumber") or "").strip().lstrip("#")
+        if not number:
             raise _err("issue_number_invalid", "issue 工单必须带编号",
-                       "填 # 后面的数字，例如 12")
+                       "填 # 后面的编号，例如 IL32YO")
         base = dict(existing or {})
         base_issue = base.get("issue") if isinstance(base.get("issue"), dict) else {}
         merged_issue = dict(base_issue)
@@ -380,7 +377,7 @@ class FactoryService:
             number = source["issue"]["number"]
             for other in self.store.list_tickets(pid):
                 other_issue = ((other.get("source") or {}).get("issue") or {})
-                if int(other_issue.get("number") or 0) == number:
+                if str(other_issue.get("number") or "").strip() == number:
                     raise _err("issue_imported", f"#{number} 已经导入过（工单 {other['id']}）",
                                "直接在那条工单上点同步，不要重复建单", 409)
         ticket = {
@@ -473,7 +470,7 @@ class FactoryService:
             raise _err(exc.code, exc.message, "", exc.status) from exc
         imported = {}
         for ticket in self.store.list_tickets(pid):
-            number = int((((ticket.get("source") or {}).get("issue") or {}).get("number")) or 0)
+            number = str((((ticket.get("source") or {}).get("issue") or {}).get("number")) or "").strip()
             if number:
                 imported[number] = ticket["id"]
         for item in items:
@@ -487,14 +484,13 @@ class FactoryService:
         if not project:
             raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
         ctx = self._issue_ctx(project)
-        wanted: list[int] = []
+        wanted: list[str] = []
         for raw in numbers or []:
-            try:
-                number = int(str(raw).strip().lstrip("#"))
-            except (TypeError, ValueError):
+            number = str(raw or "").strip().lstrip("#").strip()
+            if not number:
                 raise _err("issue_number_invalid", f"「{raw}」不是 issue 编号",
-                           "填 # 后面的数字") from None
-            if number > 0 and number not in wanted:
+                           "填 # 后面的编号")
+            if number not in wanted:
                 wanted.append(number)
         if not wanted:
             raise _err("issue_numbers_empty", "没选要导入的 issue", "在列表里勾一条")
@@ -502,7 +498,7 @@ class FactoryService:
         for number in wanted:
             tid = f"issue_{number}"
             dup = next((t for t in self.store.list_tickets(pid)
-                        if int((((t.get("source") or {}).get("issue") or {}).get("number")) or 0) == number), None)
+                        if str((((t.get("source") or {}).get("issue") or {}).get("number")) or "").strip() == number), None)
             if dup or self.store.load_ticket(pid, tid):
                 skipped.append({"number": number, "reason": "already",
                                 "ticket": (dup or {}).get("id") or tid})
@@ -547,7 +543,7 @@ class FactoryService:
                        "等本轮出结果再同步", 409)
         if status == "merged":
             raise _err("ticket_merged", "已合并的工单只留档，不再同步", "要改就新建一条工单", 409)
-        number = int(issue_meta["number"])
+        number = str(issue_meta["number"]).strip()
         ctx = self._issue_ctx(project)
         try:
             raw = issues.get_issue(ctx, number)
