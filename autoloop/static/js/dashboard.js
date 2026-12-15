@@ -13,8 +13,9 @@ function dashTrendSvg(daily){
     const x = PL + i * (slot + GAP) + (slot - bw) / 2;
     let y = H - PB;
     let seg = '';
-    [[d.done, '#16a34a'], [d.failed, '#dc2626'],
-     [d.cancelled, '#94a3b8'], [d.other, '#cbd5e1']].forEach(function(pair){
+    // 和状态分布用同一套语义色，别再混进旧调色板
+    [[d.done, '#2EA121'], [d.failed, '#F54A45'],
+     [d.cancelled, '#C9CDD4'], [d.waiting, '#D97706'], [d.other, '#3370FF']].forEach(function(pair){
       const v = pair[0] || 0;
       if(!v) return;
       const hh = v * unit;
@@ -24,12 +25,13 @@ function dashTrendSvg(daily){
     });
     if(!d.total)
       seg = '<rect x="' + x.toFixed(1) + '" y="' + (H - PB - 2) + '" width="' + bw.toFixed(1)
-        + '" height="2" fill="#e2e8f0"/>';
+        + '" height="2" fill="#EFF0F1"/>';
     else
       seg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (y - 6).toFixed(1)
         + '" text-anchor="middle" font-size="11" fill="#64748b">' + d.total + '</text>';
     bars += '<g><title>' + d.date + ' 共 ' + d.total + ' 次（完成 ' + d.done
-      + ' / 失败 ' + d.failed + ' / 停止 ' + d.cancelled + '）</title>' + seg + '</g>';
+      + ' / 失败 ' + (d.failed||0) + ' / 停止 ' + (d.cancelled||0)
+      + ' / 等拍板 ' + (d.waiting||0) + '）</title>' + seg + '</g>';
     const showLabel = n <= 14 || i === 0 || i === n - 1 || (n - i - 1) % 5 === 0;
     if(showLabel){
       labels += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - PB + 16)
@@ -42,9 +44,9 @@ function dashTrendSvg(daily){
 }
 
 function dashStatusBars(c){
-  const rows = [['done','完成','#16a34a'],['failed','失败','#dc2626'],
-                ['cancelled','已停止','#94a3b8'],['running','运行中','#f59e0b'],
-                ['queued','排队','#64748b'],['waiting','等拍板','#a855f7']];
+  const rows = [['done','完成','#2EA121'],['failed','失败','#F54A45'],
+                ['cancelled','已停止','#C9CDD4'],['running','运行中','#3370FF'],
+                ['queued','排队','#8F959E'],['waiting','等拍板','#D97706']];
   const total = rows.reduce(function(a, r){ return a + (c[r[0]] || 0); }, 0) || 1;
   return rows.map(function(r){
     const v = c[r[0]] || 0;
@@ -338,7 +340,7 @@ function previewCron(){
   const mode = currentMode();
   const expr = document.getElementById('f_cron').value.trim();
   if(mode !== 'cron'){ renderRuleSchedule(mode, null, null); el.textContent = ''; return; }
-  if(!expr){ renderRuleSchedule('cron', null, null); el.textContent = '还没填 cron；先填一个，下面会显示这个时段已有多少任务。'; el.style.color = '#94a3b8'; return; }
+  if(!expr){ renderRuleSchedule('cron', null, null); el.textContent = ''; return; }
   renderRuleSchedule('cron', null, 'loading');
   el.textContent = '正在算下次执行时间…';
   el.style.color = '#94a3b8';
@@ -364,7 +366,7 @@ function fmtScheduleRow(iso){
 function renderRuleSchedule(mode, times, err){
   const box=document.getElementById('rsTitle'); if(!box) return;
   const modeEl=document.getElementById('rsMode'), exprEl=document.getElementById('rsExpr'), listEl=document.getElementById('rsList'), untilEl=document.getElementById('rsUntil');
-  const labels={manual:'MANUAL',file:'FILE',http:'EVENT',cron:'CRON'};
+  const labels={manual:'手动',file:'文件',http:'事件',cron:'定时'};
   if(modeEl) modeEl.textContent=labels[mode]||'MANUAL';
   if(mode==='manual'){
     box.textContent='只手动触发';
@@ -497,14 +499,15 @@ async function toggleRule(name, enabled){
 }
 
 function toggleAdv(force){
+  // 单页版把「更多设置」收进 <details>，只认 open
   const box = document.getElementById('advBox');
-  const link = document.getElementById('advToggle');
-  if(!box) return;
+  if(!box || !box.tagName) return;
+  if(box.tagName === 'DETAILS'){
+    if(typeof force === 'boolean') box.open = force;
+    return;
+  }
   const open = (typeof force === 'boolean') ? force : (box.style.display === 'none');
   box.style.display = open ? '' : 'none';
-  link.textContent = open ? '收起' : '展开';
-  const sum = document.getElementById('advSummary');
-  if(sum) sum.style.display = open ? 'none' : '';
 }
 
 function currentMode(){
@@ -533,20 +536,20 @@ function applyMode(){
   const wrapManual = document.getElementById('wrapManual');
   if(wrapManual) wrapManual.style.display = (mode === 'cron' ? '' : 'none');
   if(mode === 'file'){
-    hint.innerHTML = '不用填 cron：下面这些目录里出现新文件、文件被改、被删，就会跑一次；手动「试跑」也一直可用。';
+    hint.textContent = '目录里新增 / 修改 / 删除就跑';
     if(prompt) prompt.placeholder = '有新文件 {object}（{changed}），看看内容，有问题发卡片问我';
     ruleFilewatchStatus(ruleDirsFromForm());
   }else if(mode === 'http'){
-    hint.innerHTML = '外部系统 POST 到下面这个地址就会跑一次；页面上也能点「发个测试事件」先验通路。';
+    hint.textContent = '外部系统 POST 到这个地址就跑';
     if(prompt) prompt.placeholder = '收到事件 {object}（{type}），处理完把结论发我';
     const u = document.getElementById('f_httpUrl');
     if(u && !u.value) u.value = location.origin + '/v1/events';
     document.getElementById('f_httpStatus').textContent = '';
   }else if(mode === 'manual'){
-    hint.innerHTML = '不会自动触发，只在你点行里的「试跑」时执行一次（CLI 里用 <code>autoloop try 规则名</code>）。';
+    hint.textContent = '只在点「试跑」时执行';
     if(prompt) prompt.placeholder = '按需执行的事情写清楚要做什么';
   }else{
-    hint.innerHTML = '按 cron 到点自动跑；下面会显示「接下来 5 次」帮你确认表达式没写反。';
+    hint.textContent = '按 cron 到点自动跑';
     if(prompt) prompt.placeholder = '检查今天的日志和告警，有问题发卡片问我';
   }
   previewCron();
@@ -698,6 +701,8 @@ async function testRuleFilewatch(dirs){
 }
 
 let RULE_FILTER_TIMER = 0;
+let RULE_ORDER = [];          // 整表顺序（服务端顺序：置顶在前），拖拽时按它合并
+let RULES_DRAG_NAME = '';     // 正在拖的规则名，空 = 没在拖
 function ruleFilterChanged(){
   clearTimeout(RULE_FILTER_TIMER);
   RULE_FILTER_TIMER = setTimeout(loadRules, 180);
@@ -717,6 +722,7 @@ async function loadRules(){
     const d = await api('/api/rules');
     ruleCache = {};
     d.rules.forEach(r=>{ ruleCache[r.name] = r; });
+    RULE_ORDER = d.rules.map(r=>r.name);
     const countEl = document.getElementById('ruleFilterCount');
     if(!d.rules.length){
       if(countEl) countEl.textContent = '';
@@ -752,6 +758,8 @@ async function loadRules(){
         ? '今天已到点但没有执行：' + (r.missedTimes || []).map(fmtNext).join('、')
         : '';
       const adminOps = '<span class="admin-only">'
+      + ' <button class="btn sm" onclick="pinRule(\''+esc(r.name)+'\', '+(r.pinned?'false':'true')+')"'
+          + ' title="'+(r.pinned?'取消置顶，回到普通分组':'置顶，排在最前面')+'">'+(r.pinned?'取消置顶':'置顶')+'</button>'
       + ' <button class="btn sm" onclick="editRule(\''+esc(r.name)+'\')">编辑</button>'
       + ' <button class="btn sm" onclick="copyRule(\''+esc(r.name)+'\')">复制</button>'
       + ' <button class="btn sm" onclick="toggleRule(\''+esc(r.name)+'\', '
@@ -759,8 +767,16 @@ async function loadRules(){
       + ' <button class="btn sm" onclick="tryRule(\''+esc(r.name)+'\')"'+(manual?'':' title="这条规则没开「允许手动触发」，点试跑会提示去勾上"')+'>试跑</button>'
       + ' <button class="btn sm danger" onclick="delRule(\''+esc(r.name)+'\')">删除</button>'
       + '</span>';
-      return '<tr'+(off?' style="opacity:.62"':'')+'>'
-          + '<td class="rule-name" title="'+esc(r.name)+'"><b class="link" onclick="viewRule(\''+esc(r.name)+'\')">'+esc(r.name)+'</b>'
+      const dragHandle = '<span class="dragh admin-only" title="按住拖动排序"'
+          + ' onmousedown="rulesDragArm(event)" onmouseup="rulesDragDisarm(event)">⋮⋮</span>';
+      const pinTag = r.pinned ? ' <span class="tag blue pin-tag" title="已置顶，排在列表最前面">置顶</span>' : '';
+      return '<tr class="ruletr'+(r.pinned?' pinned':'')+'" data-rule="'+esc(r.name)+'" draggable="false"'
+          + ' ondragstart="rulesDragStart(event)" ondragend="rulesDragEnd(event)"'
+          + ' ondragover="rulesDragOver(event)" ondrop="rulesDrop(event)"'
+          + (off?' style="opacity:.62"':'')+'>'
+          + '<td class="rule-name" title="'+esc(r.name)+'">'+dragHandle
+              + '<b class="link" onclick="viewRule(\''+esc(r.name)+'\')">'+esc(r.name)+'</b>'
+              + pinTag
               + (off?' <span class="tag gray">已停用</span>':'')
               + (sugN ? ' <span class="tag warn">'+sugN+' 条建议</span>' : '')
               + (missedN ? ' <span class="tag red link" title="'+esc(missedTip)+'" onclick="makeupRule(\''
@@ -778,7 +794,7 @@ async function loadRules(){
       '<div class="ruletable-scroll"><table class="ruletable">'
       + '<colgroup><col style="width:16%"><col style="width:13%"><col style="width:10%">'
       + '<col style="width:7%"><col style="width:8%"><col style="width:8%"><col>'
-      + '<col class="admin-only" style="width:278px"></colgroup>'
+      + '<col class="admin-only" style="width:372px"></colgroup>'
       + '<thead><tr><th>名称</th><th>触发</th><th>下次执行</th><th>范围</th><th>Agent</th>'
       + '<th>评分</th><th>提示词</th>'
       + '<th class="admin-only">操作</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
@@ -789,6 +805,109 @@ async function loadRules(){
 async function loadRulesCache(){
   try{ const d = await api('/api/rules'); ruleCache = {};
     d.rules.forEach(r=>{ ruleCache[r.name] = r; }); }catch(e){}
+}
+
+/* ---------- 规则列表：拖拽排序 + 置顶 ----------
+ * 行默认 draggable=false（不然整行的文字都选不中），只在按住左侧「⋮⋮」
+ * 时才把这一行变成可拖。落点决定置顶状态：拖进置顶组就置顶，拖回普通组就取消。
+ * 顺序提交只包含「看得见」的规则，服务端按名字重排，看不见的原样留在末尾。
+ */
+function rulesDragArm(ev){
+  const tr = ev.target.closest('tr');
+  if(tr) tr.draggable = true;
+}
+function rulesDragDisarm(ev){
+  const tr = ev.target.closest('tr');
+  if(tr && !RULES_DRAG_NAME) tr.draggable = false;
+}
+function rulesDragStart(ev){
+  const tr = ev.target.closest('tr');
+  if(!tr){ ev.preventDefault(); return; }
+  RULES_DRAG_NAME = tr.getAttribute('data-rule') || '';
+  if(!RULES_DRAG_NAME){ ev.preventDefault(); return; }
+  try{
+    ev.dataTransfer.effectAllowed = 'move';
+    ev.dataTransfer.setData('text/plain', RULES_DRAG_NAME);
+  }catch(e){}
+  tr.classList.add('dragging');
+}
+function rulesDragEnd(ev){
+  const tr = ev.target.closest('tr');
+  if(tr){ tr.draggable = false; tr.classList.remove('dragging'); }
+  rulesClearDropMarks();
+  RULES_DRAG_NAME = '';
+}
+function rulesClearDropMarks(){
+  document.querySelectorAll('#rulesBox tr.drop-above, #rulesBox tr.drop-below')
+    .forEach(x=>x.classList.remove('drop-above','drop-below'));
+}
+function rulesDragOver(ev){
+  if(!RULES_DRAG_NAME) return;
+  const tr = ev.target.closest('tr[data-rule]');
+  if(!tr || tr.getAttribute('data-rule') === RULES_DRAG_NAME) return;
+  ev.preventDefault();
+  try{ ev.dataTransfer.dropEffect = 'move'; }catch(e){}
+  const box = tr.getBoundingClientRect();
+  const after = (ev.clientY - box.top) > box.height / 2;
+  rulesClearDropMarks();
+  tr.classList.add(after ? 'drop-below' : 'drop-above');
+}
+function mergeRuleOrder(full, visibleNew){
+  // 把新顺序按「可见规则的槽位」写回整表顺序，被筛掉的规则位置不变
+  let i = 0;
+  return full.map(n => (visibleNew.indexOf(n) >= 0) ? visibleNew[i++] : n);
+}
+async function rulesDrop(ev){
+  if(!RULES_DRAG_NAME) return;
+  ev.preventDefault();
+  const target = ev.target.closest('tr[data-rule]');
+  if(!target) return;
+  const dragged = Array.from(target.parentNode.querySelectorAll('tr[data-rule]'))
+    .find(x => x.getAttribute('data-rule') === RULES_DRAG_NAME);
+  if(!dragged || dragged === target) return;
+  const after = target.classList.contains('drop-below');
+  rulesClearDropMarks();
+  const tbody = target.parentNode;
+  if(after) tbody.insertBefore(dragged, target.nextSibling);
+  else tbody.insertBefore(dragged, target);
+  dragged.classList.remove('dragging');
+  dragged.draggable = false;
+
+  const visibleNow = Array.from(tbody.querySelectorAll('tr[data-rule]'))
+    .map(x=>x.getAttribute('data-rule'));
+  const newOrder = mergeRuleOrder(RULE_ORDER, visibleNow);
+
+  // 落点决定置顶：插在谁后面就跟着谁那一组（插到最顶上时看下面那条）。
+  // 置顶块本来就在最前面，所以拖进这块就自动置顶，拖出去自然取消。
+  const name = RULES_DRAG_NAME;
+  const idx = visibleNow.indexOf(name);
+  const prev = idx > 0 ? ruleCache[visibleNow[idx-1]] : null;
+  const next = idx >= 0 && idx < visibleNow.length - 1 ? ruleCache[visibleNow[idx+1]] : null;
+  let pinned = !!(ruleCache[name] && ruleCache[name].pinned);
+  if(prev) pinned = !!prev.pinned;
+  else if(next) pinned = !!next.pinned;
+
+  RULES_DRAG_NAME = '';
+  try{
+    await api('/api/rules/order',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({order: newOrder, pinned: {[name]: pinned}})});
+    if(ruleCache[name]) ruleCache[name].pinned = pinned;
+    toast(pinned ? '已置顶，并保存了新的顺序' : '顺序已保存');
+  }catch(e){
+    toast('排序没保存：' + e.message);
+  }
+  loadRules();
+}
+
+async function pinRule(name, pinned){
+  try{
+    await api('/api/rules/' + encodeURIComponent(name) + '/pin',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({pinned: pinned})});
+    toast(pinned ? '已置顶' : '已取消置顶');
+  }catch(e){ toast('置顶失败：' + e.message); }
+  loadRules();
 }
 
 let RULE_DETAIL_NAME = '';
@@ -1620,8 +1739,6 @@ function openForm(rule){
   document.getElementById('f_retry').value = (rule && rule.retry) || 0;
   document.getElementById('f_requireEvidence').checked = !!(rule && rule.requireEvidence);
   // 这条规则改过重试/并发/证据要求就不是默认值了，默认把第 5 组展开，别让人以为没配
-  toggleAdv(!!(rule && ((rule.retry||0) || (rule.failLimit||0) || (rule.parallel||1) > 1
-    || rule.requireEvidence)));
   document.getElementById('f_retryDelay').value = (rule && rule.retryDelay) || 60;
   document.getElementById('f_failLimit').value = (rule && rule.failLimit) || 0;
   document.getElementById('f_sources').value = (w.sources||[]).join(', ');
@@ -1696,7 +1813,8 @@ async function inspectCronDensity(){
   const input = document.getElementById('f_cron');
   const expr = input ? input.value.trim() : '';
   if(!expr){
-    if(hint){ hint.textContent = '先填一个 cron，再查看这个时段已有多少定时任务。'; hint.style.color = '#94a3b8'; }
+    // 留空时不写提示：上面那行「还没填 cron」已经在说了，不重复第二句
+    if(hint){ hint.textContent = ''; }
     return;
   }
   const seq = ++cronDensitySeq;

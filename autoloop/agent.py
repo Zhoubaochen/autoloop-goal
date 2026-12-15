@@ -37,6 +37,7 @@ from .log import debug, error, get_level, info, tail, warn
 from .platform import pid_start
 from .protocol import (REPAIR_PROMPT, Receipt, build_receipt,
                        receipt_from_dict, split_protocol_block)
+from . import venv as _venv
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
@@ -192,7 +193,8 @@ def repair_receipt(agent_cfg: dict, output: str, cwd: str, env: dict,
         proc = subprocess.run(argv, cwd=cwd or None, env=env,
                               capture_output=True,
                               encoding="utf-8", errors="replace",
-                              timeout=min(max(20, timeout), 180))
+                              # 格式修复也是真跑一次 Agent：慢 CLI 给 180 秒不够，按任务超时但至少 600
+                              timeout=min(max(600, timeout), 3600))
     except Exception as e:
         warn("agent", "格式修复轮没能启动", error=str(e))
         return None
@@ -610,11 +612,20 @@ def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
         raise CommandAgentError(
             'agent 配置缺少 command（检查 config.json 的 agents.<名>.command 是否为数组；'
             '用华为 iCode 可以直接写 "use": "icode"；标准适配器写 "adapter": "claude-code"）')
+    # 环境说明放最前面：模型每轮都会先读开头，才不会自己另建 venv 或写死系统 python 路径
+    note = _venv.prompt_note()
+    if note and note not in (prompt or ""):
+        prompt = (note + "\n\n" + prompt) if prompt else note
     argv = resolve_argv(agent_cfg, prompt, agent_type=agent_type, cwd=cwd,
                         session_id=session_id, json_output=capture_session)
     limit = max(10, int(agent_cfg.get("timeout", timeout)))
     env = dict(os.environ)
     env.setdefault("AGENT_AUTOLOOP", "1")
+    # 配置了 pythonVenv 时，Agent 进程里的 python / python3 都指向它；
+    # 路径坏了只告警（不因为一个配置失误卡死所有任务），检查点那边会直接报错。
+    env, venv_error = _venv.env(env)
+    if venv_error:
+        warn("agent", "虚拟环境不可用，本轮改用系统 python", venv=_venv.configured(), error=venv_error)
     for k, v in (extra_env or {}).items():
         env[k] = str(v)
 
@@ -843,6 +854,9 @@ def _run_prompt_once(agent_cfg: dict, prompt: str, cwd: str = "",
     argv = resolve_argv(cfg, prompt, agent_type=agent_type, cwd=cwd)
     env = dict(os.environ)
     env.setdefault("AGENT_AUTOLOOP", "1")
+    env, venv_error = _venv.env(env)
+    if venv_error:
+        warn("agent", "虚拟环境不可用，本轮改用系统 python", error=venv_error)
     debug("agent", label, exe=argv[0], cwd=cwd or ".", timeout=limit)
     try:
         proc = _popen_run(argv, cwd or None, env, limit, job_id="")

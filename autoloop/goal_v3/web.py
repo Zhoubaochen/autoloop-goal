@@ -27,7 +27,11 @@ def _svc() -> GoalV3Service:
     agent_cfg = dict(agents.get(agent_name) or {}) if agent_name else {}
     timeout = int(agent_cfg.get("timeout") or 3600)
     root = Path(current_app.config.get("GOAL_V3_HOME") or (home_dir() / "goal_v3"))
-    svc = GoalV3Service(root, agent_cfg=agent_cfg, agent_name=agent_name, timeout=timeout)
+    svc = GoalV3Service(root, agent_cfg=agent_cfg, agent_name=agent_name, timeout=timeout,
+                        auto_archive=bool(getattr(cfg, "auto_archive", False)),
+                        auto_archive_dirs=list(getattr(cfg, "auto_archive_dirs", []) or []),
+                        python_venv=str(getattr(cfg, "python_venv", "") or ""),
+                        check_timeout=int(getattr(cfg, "check_timeout", 300) or 300))
     current_app.extensions[key] = svc
     return svc
 
@@ -129,6 +133,78 @@ def api_get(goal_id: str):
     return jsonify({"ok": True, **payload})
 
 
+@bp.get("/api/goals/<goal_id>/ledger")
+def api_ledger(goal_id: str):
+    try:
+        payload = _svc().ledger(goal_id)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **payload})
+
+
+@bp.post("/api/goals/<goal_id>/ledger")
+def api_ledger_add(goal_id: str):
+    body = request.get_json(silent=True) or {}
+    try:
+        entry = _svc().ledger_add(goal_id, body)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "entry": entry})
+
+
+@bp.patch("/api/goals/<goal_id>/ledger/<entry_id>")
+def api_ledger_patch(goal_id: str, entry_id: str):
+    body = request.get_json(silent=True) or {}
+    try:
+        entry = _svc().ledger_patch(goal_id, entry_id, body)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "entry": entry})
+
+
+@bp.delete("/api/goals/<goal_id>/ledger/<entry_id>")
+def api_ledger_remove(goal_id: str, entry_id: str):
+    try:
+        _svc().ledger_remove(goal_id, entry_id)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/goals/<goal_id>/okr")
+def api_okr(goal_id: str):
+    try:
+        model = _svc().okr(goal_id)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "okr": model})
+
+
+@bp.post("/api/goals/<goal_id>/okr")
+def api_okr_save(goal_id: str):
+    try:
+        model = _svc().okr(goal_id, save=True)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "okr": model})
+
+
+@bp.get("/api/goals/<goal_id>/okr/<name>")
+def api_okr_file(goal_id: str, name: str):
+    try:
+        path = _svc().okr_file(goal_id, name)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    body = path.read_text(encoding="utf-8")
+    resp = make_response(body)
+    resp.headers["Content-Type"] = (
+        "text/markdown; charset=utf-8" if name.endswith(".md")
+        else "text/csv; charset=utf-8"
+    )
+    resp.headers["Content-Disposition"] = f'attachment; filename="{name}"'
+    return resp
+
+
 @bp.get("/api/goals/<goal_id>/runs")
 def api_runs(goal_id: str):
     try:
@@ -213,6 +289,52 @@ def api_reject(goal_id: str):
     return jsonify({"ok": True, **payload})
 
 
+@bp.post("/api/goals/<goal_id>/okr/draft")
+def api_okr_draft(goal_id: str):
+    try:
+        job = _svc().start_okr_draft(goal_id)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "job": job})
+
+
+@bp.get("/api/goals/<goal_id>/okr/draft/<job_id>")
+def api_okr_draft_status(goal_id: str, job_id: str):
+    try:
+        job = _svc().get_draft(job_id)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "job": job})
+
+
+@bp.post("/api/goals/<goal_id>/okr/apply")
+def api_okr_apply(goal_id: str):
+    body = request.get_json(silent=True) or {}
+    try:
+        result = _svc().apply_okr_draft(goal_id, body)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **result})
+
+
+@bp.post("/api/goals/<goal_id>/ledger/draft")
+def api_ledger_draft(goal_id: str):
+    try:
+        job = _svc().start_ledger_draft(goal_id)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "job": job})
+
+
+@bp.get("/api/goals/<goal_id>/ledger/draft/<job_id>")
+def api_ledger_draft_status(goal_id: str, job_id: str):
+    try:
+        job = _svc().get_draft(job_id)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "job": job})
+
+
 @bp.post("/api/acceptance/generate")
 def api_generate_check():
     body = request.get_json(silent=True) or {}
@@ -250,3 +372,32 @@ def api_test_check():
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify({"ok": True, "result": result})
+
+
+@bp.get("/api/goals/<goal_id>/checks/<check_id>/source")
+def api_check_source(goal_id: str, check_id: str):
+    """检查点的命令/脚本内容：只读。页面没有任何写入入口，改内容走 Agent。"""
+    try:
+        payload = _svc().check_source(goal_id, check_id)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(payload)
+
+
+@bp.post("/api/goals/<goal_id>/checks/<check_id>/agent-edit")
+def api_check_agent_edit(goal_id: str, check_id: str):
+    body = request.get_json(silent=True) or {}
+    try:
+        job = _svc().start_script_edit(goal_id, check_id, body)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "job": job})
+
+
+@bp.get("/api/goals/<goal_id>/checks/<check_id>/agent-edit/<job_id>")
+def api_check_agent_edit_status(goal_id: str, check_id: str, job_id: str):
+    try:
+        job = _svc().get_script_edit(job_id)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "job": job})

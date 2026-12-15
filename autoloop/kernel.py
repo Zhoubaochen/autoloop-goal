@@ -695,13 +695,20 @@ class Kernel:
         # 不能把契约顶掉（否则一条事件就能让这一轮不输出回执块）。
         has_contract = any(m in (rule.prompt + skill_text)
                            for m in ("agent-autoloop", "agent_autoloop"))
+        # 资源信号：把真实超时告诉 Agent，藏起来的限制会让它排不了期
+        budget = 0
+        try:
+            budget = int(((self.config.agents or {}).get(agent) or {}).get("timeout") or 0)
+        except (TypeError, ValueError):
+            budget = 0
         job = Job(
             id=new_id("job"), rule=rule.name, agent=agent, cwd=rule.cwd,
             agent_type=atype,
             prompt=with_contract(
                 build_automation_prompt(
                     prompt + skill_text, rule.cwd, rule.require_evidence,
-                    discipline=self.config.prompt_templates.get("automationDiscipline", "")),
+                    discipline=self.config.prompt_templates.get("automationDiscipline", ""),
+                    budget_seconds=budget),
                 has_contract=has_contract,
                 system_prompt=self.config.system_prompt,
                 contract=self.config.prompt_templates.get("contract", "")), event_id=event.id,

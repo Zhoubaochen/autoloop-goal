@@ -30,7 +30,8 @@ from autoloop.store import Store  # noqa: E402
 from autoloop.worker import Worker  # noqa: E402
 
 PY = sys.executable
-SLEEP = [PY, "-c", "import time;time.sleep(3);print('done')"]
+SLEEP_SECONDS = 6   # 造耗时用的秒数；断言里的“该早于自然结束”都以它为基准
+SLEEP = [PY, "-c", f"import time;time.sleep({SLEEP_SECONDS});print('done')"]
 OK = [PY, "-c", "print('ok');print('```agent-autoloop');print('{\"reply\":\"ok\"}');print('```')"]
 BAD = [PY, "-c", "import sys;print('boom',file=sys.stderr);sys.exit(2)"]
 ASK = [PY, "-c",
@@ -141,10 +142,14 @@ class TestStop(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertTrue(info["stopping"], "运行中的任务应当返回 stopping")
 
-        self.assertTrue(self._wait_status(kernel, {"cancelled"}, timeout=6.0),
+        self.assertTrue(self._wait_status(kernel, {"cancelled"}, timeout=10.0),
                         f"停止后状态没变成 cancelled: {job.status}")
         took = time.time() - t0
-        self.assertLess(took, 2.6, f"停得太慢（{took:.1f}s），子进程可能没被终止")
+        # 只要求“明显早于自然结束”（任务本身要睡 SLEEP_SECONDS 秒），不卡死固定阈值：
+        # 麒麟/慢盘/受限容器上 SIGTERM→SIGKILL 的回收会慢一拍，2.6 秒会误报。
+        self.assertLess(took, SLEEP_SECONDS - 1.5,
+                        f"停得太慢（{took:.1f}s，任务本身要跑 {SLEEP_SECONDS}s），"
+                        "子进程可能没被终止")
         self.assertNotEqual(job.status, "failed", "停止被错当成失败")
         self.assertIn("手动停止", job.error)
         self.assertIn("已确认进程退出", job.error, "停止后没有确认进程组退出")
@@ -195,9 +200,12 @@ class TestStop(unittest.TestCase):
                         "另一条任务的 PID 被换了")
         self.assertNotEqual(survivor.status, "cancelled", "停一条时误杀了另一条")
         from autoloop.platform import pid_alive
-        self.assertTrue(pid_alive(survivor_pid), "另一条任务的进程被误杀")
+        # 慢机器上幸存任务可能在“停掉受害者”的过程中自己跑完了；那时进程当然不在了，
+        # 不能因此判失败。只有它还在运行时，才要求进程活着。
+        if survivor.status == "running":
+            self.assertTrue(pid_alive(survivor_pid), "另一条任务的进程被误杀")
 
-        deadline = time.time() + 15
+        deadline = time.time() + SLEEP_SECONDS + 10
         while time.time() < deadline and survivor.status != "done":
             time.sleep(0.05)
         self.assertEqual(survivor.status, "done", f"幸存任务没跑完：{survivor.status}")

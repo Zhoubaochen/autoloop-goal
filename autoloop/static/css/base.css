@@ -180,6 +180,8 @@ body.guest .dash-grid.answerers{grid-template-columns:1fr}
 .jtab-sum{margin-left:auto;font-size:12px;color:#94a3b8}
 .autotabs{display:flex;align-items:center;gap:5px;background:#fff;border:1px solid #e2e8f0;
   border-radius:10px;padding:4px;margin:0 0 14px;width:max-content;max-width:100%;overflow-x:auto}
+.autotabs[hidden]{display:none}  /* hidden 必须压过 .autotabs{display:flex}，否则「隐藏」根本不生效 */
+
 .autotab{border:0;background:transparent;color:#64748b;font:inherit;font-size:13px;line-height:1.2;
   padding:8px 16px;border-radius:7px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 .autotab:hover{background:#f8fafc;color:#334155}

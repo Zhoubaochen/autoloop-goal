@@ -1,0 +1,449 @@
+/* ==========================================================================
+   AutoLoop · 轻量风格 v1（飞书式白卡）
+   加载顺序：base.css → ledger.css → theme-v1.css
+   这一层只做视觉覆盖，不改任何业务结构与 DOM；底色、卡片、控件、字级统一到这里。
+   回退方式：删掉模板里的这一行 <link>，界面即回到 ledger.css 原样式。
+   ========================================================================== */
+
+:root{
+  /* 底色与表面 */
+  --paper:#F5F6F7; --surface:#FFFFFF; --surface-2:#F7F8FA;
+  /* 文字 */
+  --ink:#1F2329; --ink-2:#4E5969; --muted:#646A73; --faint:#8F959E;
+  /* 侧栏：由近黑工具轨改为白底 */
+  --rail:#FFFFFF; --rail-2:#F7F8FA; --rail-line:#EFF0F1; --rail-text:#1F2329;
+  /* 分隔线与控件边 */
+  --line:#EFF0F1; --line-2:#F2F3F5; --line-strong:#DEE0E3;
+  /* 主色 */
+  --blue:#3370FF; --blue-deep:#245BDB; --blue-soft:#E1EAFF;
+  /* 语义色 */
+  --ok:#2EA121; --ok-soft:#E8F5E4;
+  --warn:#D97706; --warn-soft:#FDF3E7;
+  --bad:#F54A45; --bad-soft:#FFECE9;
+  --shadow-1:0 1px 2px rgba(31,35,41,.06);
+  --shadow-2:0 4px 12px rgba(31,35,41,.10);
+  --shadow-3:0 8px 24px rgba(31,35,41,.14);
+}
+
+/* ---------- 页面底色：去掉纸张纹理与 12 栏竖线 ---------- */
+html,body{background:var(--paper)}
+.layout{padding-left:208px;background:var(--paper)}
+/* 限宽是"左右一大片空白"的来源：宽屏一律铺满 */
+.main{max-width:none!important;margin:0!important;padding:0 32px 64px!important;
+  background:var(--paper)!important;background-image:none!important}
+
+/* ---------- 侧栏：白底 + 浅灰悬停，选中项浅蓝底块 ---------- */
+.side{width:208px;flex:0 0 208px;background:var(--surface);border-right:1px solid var(--line);
+  padding:16px 12px 14px;color:var(--ink)}
+.brand{padding:0 6px 16px;border-bottom:1px solid var(--line);margin-bottom:10px;gap:9px}
+.brand .logo,.brandmark{width:28px;height:28px;border-radius:6px;border:0;background-color:#3370FF;
+  background-image:none;color:#fff}
+.bname{font-family:"Source Han Sans SC VF",sans-serif;font-size:15px;font-weight:600;line-height:1.2;
+  letter-spacing:0;color:var(--ink)}
+.bver{font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--faint);
+  letter-spacing:0;text-transform:none;margin-top:2px}
+/* 原来这里是 8px 大写 WORKSPACE，v1 改成正常的 12px 分组标签 */
+.menu:before{content:"工作区";font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;
+  color:var(--faint);letter-spacing:0;padding:0 8px;margin:6px 0 6px}
+.menu{gap:1px}
+.nav{padding:7px 9px;border-radius:4px;border-left:0;color:var(--ink-2);font-size:13px;line-height:1.4}
+.nav:hover{background:var(--rail-2);color:var(--ink)}
+.nav.on{background:var(--blue-soft);border-left:0;color:var(--ink);font-weight:500}
+.badge{min-width:18px;height:18px;border-radius:4px;background:var(--surface-2);color:var(--muted);
+  font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;border:1px solid var(--line)}
+.badge.warn,.badge.blue{background:var(--blue);border-color:var(--blue);color:#fff}
+.rail-runtime{margin-top:auto;padding:14px 8px 0;border-top:1px solid var(--line);
+  font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--faint);line-height:1.9}
+.rail-runtime:before{content:"运行状态";font-size:12px;color:var(--faint);letter-spacing:0;margin-bottom:4px}
+.rail-live{font-size:11px;color:var(--ink-2)}
+.rail-live i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:none}
+.rail-meta{color:var(--faint)}
+.rail-user{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);
+  font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--ink-2);gap:8px}
+.rail-avatar{width:26px;height:26px;border-radius:50%;background:var(--blue-soft);color:var(--blue-deep);
+  font-size:12px;font-weight:600}
+.rail-user b{color:var(--ink);font-size:12px}
+.rail-user small{color:var(--faint);font-size:11px;letter-spacing:0;text-transform:none}
+
+/* ---------- 顶栏 ---------- */
+.topbar{height:56px;border-bottom:1px solid var(--line);background:rgba(245,246,247,.92);
+  padding:0;gap:12px}
+.crumb{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;letter-spacing:0;
+  text-transform:none;color:var(--muted)}
+.crumb b{color:var(--ink);font-weight:500}
+.searchbox{height:32px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);
+  min-width:240px}
+.searchbox input{font-size:12px}
+.searchbox kbd{font-size:10px;border-radius:3px;border-color:var(--line);color:var(--faint)}
+.local-pill{height:32px;border:1px solid var(--line);border-radius:6px;background:var(--surface);
+  font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;letter-spacing:0;color:var(--muted)}
+.local-pill i{background:var(--ok)}
+.icon-btn{width:32px;height:32px;border-radius:6px;border-color:var(--line);background:var(--surface)}
+.icon-btn:hover{background:var(--surface-2);border-color:var(--line-strong)}
+.lang-seg{height:32px;border-radius:6px;border-color:var(--line);background:var(--surface);padding:2px}
+.lang-seg button{height:28px;border-radius:4px;font-family:"Source Han Sans SC VF",sans-serif;
+  font-size:11px;letter-spacing:0;color:var(--muted)}
+.lang-seg button.on{background:var(--blue-soft);color:var(--blue-deep)}
+
+/* ---------- 页头：32px 巨字与大写 eyebrow 都收掉 ---------- */
+.hd{padding:22px 0 14px;border-bottom:1px solid var(--line);align-items:center}
+.hd h1,.v3-top h1{font-family:"Source Han Sans SC VF",sans-serif!important;font-size:20px!important;
+  line-height:1.4!important;font-weight:600!important;letter-spacing:0!important;margin:0 0 4px}
+.hd .sub{font-size:13px;color:var(--muted);line-height:1.6;max-width:640px}
+.eyebrow{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;letter-spacing:0;
+  text-transform:none;color:var(--faint);margin-bottom:6px}
+.eyebrow b{color:var(--ink);font-weight:500}
+.v3-top{align-items:center!important;border-bottom:1px solid var(--line);padding:22px 0 14px}
+.v3-meta{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px!important;color:var(--faint)!important;
+  margin-top:4px!important}
+
+/* ---------- 按钮与控件 ---------- */
+.btn{border-radius:6px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);
+  font-size:13px;padding:6px 12px;font-family:"Source Han Sans SC VF",sans-serif}
+.btn:hover{border-color:var(--blue);color:var(--blue);background:var(--surface)}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.primary:hover{background:var(--blue-deep);border-color:var(--blue-deep);color:#fff}
+.btn.danger{color:var(--bad);border-color:#F8C7C5;background:var(--surface)}
+.btn.danger:hover{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
+.btn.sm{padding:3px 8px;font-size:12px;border-radius:4px}
+input,select,textarea{border-radius:6px!important}
+input[type=text],input[type=search],input[type=number],input[type=password],input:not([type]),select,textarea{
+  border:1px solid var(--line-strong);background:var(--surface);padding:6px 10px;font-size:13px;color:var(--ink)}
+input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:0 0 0 2px rgba(51,112,255,.12)}
+input[type=checkbox],input[type=radio]{accent-color:var(--blue)}
+/* 字段标签：原来 8px 大写等距，改成 12px 正常字重 */
+.field label,.cfg-item label,.editor label,.v3-form label{font-family:"Source Han Sans SC VF",sans-serif!important;
+  font-size:12px!important;font-weight:400!important;letter-spacing:0!important;text-transform:none!important;
+  color:var(--ink-2)!important;line-height:1.5}
+.v3-form input,.v3-form textarea,.v3-form select{border-radius:6px!important;font-size:13px!important;
+  padding:6px 10px!important;border-color:var(--line-strong)!important;background:var(--surface)!important}
+.fhint,.set-hint,.admin-hint,.hint{font-size:12px!important;line-height:1.6!important;color:var(--muted)!important}
+
+/* ---------- 卡片：白底 + 1px 发丝边 + 8px 圆角 + 一层极淡阴影 ---------- */
+.dash-card,.set-card,.admin-sec,.v3-card,.empty,.mock-empty,.card,.goal-checkcard,
+.jd-summary,.decision-strip,.tl-body,.term-fold{
+  background:var(--surface)!important;border:1px solid var(--line)!important;border-radius:8px!important;
+  box-shadow:var(--shadow-1)!important}
+.dash-card{padding:16px}
+.v3-card{padding:18px 20px!important;margin-bottom:12px!important}
+.v3-card h2,.v3-card h3{font-family:"Source Han Sans SC VF",sans-serif!important;font-size:15px!important;
+  font-weight:600!important;letter-spacing:0!important}
+.dash-h,.sub-h,.sect-h,.gcc-head span,.modal-eyebrow{
+  font-family:"Source Han Sans SC VF",sans-serif!important;font-size:12px!important;letter-spacing:0!important;
+  text-transform:none!important;color:var(--muted)!important;font-weight:400!important}
+.sect-h{border-top:1px solid var(--line);padding-top:14px;margin-top:20px}
+.dash-grid{gap:0;border-top:0}
+.dash-grid>.dash-card{border-right:1px solid var(--line)!important;padding:16px 18px}
+.kpi{border-top:1px solid var(--line);padding:10px 0 0}
+.kpi b,.stat b{font-family:"Source Han Sans SC VF",sans-serif;font-size:24px;font-weight:600;letter-spacing:0}
+.kpi span,.stat span{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;letter-spacing:0;
+  text-transform:none;color:var(--muted)}
+.kpi em,.stat em{font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--faint)}
+.empty{padding:28px;color:var(--muted);font-size:13px}
+
+/* ---------- 表格：表头浅灰底、行 32px ---------- */
+table{font-size:13px}
+thead th,table th{background:var(--surface-2)!important;color:var(--muted)!important;
+  font-family:"Source Han Sans SC VF",sans-serif!important;font-size:12px!important;letter-spacing:0!important;
+  text-transform:none!important;font-weight:400!important;border-bottom:1px solid var(--line)!important;
+  padding:8px 12px!important}
+td{border-bottom:1px solid var(--line-2)!important;padding:8px 12px!important;color:var(--ink-2);font-size:13px}
+.v3-table th,.v3-table td,.v3-check-head,.v3-check-row{font-family:"Source Han Sans SC VF",sans-serif!important;
+  letter-spacing:0!important;text-transform:none!important}
+.v3-table th{font-size:12px!important;color:var(--muted)!important;background:var(--surface-2)!important}
+.v3-table td{font-size:13px!important}
+.v3-check-head{font-size:12px!important;color:var(--muted)!important}
+.v3-check-row{font-size:13px!important;border-bottom:1px solid var(--line-2)!important}
+tr:hover td{background:var(--surface-2)}
+.mono,.v3-mono,.chainnote{font-family:"Fragment Mono",monospace;font-size:11px;color:var(--muted)}
+.pager .muted{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px}
+
+/* ---------- 标签：12px、无大写、无描边，只留淡底 ---------- */
+.tag,.v3-tag{display:inline-flex;align-items:center;padding:1px 8px;border-radius:4px;
+  font-family:"Source Han Sans SC VF",sans-serif;font-size:12px!important;letter-spacing:0;text-transform:none;
+  border:0;background:var(--surface-2);color:var(--muted)}
+.tag.ok,.v3-tag.green{background:var(--ok-soft);color:var(--ok);border:0}
+.tag.dead,.v3-tag.red{background:var(--bad-soft);color:var(--bad);border:0}
+.tag.warn,.v3-tag.amber{background:var(--warn-soft);color:var(--warn);border:0}
+.v3-tag.blue{background:var(--blue-soft);color:var(--blue-deep);border:0}
+.v3-tag.gray{background:var(--surface-2);color:var(--muted);border:0}
+.v3-link{color:var(--blue)!important;font-family:"Source Han Sans SC VF",sans-serif!important;
+  font-size:12px!important;letter-spacing:0!important;text-transform:none}
+.v3-goal-title{font-size:14px!important;font-weight:500!important}
+.v3-goal-sub{font-family:"Source Han Sans SC VF",sans-serif!important;font-size:12px!important;color:var(--faint)!important}
+.v3-goal-row{padding:14px 2px!important;border-bottom:1px solid var(--line-2)!important}
+.v3-goal-row:hover{background:var(--surface-2)!important;border-bottom-color:var(--line)!important}
+
+/* ---------- 页签 ---------- */
+.autotabs,.jtabs{border-bottom:1px solid var(--line);gap:18px}
+.autotab,.jtab{font-family:"Source Han Sans SC VF",sans-serif;font-size:13px;letter-spacing:0;text-transform:none;
+  color:var(--muted);padding:9px 0;border-bottom:2px solid transparent}
+.autotab.on,.jtab.on{color:var(--ink);border-bottom-color:var(--blue);font-weight:500}
+.autotab .cnt{color:var(--blue-deep);font-size:12px}
+.jtab-sum{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;color:var(--faint)}
+.admin-tabs{border-bottom:1px solid var(--line)!important;gap:18px!important}
+.admin-tabs button{font-family:"Source Han Sans SC VF",sans-serif!important;font-size:13px!important;
+  letter-spacing:0!important;text-transform:none!important;color:var(--muted)!important;padding:9px 0!important}
+.admin-tabs button.on{color:var(--ink)!important;border-bottom-color:var(--blue)!important;font-weight:500!important}
+.admin-sec{padding:18px!important}
+.admin-sec h2{font-family:"Source Han Sans SC VF",sans-serif!important;font-size:13px!important;
+  letter-spacing:0!important;text-transform:none!important;font-weight:600!important;color:var(--ink)!important;
+  border-bottom:1px solid var(--line-2);padding-bottom:8px}
+
+/* ---------- 弹层：白卡 + 圆角 + 柔和阴影，去掉黑边 ---------- */
+.mask{background:rgba(31,35,41,.42);backdrop-filter:blur(2px)}
+.modal{background:var(--surface);border:0;border-radius:8px;box-shadow:var(--shadow-3);color:var(--ink)}
+.modal h3{font-family:"Source Han Sans SC VF",sans-serif;font-size:18px;font-weight:600;letter-spacing:0}
+.modal .foot{border-top:1px solid var(--line);padding-top:12px;margin-top:14px;background:var(--surface)}
+.rule-modal-head{border-bottom:1px solid var(--line)}
+.rule-modal-head h3{font-size:18px}
+.rule-modal-note{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;letter-spacing:0;color:var(--faint)}
+.rule-modal .foot{background:var(--surface)}
+.flowsteps{border-bottom:1px solid var(--line);margin-bottom:16px}
+.fstep{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;letter-spacing:0;text-transform:none;
+  color:var(--faint);padding:8px 10px}
+.fstep b{font-family:"Source Han Sans SC VF",sans-serif;font-size:13px;font-weight:600;color:var(--faint)}
+.fstep.on{background:var(--blue-soft);color:var(--blue-deep);border-bottom:2px solid var(--blue)}
+.fstep.on b{color:var(--blue-deep)}
+.rule-col{padding-right:22px}
+.rule-side{padding-left:22px;border-left:1px solid var(--line)}
+.rule-modal .fsec,.rule-modal .fs-h{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;
+  letter-spacing:0;text-transform:none;color:var(--muted);margin:16px 0 8px}
+.rule-modal .mode{border:1px solid var(--line)!important;border-radius:6px!important;background:var(--surface)!important}
+.rule-modal .mode:has(input:checked){border-color:var(--blue)!important;background:var(--blue-soft)!important}
+.usermenu{background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow-2)}
+.who{border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink-2);
+  font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;gap:8px}
+.who .who-ic{background:var(--blue-soft);color:var(--blue-deep);font-size:12px;font-weight:600}
+.who.guest{background:var(--warn-soft);color:var(--warn);border-color:#F5DFC0}
+.who.guest .who-ic{background:#F5DFC0;color:var(--warn)}
+
+/* ---------- 目标页：黑色契约预览改为浅灰信息卡 ---------- */
+.goal-contract,.rule-schedule{background:var(--surface-2);border:1px solid var(--line);color:var(--ink);
+  border-radius:8px;box-shadow:none}
+.gc-head,.rs-head{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;letter-spacing:0;color:var(--muted);
+  border-bottom:1px solid var(--line);gap:8px}
+.gc-head b,.rs-head b{color:var(--ink);font-weight:500}
+.gc-head em,.rs-head em{color:var(--faint);font-size:11px;letter-spacing:0}
+.gc-row{border-bottom:1px solid var(--line);grid-template-columns:22px 1fr;padding:10px 0}
+.gc-row i{font-family:"Source Han Sans SC VF",sans-serif;font-size:13px;color:var(--faint)}
+.gc-row b{color:var(--ink);font-size:13px}
+.gc-row p{color:var(--muted);font-size:12px}
+.gc-foot{font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--faint);
+  border-top:1px solid var(--line)}
+.gc-foot .local-pill{background:var(--surface);border-color:var(--line-strong);color:var(--ink-2)}
+.gc-title{font-size:17px;color:var(--ink);font-weight:600;letter-spacing:0;margin:14px 0 12px;min-height:0}
+.gc-kv{border-top:1px solid var(--line);grid-template-columns:76px minmax(0,1fr);padding:7px 0;
+  font-family:"Source Han Sans SC VF",sans-serif;font-size:11px}
+.gc-kv span{color:var(--muted);letter-spacing:0}
+.gc-kv i{color:var(--ink-2)}
+.gc-score{border-top:1px solid var(--line);gap:12px;margin-top:12px;padding-top:12px}
+.gc-score b{font-family:"Source Han Sans SC VF",sans-serif;font-size:28px;color:var(--ink);letter-spacing:0}
+.gc-score span{font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;letter-spacing:0;color:var(--muted)}
+.gc-score small{font-size:11px;color:var(--faint)}
+.rs-title{font-size:17px;color:var(--ink);font-weight:600;letter-spacing:0;min-height:0;margin:12px 0 4px}
+.rs-sub{font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--muted)}
+.rs-list,.rs-row{border-color:var(--line)}
+.rs-row{font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--muted)}
+.rs-row.next{color:var(--ink)}
+.rs-row b{font-family:"Source Han Sans SC VF",sans-serif;font-size:13px}
+.rs-row i{font-size:10px;letter-spacing:0;color:var(--faint)}
+.rs-row.next i{color:var(--muted)}
+.rs-empty{font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--faint);border-bottom:1px solid var(--line)}
+.rs-foot{border-top:1px solid var(--line);padding-top:10px}
+.rs-foot b{font-family:"Source Han Sans SC VF",sans-serif;font-size:20px;color:var(--ink);letter-spacing:0}
+.rs-foot span{font-family:"Source Han Sans SC VF",sans-serif;font-size:10px;letter-spacing:0;color:var(--muted)}
+.rs-foot small{font-size:11px;color:var(--faint)}
+.goal-side-note{font-size:12px;color:var(--muted)}
+.gc-title,.gc-kv,.gc-score,.rs-title,.rs-sub,.rs-row,.rs-foot{border-color:var(--line)}
+.gc-row p a{color:var(--blue)}
+
+/* 定义检查清单 */
+.goal-checkcard{border-radius:8px}
+.gcc-head{border-bottom:1px solid var(--line);padding:10px 14px}
+.gcc-head b{font-size:13px}
+.gcc-row{border-bottom:1px solid var(--line-2);padding:8px 14px}
+.gcc-row b{font-size:13px}
+.gcc-row em{font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--faint)}
+.gcc-row i{width:6px;height:6px;border-radius:50%;border:1px solid var(--line-strong)}
+.gcc-row.ok i{background:var(--ok);border-color:var(--ok)}
+.gcc-row.ok i:after{content:none}
+.gcc-row.todo i{background:var(--warn);border-color:var(--warn)}
+.gcc-row.later i{background:#DEE0E3;border-color:#DEE0E3}
+.gcc-row.later b{color:var(--muted)}
+
+/* 契约指纹、提示条等 */
+.v3-quote,.v3-step-text{background:var(--surface-2)!important;border-left:2px solid var(--line-strong)!important;
+  font-size:13px!important;border-radius:0 6px 6px 0!important}
+.v3-verdict h2{font-family:"Source Han Sans SC VF",sans-serif!important;font-size:20px!important;letter-spacing:0}
+.v3-empty,.v3-goal-empty{font-size:13px!important;color:var(--muted)!important}
+.jd-src{background:var(--surface-2)!important;border:1px solid var(--line)!important;border-radius:6px!important;
+  font-size:12px;color:var(--ink-2)}
+.jd-kpi span,.dstat span{font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;letter-spacing:0;color:var(--muted)}
+.jd-kpi b,.dstat b{font-family:"Source Han Sans SC VF",sans-serif;font-size:22px;font-weight:600;letter-spacing:0}
+.jd-kpi em,.dstat em{font-size:11px;color:var(--faint)}
+.jd-head{border-bottom:1px solid var(--line)}
+.jd-id{font-size:12px;color:var(--muted)}
+.jd-summary,.decision-strip{border-radius:8px;overflow:hidden}
+.tl-dot{box-shadow:0 0 0 3px var(--surface)}
+.tl-top{font-size:13px!important}
+.tl-body .muted{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px}
+/* 终端日志保持深色（它是证据原文，白底反而不好读） */
+.term-wrap{background:#1F2329;border-radius:8px;overflow:hidden;border:1px solid #1F2329}
+.term-bar{background:#1F2329!important;border-bottom:1px solid #2F343B!important}
+.term-body{background:#1F2329!important;color:#D7DBE0!important;font-size:12px!important;line-height:1.7!important}
+.term-fold summary{background:var(--surface-2)!important}
+
+/* ---------- 规则列表 ---------- */
+.ruletable .dragh{font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;color:var(--faint)}
+.ruletable tr.pinned{background:var(--blue-soft)}
+.ruletable tr.pinned td.rule-name{border-left:2px solid var(--blue)}
+.ruletable tr.drop-above td{box-shadow:inset 0 2px 0 var(--blue)}
+.ruletable tr.drop-below td{box-shadow:inset 0 -2px 0 var(--blue)}
+.ruletable tr.drop-above,.ruletable tr.drop-below{background:var(--surface-2)}
+.ruletable .pin-tag{background:var(--blue);border-color:var(--blue)}
+.rulecard{border:1px solid var(--line)!important;border-radius:8px!important;box-shadow:var(--shadow-1)!important;
+  padding:14px 16px!important;margin-bottom:10px}
+.rulefilter input,.rulefilter select{height:32px;font-size:12px}
+
+/* ---------- 宽屏：不再靠 zoom 放大，字级本来就够 ---------- */
+@media (min-width:1500px){
+  body{zoom:1;font-size:13px}
+  :root{--ui-zoom:1}
+  .main{padding:0 40px 64px!important}
+  .hd h1,.v3-top h1{font-size:22px!important}
+  table{font-size:13px}
+  .hint,.fhint,.set-hint,.admin-hint{font-size:12px!important}
+  .btn{font-size:13px}
+  .nav{font-size:13px}
+  .kpi b,.stat b{font-size:26px}
+  .goal-cols{grid-template-columns:minmax(0,1fr) 360px}
+}
+
+/* ---------- 窄屏 ---------- */
+@media (max-width:980px){
+  .main{padding:0 16px 48px!important}
+  .topbar{height:52px}
+}
+@media (max-width:760px){
+  .layout{padding-left:0}
+  .side{width:auto;position:sticky;top:0;padding:10px 10px 8px;border-right:0;border-bottom:1px solid var(--line)}
+  .brand{padding:0 4px 8px;margin:0}
+  .bname{font-size:14px}
+  .menu:before,.rail-runtime,.rail-user{display:none}
+  .nav{padding:6px 8px;border-bottom:0;border-left:0;font-size:13px}
+  .nav.on{border-bottom:0}
+  .main{padding:0 14px 40px!important}
+  .hd h1,.v3-top h1{font-size:18px!important}
+  .v3-form{grid-template-columns:1fr!important;gap:6px 0!important}
+}
+
+/* ---------- 分段控件：黑底块改为浅蓝选中（ledger 里这两条选择器更具体，这里要跟上） ---------- */
+.topbar .lang-seg button.on,.lang-seg button.on{background:var(--blue-soft)!important;color:var(--blue-deep)!important}
+.dash-range button{border-radius:4px!important;font-family:"Source Han Sans SC VF",sans-serif!important;
+  font-size:12px!important;color:var(--muted)!important;padding:2px 9px!important}
+.dash-range button.on{background:var(--blue-soft)!important;color:var(--blue-deep)!important;box-shadow:none!important}
+.dash-range{background:var(--surface)!important;border:1px solid var(--line)!important;border-radius:6px!important;padding:2px!important}
+/* 语义小标签一律不用大写（模板里仍有少量英文残留） */
+.dstat span,.kpi span,.stat span,.gc-kv span,.rs-row i{text-transform:none!important}
+
+/* ---------- 新建任务：四步向导 ---------- */
+.rstep[hidden]{display:none!important}
+#ruleSteps .fstep{cursor:pointer;user-select:none}
+#ruleSteps .fstep:hover{color:var(--blue-deep)}
+#ruleSteps .fstep.done{color:var(--muted);background:var(--surface-2)}
+#ruleSteps .fstep.done b{color:var(--ok)}
+.rule-cols.noside{grid-template-columns:minmax(0,1fr)!important}
+.rule-cols.noside .rule-col{padding-right:0}
+/* 触发方式：四个短标签排一行，选中的那一项由下面一行提示解释 */
+.modes4{grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:8px!important}
+.modes4 .mode{padding:9px 12px!important;border-radius:6px!important;background:var(--surface)!important;
+  border:1px solid var(--line-strong)!important;font-size:13px;color:var(--ink-2);display:flex;
+  align-items:center;gap:8px;cursor:pointer;justify-content:flex-start}
+.modes4 .mode:has(input:checked){border-color:var(--blue)!important;background:var(--blue-soft)!important;
+  color:var(--blue-deep);font-weight:500}
+.modes4 .mode:has(input:checked) input{accent-color:var(--blue)}
+/* 长说明收进折叠，默认只留一行 */
+details.more{margin-top:6px}
+details.more summary{cursor:pointer;font-size:12px;color:var(--blue);list-style:none;display:inline-block}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary:before{content:"▸ "}
+details.more[open] summary:before{content:"▾ "}
+details.more .fhint{margin-top:6px}
+.checkline{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--ink-2);margin:0}
+.assistrow{display:flex;gap:8px;align-items:center;margin-top:8px}
+.rule-stepnum{font-size:12px;color:var(--faint)}
+.rule-foot{display:flex;align-items:center;gap:8px}
+/* 触发方式：隐藏原生圆点，选中态靠整块变蓝表达 */
+.modes4 .mode input[type=radio]{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.modes4 .mode{position:relative;justify-content:center;text-align:center;height:36px}
+#f_assistBtn{white-space:nowrap;flex:none}
+/* 执行证据：勾选框和文字同一行 */
+.checkline{white-space:nowrap}
+.checkline input[type=checkbox]{flex:none;margin:0}
+/* 勾选行：整行只有一个 14px 方框 + 一行字，避免 checkbox 被拉成整行宽 */
+.rule-modal .checkline{display:flex!important;align-items:center;gap:6px;font-size:12px;
+  color:var(--ink-2);margin:0;line-height:1.6}
+.rule-modal .checkline input[type=checkbox]{width:14px!important;height:14px!important;flex:none!important;
+  margin:0!important;accent-color:var(--blue)}
+
+/* ---------- 新建任务：单页版 ---------- */
+.rule-modal.rform{max-width:940px!important}
+.rform .blk{margin:0 0 18px;padding:0}
+.rform .blk + .blk{border-top:1px solid var(--line);padding-top:16px}
+.rform .blk-h{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
+  color:var(--ink);margin:0 0 12px;letter-spacing:0}
+.rform .blk-h i{display:inline-block;width:3px;height:13px;border-radius:2px;background:var(--blue);flex:none}
+.rform .blk-h i.soft{background:var(--line-strong)}
+.rform .blk-h .foldnote{margin-left:auto;font-size:12px;font-weight:400;color:var(--faint)}
+/* 必填字段的 label 重一档，可选区块的 label 反而更淡 */
+.rform .blk:first-of-type .field > label{font-size:13px;font-weight:600;color:var(--ink)}
+.rform .field{margin:0 0 14px}
+.rform .field:last-child{margin-bottom:0}
+.rform .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+.rform .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px 16px}
+.rform .modes4{margin-bottom:0}
+.rform .modecap{font-size:12px;color:var(--faint);margin-top:8px;min-height:0}
+.rform .modecap:empty{display:none}
+.rform .cronrow{display:flex;gap:8px;align-items:center}
+.rform .cronchips{margin-top:8px}
+.rform .inlinerow{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.rform .inlinerow .lab{font-size:12px;color:var(--muted)}
+.rform .assistrow{margin-top:8px}
+.rform textarea#f_prompt{min-height:96px}
+/* 折叠的「更多设置」：一行标题，不展开就不占版面 */
+details.fold{border:1px solid var(--line)!important;border-radius:8px;background:var(--surface-2);
+  padding:10px 14px!important;margin-bottom:16px}
+details.fold[open]{background:var(--surface)}
+details.fold > summary{cursor:pointer;list-style:none;margin:0!important;padding:0}
+details.fold > summary::-webkit-details-marker{display:none}
+details.fold > summary:after{content:"展开";font-size:12px;font-weight:400;color:var(--blue);margin-left:8px}
+details.fold[open] > summary:after{content:"收起"}
+details.fold[open] > summary{margin-bottom:14px!important}
+/* 占位说明统一淡灰，别和已填内容混淆 */
+.rform input::placeholder,.rform textarea::placeholder{color:var(--faint);font-weight:400}
+/* 间距与底部按钮条 */
+.rform .field{margin-bottom:16px}
+#wrapManual{margin-top:10px}
+details.sub{border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin-top:10px;background:var(--surface-2)}
+details.sub > summary{cursor:pointer;list-style:none;font-size:12px;color:var(--blue)}
+details.sub > summary::-webkit-details-marker{display:none}
+details.sub > summary:before{content:"▸ "}
+details.sub[open] > summary:before{content:"▾ "}
+details.sub .subnote{color:var(--faint);margin-left:8px}
+.rform .rule-foot{border-top:1px solid var(--line);padding:12px 0 0;margin-top:2px}
+
+/* 规则表操作列：六个按钮排一行，避免换行把行高撑起来 */
+.ruletable td.ops{white-space:nowrap}
+.ruletable td.ops .btn{margin-left:4px}
+.ruletable td.ops .btn:first-child{margin-left:0}
+
+/* 设置页/令牌页的长说明收进折叠，别摊成一片小字 */
+.fold-body{font-size:12.5px;line-height:1.8;color:var(--muted)}
+.set-card details.fold{margin:10px 0 0;background:var(--surface-2)}
+.set-card details.fold[open]{background:var(--surface)}
+#tokBox + .set-hint details.fold{margin-top:0}
+
+/* ---------- 英文态：CSS 生成的分组标签（它们不是文本节点，词典翻不到） ---------- */
+html[lang="en"] .menu:before{content:"Workspace"}
+html[lang="en"] .rail-runtime:before{content:"Status"}

@@ -149,7 +149,7 @@ class AutomationGuardrailTest(unittest.TestCase):
             cwd="")
         self.assertIn("[浏览器任务纪律]", browser)
         self.assertIn("VOM", browser)
-        self.assertIn("不要 `get-html`", browser)
+        self.assertIn("不下载整页 HTML", browser)
         self.assertIn("最多 2 次", browser)
         self.assertIn("bsk close", browser)
         self.assertIn("token", browser)

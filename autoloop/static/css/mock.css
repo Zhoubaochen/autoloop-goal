@@ -43,7 +43,7 @@
 
 .mock-modal{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(15,23,42,.5)}
 .mock-modal[hidden]{display:none}
-.mock-viewer{width:min(920px,94vw);max-height:88vh;display:flex;flex-direction:column;background:#fff;border-radius:12px;box-shadow:0 20px 50px rgba(15,23,42,.25);overflow:hidden}
+.mock-viewer{width:min(920px,calc(94vw/var(--ui-zoom,1)));max-height:calc(88vh/var(--ui-zoom,1));display:flex;flex-direction:column;background:#fff;border-radius:12px;box-shadow:0 20px 50px rgba(15,23,42,.25);overflow:hidden}
 .mock-viewer-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border-bottom:1px solid #e2e8f0}
 .mock-viewer-h b{font-size:13px;color:#0f172a;overflow-wrap:anywhere}
 .mock-viewer-body{padding:14px 16px 18px;overflow:auto}

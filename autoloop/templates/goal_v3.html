@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/css/base.css?v={{ version }}">
 <link rel="stylesheet" href="/static/css/mock.css?v=0.19.71">
 <link rel="stylesheet" href="/static/css/ledger.css?v={{ version }}">
+<link rel="stylesheet" href="/static/css/theme-v1.css?v={{ version }}">
 <style>
 .v3-shell{max-width:none;margin:0;padding:0}
 .v3-listtabs{margin-bottom:14px}
@@ -34,7 +35,7 @@
 .v3-form input,.v3-form textarea,.v3-form select{border:1px solid #dbe3ee;border-radius:7px;padding:8px 10px;font:inherit;font-size:13px;background:#fff;color:#0f172a;width:100%}
 .v3-form textarea{resize:vertical;min-height:70px}
 .v3-form .hint{font-size:10.5px;color:#94a3b8;line-height:1.5;margin-top:3px}
-.v3-check-head,.v3-check-row{display:grid;grid-template-columns:44px 78px minmax(0,1.45fr) minmax(0,.9fr) 92px 44px 30px;gap:6px;align-items:center}
+.v3-check-head,.v3-check-row{display:grid;grid-template-columns:44px 74px minmax(0,1.15fr) minmax(158px,1fr) 104px 44px 32px;gap:6px;align-items:center}
 .v3-check-head{font-size:10.5px;color:#94a3b8;padding:0 2px}
 .v3-check-row{padding:5px 0;border-bottom:1px solid #f1f5f9}
 .v3-check-row:last-child{border-bottom:0}
@@ -44,8 +45,25 @@
 .v3-check-desc-wrap{grid-column:2 / -1;display:flex;align-items:center;gap:8px;padding:0 0 3px}
 .v3-check-desc-wrap span{font-size:10.5px;color:#94a3b8;white-space:nowrap}
 .v3-check-desc-wrap .desc{flex:1;color:#475569}
+.v3-check-desc-wrap .unit{flex:0 0 86px;text-align:center;color:#475569}
+.v3-check-guard-wrap{grid-column:2 / -1;display:flex;align-items:center;gap:8px;padding:0 0 3px}
+.v3-check-guard-wrap span{font-size:10.5px;color:#94a3b8;white-space:nowrap}
+.v3-check-guard-wrap .guard{flex:1;color:#475569}
 .v3-check-row .test{color:#0f766e;font-weight:600;white-space:nowrap}
 .v3-check-row .test:disabled{color:#94a3b8;font-weight:400}
+.v3-check-row .v3-cond{display:flex;gap:4px;min-width:0}
+.v3-check-row .v3-cond select{flex:0 0 auto;padding:7px 2px 7px 6px}
+.v3-check-row .v3-cond .cond-val{flex:1 1 auto;min-width:56px;text-align:right}
+.v3-check-row .v3-cond .cond-val[hidden]{display:none}
+.v3-deps-pop input[type=checkbox]{width:13px;height:13px;margin:0;padding:0;flex:0 0 13px;accent-color:#2563eb}
+.v3-check-row .v3-deps{position:relative;min-width:0}
+.v3-deps-btn{width:100%;text-align:left;font:12px/1.4 inherit;padding:7px 6px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#475569;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v3-deps-btn:focus{outline:2px solid #bfdbfe;outline-offset:0}
+.v3-deps-pop{position:absolute;z-index:60;top:calc(100% + 4px);left:0;min-width:180px;max-height:190px;overflow:auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 10px 24px rgba(15,23,42,.12);padding:6px}
+.v3-deps-pop[hidden]{display:none}
+.v3-deps-pop label{display:flex;gap:7px;align-items:center;font-size:11.5px;padding:4px 5px;border-radius:5px;color:#334155;cursor:pointer;white-space:nowrap}
+.v3-deps-pop label:hover{background:#f8fafc}
+.v3-deps-pop .empty{font-size:11px;color:#94a3b8;padding:6px 4px}
 .v3-test-out{margin:4px 0 8px;padding:9px 11px;border:1px dashed #cbd5e1;background:#f8fafc;border-radius:8px}
 .v3-test-out-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:#64748b}
 .v3-test-out-head b{font-size:11.5px;color:#334155}
@@ -60,6 +78,7 @@
 .v3-link:hover{text-decoration:underline}
 .v3-link.danger{color:#b91c1c}
 .v3-table{width:100%;border-collapse:collapse;font-size:12px}
+.v3-table td.v3-kind{white-space:nowrap}
 .v3-table th{font-size:10.5px;color:#64748b;font-weight:500;text-align:left;padding:8px 9px;border-bottom:1px solid #eef2f7;background:#f8fafc}
 .v3-table td{padding:9px;border-bottom:1px solid #f1f5f9;vertical-align:top;line-height:1.5}
 .v3-table tr:last-child td{border-bottom:0}
@@ -121,16 +140,18 @@
 .v3-history-head h2{font-size:15px;margin:0}
 .v3-history-head span{font-size:11px;color:#64748b}
 .v3-table-wrap{overflow:auto}
-@media(max-width:820px){.v3-form{grid-template-columns:1fr}.v3-form label{padding-top:0}.v3-run-grid{grid-template-columns:1fr}.v3-check-head{display:none}.v3-check-row{grid-template-columns:36px 70px minmax(0,1fr);gap:6px}.v3-check-row .deps{grid-column:2 / -1}.v3-check-row .test{grid-column:2}.v3-check-row .del{grid-column:3;justify-self:end}}
+@media(max-width:820px){.v3-form{grid-template-columns:1fr}.v3-form label{padding-top:0}.v3-run-grid{grid-template-columns:1fr}.v3-check-head{display:none}.v3-check-row{grid-template-columns:36px 70px minmax(0,1fr);gap:6px}.v3-check-row .deps{grid-column:2 / -1}.v3-check-row .test{grid-column:2}.v3-check-row .del{grid-column:3;justify-self:end}.v3-check-row .v3-cond{grid-column:2 / -1}.v3-check-row .v3-deps{grid-column:2 / -1}}
 
 
 .v3-cwd-row{display:flex;gap:8px;align-items:center}
+.v3-auto{display:flex;gap:8px;align-items:center;font-size:13px;color:#334155;cursor:pointer}
+.v3-auto input{width:15px;height:15px;margin:0;accent-color:#2563eb;cursor:pointer}
 .v3-cwd-row input{flex:1;min-width:0}
 .v3-cwd-row .btn{flex:none;white-space:nowrap}
 .v3-picker-mask{position:fixed;inset:0;background:rgba(15,23,42,.42);display:none;align-items:center;justify-content:center;padding:18px;z-index:30}
 .v3-picker-mask.on{display:flex}
 #dirPicker{z-index:34}
-.v3-picker{background:#fff;border-radius:13px;width:min(640px,100%);max-height:82vh;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(15,23,42,.28);overflow:hidden}
+.v3-picker{background:#fff;border-radius:13px;width:min(640px,100%);max-height:calc(82vh/var(--ui-zoom,1));display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(15,23,42,.28);overflow:hidden}
 .v3-picker-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px 10px}
 .v3-picker-head h3{margin:0;font-size:17px}
 .v3-picker-path{display:flex;gap:8px;align-items:baseline;margin:0 18px;padding:9px 11px;background:#f8fafc;border:1px solid #eef2f7;border-radius:7px;font-size:12px;min-width:0}
@@ -162,7 +183,7 @@
 .v3-check-actions{display:flex;align-items:center;gap:14px;margin-top:8px}
 .v3-link.gen{color:#0f766e;font-weight:600}
 .v3-check-created{font-size:10.5px;color:#15803d}
-.v3-gen{background:#fff;border-radius:14px;width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(15,23,42,.3);overflow:hidden}
+.v3-gen{background:#fff;border-radius:14px;width:min(760px,100%);max-height:calc(90vh/var(--ui-zoom,1));display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(15,23,42,.3);overflow:hidden}
 .v3-gen-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:16px 18px 12px;border-bottom:1px solid #f1f5f9}
 .v3-gen-head h3{margin:0;font-size:17px}.v3-gen-head span{display:block;font-size:11px;color:#94a3b8;margin-top:4px}
 .v3-gen-body{padding:14px 18px 8px;overflow:auto}
@@ -190,9 +211,134 @@
 .v3-gen-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px 16px;border-top:1px solid #f1f5f9;font-size:11px;color:#94a3b8}
 .v3-gen-foot>span{max-width:460px;line-height:1.5}
 .v3-gen-foot>div{display:flex;gap:8px;flex:none}
+/* 检查点命令 / 脚本只读查看 */
+.v3-src-kv{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:11px;color:#64748b;margin:2px 0 10px}
+.v3-src-kv code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#334155;font-size:10.5px;word-break:break-all}
+.v3-src-cmdbar{display:flex;gap:8px;align-items:flex-start;background:#f8fafc;border:1px solid #eef2f7;border-radius:8px;padding:9px 11px;margin-bottom:10px}
+.v3-src-cmdbar code{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#0f172a;word-break:break-all;line-height:1.6}
+.v3-src-pre{max-height:44vh;overflow:auto;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:11px 13px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.65;white-space:pre;tab-size:4}
+.v3-src-pre.diff{background:#fbfdff;color:#1f2937;border:1px solid #e2e9f5}
+.v3-src-pre.diff .add{color:#15803d}.v3-src-pre.diff .del{color:#b91c1c}
+.v3-src-note{font-size:11px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:7px;padding:7px 9px;margin-bottom:8px;line-height:1.55}
+.v3-src-ro{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:#0f766e;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:999px;padding:2px 8px}
+.v3-src-agent{border-top:1px dashed #e2e8f0;margin-top:12px;padding-top:11px}
+.v3-src-agent-h{font-size:12px;font-weight:600;color:#0f172a;margin-bottom:4px}
+.v3-src-agent-hint{font-size:10.5px;color:#94a3b8;line-height:1.55;margin-bottom:7px}
+.v3-src-agent textarea{width:100%;min-height:64px;border:1px solid #dbe3ee;border-radius:7px;padding:8px 10px;font:inherit;font-size:12.5px;line-height:1.6;resize:vertical}
+.v3-src-agent-row{display:flex;align-items:center;gap:9px;margin-top:7px;font-size:11px;color:#64748b}
+.v3-src-agent-row .st{flex:1;min-width:0;line-height:1.5}
+.v3-link{background:none;border:0;color:#2563eb;font:inherit;font-size:11px;cursor:pointer;padding:0 2px}
+.v3-link:hover{text-decoration:underline}
 .v3-template-bar{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid #eef2f7;font-size:12px;color:#64748b}
 .v3-template-bar select{max-width:280px;border:1px solid #dbe3ee;border-radius:7px;padding:7px 9px;font:inherit;font-size:12px;background:#fff}
 .v3-template-bar .hint{color:#94a3b8;font-size:11px}
+/* OKR 一页纸 */
+.v3-okr{background:#fff;border:1px solid #eef2f7;border-radius:12px;overflow:hidden}
+.v3-okr-head{padding:20px 24px 14px;border-bottom:1px solid #f1f5f9}
+.v3-okr-head h3{margin:0 0 4px;font-size:19px;letter-spacing:-.01em}
+.v3-okr-head .sub{font-size:11.5px;color:#94a3b8}
+.v3-okr-head .hd{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.v3-okr-head .hd h3{margin:0}
+.v3-draft{margin:14px 24px 0;border:1px solid #dbe6ff;background:#f8faff;border-radius:10px;padding:14px 16px}
+.v3-draft-h{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:#2f5bd0;margin-bottom:10px}
+.v3-draft-lbl{font-size:10.5px;color:#94a3b8;margin:10px 0 5px;letter-spacing:.04em}
+.v3-draft-o{width:100%;min-height:54px;border:1px solid #dbe3ee;border-radius:7px;padding:8px 10px;font:inherit;font-size:13px;line-height:1.7;color:#0f172a;resize:vertical}
+.v3-draft-row{display:grid;grid-template-columns:42px minmax(0,1.15fr) 92px 72px minmax(0,1.35fr);gap:8px;align-items:center;padding:7px 0;border-top:1px dashed #e2e9f8}
+.v3-draft-row .id{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#64748b}
+.v3-draft-row input{border:1px solid #dbe3ee;border-radius:6px;padding:6px 8px;font-size:12px;background:#fff;color:#0f172a}
+.v3-draft-foot{display:flex;align-items:center;gap:8px;margin-top:12px}
+.v3-draft-note{flex:1;font-size:11px;color:#64748b;line-height:1.5}
+.v3-sug{display:grid;gap:8px;margin:14px 24px 0}
+.v3-sug-item{display:flex;gap:10px;align-items:flex-start;border:1px solid #eef2f7;border-radius:9px;padding:10px 12px;background:#fff}
+.v3-sug-item .body{flex:1;min-width:0}
+.v3-sug-item b{display:block;font-size:12.5px;color:#0f172a;line-height:1.5}
+.v3-sug-item small{display:block;font-size:11px;color:#64748b;margin-top:3px;line-height:1.6}
+.v3-sug-head{display:flex;align-items:center;gap:8px;margin:14px 24px 0;font-size:12px;color:#2f5bd0;font-weight:600}
+.v3-okr-body{padding:18px 24px 10px}
+.v3-okr-sec{margin-bottom:20px}
+.v3-okr-sec h4{margin:0 0 8px;font-size:12px;font-weight:600;color:#475569;letter-spacing:.04em}
+.v3-okr-obj{margin:0;padding:12px 14px;background:#f8fafc;border-left:3px solid #3370FF;border-radius:6px;font-size:13.5px;line-height:1.7;color:#0f172a;white-space:pre-wrap}
+.v3-okr-stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+.v3-okr-stat{flex:1 1 120px;padding:9px 12px;border:1px solid #eef2f7;border-radius:8px}
+.v3-okr-stat b{display:block;font-size:17px;font-weight:600}
+.v3-okr-stat span{font-size:11px;color:#94a3b8}
+.v3-okr-table{width:100%;border-collapse:collapse;table-layout:fixed}
+.v3-okr-table.auto{width:auto;min-width:52%;table-layout:auto}
+.v3-okr-table th{font-size:10.5px;text-align:left;color:#94a3b8;font-weight:500;padding:6px 8px;border-bottom:1px solid #eef2f7;white-space:nowrap}
+.v3-okr-table td{font-size:12px;padding:9px 8px;border-bottom:1px solid #f5f7fa;vertical-align:top;line-height:1.55}
+.v3-okr-table td.kr b{display:block;font-size:12.5px}
+.v3-okr-table td.kr span{font-size:10.5px;color:#94a3b8;font-family:ui-monospace,Menlo,monospace}
+.v3-okr-table .rule{color:#64748b;font-size:11px}
+.v3-okr-table .okr-pg{min-width:44px}
+.v3-okr-table .okr-pg b{display:block;font-size:12px;font-weight:600;color:#0f172a}
+.v3-okr-table .okr-pg i{display:block;height:4px;border-radius:2px;background:#eef2f7;margin-top:3px;overflow:hidden}
+.v3-okr-table .okr-pg i s{display:block;height:4px;background:#3370FF;text-decoration:none}
+.okr-pill{display:inline-block;font-size:10.5px;line-height:17px;padding:0 7px;border-radius:4px;white-space:nowrap}
+.okr-pill.pass{background:#e8f5e9;color:#1f7a32}
+.okr-pill.fail{background:#fdecea;color:#b42318}
+.okr-pill.nodata{background:#f1f3f6;color:#64748b}
+.v3-okr-table .one{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,Menlo,monospace}
+.v3-okr-table td{overflow:hidden}
+.okr-quiet{font-size:11px;color:#94a3b8}
+.v3-okr-pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10.5px;line-height:18px;white-space:nowrap}
+.v3-okr-pill.pass{background:#e8f5e9;color:#1f7a32}
+.v3-okr-pill.fail{background:#fdeaea;color:#b42318}
+.v3-okr-pill.nodata{background:#f1f3f6;color:#64748b}
+.v3-okr-pill.warn{background:#fff4e5;color:#b25c00}
+.v3-okr-pill.info{background:#eef4ff;color:#2f5bd0}
+.v3-okr-follow{margin:0;padding:0;list-style:none}
+.v3-okr-follow li{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid #eef2f7;border-radius:8px;margin-bottom:8px}
+.v3-okr-follow li .txt{flex:1;min-width:0}
+.v3-okr-follow li b{font-size:12.5px}
+.v3-okr-follow li p{margin:2px 0 0;font-size:11.5px;color:#64748b;line-height:1.6}
+.v3-okr-follow li .act{font-size:11.5px;color:#0f172a}
+.v3-okr-empty{padding:14px;background:#f8fafc;border-radius:8px;font-size:12px;color:#64748b}
+.v3-okr-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 24px;border-top:1px solid #f1f5f9;font-size:11px;color:#94a3b8}
+.v3-okr-foot>div{display:flex;gap:8px}
+/* 行动台账 */
+.v3-led{margin:0;padding:14px 24px 12px;border-bottom:1px solid #f1f5f9;background:#fafbfc}
+.v3-led-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.v3-led-row select,.v3-led-row input{font-size:12px;padding:6px 8px;border:1px solid #e3e8ef;border-radius:6px;background:#fff;color:#0f172a;min-width:0}
+.v3-led-row select:focus,.v3-led-row input:focus{outline:none;border-color:#3370FF}
+.v3-led-row input[type=date]{width:136px;font-family:ui-monospace,Menlo,monospace}
+#ledKr{width:110px}#ledStatus{width:100px}
+.v3-led-action{flex:1 1 auto;width:100%}
+.v3-led-hypo{flex:1 1 240px}
+.v3-led-evi{flex:1 1 220px}
+.v3-led-metric{flex:0 1 150px}
+.v3-led-block{flex:0 1 170px}
+.v3-led-add{flex:0 0 auto}
+.v3-led-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 24px 0;flex-wrap:wrap}
+.v3-led-chips{display:flex;gap:6px;flex-wrap:wrap}
+.v3-led-chip{font-size:11px;padding:3px 9px;border:1px solid #e6ebf2;border-radius:999px;background:#fff;color:#475569;cursor:pointer}
+.v3-led-chip.on{background:#E1EAFF;border-color:#c9d9ff;color:#1f4bd8}
+.v3-led-chip.idle.on{background:#fff3e0;border-color:#f6dcb8;color:#b45309}
+.v3-led-chip .n{color:#94a3b8;margin-left:3px}
+.v3-led-hint{font-size:11px;color:#94a3b8}
+.v3-led-hint code{font-family:ui-monospace,Menlo,monospace;color:#475569;background:#f5f7fa;padding:1px 5px;border-radius:4px}
+.v3-led-table{width:calc(100% - 48px);margin:6px 24px 18px;border-collapse:collapse;table-layout:fixed}
+.v3-led-table th{font-size:10.5px;color:#94a3b8;font-weight:500;text-align:left;padding:6px 7px;border-bottom:1px solid #eef2f7;white-space:nowrap}
+.v3-led-table td{font-size:11.5px;padding:8px 7px;border-bottom:1px solid #f5f7fa;vertical-align:top;line-height:1.5;word-break:break-word}
+.v3-led-table td.time{color:#94a3b8;font-size:10.5px;font-family:ui-monospace,Menlo,monospace}
+.v3-led-table td.did b{font-size:12px;font-weight:600;color:#0f172a}
+.v3-led-table .hypo{font-size:10.5px;color:#64748b;margin-top:2px}
+.v3-led-table .owner{font-size:10px;color:#94a3b8;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v3-led-week td{background:#f8fafc;border-bottom:1px solid #eef2f7;font-size:11px;color:#475569;padding:5px 7px}
+.v3-led-week td b{color:#0f172a;font-family:ui-monospace,Menlo,monospace;margin-right:6px}
+.v3-led-src{display:inline-block;font-size:10px;padding:0 6px;line-height:16px;border-radius:4px}
+.v3-led-src.human{background:#eef4ff;color:#2f5bd0}
+.v3-led-src.agent{background:#e8f5e9;color:#1f7a32}
+.v3-led-st{font-size:10px;padding:1px 3px;border-radius:5px;border:1px solid #e3e8ef;background:#fff;color:#475569;max-width:100%;width:100%}
+.v3-led-st.done{background:#e8f5e9;border-color:#cfead4;color:#1f7a32}
+.v3-led-st.doing{background:#eef4ff;border-color:#d8e4ff;color:#2f5bd0}
+.v3-led-st.blocked{background:#fdeaea;border-color:#f6d3d3;color:#b42318}
+.v3-led-st.planned{background:#f1f3f6;color:#64748b}
+.v3-led-idle{display:inline-block;font-size:10.5px;font-weight:600;color:#b45309;background:#fff3e0;border-radius:4px;padding:0 5px;line-height:17px}
+.led-quiet{color:#94a3b8;font-size:10.5px}
+.v3-led-act{color:#3370FF;font-size:10.5px;background:none;border:0;cursor:pointer;padding:0}
+.v3-led-act.danger{color:#b42318}
+.v3-led-empty{padding:18px 24px 26px;color:#64748b;font-size:12px}
+
 </style>
 </head>
 <body>
@@ -202,14 +348,14 @@
 <div class="main v3-main">
 <div class="v3-shell">
   <div class="topbar">
-    <div class="crumb">AUTOLOOP / <b>目标账本</b></div>
+    <div class="crumb">autoloop / <b>目标账本</b></div>
     <div class="ops-top">
       <div class="searchbox">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
         <input id="goalSearch" placeholder="搜索目标或目标编号" aria-label="搜索目标" oninput="filterGoalRows(this.value)">
         <kbd>⌘K</kbd>
       </div>
-      <span class="local-pill"><i></i>LOCAL</span>
+      <span class="local-pill"><i></i>本地</span>
       <button class="icon-btn" type="button" title="待拍板" onclick="location.href='/?panel=cards'">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
       </button>
@@ -218,7 +364,7 @@
   </div>
   <header class="v3-top">
     <div>
-      <div class="eyebrow">PORTFOLIO / <b>GOAL LEDGER</b></div>
+      <div class="eyebrow">目标 / <b>验收台账</b></div>
       <h1 id="pageTitle">目标列表</h1>
       <div class="v3-meta" id="pageMeta"></div>
     </div>
@@ -228,6 +374,11 @@
     <button class="autotab" id="ltabActive" type="button" role="tab" onclick="switchListTab('active')">目标列表<span class="cnt" id="ltabActiveCount">0</span></button>
     <button class="autotab" id="ltabArchived" type="button" role="tab" onclick="switchListTab('archived')">已归档<span class="cnt" id="ltabArchivedCount">0</span></button>
     <button class="autotab" id="ltabMock" type="button" role="tab" onclick="switchListTab('mock')">Mock 请求</button>
+  </div>
+  <div class="autotabs v3-listtabs" id="detailTabs" role="tablist" hidden>
+    <button class="autotab on" id="dtabGoal" type="button" role="tab" onclick="setDetailTab('goal')">目标详情</button>
+    <button class="autotab" id="dtabOkr" type="button" role="tab" onclick="setDetailTab('okr')">OKR 一页纸</button>
+    <button class="autotab" id="dtabLedger" type="button" role="tab" onclick="setDetailTab('ledger')">行动台账</button>
   </div>
   <div class="v3-actionbar"><div class="v3-actions" id="actions"></div></div>
   <main id="main"></main>
@@ -269,13 +420,21 @@
   </div>
 </div>
 
+<div class="v3-picker-mask" id="srcView" onclick="if(event.target===this)closeSrcView()">
+  <div class="v3-gen" role="dialog" aria-modal="true" aria-labelledby="srcViewTitle">
+    <div class="v3-gen-head"><div><h3 id="srcViewTitle">检查点命令</h3><span id="srcViewSub">页面只读：脚本内容只能看，改动交给 Agent 按自然语言执行</span></div><button class="v3-link" type="button" onclick="closeSrcView()">关闭</button></div>
+    <div class="v3-gen-body" id="srcViewBody"></div>
+    <div class="v3-gen-foot"><span id="srcViewFoot">这里不提供脚本编辑框：改内容请写一句自然语言交给 Agent。</span><div><button class="btn" type="button" onclick="closeSrcView()">关闭</button></div></div>
+  </div>
+</div>
+
 <div class="v3-toast" id="toast"></div>
 <script>
 const ROLE = {{ current_role|tojson }};
 const CAN_EDIT = ROLE === 'admin' || ROLE === 'operator';
 const CAN_APPROVE = ROLE === 'admin' || ROLE === 'reviewer';
 const STATUS_TEXT = {ready:'待执行',running:'执行中',executed:'待验收',verifying:'验收中',awaiting_user:'待你确认',reviewing:'Agent 复核中',archived:'已归档',rejected:'已打回',met:'待你确认',not_met:'未通过',failed:'执行失败',draft:'草稿'};
-const REVIEW_TEXT = {not_run:'未复核',running:'复核中',done:'报告已出',failed:'复核失败',approved:'已归档',rejected:'已打回'};
+const REVIEW_TEXT = {not_run:'未复核',running:'复核中',done:'报告已出',failed:'复核失败',approved:'已归档',auto_approved:'自动归档',rejected:'已打回'};
 const CHECK_TEXT = {pass:'通过',fail:'未通过',skipped:'跳过'};
 const $ = s => document.querySelector(s);
 const state = {goal:null,poll:null,create:false,editGoal:null,view:'list',listTab:'active',list:[],history:[],historyError:''};
@@ -335,21 +494,31 @@ function actions(){
   const fresh=CAN_EDIT?'<button class="btn" onclick="newGoal()">+ 新建目标</button>':'';
   if(state.create) return '';
   if(!g) return CAN_EDIT?'<button class="btn primary" onclick="newGoal()">+ 新建目标</button>':'';
-  if(g.status==='ready') return back+(CAN_EDIT?'<button class="btn" onclick="editGoal()">编辑定义</button><button class="btn primary" onclick="startRun()">开始执行</button>':'');
-  if(g.status==='running'||g.status==='verifying'||g.status==='reviewing'){
-    const label=g.status==='running'?'执行中':g.status==='verifying'?'验收中':'Agent 复核中';
+  // 定义和检查在中途也能调：只要不是验收/复核的几十秒窗口、也不是已归档
+  const canAdjust=CAN_EDIT && !['verifying','reviewing','archived'].includes(g.status);
+  const adjBtn=canAdjust?'<button class="btn" onclick="editGoal()">'+okrT('调整定义','Adjust definition')+'</button>':'';
+  if(g.status==='ready') return back+adjBtn+(CAN_EDIT?'<button class="btn primary" onclick="startRun()">开始执行</button>':'');
+  if(g.status==='running'){
+    return back+'<button class="btn primary" disabled>执行中</button>'+adjBtn;
+  }
+  if(g.status==='verifying'||g.status==='reviewing'){
+    const label=g.status==='verifying'?'验收中':'Agent 复核中';
     return back+'<button class="btn primary" disabled>'+label+'</button>';
   }
-  if(g.status==='executed') return back+(CAN_EDIT?'<button class="btn primary" onclick="startVerify()">运行验证</button>'+fresh:'');
+  if(g.status==='executed') return back+adjBtn+(CAN_EDIT?'<button class="btn primary" onclick="startVerify()">运行验证</button>'+fresh:'');
   if(g.status==='awaiting_user'||g.status==='met'){
     const rv=(r&&r.review)||{}; const label=rv.status==='failed'?'重试 Agent 复核':rv.status==='done'?'重新复核':'Agent 复核';
     const reviewBtn=CAN_EDIT?'<button class="btn" onclick="startReview()">'+label+'</button>':'';
     const decide=CAN_APPROVE?'<button class="btn primary" onclick="approveGoal()">确认归档</button><button class="btn danger" onclick="rejectGoal()">打回</button>':'';
-    return back+reviewBtn+decide+fresh;
+    return back+adjBtn+reviewBtn+decide+fresh;
   }
-  if(g.status==='rejected') return back+(CAN_EDIT?'<button class="btn primary" onclick="startRun()">再跑一轮</button>'+fresh:'');
-  if(g.status==='not_met'||g.status==='failed') return back+(CAN_EDIT?'<button class="btn primary" onclick="startRunWithNote()">说明原因重跑</button><button class="btn" onclick="startRun()">直接重跑</button>':'')+fresh;
-  if(g.status==='archived') return back+fresh;
+  if(g.status==='rejected') return back+adjBtn+(CAN_EDIT?'<button class="btn primary" onclick="startRun()">再跑一轮</button>'+fresh:'');
+  if(g.status==='not_met'||g.status==='failed') return back+adjBtn+(CAN_EDIT?'<button class="btn primary" onclick="startRunWithNote()">说明原因重跑</button><button class="btn" onclick="startRun()">直接重跑</button>':'')+fresh;
+  if(g.status==='archived'){
+    const auto=g.archive&&g.archive.decided_by==='auto';
+    const undo=CAN_APPROVE&&auto?'<button class="btn danger" onclick="rejectGoal()">撤销自动归档并打回</button>':'';
+    return back+undo+fresh;
+  }
   return back;
 }
 function newGoal(){if(!CAN_EDIT){toast('当前角色只能查看和验收，不能新建目标',true);return;}stopPoll();state.goal=null;state.create=true;state.view='create';render();}
@@ -456,6 +625,7 @@ function renderList(){
   const archived=all.filter(g=>g.status==='archived');
   const listTab=state.listTab||'active';
   setListTabs(true,active.length,archived.length,listTab);
+  const dtL=$('#detailTabs'); if(dtL){dtL.hidden=true;}  // 列表页只有这一行 tab
   if(listTab==='mock'){
     renderMockPage();
     return;
@@ -513,9 +683,17 @@ function renderHistory(){
 function renderCreate(g){
   const edit=!!g;
   setListTabs(false);
+  {const dtE=$('#detailTabs'); if(dtE){dtE.hidden=true;}}  // 编辑页也只有一个 tab 行
   $('#pageTitle').textContent=edit?'编辑目标定义':'新建目标';
+  const mid=g&&(g.status==='running'||Number(g.run_no||0)>0);  // 原来调了不存在的 int()，编辑页直接抛错白屏
   $('#pageMeta').innerHTML=edit
-    ?'<span class="v3-tag">待执行</span><span>未运行过的目标可修改定义和检查规则</span>'
+    ?(mid
+      ?'<span class="v3-tag blue">'+okrT('调整中','Adjusting')+'</span><span>'+(g.status==='running'
+        ?okrT('目标正在执行：保存后从本轮验收开始按新规则判，Agent 已做的事不受影响',
+              'Running now: after saving, this round is verified by the new rules; work already done is untouched')
+        :okrT('跑过的目标也能调：保存后回到待执行，再跑一轮就按新规则判',
+              'Already run goals can be adjusted: saving returns it to ready, and the next run uses the new rules'))+'</span>'
+      :'<span class="v3-tag">待执行</span><span>未运行过的目标可修改定义和检查规则</span>')
     :'<span class="v3-tag">新目标</span><span>保存定义后再开始执行</span>';
   $('#actions').innerHTML=edit?`<button class="btn" onclick="openGoal('${esc(g.id)}')">取消</button>`:'';
   $('#main').innerHTML=`
@@ -530,10 +708,11 @@ function renderCreate(g){
       </div>
       <div class="goal-cols"><div class="goal-main">
       <div class="v3-form">
-        <label>目标 ID</label><div><input id="f-id" value="${esc(g?g.id:'')}" ${edit?'readonly':''} placeholder="例如 search_latency"><div class="hint">${edit?'复制出来的目标可改定义；ID 保存后不可改。':'保存后不可改；只允许字母、数字、下划线、点和短横线。'}</div></div>
+        <label>目标 ID</label><div><input id="f-id" value="${esc(g?g.id:'')}" ${edit?'readonly':''} placeholder="例如 search_latency"><div class="hint">${edit?okrT('ID 保存后不可改；其余定义和检查都可以再调整。','ID is fixed after saving; everything else stays adjustable.'):'保存后不可改；只允许字母、数字、下划线、点和短横线。'}</div></div>
         <label>目标名称</label><div><input id="f-title" value="${esc(g?g.title:'')}" placeholder="例如 搜索服务延迟治理"></div>
         <label>目标说明</label><div><textarea id="f-outcome" placeholder="用可核对的结果描述目标">${esc(g?g.outcome:'')}</textarea></div>
         <label>工作目录</label><div><div class="v3-cwd-row"><input id="f-cwd" value="${esc(g?g.cwd:(window.__DEFAULT_CWD||''))}" placeholder="绝对路径"><button class="btn" type="button" onclick="openDirPicker()">选择</button></div><div class="hint">iCode 在这个目录执行；可手填，也可从服务端目录里选。必须已存在。</div></div>
+        <label>自动归档</label><div><label class="v3-auto"><input type="checkbox" id="f-autoarchive" ${g&&g.autoArchive?'checked':''}><span>脚本验收通过即归档，不再等我拍板</span></label><div class="hint">三道闸同时满足才生效：配置里开着 autoArchive、工作目录在 autoArchiveDirs 白名单内、检查全是命令/文件。指标类检查永不自动归档。</div></div>
         <label>检查</label><div>
           <div class="v3-check-head"><span>编号</span><span>类型</span><span>检查命令</span><span>通过条件</span><span>依赖</span><span>测试</span><span></span></div>
           <div id="checkRows"></div>
@@ -548,7 +727,7 @@ function renderCreate(g){
           <div class="gc-kv"><span>OUTCOME</span><i id="gcOutcome">等待填写可核对的结果</i></div>
           <div class="gc-kv"><span>CWD</span><i class="mono" id="gcCwd">未选择工作目录</i></div>
           <div class="gc-kv"><span>CHECKS</span><i id="gcChecks">1 条检查</i></div>
-          <div class="gc-kv"><span>ARTIFACTS</span><i>执行后写入证据包</i></div>
+          <div class="gc-kv"><span>交付物</span><i>执行后写入证据包</i></div>
           <div class="gc-score"><b id="gcScore">0/6</b><div><span>DEFINITION COMPLETE</span><small>保存后手动触发第一轮</small></div></div>
         </div>
         <div class="goal-checkcard">
@@ -557,7 +736,7 @@ function renderCreate(g){
           <div class="gcc-row" id="gcc2"><i></i><b>工作目录已选择</b><em>SCOPE</em></div>
           <div class="gcc-row" id="gcc3"><i></i><b>至少一条检查</b><em>CHECKS</em></div>
           <div class="gcc-row" id="gcc4"><i></i><b>每条检查有通过条件</b><em>CONDITION</em></div>
-          <div class="gcc-row later" id="gcc5"><i></i><b>交付物在执行后确认</b><em>ARTIFACTS</em></div>
+          <div class="gcc-row later" id="gcc5"><i></i><b>交付物在执行后确认</b><em>交付物</em></div>
           <div class="gcc-row later" id="gcc6"><i></i><b>通知对象已设置</b><em>OWNER</em></div>
         </div>
       </aside>
@@ -609,42 +788,152 @@ async function loadTemplates(){
     const r=await api('/v3/api/templates');
     templateCache=r.templates||[];
     const sel=$('#f-template'); if(!sel) return;
-    sel.innerHTML='<option value="">空白目标</option>'+templateCache.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+    const en = !!(window.AutoLoopI18n && AutoLoopI18n.lang === 'en');
+    sel.innerHTML='<option value="">'+esc(en?'Blank goal':'空白目标')+'</option>'+templateCache.map(t=>`<option value="${esc(t.id)}">${esc(en?(t.name_en||t.name):t.name)}</option>`).join('');
   }catch(e){/* 模板加载失败不挡手工建目标 */}
 }
 function applyTemplate(id){
   const t=templateCache.find(x=>x.id===id);
-  if(!t){ if($('#templateHint')) $('#templateHint').textContent='模板只填目标说明和检查，工作目录仍需选择。'; return; }
+  if(!t){ if($('#templateHint')) $('#templateHint').textContent=okrT('模板只填目标说明和检查，工作目录仍需选择。','Templates fill the goal description and checks only; the working directory is still yours to pick.'); return; }
   const suffix = Date.now().toString(36).slice(-4);
+  const en = !!(window.AutoLoopI18n && AutoLoopI18n.lang === 'en');
   $('#f-id').value = (t.id.replace(/[^A-Za-z0-9_.-]/g,'-') + '-' + suffix);
-  $('#f-title').value = t.name;
-  $('#f-outcome').value = t.outcome;
+  $('#f-title').value = en ? (t.name_en || t.name) : t.name;
+  $('#f-outcome').value = en ? (t.outcome_en || t.outcome) : t.outcome;
   const rows=$('#checkRows'); rows.innerHTML='';
   (t.checks||[]).forEach(c=>addCheck(c));
-  if($('#templateHint')) $('#templateHint').textContent='已填入「'+t.name+'」；选择工作目录后可直接保存。';
+  const tname = en ? (t.name_en || t.name) : t.name;
+  if($('#templateHint')) $('#templateHint').textContent=okrT('已填入「'+tname+'」；选择工作目录后可直接保存。','Filled from “'+tname+'”; pick a working directory, then save.');
 }
+const CMP_OPS=['>','>=','<','<=','=='];
+function condPresets(type){return type==='metric'?CMP_OPS.slice():(type==='file'?['非空','存在即可']:['退出码 0']);}
+function condLabel(v){
+  if(v==='退出码 0') return okrT('退出码 0','exit 0');
+  if(v==='非空') return okrT('非空','non-empty');
+  if(v==='存在即可') return okrT('存在即可','exists');
+  return v;
+}
+function syncCond(el){
+  const row=el.closest('.v3-check-row'); if(!row) return;
+  const op=row.querySelector('.cond-op'), val=row.querySelector('.cond-val'), cmd=row.querySelector('.cmd');
+  const type=el.value, prev=op.value, presets=condPresets(type);
+  op.innerHTML=presets.map(o=>`<option value="${o}">${condLabel(o)}</option>`).join('');
+  op.value=presets.includes(prev)?prev:presets[0];
+  if(cmd){
+    cmd.placeholder = type==='file' ? okrT('文件：report.md, chart.png（逗号分隔）','Files: report.md, chart.png (comma separated)')
+      : type==='metric' ? okrT('命令：打印一个数字，如 run_metrics.sh','Command that prints one number, e.g. run_metrics.sh')
+      : okrT('命令：pytest tests -q','Command: pytest tests -q');
+  }
+  syncCondVal(op);
+}
+function syncCondVal(sel){
+  const row=sel.closest('.v3-check-row'); if(!row) return;
+  const val=row.querySelector('.cond-val');
+  const cmp=CMP_OPS.includes(sel.value);
+  sel.style.flexBasis = cmp ? '52px' : '';
+  val.hidden=!cmp; val.disabled=!cmp; if(!cmp) val.value='';
+}
+function setCond(row,target){
+  const type=row.querySelector('.type').value, op=row.querySelector('.cond-op'), val=row.querySelector('.cond-val');
+  const m=String(target||'').match(/^(<=|>=|<|>|==)\s*(-?\d+(?:\.\d+)?)$/);
+  if(type==='metric'){
+    op.value=m?m[1]:CMP_OPS[0]; val.value=m?m[2]:''; val.hidden=false; val.disabled=false;
+  }else{
+    const presets=condPresets(type);
+    op.value=presets.includes(target)?target:presets[0];
+    val.value=''; val.hidden=true; val.disabled=true;
+  }
+}
+function targetOf(row){
+  const op=row.querySelector('.cond-op').value;
+  if(CMP_OPS.includes(op)){
+    const v=(row.querySelector('.cond-val').value||'').trim();
+    return v?op+' '+v:op;
+  }
+  return op;
+}
+function depIds(row){
+  try{const v=JSON.parse(row.querySelector('.dep-json').value||'[]');return Array.isArray(v)?v.map(String):[];}catch(e){return [];}
+}
+function setDeps(row,ids){
+  row.querySelector('.dep-json').value=JSON.stringify((ids||[]).map(String));
+  refreshDepBtn(row);
+}
+function refreshDepBtn(row){
+  const btn=row.querySelector('.v3-deps-btn'); if(!btn) return;
+  const ids=depIds(row);
+  btn.textContent=ids.length?ids.join(', '):okrT('不依赖','None');
+  btn.title=ids.length?(okrT('依赖 ','Depends on ')+ids.join(', ')):okrT('点击选择要依赖的检查','Click to pick dependencies');
+}
+function refreshDepLabels(){
+  const alive=new Set([...document.querySelectorAll('#checkRows .v3-check-row')].map(r=>r.querySelector('.v3-check-id').value.trim()));
+  [...document.querySelectorAll('#checkRows .v3-check-row')].forEach(r=>{
+    const self=r.querySelector('.v3-check-id').value.trim();
+    setDeps(r,depIds(r).filter(id=>id!==self&&alive.has(id)));
+  });
+}
+function openDeps(btn){
+  const row=btn.closest('.v3-check-row'), pop=row.querySelector('.v3-deps-pop');
+  if(!pop.hidden){pop.hidden=true;return;}
+  document.querySelectorAll('.v3-deps-pop').forEach(p=>{p.hidden=true;});
+  const self=row.querySelector('.v3-check-id').value.trim();
+  const others=[...document.querySelectorAll('#checkRows .v3-check-row')]
+    .map(r=>({id:r.querySelector('.v3-check-id').value.trim(),desc:(r.querySelector('.desc')?.value||'').trim()}))
+    .filter(x=>x.id&&x.id!==self);
+  const chosen=new Set(depIds(row));
+  pop.innerHTML=others.length?others.map(o=>`<label><input type="checkbox" value="${esc(o.id)}"${chosen.has(o.id)?' checked':''}><span>${esc(o.id)}${o.desc?' · '+esc(o.desc):''}</span></label>`).join('')
+    :`<div class="empty">${okrT('还没有其它检查可依赖','No other checks yet')}</div>`;
+  pop.onclick=function(ev){
+    const box=ev.target.closest('input[type=checkbox]'); if(!box) return;
+    setDeps(row,[...pop.querySelectorAll('input[type=checkbox]:checked')].map(b=>b.value));
+  };
+  pop.hidden=false;
+}
+function removeCheck(btn){
+  const r=btn.closest('.v3-check-row'); if(!r) return;
+  const n=r.nextElementSibling;
+  if(n&&n.classList.contains('v3-test-out'))n.remove();
+  r.remove(); refreshDepLabels(); setTimeout(syncGoalPreview,0);
+}
+document.addEventListener('click',function(ev){
+  if(ev.target.closest&&ev.target.closest('.v3-deps')) return;
+  document.querySelectorAll('.v3-deps-pop').forEach(function(p){p.hidden=true;});
+},true);
 function nextCheckId(){
-  const used=new Set([...document.querySelectorAll('#checkRows .v3-check-row')].map(r=>r.querySelector('input')?.value.trim()));
+  const used=new Set([...document.querySelectorAll('#checkRows .v3-check-row')].map(r=>r.querySelector('.v3-check-id')?.value.trim()));
   let n=1; while(used.has('C'+n)) n++; return 'C'+n;
 }
 function addCheck(c){
   const box=$('#checkRows'); if(!box) return;
   const row=document.createElement('div');row.className='v3-check-row';
-  row.innerHTML=`<input value="${nextCheckId()}" readonly class="v3-check-id" title="编号自动生成，不可修改" aria-label="编号（自动生成）"><select aria-label="类型"><option value="command">命令</option><option value="metric">指标</option><option value="file">文件</option></select><input placeholder="文件：report.md, chart.png；命令：pytest tests -q" title="文件类型可填多个路径，用逗号或分号分隔；全部需存在，条件含非空时全部非空" aria-label="命令或文件路径"><input placeholder="命令：退出码 0 · 指标：&lt; 120 · 文件：非空" title="命令只看退出码，stdout/stderr 不参与判定；指标填比较式如 &lt; 120；文件写“非空”才要求非空" aria-label="通过条件"><input placeholder="C1,C2" aria-label="依赖"><button class="v3-link test" type="button" onclick="testCheck(this)">测试</button><button class="v3-link danger del" type="button" onclick="const r=this.closest('.v3-check-row');const n=r.nextElementSibling;if(n&&n.classList.contains('v3-test-out'))n.remove();r.remove();setTimeout(syncGoalPreview,0)">删除</button><div class="v3-check-desc-wrap"><span>规则含义</span><input class="desc" placeholder="可选：这条规则在验什么" aria-label="规则含义"></div>`;
+  row.innerHTML=`<input value="${nextCheckId()}" readonly class="v3-check-id" title="${okrT('编号自动生成，不可修改','Auto id, read-only')}" aria-label="${okrT('编号（自动生成）','Check id')}"><select class="type" aria-label="${okrT('类型','Type')}" onchange="syncCond(this)"><option value="command">${okrT('命令','Command')}</option><option value="metric">${okrT('指标','Metric')}</option><option value="file">${okrT('文件','File')}</option></select><input class="cmd" aria-label="${okrT('命令或文件路径','Command or file path')}"><div class="v3-cond"><select class="cond-op" aria-label="${okrT('通过条件','Pass condition')}" title="命令只看退出码，stdout/stderr 不参与判定；指标选比较符再填数字；文件选非空或存在即可" onchange="syncCondVal(this)"></select><input class="cond-val" placeholder="${okrT('数值','Value')}" aria-label="${okrT('比较值','Compare value')}"></div><div class="v3-deps"><input type="hidden" class="dep-json" value="[]"><button class="v3-deps-btn" type="button" onclick="openDeps(this)">${okrT('不依赖','None')}</button><div class="v3-deps-pop" hidden></div></div><button class="v3-link test" type="button" onclick="testCheck(this)">${okrT('测试','Test')}</button><button class="v3-link danger del" type="button" onclick="removeCheck(this)">${okrT('删除','Delete')}</button><div class="v3-check-desc-wrap"><span>${okrT('规则含义','Rule')}</span><input class="desc" placeholder="${okrT('可选：这条规则在验什么','Optional: what this rule verifies')}" aria-label="${okrT('规则含义','Rule meaning')}"><span>${okrT('单位','Unit')}</span><input class="unit" placeholder="${okrT('%、条/天','%, per day')}" title="${okrT('可选：指标类填写，数值后缀与 OKR 一页纸会带上','Optional: for metrics; the unit shows in the OKR one-pager')}" aria-label="单位"></div><div class="v3-check-guard-wrap"><span>${okrT('护栏条件','Guardrail')}</span><input class="guard" placeholder="${okrT('可选：防作弊，例「不许把告警阈值调宽」','Optional anti-gaming, e.g. do not widen the alert threshold')}" title="${okrT('可选：防作弊条件，会同步到 OKR 一页纸的护栏列','Optional anti-gaming condition; it also lands in the OKR guardrail column')}" aria-label="护栏条件"></div>`;
   if(c){
-    const i=row.querySelectorAll('input'), s=row.querySelector('select');
-    i[0].value=c.id||''; s.value=c.type||'command';
-    i[1].value=c.cmd||''; i[2].value=c.target||'';
-    i[3].value=(c.dependsOn||[]).join(','); i[4].value=c.description||'';
+    row.querySelector('.v3-check-id').value=c.id||row.querySelector('.v3-check-id').value;
+    const type=row.querySelector('.type'); type.value=c.type||'command';
+    syncCond(type);
+    row.querySelector('.cmd').value=c.cmd||'';
+    setCond(row,c.target||'');
+    row.querySelector('.desc').value=c.description||'';
+    row.querySelector('.unit').value=c.unit||'';
+    row.querySelector('.guard').value=c.guardrail||'';
+  }else{
+    syncCond(row.querySelector('.type'));
   }
   box.appendChild(row);
+  setDeps(row,c?(c.dependsOn||[]):[]);
   setTimeout(syncGoalPreview,0);
 }
 function collectChecks(){
-  return [...document.querySelectorAll('#checkRows .v3-check-row')].map(r=>{
-    const i=r.querySelectorAll('input'),s=r.querySelector('select');
-    return {id:i[0].value.trim(),type:s.value,cmd:i[1].value.trim(),target:i[2].value.trim(),dependsOn:i[3].value.split(',').map(x=>x.trim()).filter(Boolean),description:i[4].value.trim()};
-  });
+  return [...document.querySelectorAll('#checkRows .v3-check-row')].map(r=>({
+    id:r.querySelector('.v3-check-id').value.trim(),
+    type:r.querySelector('.type').value,
+    cmd:r.querySelector('.cmd').value.trim(),
+    target:targetOf(r),
+    dependsOn:depIds(r),
+    description:(r.querySelector('.desc').value||'').trim(),
+    unit:(r.querySelector('.unit').value||'').trim(),
+    guardrail:(r.querySelector('.guard').value||'').trim(),
+  }));
 }
 let genState={job:null,result:null,poll:null};
 function genContextText(){
@@ -691,8 +980,7 @@ async function genCheckRun(){
 }
 async function testCheck(btn){
   const row=btn.closest('.v3-check-row'); if(!row) return;
-  const sel=row.querySelector('select'), inputs=row.querySelectorAll('input');
-  const type=sel.value, cmd=inputs[1].value.trim(), target=inputs[2].value.trim();
+  const type=row.querySelector('.type').value, cmd=row.querySelector('.cmd').value.trim(), target=targetOf(row);
   if(!cmd){toast('先填检查命令或文件路径',true);return;}
   const old=row.nextElementSibling;
   if(old && old.classList && old.classList.contains('v3-test-out')) old.remove();
@@ -714,14 +1002,15 @@ async function testCheck(btn){
       +(out?`<pre>${esc(out)}</pre>`:'')
       +(err?`<pre class="errline">${esc(err)}</pre>`:'')
       +(out||err?'':`<pre>（无输出）</pre>`)
-      +`<div class="hint">${result.kind==='file'?'手动试跑只检查这些文件是否存在/非空；正式是否通过仍由「运行验证」的脚本判定。':'手动试跑只看这条命令能否执行和退出码；正式是否通过仍由「运行验证」的脚本判定。'}</div>`;
+      +`<div class="hint">${result.kind==='file'?'手动试跑只检查这些文件是否存在/非空；正式是否通过仍由「运行验证」的脚本判定。':'手动试跑只看这条命令能否执行和退出码；正式是否通过仍由「运行验证」的脚本判定。'}</div>`
+      +(result.kind==='file'?'':`<div class="hint">运行环境：${result.venv?esc(result.venv):'系统 python'}（${esc(result.python||'')}）${result.venv?'':'　· 系统参数里没配虚拟环境'}</div>`);
   }catch(e){
     panel.innerHTML=`<div class="v3-test-out-head"><b>手动试跑</b><span class="tag red">失败</span><span>${esc(e.message)}</span><button class="v3-link clear" type="button" onclick="this.closest('.v3-test-out').remove()">擦除</button></div>`;
   }finally{btn.disabled=false;btn.textContent=label;}
 }
 function findEmptyCheckRow(){
   const rows=[...document.querySelectorAll('#checkRows .v3-check-row')];
-  return rows.find(r=>{const i=r.querySelectorAll('input');return !i[1].value.trim()&&!i[2].value.trim();})||null;
+  return rows.find(r=>!r.querySelector('.cmd').value.trim())||null;
 }
 async function genConfirmCreate(){
   if(!genState.result){toast('先生成建议',true);return;}
@@ -735,7 +1024,7 @@ async function genConfirmCreate(){
     const r=await api('/v3/api/acceptance/script',{method:'POST',body:JSON.stringify({cwd,language:$('#genLanguage').value,filename,script})});
     let row=findEmptyCheckRow();
     if(!row){addCheck();const rows=[...document.querySelectorAll('#checkRows .v3-check-row')];row=rows[rows.length-1];}
-    const sel=row.querySelector('select'), i=row.querySelectorAll('input');
+    const typeSel=row.querySelector('.type');
     const ruleDescription=($('#genRule').value||'').trim();
     const targetCwd=($('#f-cwd').value||'').trim();
     const scriptPath=(r.path||'').trim();
@@ -745,8 +1034,10 @@ async function genConfirmCreate(){
       const at=parts.findIndex(x=>x===filename);
       if(at>=0){parts[at]=scriptPath; finalCommand=parts.join(' ');}
     }
-    sel.value='command';
-    i[1].value=finalCommand; i[2].value=target; i[4].value=ruleDescription;
+    typeSel.value='command'; syncCond(typeSel);
+    row.querySelector('.cmd').value=finalCommand;
+    setCond(row,target);
+    row.querySelector('.desc').value=ruleDescription;
     row.scrollIntoView({block:'nearest'});
     const hint=$('#checkGenHint'); if(hint) hint.textContent='已创建脚本：'+r.path;
     closeGenCheck(); toast('已创建 '+r.filename+'，并回填检查命令、通过条件和规则含义；目标工作目录未改');
@@ -755,8 +1046,10 @@ async function genConfirmCreate(){
 async function saveCreate(){
   if(!CAN_EDIT){toast('当前角色不能保存目标定义',true);return;}
   const edit=state.editGoal;
-  const body={id:$('#f-id').value.trim(),title:$('#f-title').value.trim(),outcome:$('#f-outcome').value.trim(),cwd:$('#f-cwd').value.trim(),checks:collectChecks()};
+  const body={id:$('#f-id').value.trim(),title:$('#f-title').value.trim(),outcome:$('#f-outcome').value.trim(),cwd:$('#f-cwd').value.trim(),checks:collectChecks(),autoArchive:!!($('#f-autoarchive')&&$('#f-autoarchive').checked)};
   if(!body.id){toast('先填目标 ID',true);return;}
+  const badCond=body.checks.find(c=>c.type==='metric'&&!/^(<=|>=|<|>|==)\s*-?\d+(\.\d+)?$/.test(c.target||''));
+  if(badCond){toast(badCond.id+' 的通过条件缺少数值：指标类要选比较符再填数字',true);return;}
   try{
     const url=edit?('/v3/api/goals/'+encodeURIComponent(edit.id)):'/v3/api/goals';
     const r=await api(url,{method:edit?'PUT':'POST',body:JSON.stringify(body)});
@@ -767,14 +1060,22 @@ function newGoal(){if(!CAN_EDIT){toast('当前角色只能查看和验收，不�
 function editGoal(){if(!CAN_EDIT){toast('当前角色不能修改目标定义',true);return;}if(!state.goal)return;stopPoll();state.create=false;state.editGoal=state.goal.goal;render();}
 function closeDefinitionEdit(){if(state.editGoal){openGoal(state.editGoal.id);}else{backToList();}}
 function renderDefinition(p){
-  const g=p.goal; const editable=g.status==='ready' && CAN_EDIT;
+  const g=p.goal;
+  const locked=['verifying','reviewing','archived'].includes(g.status);
+  const editable=CAN_EDIT && !locked;
+  const tagText=locked?(g.status==='archived'?okrT('已归档 · 规则冻结','Archived · frozen')
+      :okrT('验收中 · 暂不可改','Verifying · locked'))
+    :(g.status==='running'?okrT('执行中 · 可调整','Running · adjustable')
+      :editable?okrT('可编辑','Editable'):okrT('规则已冻结','Frozen'));
+  const revs=(g.revisions||[]).length;
   return `<section class="v3-card">
-    <div class="v3-card-h"><h2>目标定义</h2><span class="v3-tag ${editable?'blue':'green'}">${editable?'待执行 · 可编辑':'规则已冻结'}</span></div>
+    <div class="v3-card-h"><h2>目标定义</h2><span class="v3-tag ${editable?'blue':'green'}">${tagText}</span>${revs?'<span class="v3-tag gray">'+okrT('已调整 '+revs+' 次','Adjusted '+revs+'x')+'</span>':''}</div>
     <p class="v3-sub">${esc(g.outcome)}</p>
-    <table class="v3-table"><thead><tr><th>编号</th><th>类型</th><th>检查</th><th>通过条件</th><th>规则含义</th><th>依赖</th></tr></thead><tbody>
-      ${g.checks.map(c=>`<tr><td class="v3-mono">${esc(c.id)}</td><td>${esc({command:'命令',metric:'指标',file:'文件'}[c.type]||c.type)}</td><td class="v3-cmd">${esc(c.cmd)}</td><td>${esc(c.target)}</td><td class="v3-desc">${esc(c.description||'—')}</td><td>${esc((c.dependsOn||[]).join(' / ')||'—')}</td></tr>`).join('')}
+    <table class="v3-table"><thead><tr><th>编号</th><th>类型</th><th>检查</th><th>通过条件</th><th>护栏条件</th><th>规则含义</th><th>依赖</th></tr></thead><tbody>
+      ${g.checks.map(c=>`<tr><td class="v3-mono">${esc(c.id)}</td><td class="v3-kind">${esc({command:'命令',metric:'指标',file:'文件'}[c.type]||c.type)}</td><td class="v3-cmd">${esc(c.cmd)}${c.cmd?` <button class="v3-link" type="button" onclick="openSrcView('${esc(c.id)}')">查看</button>`:''}</td><td>${esc(c.target)}${esc(c.unit||'')}</td><td class="rule"><span class="one" title="${esc(c.guardrail||'')}">${esc(c.guardrail||'—')}</span></td><td class="v3-desc">${esc(c.description||'—')}</td><td>${esc((c.dependsOn||[]).join(' / ')||'—')}</td></tr>`).join('')}
     </tbody></table>
-    <div class="v3-meta" style="margin-top:12px"><span class="v3-mono">${esc(g.cwd)}</span><span class="v3-mono">snapshot ${esc(g.snapshot)}</span></div>
+    <div class="v3-meta" style="margin-top:12px"><span class="v3-mono">${esc(g.cwd)}</span><span class="v3-mono" title="契约指纹：只对检查本身做哈希，同一条检查表在任何目标里指纹相同，可直接对比">契约 ${esc(g.contract||'—')}</span><span class="v3-mono">snapshot ${esc(g.snapshot)}</span>${g.autoArchive?'<span class="v3-tag green">自动归档</span>':'<span class="v3-tag gray">人工拍板</span>'}</div>
+    ${g.autoArchive?'<div class="hint" style="margin-top:8px">'+okrT('自动归档只代表这张契约的机械检查过了，不代表契约选对了。中途要放宽或收紧检查，点上方「调整定义」，会记一条修订。','Auto-archive only means this contract passed its mechanical checks, not that the contract is right. To loosen or tighten checks mid-flight, use "Adjust definition"; each change is recorded as a revision.')+'</div>':''}
   </section>`;
 }
 function renderProcess(r){
@@ -824,7 +1125,12 @@ function renderVerify(p){
   const archived=g.status==='archived';
   const pending=met&&(g.status==='awaiting_user'||g.status==='met');
   const title=archived?'脚本通过 · 已归档':pending?'脚本通过':met?'通过':'未通过';
-  const extra=pending?' · 尚未归档，等待你拍板':archived?' · 已由你确认归档':'';
+  const auto=g.archive&&g.archive.decided_by==='auto';
+  const blocked=met&&v.auto_archive&&!v.auto_archive.eligible?(v.auto_archive.reason||''):'';
+  const blockedNote=blocked?` · 未自动归档：${esc(blocked)}`:'';
+  const extra=archived
+    ?(auto?' · 满足自动归档条件，已自动归档':' · 已由你确认归档')
+    :pending?(' · 尚未归档，等待你拍板'+blockedNote):blockedNote;
   return `<section class="v3-card">
     <div class="v3-verdict ${met?'met':'notmet'}"><h2>${title}</h2></div>
     <div class="v3-verdict-sub">${esc(v.reason||'')}${extra}</div>
@@ -851,7 +1157,10 @@ function renderReview(p){
     </div>`;
   let body='';
   if(g.status==='archived'){
-    body=`<div class="v3-review-note ok"><b>已归档</b><span>你于 ${esc(fmtTime(rv.decided_at||g.archived_at||''))} 确认完成${rv.decided_with_report?'（已参考 Agent 复核报告）':'（未使用 Agent 复核，直接确认）'}。</span></div>`+reviewReportBlock(rv);
+    const auto=g.archive&&g.archive.decided_by==='auto';
+    body=auto
+      ? `<div class="v3-review-note ok"><b>自动归档</b><span>脚本验收 met，且满足自动归档三闸：${esc(g.archive.reason||'')}。于 ${esc(fmtTime(g.archived_at||''))} 自动完成，未经人工拍板；发现不对可以点右上角撤销并打回。</span></div>`+reviewReportBlock(rv)
+      : `<div class="v3-review-note ok"><b>已归档</b><span>你于 ${esc(fmtTime(rv.decided_at||g.archived_at||''))} 确认完成${rv.decided_with_report?'（已参考 Agent 复核报告）':'（未使用 Agent 复核，直接确认）'}。</span></div>`+reviewReportBlock(rv);
   } else if(g.status==='rejected'){
     body=`<div class="v3-review-note bad"><b>已打回</b><span>你于 ${esc(fmtTime(rv.decided_at||g.rejected_at||''))} 打回本轮；原因：${esc(rv.user_note||(g.reject&&g.reject.note)||'未填写')}。可以再跑一轮。</span></div>`+reviewReportBlock(rv);
   } else if(st==='running'){
@@ -878,11 +1187,15 @@ function renderReview(p){
 function renderGoal(){
   const p=state.goal;if(!p||!p.goal) return;
   setListTabs(false);
+  const dt=$('#detailTabs'); if(dt)dt.hidden=false;
+  detailTabUI();
   const g=p.goal;
   const rejects=(state.history||[]).filter(h=>h.status==='rejected'||(h.review&&h.review.status==='rejected')).length;
   $('#pageTitle').textContent=g.title||g.id;
   $('#pageMeta').innerHTML=`<span class="v3-tag ${statusTone(g.status)}">${esc(STATUS_TEXT[g.status]||g.status)}</span><span class="v3-mono">${esc(g.id)}</span><span>${g.run_no?`第 ${esc(g.run_no)} 轮`:'未运行'}${rejects?` · 打回 ${rejects} 次`:''} · snapshot ${esc(g.snapshot)}</span>`;
   $('#actions').innerHTML=actions();
+  if(state.detailTab==='okr'){ renderOkrPage(); return; }
+  if(state.detailTab==='ledger'){ renderLedgerPage(); return; }
   $('#main').innerHTML=renderDefinition(p)+renderHistory()+renderRun(p)+renderVerify(p)+renderReview(p);
 }
 function render(){
@@ -951,8 +1264,597 @@ async function loadDir(path){
 }
 function useDir(){if(!dirCurrent){toast('先进入一个目录',true);return;}const input=$(dirTarget);if(input)input.value=dirCurrent;if(dirTarget==='#genCwd'){$('#genContext').textContent=genContextText();}closeDirPicker();toast('工作目录已选择：'+dirCurrent);}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeDirPicker();closeGenCheck();}});
+/* ---------- OKR 一页纸：挂在目标详情下的一个 tab，把现状摊开、标出要跟进的指标 ---------- */
+let okrModel=null, okrBusy=false;
+function okrT(zh,en){return window.t?window.t(zh,en):zh;}
+function okrPick(obj,key){
+  const lang=window.AutoLoopI18n&&window.AutoLoopI18n.lang;
+  if(lang==='en'&&obj&&obj[key+'_en'])return obj[key+'_en'];
+  return (obj&&obj[key])||'';
+}
+function okrPill(status){
+  const map={pass:['已达标','On track','pass'],fail:['未达标','Off track','fail'],nodata:['缺数据','No data','nodata']};
+  const it=map[status]||[status,status,'nodata'];
+  return '<span class="v3-okr-pill '+it[2]+'">'+esc(okrT(it[0],it[1]))+'</span>';
+}
+const OKR_MONTH_EN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function okrMonthLabel(key, deadline){
+  if(deadline&&key===deadline.slice(0,7))return deadline;
+  const n=parseInt(key.slice(5,7),10);
+  if(isNaN(n))return key;
+  return okrT(n+' 月末','End '+OKR_MONTH_EN[n-1]);
+}
+function okrIsEn(){
+  return !!(window.AutoLoopI18n&&window.AutoLoopI18n.lang==='en');
+}
+function okrGapText(r){
+  let t=r.gap_text||'—';
+  if(okrIsEn()&&t==='已达成')return 'Met';
+  return t;
+}
+function okrTraceText(r){
+  let t=r.trace||'';
+  if(!okrIsEn())return t;
+  return t.replace(/^近 (\d+) 轮：/,'Last $1: ').replace(/（近 (\d+) 轮未变）/,' (flat for $1)');
+}
+function okrStatusCell(r){
+  const cls={pass:'pass',fail:'fail',nodata:'nodata'}[r.status]||'nodata';
+  const tip=r.follow?okrPick(r.follow,'reason')+' → '+okrPick(r.follow,'action'):'';
+  let txt=r.status_text||okrT('待接入采集','No data');
+  if(okrIsEn()){
+    txt=r.status==='pass'?'On track':(r.status==='nodata'?'No data':
+      (r.streak>=3?('Missed '+r.streak+' runs'):'Off track'));
+  }
+  return '<span class="okr-pill '+cls+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(txt)+'</span>';
+}
+function okrLvl(level){
+  const map={bad:['马上处理','Act now','fail'],warn:['要跟进','Follow up','warn'],info:['看差距','Gap','info']};
+  const it=map[level]||[level,level,'info'];
+  return '<span class="v3-okr-pill '+it[2]+'">'+esc(okrT(it[0],it[1]))+'</span>';
+}
+function setDetailTab(tab){
+  state.detailTab=(tab==='okr'||tab==='ledger')?tab:'goal';
+  renderGoal();
+}
+function detailTabUI(){
+  const cur=state.detailTab||'goal';
+  const map={goal:['#dtabGoal','目标详情','Goal detail'],
+             okr:['#dtabOkr','OKR 一页纸','OKR one-pager'],
+             ledger:['#dtabLedger','行动台账','Action ledger']};
+  Object.keys(map).forEach(function(k){
+    const el=$(map[k][0]); if(!el)return;
+    el.classList.toggle('on',k===cur);
+    el.textContent=okrT(map[k][1],map[k][2]);
+  });
+}
+function renderOkrPage(){
+  $('#main').innerHTML=
+    '<section class="v3-okr">'
+    +'<div class="v3-okr-head"><div class="hd"><div><h3>'+esc(okrT('OKR 一页纸','OKR one-pager'))+'</h3>'
+    +'<div class="sub" id="okrSub">'+esc(okrT('由目标定义和每轮验收记录算出；文字部分可让 Agent 起草，改完再应用','Computed from the goal and its runs; Agent can draft the wording'))+'</div></div>'
+    +'<button class="btn" type="button" id="okrDraftBtn" onclick="okrDraft()">'+esc(okrT('Agent 起草','Draft with Agent'))+'</button></div></div>'
+    +'<div id="okrDraft"></div>'
+    +'<div class="v3-okr-body" id="okrBody"><div class="v3-okr-empty">'+esc(okrT('正在生成…','Generating…'))+'</div></div>'
+    +'<div class="v3-okr-foot"><span id="okrFoot"></span><div>'
+    +'<button class="btn" type="button" id="okrDlMd" onclick="downloadOkr(\'one-pager.md\')" disabled>'+esc(okrT('下载 MD','Download MD'))+'</button>'
+    +'<button class="btn" type="button" id="okrDlCsv" onclick="downloadOkr(\'okr-tracking.csv\')" disabled>'+esc(okrT('下载 CSV','Download CSV'))+'</button>'
+    +'<button class="btn primary" type="button" id="okrSave" onclick="saveOkr()">'+esc(okrT('存为目标附件','Save as attachment'))+'</button>'
+    +'</div></div></section>';
+  loadOkr();
+}
+async function loadOkr(){
+  const g=state.goal&&state.goal.goal; if(!g||okrBusy)return;
+  okrBusy=true;
+  try{
+    const r=await api('/v3/api/goals/'+encodeURIComponent(g.id)+'/okr');
+    okrModel=r.okr; renderOkr();
+  }catch(e){
+    const b=$('#okrBody'); if(b)b.innerHTML='<div class="v3-okr-empty">'+esc(e.message)+'</div>';
+  }finally{okrBusy=false;}
+}
+function renderOkr(){
+  const m=okrModel, b=$('#okrBody'); if(!m||!b)return;
+  const s=m.summary;
+  const rows=m.krs.map(function(r){
+    const pg=(r.progress===null||r.progress===undefined)?'<span class="rule">—</span>'
+      :'<div class="okr-pg"><b>'+r.progress+'%</b><i><s style="width:'+r.progress+'%"></s></i></div>';
+    const eta=r.eta||'—';
+    return '<tr>'
+      +'<td class="kr"><b>'+esc(r.title)+'</b><span>'+esc(r.id)+'</span></td>'
+      +'<td>'+esc(r.base_text)+'</td>'
+      +'<td>'+esc(r.target_text)+'</td>'
+      +'<td class="rule"><span class="one" title="'+esc(r.rule||'')+'">'+esc(r.rule||'—')+'</span></td>'
+      +'<td class="rule"><span class="one" title="'+esc(r.guardrail||'')+'">'+esc(r.guardrail||'—')+'</span></td>'
+      +'<td><b>'+esc(r.current_text)+'</b>'+(r.trace&&r.trace!=='—'?'<div class="rule">'+esc(okrTraceText(r))+'</div>':'')+'</td>'
+      +'<td>'+esc(okrGapText(r))+'</td>'
+      +'<td>'+pg+'</td>'
+      +'<td>'+esc(eta)+(r.eta_hint?'<div class="rule" title="'+esc(r.eta_hint)+'">'+esc(okrT('按当前速度外推','at current pace'))+'</div>':'')+'</td>'
+      +'<td>'+okrStatusCell(r)+'</td>'
+      +'</tr>';
+  }).join('');
+  const head='<thead><tr><th style="width:140px">'+esc(okrT('KR','Key result'))+'</th>'
+    +'<th style="width:64px" title="基线">'+esc(okrT('起点','Base'))+'</th>'
+    +'<th style="width:78px">'+esc(okrT('目标','Target'))+'</th>'
+    +'<th style="width:238px">'+esc(okrT('判定口径','How it is judged'))+'</th>'
+    +'<th style="width:178px">'+esc(okrT('护栏条件','Guardrail'))+'</th>'
+    +'<th style="width:92px">'+esc(okrT('当前值','Current'))+'</th>'
+    +'<th style="width:62px">'+esc(okrT('距目标','To target'))+'</th>'
+    +'<th style="width:54px">'+esc(okrT('进度','Progress'))+'</th>'
+    +'<th style="width:82px">'+esc(okrT('预计达成日','ETA'))+'</th>'
+    +'<th style="width:112px">'+esc(okrT('状态','Status'))+'</th></tr></thead>';
+
+  let months='';
+  if(m.months.length){
+    months='<div class="v3-okr-sec"><h4>'+esc(okrT('月度检查点（别等季度末才发现来不及）','Monthly checkpoints'))+'</h4>'
+      +'<table class="v3-okr-table auto"><thead><tr><th style="width:210px">'+esc(okrT('指标','Metric'))+'</th>'
+      +'<th style="width:96px">'+esc(okrT('起点（基期）','Baseline'))+'</th>'
+      +m.months.map(function(x){return '<th style="width:110px">'+esc(okrMonthLabel(x,m.deadline))+'</th>';}).join('')
+      +'<th style="width:84px">'+esc(okrT('目标','Target'))+'</th></tr></thead><tbody>'
+      +m.krs.map(function(r){
+        return '<tr><td class="kr"><b>'+esc(r.title)+'</b></td><td>'+esc(r.base_text)+'</td>'
+          +m.months.map(function(mm){
+            const has=Object.prototype.hasOwnProperty.call(r.months,mm);
+            return '<td>'+(has?esc(String(r.months[mm])+(r.unit||'')):'<span class="rule">—</span>')+'</td>';
+          }).join('')
+          +'<td>'+esc(r.target_text)+'</td></tr>';
+      }).join('')+'</tbody></table></div>';
+  }
+
+  const follow=m.follow_ups.length
+    ? '<ul class="v3-okr-follow">'+m.follow_ups.map(function(f){
+        return '<li>'+okrLvl(f.level)+'<div class="txt"><b>'+esc(f.kr+' · '+f.title)+'</b>'
+          +'<p>'+esc(okrPick(f,'reason'))+'</p><p class="act">→ '+esc(okrPick(f,'action'))+'</p></div></li>';
+      }).join('')+'</ul>'
+    : '<div class="v3-okr-empty">'+esc(okrT('没有断更或连续未通过的指标，按月度检查点推进就行。','Nothing stale or failing — keep the monthly cadence.'))+'</div>';
+
+  const ev=m.evidence.length
+    ? '<div class="v3-okr-sec"><h4>'+esc(okrT('验收证据（非指标项）','Verification evidence (non-metric)'))+'</h4>'
+      +'<table class="v3-okr-table auto"><thead><tr><th style="width:52px">#</th><th>'+esc(okrT('内容','What'))+'</th>'
+      +'<th style="width:110px">'+esc(okrT('条件','Pass condition'))+'</th><th style="width:190px">'+esc(okrT('最近结果','Last result'))+'</th>'
+      +'<th style="width:64px">'+esc(okrT('状态','Status'))+'</th></tr></thead><tbody>'
+      +m.evidence.map(function(x){
+        return '<tr><td class="kr"><span>'+esc(x.id)+'</span></td><td class="rule"><span class="one" title="'+esc(x.title||x.rule||'')+'">'+esc(x.title||x.rule||'—')+'</span></td>'
+          +'<td class="rule"><span class="one" title="'+esc(x.target_raw||'')+'">'+esc(x.target_raw||'—')+'</span></td><td class="rule"><span class="one" title="'+esc(x.observed)+'">'+esc(x.observed)+'</span></td><td>'+okrPill(x.status)+'</td></tr>';
+      }).join('')+'</tbody></table></div>'
+    : '';
+
+  const sub=$('#okrSub');
+  if(sub)sub.textContent=(m.period?m.period+' · ':'')+(m.deadline?okrT('截止 ','Due ')+m.deadline+' · ':'')
+    +okrT('数据来自验收记录，生成于 ','from verification runs, ')+String(m.generated_at).slice(0,16).replace('T',' ');
+
+  b.innerHTML=
+    '<div class="v3-okr-sec"><h4>O｜'+esc(okrT('目标','Objective'))+'</h4><p class="v3-okr-obj">'+esc(m.objective||'—')+'</p>'
+    +'<div class="v3-okr-stats">'
+    +'<div class="v3-okr-stat"><b>'+s.kr_total+'</b><span>'+esc(okrT('条关键结果','key results'))+'</span></div>'
+    +'<div class="v3-okr-stat"><b>'+s.kr_pass+'</b><span>'+esc(okrT('已达标','on track'))+'</span></div>'
+    +'<div class="v3-okr-stat"><b>'+s.kr_fail+'</b><span>'+esc(okrT('未达标','off track'))+'</span></div>'
+    +'<div class="v3-okr-stat"><b>'+s.need_follow+'</b><span>'+esc(okrT('项要跟进','need follow-up'))+'</span></div>'
+    +'</div></div>'
+    +'<div class="v3-okr-sec"><h4>KR｜'+esc(okrT('关键结果','Key results'))+'</h4>'
+    +(m.krs.length?('<table class="v3-okr-table">'+head+'<tbody>'+rows+'</tbody></table>'):'<div class="v3-okr-empty">'+esc(okrT('这个目标还没有指标类检查；加一条 metric 检查当 KR，这里才会有数。','No metric checks yet.'))+'</div>')
+    +'</div>'
+    +months
+    +'<div class="v3-okr-sec"><h4>'+esc(okrT('要跟进的指标','What needs follow-up'))+'</h4>'+follow+'</div>'
+    +ev;
+
+  $('#okrDlMd').disabled=$('#okrDlCsv').disabled=false;
+  const foot=$('#okrFoot');
+  if(foot)foot.textContent=m.attachment
+    ? okrT('附件已存在，最近更新 ','Attachment updated ')+String(m.attachment.updated_at).slice(0,16).replace('T',' ')
+    : okrT('现在只是预览，存成附件才会留在目标里给下一个人看','Preview only — save it to keep it with the goal');
+}
+async function saveOkr(){
+  const g=state.goal&&state.goal.goal; if(!g)return;
+  const btn=$('#okrSave'); btn.disabled=true;
+  try{
+    const r=await api('/v3/api/goals/'+encodeURIComponent(g.id)+'/okr',{method:'POST',body:JSON.stringify({})});
+    okrModel=r.okr; renderOkr();
+    toast(okrT('已存为目标附件：','Saved to ')+(r.okr.attachment?r.okr.attachment.dir:'okr/'));
+  }catch(e){toast(e.message,true);}
+  finally{btn.disabled=false;}
+}
+function downloadOkr(name){
+  const g=state.goal&&state.goal.goal; if(!g)return;
+  window.location.href='/v3/api/goals/'+encodeURIComponent(g.id)+'/okr/'+encodeURIComponent(name);
+}
+
+/* ---------- Agent 起草：OKR 文字 / 下周行动 ---------- */
+async function pollDraft(url){
+  for(let i=0;i<200;i++){
+    const r=await api(url);
+    if(r.job.status==='done')return r.job;
+    if(r.job.status==='failed')throw new Error(r.job.error||'Agent 起草失败');
+    await new Promise(function(res){setTimeout(res,1200);});
+  }
+  throw new Error('Agent 起草超时，去概览看是否卡住');
+}
+let okrDraftState={busy:false};
+async function okrDraft(){
+  const g=state.goal&&state.goal.goal; if(!g||okrDraftState.busy)return;
+  okrDraftState.busy=true;
+  const btn=$('#okrDraftBtn'), box=$('#okrDraft');
+  if(btn){btn.disabled=true;btn.textContent=okrT('起草中…','Drafting…');}
+  if(box)box.innerHTML='<div class="v3-draft"><div class="v3-draft-h">'+esc(okrT('Agent 正在起草…','Drafting…'))+'</div></div>';
+  try{
+    const base='/v3/api/goals/'+encodeURIComponent(g.id)+'/okr/draft';
+    const r=await api(base,{method:'POST',body:'{}'});
+    const job=await pollDraft(base+'/'+encodeURIComponent(r.job.id));
+    renderOkrDraft(job.result,g);
+  }catch(e){
+    if(box)box.innerHTML='';
+    toast(e.message,true);
+  }finally{
+    okrDraftState.busy=false;
+    if(btn){btn.disabled=false;btn.textContent=okrT('Agent 起草','Draft with Agent');}
+  }
+}
+function renderOkrDraft(d,g){
+  const box=$('#okrDraft'); if(!box||!d)return;
+  okrDraftState.data=d;
+  const rows=(d.krs||[]).map(function(k){
+    return '<div class="v3-draft-row" data-id="'+esc(k.id)+'">'
+      +'<span class="id">'+esc(k.id)+'</span>'
+      +'<input class="d-title" value="'+esc(k.title||'')+'" placeholder="'+esc(okrT('KR 名称','KR title'))+'">'
+      +'<input class="d-target" value="'+esc(k.target||'')+'" placeholder="&lt;= 9">'
+      +'<input class="d-unit" value="'+esc(k.unit||'')+'" placeholder="'+esc(okrT('单位','unit'))+'">'
+      +'<input class="d-guard" value="'+esc(k.guardrail||'')+'" placeholder="'+esc(okrT('护栏条件','Guardrail'))+'">'
+      +'</div>';
+  }).join('');
+  const ran=!!(g&&g.run_no);
+  const note=ran
+    ? okrT('这条目标已跑过 '+g.run_no+' 轮；应用会就地覆盖口径，并清空这 '+g.run_no+' 轮记录与证据','This goal already ran '+g.run_no+' times; applying overwrites wording and clears those '+g.run_no+' runs')
+    : okrT('应用会覆盖目标说明和这 '+((d.krs||[]).length)+' 条 KR 的名称/目标/单位/护栏，数值口径随之变化','Applying overwrites objective and KR wording');
+  box.innerHTML='<div class="v3-draft">'
+    +'<div class="v3-draft-h">'+esc(okrT('Agent 起草的 OKR 文字','Agent draft'))+'<span class="v3-tag blue">'+esc(okrT('可改','editable'))+'</span></div>'
+    +'<div class="v3-draft-lbl">'+esc(okrT('目标说明（O）','Objective'))+'</div>'
+    +'<textarea class="v3-draft-o" id="dOutcome" placeholder="'+esc(okrT('一句话写结果，不写行动清单','One sentence, outcome not tasks'))+'">'+esc(d.outcome||'')+'</textarea>'
+    +'<div class="v3-draft-lbl">'+esc(okrT('KR 名称 / 目标值 / 单位 / 护栏条件','KR title / target / unit / guardrail'))+'</div>'
+    +rows
+    +'<div class="v3-draft-foot"><span class="v3-draft-note">'+esc(note)+'</span>'
+    +'<button class="btn" type="button" onclick="okrDraftDrop()">'+esc(okrT('丢弃','Discard'))+'</button>'
+    +'<button class="btn primary" type="button" onclick="okrDraftApply()">'+esc(okrT('应用到目标','Apply'))+'</button>'
+    +'</div></div>';
+}
+function okrDraftDrop(){
+  okrDraftState.data=null;
+  const box=$('#okrDraft'); if(box)box.innerHTML='';
+}
+async function okrDraftApply(){
+  const g=state.goal&&state.goal.goal; const box=$('#okrDraft'); if(!g||!box)return;
+  const krs=[...box.querySelectorAll('.v3-draft-row')].map(function(r){
+    const i=r.querySelectorAll('input');
+    return {id:r.dataset.id,title:i[0].value.trim(),target:i[1].value.trim(),unit:i[2].value.trim(),guardrail:i[3].value.trim()};
+  });
+  const outcome=($('#dOutcome')&&$('#dOutcome').value.trim())||'';
+  try{
+    const r=await api('/v3/api/goals/'+encodeURIComponent(g.id)+'/okr/apply',
+      {method:'POST',body:JSON.stringify({draft:{outcome:outcome,krs:krs}})});
+    okrDraftDrop();
+    const cleared=Number(r.cleared_runs||0);
+    toast(cleared
+      ? okrT('已应用到目标，并清空 '+cleared+' 轮旧记录','Applied; cleared '+cleared+' old runs')
+      : okrT('已应用到目标','Applied to goal'));
+    okrModel=null; openGoal(g.id);
+  }catch(e){toast(e.message,true);}
+}
+let ledDraftState={busy:false,actions:[]};
+async function ledgerDraft(){
+  const g=state.goal&&state.goal.goal; if(!g||ledDraftState.busy)return;
+  ledDraftState.busy=true;
+  const btn=$('#ledDraftBtn'), box=$('#ledDraft');
+  if(btn){btn.disabled=true;btn.textContent=ledgerT('正在想…','Thinking…');}
+  if(box)box.innerHTML='<div class="v3-sug-head">'+esc(ledgerT('Agent 正在看 KR 缺口和最近几周…','Reading gaps and recent weeks…'))+'</div>';
+  try{
+    const base='/v3/api/goals/'+encodeURIComponent(g.id)+'/ledger/draft';
+    const r=await api(base,{method:'POST',body:'{}'});
+    const job=await pollDraft(base+'/'+encodeURIComponent(r.job.id));
+    renderLedDraft(job.result,g);
+  }catch(e){
+    if(box)box.innerHTML='';
+    toast(e.message,true);
+  }finally{
+    ledDraftState.busy=false;
+    if(btn){btn.disabled=false;btn.textContent=ledgerT('Agent 建议下周','Suggest next week');}
+  }
+}
+function renderLedDraft(d,g){
+  const box=$('#ledDraft'); if(!box||!d)return;
+  ledDraftState.actions=d.actions||[];
+  const items=ledDraftState.actions.map(function(a,i){
+    const meta=[a.kr?('KR '+a.kr):'',a.owner?(ledgerT('负责人 ','Owner ')+a.owner):'',a.blocker?(ledgerT('阻塞 ','Blocker ')+a.blocker):''].filter(Boolean).join(' · ');
+    return '<div class="v3-sug-item"><div class="body">'
+      +'<b>'+esc(a.action)+'</b>'
+      +(a.hypothesis?'<small>'+esc(ledgerT('假设','Hypothesis'))+'：'+esc(a.hypothesis)+'</small>':'')
+      +'<small>'+esc(meta||ledgerT('未指定 KR','no KR'))+'</small>'
+      +'</div><button class="btn" type="button" onclick="ledUseSug('+i+')">'+esc(ledgerT('填入表单','Use'))+'</button></div>';
+  }).join('');
+  box.innerHTML='<div class="v3-sug-head">'+esc(ledgerT('Agent 建议（选一条，改成你要的再记）','Agent suggestions'))+'<span class="v3-tag blue">'+esc(ledgerT('可改','editable'))+'</span></div>'
+    +'<div class="v3-sug">'+items+'</div>';
+}
+function ledUseSug(i){
+  const a=ledDraftState.actions[i]; if(!a)return;
+  if(a.action&&$('#ledAction'))$('#ledAction').value=a.action;
+  if(a.hypothesis&&$('#ledHypo'))$('#ledHypo').value=a.hypothesis;
+  if(a.owner&&a.owner!=='待指派'&&$('#ledOwner'))$('#ledOwner').value=a.owner;
+  if(a.kr&&$('#ledKr')){$('#ledKr').value=a.kr;}
+  if($('#ledEvidence'))$('#ledEvidence').value='';
+  if($('#ledMetric'))$('#ledMetric').value='';
+  if($('#ledBlocker'))$('#ledBlocker').value=a.blocker||'';
+  toast(ledgerT('已填入行动和假设；证据、指标变化等这周做完再填','Filled action and hypothesis; evidence later'));
+}
+
+/* ---------- 行动台账：按周记「动哪个数、做了什么、数变没变」 ---------- */
+let ledState={data:null, kr:'all', week:'all', busy:false};
+function ledgerT(zh,en){return okrT(zh,en);}
+let LED_STATUS={planned:['未开始','Not started'],doing:['进行中','In progress'],done:['已完成','Done'],blocked:['卡住','Blocked']};
+function ledStatusText(code){const it=LED_STATUS[code]||[code,code];return ledgerT(it[0],it[1]);}
+function ledMonday(d){
+  const x=d?new Date(String(d)+'T00:00:00'):new Date();
+  const diff=(x.getDay()+6)%7;
+  x.setDate(x.getDate()-diff);
+  const p=function(n){return (n<10?'0':'')+n;};
+  return x.getFullYear()+'-'+p(x.getMonth()+1)+'-'+p(x.getDate());
+}
+function renderLedgerPage(){
+  const g=state.goal.goal;
+  const krs=(g.checks||[]).map(function(c){return c.id;});
+  const today=ledMonday();
+  $('#main').innerHTML=
+    '<section class="v3-okr">'
+    +'<div class="v3-okr-head"><div class="hd"><div><h3>'+esc(ledgerT('行动台账','Action ledger'))+'</h3>'
+    +'<div class="sub" id="ledSub">'+esc(ledgerT('每周一行：这周动哪个数、做什么、假设数会动多少。没交「本周证据」的行会累积空置周数。','One row per week: which number you move, what you did, and what you expect it to move. Rows without evidence accumulate idle weeks.'))+'</div></div>'
+    +'<button class="btn" type="button" id="ledDraftBtn" onclick="ledgerDraft()">'+esc(ledgerT('Agent 建议下周','Suggest next week'))+'</button></div></div>'
+    +'<div id="ledDraft"></div>'
+    +'<div class="v3-led">'
+    +'<div class="v3-led-row">'
+    +'<input id="ledWeek" type="date" value="'+today+'" title="'+esc(ledgerT('检查周（自动吸到周一）','Check week (snapped to Monday)'))+'">'
+    +'<select id="ledKr"><option value="">'+esc(ledgerT('对应 KR','Related KR'))+'</option>'
+      +krs.map(function(id){return '<option value="'+esc(id)+'">'+esc(id)+'</option>';}).join('')+'</select>'
+    +'<input id="ledOwner" placeholder="'+esc(ledgerT('负责人（默认：待指派）','Owner (default: unassigned)'))+'" style="width:150px">'
+    +'<select id="ledStatus">'
+      +Object.keys(LED_STATUS).map(function(k){return '<option value="'+k+'"'+(k==='doing'?' selected':'')+'>'+esc(ledStatusText(k))+'</option>';}).join('')+'</select>'
+    +'</div>'
+    +'<div class="v3-led-row">'
+    +'<input id="ledAction" class="v3-led-action" placeholder="'+esc(ledgerT('行动：拆 TOP20 告警源，合并同类规则','Action, e.g. merge the top-20 noisy alert rules'))+'">'
+    +'</div>'
+    +'<div class="v3-led-row">'
+    +'<input id="ledHypo" class="v3-led-hypo" placeholder="'+esc(ledgerT('假设：2 周内日均 36 → 28 条','Hypothesis: 36 → 28 in two weeks'))+'">'
+    +'<input id="ledEvidence" class="v3-led-evi" placeholder="'+esc(ledgerT('本周证据（链接、哪一轮、谁验收）','Evidence this week'))+'">'
+    +'<input id="ledMetric" class="v3-led-metric" placeholder="'+esc(ledgerT('指标变化：−5 条/日','Metric moved: −5/day'))+'">'
+    +'<input id="ledBlocker" class="v3-led-block" placeholder="'+esc(ledgerT('下周阻塞：卡在谁那儿','Blocker: who is it stuck on'))+'">'
+    +'<button class="btn primary v3-led-add" type="button" id="ledAdd" onclick="ledgerAdd()">'+esc(ledgerT('记一条','Add'))+'</button>'
+    +'</div>'
+    +'</div>'
+    +'<div class="v3-led-bar"><div class="v3-led-chips" id="ledChips"></div>'
+    +'<div class="v3-led-hint" id="ledHint"></div></div>'
+    +'<div id="ledBody"><div class="v3-led-empty">'+esc(ledgerT('正在读取台账…','Loading…'))+'</div></div>'
+    +'</section>';
+  loadLedger();
+}
+async function loadLedger(){
+  const g=state.goal&&state.goal.goal; if(!g||ledState.busy)return;
+  ledState.busy=true;
+  try{
+    const r=await api('/v3/api/goals/'+encodeURIComponent(g.id)+'/ledger');
+    ledState.data=r; renderLedger();
+  }catch(e){
+    const b=$('#ledBody'); if(b)b.innerHTML='<div class="v3-led-empty">'+esc(e.message)+'</div>';
+  }finally{ledState.busy=false;}
+}
+function renderLedger(){
+  const d=ledState.data; if(!d)return;
+  const entries=d.entries||[];
+  const counts=d.counts||{};
+  const krs=(state.goal.goal.checks||[]).map(function(c){return c.id;});
+  const chips=['<button type="button" class="v3-led-chip'+(ledState.kr==='all'?' on':'')+'" onclick="ledFilter(\'all\')">'
+    +esc(ledgerT('全部','All'))+'<span class="n">'+(counts.total||0)+'</span></button>'];
+  krs.forEach(function(id){
+    const n=entries.filter(function(e){return e.kr===id;}).length;
+    chips.push('<button type="button" class="v3-led-chip'+(ledState.kr===id?' on':'')+'" onclick="ledFilter(\''+id+'\')">'+esc(id)+'<span class="n">'+n+'</span></button>');
+  });
+  if(counts.idle){
+    chips.push('<button type="button" class="v3-led-chip idle" onclick="ledFilter(\'idle\')">'+esc(ledgerT('空置中','Idle'))+'<span class="n">'+counts.idle+'</span></button>');
+  }
+  const box=$('#ledChips'); if(box)box.innerHTML=chips.join('');
+  const hint=$('#ledHint');
+  if(hint)hint.innerHTML=esc(ledgerT('Agent 写入：','Agent writes: '))
+    +'<code title="'+esc(d.agent_path||'')+'">'+esc(ledShortPath(d.agent_path))+'</code> '
+    +(d.agent_file_exists?esc(ledgerT('已发现有提交','file present')):esc(ledgerT('还没有提交','no entries yet')));
+
+  let rows=entries;
+  if(ledState.kr==='idle')rows=rows.filter(function(e){return e.idle_weeks>0;});
+  else if(ledState.kr!=='all')rows=rows.filter(function(e){return e.kr===ledState.kr;});
+
+  const body=$('#ledBody'); if(!body)return;
+  if(!rows.length){
+    body.innerHTML='<div class="v3-led-empty">'+esc(ledgerT('还没有记录。上面填一行，或者让 Agent 往工作目录的 ledger.jsonl 追一行。','No entries yet. Add one above, or let the agent append a line to ledger.jsonl in its workspace.'))+'</div>';
+    return;
+  }
+  const groups={};
+  rows.forEach(function(e){(groups[e.week]=groups[e.week]||[]).push(e);});
+  const weeks=Object.keys(groups).sort().reverse();
+  body.innerHTML='<table class="v3-led-table"><thead><tr>'
+    +'<th style="width:92px">'+esc(ledgerT('检查周（周一）','Week (Mon)'))+'</th>'
+    +'<th>'+esc(ledgerT('行动 / 假设','Action / hypothesis'))+'</th>'
+    +'<th style="width:82px">'+esc(ledgerT('对应 KR','KR'))+'</th>'
+    +'<th style="width:80px">'+esc(ledgerT('负责人','Owner'))+'</th>'
+    +'<th style="width:188px">'+esc(ledgerT('本周证据','Evidence this week'))+'</th>'
+    +'<th style="width:104px">'+esc(ledgerT('指标变化','Metric moved'))+'</th>'
+    +'<th style="width:108px">'+esc(ledgerT('状态','Status'))+'</th>'
+    +'<th style="width:50px">'+esc(ledgerT('空置','Idle'))+'</th>'
+    +'<th style="width:136px">'+esc(ledgerT('下周阻塞','Blocker'))+'</th>'
+    +'<th style="width:48px"></th></tr></thead><tbody>'
+    +weeks.map(function(w){
+      const list=groups[w];
+      const done=list.filter(function(e){return e.status==='done';}).length;
+      const head='<tr class="v3-led-week"><td colspan="10">'
+        +'<b>'+esc(w)+'</b> '+esc(ledgerT('这一周','week'))+'　'+esc(ledgerT(list.length+' 条',''+list.length+' items'))
+        +(done?'　'+esc(ledgerT('已完成 '+done,''+done+' done')):'')+'</td></tr>';
+      return head+list.map(ledRow).join('');
+    }).join('')
+    +'</tbody></table>';
+}
+function ledRow(e){
+  const human=e.role==='human';
+  const src='<span class="v3-led-src '+(human?'human':'agent')+'">'+esc(human?ledgerT('人工','Human'):ledgerT('Agent','Agent'))+'</span>';
+  const statusCell=human
+    ? '<select class="v3-led-st '+esc(e.status)+'" onchange="ledgerSetStatus(\''+esc(e.id)+'\',this.value)">'
+      +Object.keys(LED_STATUS).map(function(k){return '<option value="'+k+'"'+(k===e.status?' selected':'')+'>'+esc(ledStatusText(k))+'</option>';}).join('')+'</select>'
+    : '<span class="v3-led-st '+esc(e.status)+'">'+esc(ledStatusText(e.status))+'</span>';
+  const idle=e.idle_weeks>0?'<span class="v3-led-idle">'+e.idle_weeks+'</span>':'<span class="led-quiet">0</span>';
+  return '<tr>'
+    +'<td class="time">'+esc(e.week)+'</td>'
+    +'<td class="did"><b>'+esc(e.action||'')+'</b>'
+      +(e.hypothesis?'<div class="hypo">'+esc(ledgerT('假设','if'))+'：'+esc(e.hypothesis)+'</div>':'')+'</td>'
+    +'<td>'+esc(e.kr||'—')+'</td>'
+    +'<td>'+src+'<div class="owner">'+esc(e.owner||'')+'</div></td>'
+    +'<td>'+(e.evidence?esc(e.evidence):'<span class="led-quiet">'+esc(ledgerT('没交','none'))+'</span>')+'</td>'
+    +'<td>'+(e.metric?esc(e.metric):'<span class="led-quiet">—</span>')+'</td>'
+    +'<td>'+statusCell+'</td>'
+    +'<td>'+idle+'</td>'
+    +'<td>'+(e.blocker?esc(e.blocker):'<span class="led-quiet">—</span>')+'</td>'
+    +'<td>'+(human?'<button type="button" class="v3-led-act danger" onclick="ledgerDelete(\''+esc(e.id)+'\')">'+esc(ledgerT('删除','Del'))+'</button>':'<span class="led-quiet">'+esc(ledgerT('只读','ro'))+'</span>')+'</td>'
+    +'</tr>';
+}
+function ledFilter(kr){ledState.kr=kr;renderLedger();}
+function ledShortPath(p){
+  const parts=String(p||'').split('/');
+  return parts.length>2?('…/'+parts.slice(-2).join('/')):String(p||'');
+}
+async function ledgerAdd(){
+  const g=state.goal&&state.goal.goal; if(!g)return;
+  const action=($('#ledAction').value||'').trim();
+  if(!action){toast(ledgerT('先写「行动」','What is the action?'),true);$('#ledAction').focus();return;}
+  const btn=$('#ledAdd'); btn.disabled=true;
+  try{
+    await api('/v3/api/goals/'+encodeURIComponent(g.id)+'/ledger',{method:'POST',body:JSON.stringify({
+      week:($('#ledWeek').value||'').trim(),
+      kr:($('#ledKr').value||'').trim(),
+      owner:($('#ledOwner').value||'').trim(),
+      status:($('#ledStatus').value||'doing'),
+      action:action,
+      hypothesis:($('#ledHypo').value||'').trim(),
+      evidence:($('#ledEvidence').value||'').trim(),
+      metric:($('#ledMetric').value||'').trim(),
+      blocker:($('#ledBlocker').value||'').trim()
+    })});
+    ['#ledAction','#ledHypo','#ledEvidence','#ledMetric','#ledBlocker'].forEach(function(id){$(id).value='';});
+    await loadLedger();
+    toast(ledgerT('已记一条','Added'));
+  }catch(e){toast(e.message,true);}
+  finally{btn.disabled=false;}
+}
+async function ledgerSetStatus(id,status){
+  const g=state.goal&&state.goal.goal; if(!g)return;
+  try{
+    await api('/v3/api/goals/'+encodeURIComponent(g.id)+'/ledger/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({status:status})});
+    await loadLedger();
+  }catch(e){toast(e.message,true);loadLedger();}
+}
+async function ledgerDelete(id){
+  const g=state.goal&&state.goal.goal; if(!g)return;
+  if(!confirm(ledgerT('删掉这条记录？Agent 提交的记录不受影响。','Delete this entry?')))return;
+  try{
+    await api('/v3/api/goals/'+encodeURIComponent(g.id)+'/ledger/'+encodeURIComponent(id),{method:'DELETE'});
+    await loadLedger();
+  }catch(e){toast(e.message,true);}
+}
+
 window.__DEFAULT_CWD={{ default_cwd|tojson }};
 load();
+/* ---- 检查点命令 / 脚本只读查看 + Agent 改脚本（页面无编辑入口） ---- */
+const SRC={goal:'',cid:'',data:null,timer:null};
+function closeSrcView(){if(SRC.timer){clearTimeout(SRC.timer);SRC.timer=null;}const el=$('#srcView');if(el)el.classList.remove('on');}
+async function openSrcView(cid){
+  const g=state.goal&&state.goal.goal;if(!g){return;}
+  SRC.goal=g.id;SRC.cid=cid;SRC.data=null;
+  $('#srcViewBody').innerHTML='<div class="v3-src-note">正在读取…</div>';
+  $('#srcViewTitle').textContent='检查点 '+cid;
+  $('#srcView').classList.add('on');
+  try{
+    const r=await api('/v3/api/goals/'+encodeURIComponent(g.id)+'/checks/'+encodeURIComponent(cid)+'/source');
+    SRC.data=r;renderSrcView();
+  }catch(e){$('#srcViewBody').innerHTML='<div class="v3-src-note">读取失败：'+esc(e.message)+'</div>';}
+}
+function diffHtml(text){
+  return String(text||'').split('\n').map(line=>{
+    const cls=line.startsWith('+')&&!line.startsWith('+++')?'add':(line.startsWith('-')&&!line.startsWith('---')?'del':'');
+    return cls?'<span class="'+cls+'">'+esc(line)+'</span>':esc(line);
+  }).join('\n');
+}
+function renderSrcView(){
+  const r=SRC.data;if(!r)return;
+  const s=r.source||{},c=r.check||{};
+  let h='';
+  h+='<div class="v3-src-kv"><span>类型 '+esc(s.kind==='file'?'脚本文件':'命令')+'</span><span>通过条件 '+esc(c.target||'—')+'</span>';
+  if(s.kind==='file'){
+    h+='<span>路径 <code>'+esc(s.rel||s.path)+'</code></span><span>'+esc(String(s.lines||0))+' 行 · '+esc(String(s.size||0))+' bytes</span><span>更新 '+esc(s.mtime||'—')+'</span><span>sha '+esc(s.sha256||'—')+'</span>';
+  }
+  h+='<span class="v3-src-ro">只读 · 页面不可编辑</span></div>';
+  h+='<div class="v3-src-cmdbar"><code>'+esc(s.cmd||'—')+'</code><button class="v3-link" type="button" onclick="copySrcCmd()">复制命令</button></div>';
+  if(s.note)h+='<div class="v3-src-note">'+esc(s.note)+'</div>';
+  if(s.kind==='file'&&s.content)h+='<label class="v3-gen-label">脚本内容（只读）</label><pre class="v3-src-pre">'+esc(s.content)+'</pre>';
+  if(s.editable&&s.editable.agent){
+    h+='<div class="v3-src-agent"><div class="v3-src-agent-h">让 Agent 改这段脚本</div>'
+      +'<div class="v3-src-agent-hint">用一句自然语言说清要改什么；Agent 在目标工作目录里直接改 '+esc(s.rel||'脚本')+'，改完把 diff 给你复核。页面不提供编辑框。</div>'
+      +'<textarea id="srcAgentText" placeholder="例如：覆盖率阈值不要写死 80，改成读环境变量 COV_MIN，默认 80。"></textarea>'
+      +'<div class="v3-src-agent-row"><span class="st" id="srcAgentSt">还没有提交修改</span><button class="btn primary" type="button" id="srcAgentRun" onclick="runAgentEdit()">让 Agent 改</button></div>'
+      +'<div id="srcAgentOut"></div></div>';
+  }
+  $('#srcViewBody').innerHTML=h;
+  $('#srcViewSub').textContent=s.kind==='file'?('脚本 '+(s.rel||'')+' · 只读 · 改动交给 Agent'):'命令本身 · 只读 · 要改命令用「调整定义」';
+  $('#srcViewFoot').textContent=(s.editable&&s.editable.agent)?'脚本内容页面不可编辑；要改就写一句自然语言，由 Agent 改完返回 diff。':'这里只展示，不改任何内容。';
+}
+function copySrcCmd(){
+  const s=SRC.data&&SRC.data.source;if(!s)return;
+  const text=s.cmd||'';
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(()=>toast('命令已复制'),()=>toast('复制失败，请手动选中',true));}
+  else toast('当前浏览器不支持自动复制，请手动选中',true);
+}
+async function runAgentEdit(){
+  const s=SRC.data&&SRC.data.source;if(!s)return;
+  const btn=$('#srcAgentRun'),st=$('#srcAgentSt'),out=$('#srcAgentOut');
+  const text=($('#srcAgentText')?.value||'').trim();
+  if(!text){toast('先说一句要改什么',true);return;}
+  btn.disabled=true;st.textContent='Agent 正在改脚本…';out.innerHTML='';
+  try{
+    const r=await api('/v3/api/goals/'+encodeURIComponent(SRC.goal)+'/checks/'+encodeURIComponent(SRC.cid)+'/agent-edit',
+      {method:'POST',body:JSON.stringify({instruction:text})});
+    pollSrcJob((r.job||{}).id,st,out,btn,0);
+  }catch(e){st.textContent='提交失败';out.innerHTML='<div class="v3-src-note">'+esc(e.message)+'</div>';btn.disabled=false;}
+}
+function pollSrcJob(jobId,st,out,btn,tries){
+  if(!jobId){st.textContent='任务创建失败';btn.disabled=false;return;}
+  SRC.timer=setTimeout(async()=>{
+    try{
+      const r=await api('/v3/api/goals/'+encodeURIComponent(SRC.goal)+'/checks/'+encodeURIComponent(SRC.cid)+'/agent-edit/'+encodeURIComponent(jobId));
+      const j=r.job||{};
+      if(j.status==='running'){
+        if(tries>150){st.textContent='等了很久还没回来，稍后刷新页面再看';btn.disabled=false;SRC.timer=null;return;}
+        st.textContent='Agent 正在改脚本…（'+((tries+1)*2)+'s）';
+        return pollSrcJob(jobId,st,out,btn,tries+1);
+      }
+      SRC.timer=null;btn.disabled=false;
+      const x=j.result||{};
+      let html='';
+      if(j.error)html+='<div class="v3-src-note">'+esc(j.error)+'</div>';
+      if(x.output)html+='<label class="v3-gen-label">Agent 说明</label><pre class="v3-src-pre diff">'+esc(x.output)+'</pre>';
+      if(x.diff)html+='<label class="v3-gen-label">改动对比</label><pre class="v3-src-pre diff">'+diffHtml(x.diff)+'</pre>';
+      if(j.status!=='done'){st.textContent='Agent 未完成';out.innerHTML=html||('<div class="v3-src-note">'+esc(j.error||'未知错误')+'</div>');return;}
+      st.textContent=x.changed?('已修改 '+(x.rel||'脚本')):'Agent 跑完但没有改动内容';
+      if(x.changed){
+        try{
+          const fresh=await api('/v3/api/goals/'+encodeURIComponent(SRC.goal)+'/checks/'+encodeURIComponent(SRC.cid)+'/source');
+          SRC.data=fresh;renderSrcView();
+          const st2=$('#srcAgentSt'),out2=$('#srcAgentOut');
+          if(st2)st2.textContent=st.textContent;if(out2)out2.innerHTML=html;
+          return;
+        }catch(e){}
+      }
+      out.innerHTML=html;
+    }catch(e){SRC.timer=null;btn.disabled=false;st.textContent='轮询失败：'+e.message;}
+  },2000);
+}
 </script>
 <script>window.__UI_LANG = {{ ui_lang|tojson }};</script>
 <script src="/static/js/ui-i18n.js?v={{ version }}"></script>

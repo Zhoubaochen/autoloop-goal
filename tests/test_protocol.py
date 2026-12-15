@@ -92,8 +92,14 @@ class TestContractPlacement(unittest.TestCase):
         self.assertLess(len(text), 1600, "契约太长，通用 Agent 会把它当另一份需求")
 
     def test_no_double_injection(self):
-        text = with_contract("输出格式：`agent-autoloop`，最后附一个块。")
-        self.assertNotIn("[输出约定 · 必须遵守]", text)
+        """用户自己已经给了围栏约定，就不再追加一份。"""
+        text = with_contract("输出格式：```agent-autoloop，最后附一个块。")
+        self.assertNotIn("[输出约定]", text)
+
+    def test_bare_word_does_not_suppress_contract(self):
+        """正文只是提到 agent-autoloop 这个词（证据说明），不能把约定顶掉。"""
+        text = with_contract("在 agent-autoloop JSON 里附 evidence。")
+        self.assertIn("[输出约定]", text)
 
     def test_repair_prompt_has_no_placeholder(self):
         self.assertNotIn("<KEEP>", REPAIR_PROMPT)
@@ -111,7 +117,7 @@ class TestContractPlacement(unittest.TestCase):
                              system_prompt="[自定义系统提示词]")
         self.assertTrue(text.startswith("[自定义系统提示词]"))
         self.assertIn("[自定义输出约定]", text)
-        self.assertNotIn("[输出约定 · 必须遵守]", text)
+        self.assertNotIn("[输出约定]", text)
 
     def test_system_prompt_sits_before_contract(self):
         text = with_contract("检查构建日志", system_prompt="[自定义系统提示词]\n先看事实。")

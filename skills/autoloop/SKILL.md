@@ -1,14 +1,16 @@
 ---
-name: autoloop-schedule
-description: 当用户说"每天/每周/到点提醒我/定期检查某东西/帮我加个定时任务/删掉那个定时任务/看看定时任务"，或想修改已有定时任务时使用。把自然语言时间换算成 cron，直接调用本机 agent-autoloop 的 HTTP API 创建/修改/删除/查看定时任务，并验证结果后回复用户。
+name: autoloop-goal
+description: 当用户要建/改一个「目标（Goal）」——写清成败标准、配检查点（命令/指标/文件）、看执行轮次和验收结论——或要增删改查自动化的定时任务时使用。直接调用本机 autoloop hub 的 /v3/api/goals 与 /api/rules，把目标定义和检查点真正建好并读回验证；本地无 Agent 时用 mock-agent 轮询应答。
 ---
 
-# agent-autoloop 定时任务助手
+# agent-autoloop 助手
 
-你不只是"告诉用户怎么配"，而是**直接把定时任务建好**：
+你不只是"告诉用户怎么配"，而是**直接把定时任务和目标定义建好**：
 调用本机 `agent-autoloop` hub 的 HTTP API（默认 `http://127.0.0.1:4177`），成功后读回确认。
 
-## 什么时候用
+## 一、定时任务（/api/rules）
+
+### 什么时候用
 
 - 用户要**周期性重复**的事：每天/工作日/每周几/每隔 N 分钟/每月某天。
 - 用户要**持续监控**某个东西（日志、告警、仓库、价格、工单）。
@@ -212,3 +214,120 @@ agent-autoloop try <名>          # 需要 manual
 - **不要建重名规则**：先查，冲突先问。
 - **不要一次建一堆**：用户没要求的周期任务不主动加。
 - **不要写超长 prompt**（>2000 字）：拆成多个规则或让 Agent 读项目里的文档。
+
+# 二、目标与检查点（/v3/api/goals）
+
+定时任务是「到点跑一次」，目标是「怎么算达成」。用户说「把 X 盯住」「定个目标」「验收标准这样改」都在这一节。
+接口都挂在 hub 上，前缀 `/v3/api`；端口取 `config.json` 的 `hub.port`。
+
+## 2.1 先看模板，别从零编检查点
+
+```bash
+curl -s "http://127.0.0.1:<port>/v3/api/templates"
+```
+
+返回每个模板的 `id` / `name` / `outcome` / `checks`。指标类模板有四个：
+`ops-stability`（运维稳定）、`release-quality`（发布质量）、`perf-budget`（性能预算）、`cost-guard`（成本护栏）。
+模板里的 `checks` 形态是 `{id, type, cmd, target, unit?, guardrail?, description}`，直接搬过来，按这个项目改 `cmd` 的取数路径。
+
+`type` 只有三种：`command`（退出码判定）、`metric`（脚本打印一个数，按 `target` 比较）、`file`（文件必须存在且非空）。
+`metric` 的 `cmd` 必须**只打印一个数字**，比较式写在 `target`（`>= 60`、`<= 0`、`= 1`），不许把「低于 60%」这种话写进 target。
+
+## 2.2 建目标
+
+```bash
+POST /v3/api/goals
+{
+  "id": "release-quality-2026q4",          # 小写字母/数字/短横线，建好不能改
+  "title": "把 autoloop 的发布质量盯住（2026 Q4）",
+  "outcome": "发得出去也发得稳：单测全绿、没有未关闭 P0、版本号四处一致、发布说明齐全。",
+  "cwd": "/abs/path/to/repo",              # 必须是已存在的绝对路径，检查点脚本在这里跑
+  "checks": [ ... ],                       # 见上，至少一条
+  "autoArchive": false                     # 可选：全绿自动归档（指标类永不自动归档）
+}
+```
+
+返回 `{"ok": true, "goal": {...}, "evidence": null, "run": null}`，两个指纹在 `goal` 里：
+`goal.snapshot` 是这一版定义的指纹（改任何字段都会变），`goal.contract` 只对检查表做哈希
+（同一张检查表在任何目标里指纹相同，可直接对比）。
+
+## 2.3 改定义 / 改检查点
+
+```bash
+PUT /v3/api/goals/<id>       # body 同创建，整份覆盖
+```
+
+- 待执行、跑过、被打回、**执行中**都能改；改完 `ready` 或保持 `running`，并记一条 `revisions`。
+- 只有两个例外：`verifying` / `reviewing`（验收脚本正在读，几十秒）和 `archived`（归档结论绑定当时契约）。
+- 想换口径又不想动原目标，用 `POST /v3/api/goals/<id>/copy` 复制一份再改。
+
+## 2.4 跑、验、拍板
+
+| 操作 | 调用（都在 `/v3/api/goals/<id>` 下） |
+|---|---|
+| 开始执行一轮 | `POST /run` → `{run_no}` |
+| 按检查点验收 | `POST /verify` |
+| Agent 第二意见（可选） | `POST /review` |
+| 人工确认归档 / 打回 | `POST /approve` / `POST /reject` |
+| 看轮次与证据 | `GET /runs` |
+| 看当前值/进度/预计达成 | `GET /`（goal 里带 `checks[].current`） |
+
+`GET /` 返回 `goal.status`，真实链路是：
+
+`ready` → `running` → `executed`（本轮跑完，等验收）/ `failed`（Agent 侧挂了）
+→ `verifying` → `awaiting_user`（验收 met，等你拍板）/ `not_met`（检查没过）
+→ 拍板后 `archived`（归档）或 `rejected`（打回，回到 `ready` 再跑一轮）。
+
+**`run` 成功只说明 Agent 干完了，不代表达成**；判定只认 `verify` 的结果，归档要人点。
+`awaiting_user` / `not_met` / `failed` 三种状态都能 `PUT` 改定义重跑。
+
+## 2.5 看检查点的命令 / 脚本内容，改脚本只能让 Agent 改
+
+检查点的命令本身可以只读查看；如果命令指向脚本文件，脚本内容也能看，但**页面和接口都不接受
+直接写脚本内容**，改脚本只能让 Agent 按自然语言指令执行（0.22.16 起）。
+
+```bash
+# 只读查看（命令 + 脚本内容）
+GET /v3/api/goals/<id>/checks/<check_id>/source
+# 让 Agent 按一句话改脚本（后台 job）
+POST /v3/api/goals/<id>/checks/<check_id>/agent-edit   -d '{"instruction":"阈值改成读环境变量 COV_MIN，默认 80"}'
+GET  /v3/api/goals/<id>/checks/<check_id>/agent-edit/<job_id>
+```
+
+`source` 返回的关键字段：`source.kind` 是 `command` / `file`；`file` 时会带 `rel`（相对路径）、
+`lines`、`size`、`mtime`、`sha256`（前 16 位）、`content`（超过 4000 行只给前 4000 行并标
+`truncated`）；`source.editable = {page:false, agent:true}` 明确「页面不可改、Agent 可改」。
+命令写成 `python verify_check.py`、`scripts/gate.py`、`"C:\...\.venv\Scripts\python.exe" gate.py`
+都能认出脚本；脚本在目标工作目录之外时直接拒绝展示（`note` 里写原因）。
+
+`agent-edit` 的 job 结果：`result.changed` 为真才有 `result.diff`（unified diff）与
+`before_sha`/`after_sha`；**内容没变化时 `status` 仍是 done，但 `error` 会写「脚本内容没有变化」**，
+别把这种情况当成改成功。Agent 只允许改这一个文件、不许放宽验收口径；它说改了但文件没变，
+以 sha 和 diff 为准。
+
+## 2.6 本地没有真 Agent 时：mock-agent 轮询
+
+hub 自带转发：`GET /api/mock/health`、`GET /api/mock/requests`、`POST /api/mock/requests/<id>/respond`。
+起 mock 服务（仓库里 `scripts/mock_agent.py`，默认 127.0.0.1:4198；hub 侧 agent 配置用 `scripts/mock_icode.py`）：
+
+```bash
+python3 scripts/mock_agent.py --port 4198 &
+```
+
+一轮 `POST /run` 之后，mock-agent 会挂起一条请求等你写响应：
+
+```bash
+curl -s http://127.0.0.1:4198/api/requests
+curl -s -X POST http://127.0.0.1:4198/api/requests/<id>/respond \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"已核对本轮交付：...","mutations":[{"path":"RELEASE.md","operation":"create","source":"write_file"}]}'
+```
+
+`mutations` 是给证据链用的账本，Agent 真改了文件才写，别凭空编。
+
+## 2.7 别做的事
+
+- **别把检查点写成「帮我看看」**：必须能算出数或退出码。
+- **别在 metric 的 cmd 里打印多行**：验收解析第一个数，多行会判失败。
+- **别用不存在的 cwd**：创建直接 400，因为检查点要在那儿跑。
+- **别手改 `demo/goal_v3/<id>/goal.json`**：用 PUT，快照和契约指纹会跟着重算。

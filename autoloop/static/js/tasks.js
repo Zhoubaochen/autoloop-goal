@@ -244,6 +244,11 @@ function clearRuleFieldError(id){
 function ruleFieldError(id, msg){
   const input = document.getElementById(id);
   if(!input) return;
+  // 字段可能在别的步骤里：先把那一步切出来，再定位
+  if(typeof ruleStepOf === 'function' && typeof goRuleStep === 'function'){
+    const step = ruleStepOf(input);
+    if(step && step !== RULE_STEP) goRuleStep(step);
+  }
   let tip = document.getElementById(id + 'Err');
   if(!tip){
     tip = document.createElement('div');
@@ -790,10 +795,10 @@ async function viewJob(id){
     const durText = durSec ? (durSec < 60 ? durSec.toFixed(1)+'s' : Math.floor(durSec/60)+'m '+String(Math.round(durSec%60)).padStart(2,'0')+'s') : '—';
     const artifactN = (d.deliverables && d.deliverables.counts && d.deliverables.counts.confirmed) || 0;
     const jdSummary = '<div class="jd-summary">'
-      + '<div class="jd-kpi"><span>STATUS</span><b class="'+(shownStatus==='failed'?'bad':(shownStatus==='done'?'ok':''))+'">'+esc((shownStatus||'').toUpperCase())+'</b><em>'+esc(triggerTag(j).replace(/<[^>]+>/g,''))+'</em></div>'
-      + '<div class="jd-kpi"><span>DURATION</span><b>'+esc(durText)+'</b><em>'+esc(j.start_label||j.started||'')+'</em></div>'
-      + '<div class="jd-kpi"><span>ROUNDS</span><b>'+rounds.length+'</b><em>hop '+esc(String(j.hop||1))+'</em></div>'
-      + '<div class="jd-kpi"><span>ARTIFACTS</span><b>'+artifactN+'</b><em>confirmed files</em></div>'
+      + '<div class="jd-kpi"><span>状态</span><b class="'+(shownStatus==='failed'?'bad':(shownStatus==='done'?'ok':''))+'">'+esc(({queued:'排队中',running:'运行中',waiting:'等拍板',done:'完成',failed:'失败',stopped:'已停止'})[shownStatus]||shownStatus||'')+'</b><em>'+esc(triggerTag(j).replace(/<[^>]+>/g,''))+'</em></div>'
+      + '<div class="jd-kpi"><span>耗时</span><b>'+esc(durText)+'</b><em>'+esc(j.start_label||j.started||'')+'</em></div>'
+      + '<div class="jd-kpi"><span>轮次</span><b>'+rounds.length+'</b><em>第 '+esc(String(j.hop||1))+' 跳</em></div>'
+      + '<div class="jd-kpi"><span>交付物</span><b>'+artifactN+'</b><em>已确认文件</em></div>'
       + '</div>';
     const footMeta = document.getElementById('jdFootMeta');
     if(footMeta) footMeta.textContent = 'RUN '+j.id+' · ' + (document.documentElement.lang==='en' ? 'every run is archived; closing keeps the evidence' : '每一轮执行都留档，关闭不丢证据');
@@ -1046,6 +1051,10 @@ async function loadConfig(){
     if(bk){ bk.value = (d.backupKeep || 30); if(d.backupKeepLimit) bk.max = d.backupKeepLimit; }
     const ll = document.getElementById('logLevel');
     if(ll){ ll.value = (d.logLevel || 'info'); }
+    const pv = document.getElementById('pythonVenv');
+    if(pv){ pv.value = (d.pythonVenv || ''); }
+    const ct = document.getElementById('checkTimeout');
+    if(ct){ ct.value = (d.checkTimeout || 300); }
     const au = document.getElementById('cfgAuth');
     if(au){ au.value = d.requireAuth ? 'on' : 'off'; }
     const no = document.getElementById('negativeOptions');
@@ -1083,6 +1092,8 @@ async function saveSettings(){
   const bk = document.getElementById('backupKeep');
   const ll = document.getElementById('logLevel');
   const no = document.getElementById('negativeOptions');
+  const pvi = document.getElementById('pythonVenv');
+  const cti = document.getElementById('checkTimeout');
   const max = parseInt(ci.max || 8, 10);
   const n = parseInt(ci.value, 10);
   const days = parseInt(ri.value, 10);
@@ -1101,6 +1112,11 @@ async function saveSettings(){
     ? no.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean) : [];
   if(neg.some(x => x.length > 20)){ toast('单个否定词别超过 20 个字'); return; }
   const lv = ll.value || 'info';
+  const pv = (pvi && pvi.value || '').trim();
+  if(pv && !/^\//.test(pv)){ toast('虚拟环境路径要填绝对路径（以 / 开头），留空表示用系统 python'); return; }
+  const cto = parseInt(cti && cti.value || '300', 10);
+  if(isNaN(cto) || cto < 5 || cto > 86400){
+    toast('检查点超时要在 5 到 86400 秒之间'); return; }
 
   const body = {};
   if(!cfgCache || n !== cfgCache.maxConcurrent) body.maxConcurrent = n;
@@ -1108,6 +1124,8 @@ async function saveSettings(){
   if(!cfgCache || to !== cfgCache.agentTimeout) body.agentTimeout = to;
   if(!cfgCache || keep !== cfgCache.backupKeep) body.backupKeep = keep;
   if(!cfgCache || lv !== (cfgCache.logLevel || 'info')) body.logLevel = lv;
+  if(!cfgCache || pv !== (cfgCache.pythonVenv || '')) body.pythonVenv = pv;
+  if(!cfgCache || cto !== (cfgCache.checkTimeout || 300)) body.checkTimeout = cto;
   const au = document.getElementById('cfgAuth');
   const authOn = !au || au.value !== 'off';
   if(!cfgCache || authOn !== !!cfgCache.requireAuth) body.requireAuth = authOn;

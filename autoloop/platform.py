@@ -21,6 +21,48 @@ from pathlib import Path
 
 IS_WINDOWS = os.name == "nt"
 
+# 服务可能被快捷方式 / 受限 shell 拉起，那种环境的 PATH 里常常没有 System32，
+# 于是 tasklist / taskkill / netstat / powershell 全部「找不到文件」，
+# 停止按钮就退化成「命令行取不到 → 不是我们的进程 → 拒绝停止」。
+# 所以外部命令一律先按名字解析，取不到再按 System32 的固定路径兜底。
+_SYSTEM_ROOT = Path(os.environ.get("SystemRoot") or os.environ.get("windir")
+                    or r"C:\Windows")
+_WIN_EXE_FALLBACK = {
+    "powershell": ["System32/WindowsPowerShell/v1.0/powershell.exe"],
+    "powershell.exe": ["System32/WindowsPowerShell/v1.0/powershell.exe"],
+    "pwsh": ["System32/WindowsPowerShell/v1.0/pwsh.exe"],
+    "pwsh.exe": ["System32/WindowsPowerShell/v1.0/pwsh.exe"],
+    "cmd": ["System32/cmd.exe"],
+    "cmd.exe": ["System32/cmd.exe"],
+    "tasklist": ["System32/tasklist.exe"],
+    "tasklist.exe": ["System32/tasklist.exe"],
+    "taskkill": ["System32/taskkill.exe"],
+    "taskkill.exe": ["System32/taskkill.exe"],
+    "netstat": ["System32/netstat.exe"],
+    "netstat.exe": ["System32/netstat.exe"],
+    "wmic": ["System32/wbem/wmic.exe"],
+    "wmic.exe": ["System32/wbem/wmic.exe"],
+}
+
+
+def _win_exe(name: str) -> str:
+    """把 Windows 外部命令解析成可执行的真实路径（PATH 上没有就查 System32）。"""
+    found = shutil.which(name)
+    if found:
+        return found
+    for rel in _WIN_EXE_FALLBACK.get(str(name).lower(), []):
+        p = _SYSTEM_ROOT / rel
+        if p.is_file():
+            return str(p)
+    return name
+
+
+def _win_argv(argv: list[str]) -> list[str]:
+    """给 subprocess 用的 argv：只把第 0 位（可执行文件）换成解析后的路径。"""
+    if not argv:
+        return argv
+    return [_win_exe(argv[0])] + [str(a) for a in argv[1:]]
+
 
 # ---------------- 进程存活 ----------------
 def pid_alive(pid: int) -> bool:
@@ -66,16 +108,34 @@ def _linux_stat(pid: int) -> tuple[str, int]:
 
 
 def _win_pid_alive(pid: int) -> bool:
-    """Windows 版存活判断：OpenProcess 拿到句柄就说明进程还在。"""
+    """Windows 版存活判断。
+
+    **不能只看 OpenProcess 是否拿到句柄**：进程被 TerminateProcess 之后，
+    只要内核对象还有引用（父进程的 Popen 句柄还没释放），用 pid 依然能
+    OpenProcess 成功。那样「停止后确认进程已退出」会永远等不到 False，
+    停止按钮就会报失败。所以要同时看退出码和等待状态。
+    """
     try:
         import ctypes
+        import ctypes.wintypes as w
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        SYNCHRONIZE = 0x00100000
+        STILL_ACTIVE = 259
+        WAIT_TIMEOUT = 0x00000102
         k32 = ctypes.windll.kernel32
-        h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+                            False, int(pid))
         if not h:
             return False
-        k32.CloseHandle(h)
-        return True
+        try:
+            code = w.DWORD(0)
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return False
+            if code.value != STILL_ACTIVE:
+                return False
+            return k32.WaitForSingleObject(h, 0) == WAIT_TIMEOUT
+        finally:
+            k32.CloseHandle(h)
     except Exception:
         return False
 
@@ -144,7 +204,7 @@ def terminate_group(pid: int, pgid: int = 0, grace: float = 2.0,
             return False
     if IS_WINDOWS:
         try:
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+            subprocess.run(_win_argv(["taskkill", "/PID", str(pid), "/T", "/F"]),
                            capture_output=True, timeout=10)
         except Exception:
             return False
@@ -246,21 +306,75 @@ def process_cmdline(pid: int) -> str:
     except (TypeError, ValueError):
         return ""
     if IS_WINDOWS:
-        try:
-            r = subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}')"
-                 f".CommandLine"],
-                capture_output=True, timeout=10,
-                encoding="utf-8", errors="replace")
-            return (r.stdout or "").strip()
-        except Exception:
-            return ""
+        cmd = _windows_cmdline(pid)
+        if cmd:
+            return cmd
+        # 命令行取不到时退一步：至少把进程映像名拿出来，stop 还能据此判断「是不是 python」
+        return _win_process_name(pid)
     try:
         with open(f"/proc/{pid}/cmdline", "r", encoding="utf-8") as f:
             return f.read().replace("\x00", " ")
     except OSError:
         return ""
+
+
+def _windows_cmdline(pid: int) -> str:
+    """Windows 上取命令行：CIM → wmic 两条路，任一条拿到就返回。"""
+    script = (f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}')"
+              f".CommandLine")
+    for exe in ("powershell", "pwsh"):
+        try:
+            r = subprocess.run(
+                _win_argv([exe, "-NoProfile", "-NonInteractive", "-Command", script]),
+                capture_output=True, timeout=10,
+                encoding="utf-8", errors="replace")
+            out = (r.stdout or "").strip()
+            if out:
+                return out
+        except Exception:
+            continue
+    try:                                  # 老系统（Win10 以前 / 精简版）还有 wmic
+        r = subprocess.run(
+            _win_argv(["wmic", "process", "where", f"ProcessId={pid}",
+                       "get", "CommandLine", "/value"]),
+            capture_output=True, timeout=10,
+            encoding="utf-8", errors="replace")
+        for line in (r.stdout or "").splitlines():
+            line = line.strip()
+            if line.lower().startswith("commandline="):
+                return line.split("=", 1)[1].strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _win_process_name(pid: int) -> str:
+    """进程映像名（python.exe 之类），命令行取不到时的兜底证据。"""
+    try:
+        r = subprocess.run(
+            _win_argv(["tasklist", "/FI", f"PID eq {int(pid)}", "/FO", "CSV", "/NH"]),
+            capture_output=True, timeout=8,
+            encoding="utf-8", errors="replace")
+        first = (r.stdout or "").strip().splitlines()
+        if not first or "INFO:" in first[0]:
+            return ""
+        name = first[0].split(",")[0].strip().strip('"')
+        return name
+    except Exception:
+        return ""
+
+
+def _looks_like_image_name(text: str) -> bool:
+    """判断拿到的到底是「完整命令行」还是「只有映像名」。
+
+    ``process_cmdline`` 在 CIM / wmic 都失败时会退回 ``tasklist`` 的映像名，
+    形如 ``python.exe``：没有空格、没有参数、以 .exe 结尾。调用方据此决定
+    是严格比对命令行，还是降级成「进程名是 python 就放行」。
+    """
+    raw = str(text or "").strip()
+    if not raw or " " in raw or "\t" in raw:
+        return False
+    return raw.lower().endswith(".exe")
 
 
 def process_group(pgid: int, pid: int = 0) -> list[dict]:
@@ -281,7 +395,7 @@ def process_group(pgid: int, pid: int = 0) -> list[dict]:
             return []
         try:
             r = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                _win_argv(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"]),
                 capture_output=True, timeout=8,
                 encoding="utf-8", errors="replace")
             line = (r.stdout or "").strip().splitlines()
@@ -343,7 +457,7 @@ def listen_pids(port: int) -> list[int]:
     pids: set[int] = set()
     if IS_WINDOWS:
         try:
-            r = subprocess.run(["netstat", "-ano"], capture_output=True,
+            r = subprocess.run(_win_argv(["netstat", "-ano"]), capture_output=True,
                                timeout=10, encoding="utf-8", errors="replace")
             for line in (r.stdout or "").splitlines():
                 if f":{port} " not in line or "LISTENING" not in line.upper():
@@ -382,15 +496,25 @@ def stop_pid(pid: int, must_contain: str = "autoloop") -> tuple[bool, str]:
     所以先比对命令行，再 taskkill。
     """
     cmd = process_cmdline(pid)
-    if must_contain and must_contain not in (cmd or ""):
-        return False, f"pid {pid} 不是我们的进程（命令行：{cmd[:80] or '取不到'}）"
+    degraded = ""
+    if must_contain:
+        if cmd and must_contain in cmd:
+            pass                                    # 命令行核对通过
+        elif _looks_like_image_name(cmd):
+            # 命令行取不到，只拿到映像名：python.exe 这类就放行，但把降级写进结果里
+            if cmd.lower().startswith("python"):
+                degraded = "（命令行取不到，按进程名 %s 放行）" % cmd
+            else:
+                return False, f"pid {pid} 不是我们的进程（命令行取不到，进程名：{cmd}）"
+        else:
+            return False, f"pid {pid} 不是我们的进程（命令行：{(cmd or '取不到')[:80]}）"
     if IS_WINDOWS:
         try:
-            r = subprocess.run(["taskkill", "/PID", str(int(pid)), "/F"],
+            r = subprocess.run(_win_argv(["taskkill", "/PID", str(int(pid)), "/F"]),
                                capture_output=True, timeout=15,
                                encoding="utf-8", errors="replace")
             if r.returncode == 0:
-                return True, f"已结束进程 {pid}"
+                return True, f"已结束进程 {pid}{degraded}"
             return False, (r.stderr or r.stdout or "").strip()[:200]
         except Exception as e:
             return False, str(e)
@@ -542,5 +666,5 @@ def decode(raw) -> str:
 def default_shell() -> list[str]:
     """Windows 上跑 shell 命令的默认解释器。"""
     if IS_WINDOWS:
-        return ["cmd.exe", "/c"]
+        return [_win_exe("cmd.exe"), "/c"]
     return ["/bin/sh", "-c"]

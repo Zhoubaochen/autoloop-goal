@@ -38,3 +38,11 @@ Thumbs.db
 # 混沌测试产物
 chaos-report*.json
 chaos-report*.md
+
+# 覆盖率临时产物
+_cov*
+chunk*.txt
+coverage.json
+_svc*
+_mock*
+_p*.json

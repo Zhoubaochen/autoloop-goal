@@ -198,6 +198,27 @@ def normalize_rule_dirs(value) -> list[str]:
     return out
 
 
+def normalize_archive_dirs(value) -> list[str]:
+    """自动归档白名单：只认绝对路径，去空去重、去掉结尾斜杠。
+
+    相对路径一律丢弃而不是补成当前目录——白名单差一个层级就变成"整个盘都允许
+    自动归档"，宁可让用户看着列表是空的。
+    """
+    if value in (None, ""):
+        return []
+    items = [str(x) for x in value] if isinstance(value, (list, tuple)) \
+        else str(value).replace("\r", "\n").split("\n")
+    out: list[str] = []
+    for it in items:
+        d = it.strip()
+        if not d or not os.path.isabs(os.path.expanduser(d)):
+            continue
+        d = d.rstrip("/\\") or d
+        if d not in out:
+            out.append(d)
+    return out
+
+
 def path_under(path: str, root: str) -> bool:
     """path 是否在 root 目录里（含 root 自身）。Windows 下不区分大小写和斜杠。"""
     try:
@@ -721,6 +742,30 @@ def _ever_tokens(home) -> bool:
         return False
 
 
+CHECK_TIMEOUT_DEFAULT = 300
+CHECK_TIMEOUT_MIN = 5
+CHECK_TIMEOUT_MAX = 86400
+
+
+def _check_timeout(value) -> int:
+    """单条检查点的超时秒数：跑一次脚本可能不止 30 秒，所以可配。"""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return CHECK_TIMEOUT_DEFAULT
+    if n <= 0:
+        return CHECK_TIMEOUT_DEFAULT
+    return max(CHECK_TIMEOUT_MIN, min(CHECK_TIMEOUT_MAX, n))
+
+
+def _python_venv(value) -> str:
+    """检查点虚拟环境目录：只做形状校验，存在性在保存时和启动时验。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return str(Path(text).expanduser())
+
+
 @dataclass
 class Config:
     agents: dict = field(default_factory=dict)       # name -> {use, command, timeout}
@@ -742,6 +787,10 @@ class Config:
     require_auth: bool = True                      # hub.requireAuth：是否要求访问口令
     review_agent: str = ""      # 目标复核专用 Agent；空 = 用 default_agent
     review_readonly: bool = True  # 复核 Job 是否在临时只读副本里跑
+    auto_archive: bool = False  # 是否允许「脚本 met 即归档」；默认关闭
+    auto_archive_dirs: list = field(default_factory=list)  # 允许自动归档的工作目录白名单
+    python_venv: str = ""  # 检查点（verify.py 里的命令）默认使用的虚拟环境目录
+    check_timeout: int = CHECK_TIMEOUT_DEFAULT  # 单条检查命令的超时秒数（试跑与正式验收共用）
     system_prompt: str = DEFAULT_SYSTEM_PROMPT  # 全局系统提示词，放在所有任务最前面
     prompt_templates: dict = field(default_factory=default_prompt_templates)  # 四段可维护任务模板
     language: str = "zh"  # 管理端与运行日志默认语言：zh / en（启动时读取）
@@ -795,7 +844,7 @@ class Config:
             system_prompt = DEFAULT_SYSTEM_PROMPT
         else:
             system_prompt = str(raw_system or "").strip()[:MAX_SYSTEM_PROMPT]
-        return cls(
+        cfg = cls(
             agents=agents,
             default_agent_name=str(data.get("defaultAgent") or "").strip(),
             channels=dict(data.get("channels", {}) or {}),
@@ -819,7 +868,14 @@ class Config:
                                        or _ever_tokens(path.parent)),
             review_agent=str(data.get("reviewAgent") or "").strip(),
             review_readonly=bool(data.get("reviewReadonly", True)),
+            auto_archive=bool(data.get("autoArchive", False)),
+            auto_archive_dirs=normalize_archive_dirs(data.get("autoArchiveDirs")),
+            python_venv=_python_venv(data.get("pythonVenv")),
+            check_timeout=_check_timeout(data.get("checkTimeout")),
             system_prompt=system_prompt,
             prompt_templates=prompt_templates,
             language=language,
         )
+        from . import venv as _venv
+        _venv.configure(cfg.python_venv)
+        return cfg

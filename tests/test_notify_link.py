@@ -181,12 +181,17 @@ class TestFallbackBody(unittest.TestCase):
             fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
             old_path = os.environ.get("PATH", "")
             os.environ.update({"PATH": tmp + os.pathsep + old_path, "DISPLAY": ":0"})
-            old_cache = dict(d._DBUS_CACHE)
+            # 不要靠改 _DBUS_CACHE 来“假装没有 D-Bus”：那条缓存带时间戳，
+            # 只置 ok=False 并不生效（_dbus_ok 会按 TTL 重新探测）。麒麟这类
+            # 自带 python3-dbus 的机器上，一旦探到有库就会去真发通知、返回成功，
+            # 假 notify-send 永远不会被调用，测试就红。直接打桩，环境无关。
+            from unittest.mock import patch
             try:
-                d._DBUS_CACHE["ok"] = False        # 强制走降级
-                ch = d.Channel({"type": "desktop"}, cfg())
-                ch.send({"kind": "result", "job": "job_x", "rule": "demo",
-                         "text": "今天的日志没问题"})
+                with patch.object(d, "_dbus_ok", return_value=False), \
+                        patch.object(d, "_try_dbus_notify", return_value=False):
+                    ch = d.Channel({"type": "desktop"}, cfg())
+                    ch.send({"kind": "result", "job": "job_x", "rule": "demo",
+                             "text": "今天的日志没问题"})
                 text = out.read_text(encoding="utf-8")
                 self.assertIn("今天的日志没问题", text)
                 self.assertIn("http://127.0.0.1:4177/?job=job_x", text,
@@ -194,8 +199,6 @@ class TestFallbackBody(unittest.TestCase):
             finally:
                 os.environ["PATH"] = old_path
                 os.environ.pop("DISPLAY", None)
-                d._DBUS_CACHE.clear()
-                d._DBUS_CACHE.update(old_cache)
 
 
 class TestOpenBrowserFallbacks(unittest.TestCase):

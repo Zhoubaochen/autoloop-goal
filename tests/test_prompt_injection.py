@@ -94,7 +94,7 @@ class ExternalFieldTest(_Base):
                    headers=h)
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         job = c.get("/api/jobs", headers=h).get_json()["jobs"][0]
-        self.assertIn("[输出约定 · 必须遵守]", self.kernel.jobs[job["id"]].prompt)
+        self.assertIn("[输出约定]", self.kernel.jobs[job["id"]].prompt)
 
     def test_protocol_fence_in_object_is_broken(self):
         from autoloop.config import Rule, When

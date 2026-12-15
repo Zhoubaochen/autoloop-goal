@@ -512,6 +512,31 @@ def cmd_templates() -> int:
     return 0
 
 
+def cmd_prompt_audit(home: Path, as_json: bool = False, sample: str = "") -> int:
+    """审计当前的提示词拼装层（系统提示词 + 约定 + 纪律），只报不改。"""
+    from . import prompt_audit
+    from .automation import BROWSER_DISCIPLINE
+    from .prompts import DEFAULT_PROMPT_TEMPLATES
+    cfg_path = home / "config.json"
+    cfg = Config.load(cfg_path) if cfg_path.exists() else Config()
+    system_prompt = cfg.system_prompt or ""
+    contract = (cfg.prompt_templates or {}).get("contract") or DEFAULT_PROMPT_TEMPLATES["contract"]
+    discipline = ((cfg.prompt_templates or {}).get("automationDiscipline")
+                  or DEFAULT_PROMPT_TEMPLATES["automationDiscipline"])
+    findings = prompt_audit.audit_stack(
+        system_prompt, contract, discipline, BROWSER_DISCIPLINE, sample or "")
+    if as_json:
+        print(prompt_audit.to_json(findings))
+        return 1 if any(f.level == "P0" for f in findings) else 0
+    if not findings:
+        print("提示词没有明显结构过载。")
+        return 0
+    for f in findings:
+        print(f"[{f.level}] {f.kind} · {f.where}：{f.excerpt}\n       {f.why}")
+    print(f"\n共 {len(findings)} 条；P0 是包裹比正文还重，先删这种。")
+    return 1 if any(f.level == "P0" for f in findings) else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="agent-autoloop",
@@ -564,6 +589,9 @@ def build_parser() -> argparse.ArgumentParser:
     ag.add_argument("action", choices=["list", "doctor"])
     ag.add_argument("name", nargs="?", default="")
     sub.add_parser("templates", help="列出目标验收模板")
+    pa = sub.add_parser("prompt-audit", help="审计提示词结构过载（只报不改）")
+    pa.add_argument("--json", action="store_true", help="输出 JSON")
+    pa.add_argument("--sample", default="", help="用一条真实规则正文配平包裹占比")
     sub.add_parser("up", help="启动常驻服务")
     sub.add_parser("stop", help="停止常驻服务")
     un = sub.add_parser("uninstall", help="删除全部数据与配置")
@@ -590,6 +618,8 @@ def main(argv=None) -> int:
         return cmd_agents(home, args.action, args.name)
     if args.cmd == "templates":
         return cmd_templates()
+    if args.cmd == "prompt-audit":
+        return cmd_prompt_audit(home, args.json, args.sample)
     app = App()
     handlers = {
         "status": lambda: app.cmd_status(),

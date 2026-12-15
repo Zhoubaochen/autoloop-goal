@@ -30,7 +30,7 @@ MAX_HOPS = 8  # 跳数熔断上限，与原版一致
 # 输出约定默认文本；系统参数页可改，但必须保留 agent-autoloop 标记。
 AGENT_CONTRACT = DEFAULT_PROMPT_TEMPLATES["contract"]
 
-CONTRACT_TAIL = """[最后提醒] 结尾必须有 ```agent-autoloop 代码块（没有事项就写 {}）。少了它会被当成没汇报结果。"""
+CONTRACT_TAIL = """[最后提醒] 结尾要有 ```agent-autoloop 块，无事项写 {}。"""
 
 
 def with_contract(prompt: str, has_contract: bool | None = None,
@@ -45,7 +45,9 @@ def with_contract(prompt: str, has_contract: bool | None = None,
     text = (prompt or "").rstrip()
     contract_text = (contract or "").strip() or AGENT_CONTRACT
     if has_contract is None:
-        has_contract = "agent-autoloop" in text or "agent_autoloop" in text
+        # 只认真正的围栏标记，不认正文里“agent-autoloop”这个词：
+        # 证据/纪律说明里都会提到这个词，按词判会把输出约定整段丢掉。
+        has_contract = bool(_PROTO_MARK_RE.search(text))
     if has_contract:
         body = text
     elif not text:

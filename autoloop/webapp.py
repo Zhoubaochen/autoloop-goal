@@ -14,6 +14,8 @@
   PUT    /api/rules/<name>        更新规则
   DELETE /api/rules/<name>        删除规则
   POST   /api/rules/<name>/enabled 启用 / 置为无效（不执行）
+  POST   /api/rules/<name>/pin    置顶 / 取消置顶（置顶的排在最前面）
+  POST   /api/rules/order         拖拽排序（整表顺序一次写盘）
   POST   /api/rules/<name>/copy   复制一条规则（副本默认停用）
   POST   /api/rules/draft         对话式写提示词（调一次 Agent）
   POST   /api/rules/<name>/try    试跑（manual 规则）
@@ -66,6 +68,7 @@ from .deliverables import (collect_chain_deliverables, manifest_payload,
 from .errors import actionable as _actionable
 from .cron_suggest import inspect_cron, suggest_cron
 from .config import (AGENT_TIMEOUT_MAX, BACKUP_KEEP, BACKUP_KEEP_LIMIT, save_filewatch,
+                     CHECK_TIMEOUT_MAX, CHECK_TIMEOUT_MIN,
                      DEFAULT_RETRY_DELAY, FAIL_LIMIT_MAX, RETRY_DELAY_LIMIT,
                      RETRY_LIMIT,
                      DEFAULT_AGENT_TIMEOUT, ICODE_AGENTS, LOG_LEVELS,
@@ -341,6 +344,8 @@ def _validate_rule(body: dict) -> dict:
         raise ValueError("规则应为 JSON 对象")
     name = str(body.get("name") or "").strip() or "未命名任务"
     when = body.get("when") or {}
+    if not isinstance(when, dict):
+        raise ValueError("触发条件（when）应为对象，例如 {\"cron\": \"0 9 * * *\"}")
     cron = str(when.get("cron") or "").strip()
     sources = [str(s) for s in (when.get("sources") or []) if str(s).strip()]
     # 事件类型白名单（_glob_match 支持 *）：文件变化可以只接 created / modified
@@ -472,6 +477,7 @@ def copy_rule_dict(rules: list, name: str, new_name: str | None = None) -> dict:
     rule = copy.deepcopy(src)        # 嵌套的 when 也要独立，别让副本改动串到原规则
     rule["name"] = final_name
     rule["enabled"] = False          # 复制出来先不启用，改完再点启用
+    rule.pop("pinned", None)         # 副本不跟着置顶，免得复制一下就窜到列表最上面
     return rule
 
 _ASYNC_OPS: dict[str, dict] = {}
@@ -996,6 +1002,7 @@ def create_app(source) -> Flask:
         if not isinstance(rule, dict):
             return rule
         r = dict(rule)
+        r["pinned"] = bool(r.get("pinned", False))
         if "enabled" in r:
             r["enabled"] = bool(r["enabled"])
         else:
@@ -1435,7 +1442,6 @@ def create_app(source) -> Flask:
     @app.post("/api/sourceKey")
     def api_source_key():
         """生成/重置 sourceKey：明文只回这一次，config.json 里存明文（它要参与比对）。"""
-        from .authkey import gen_token
         key = gen_token()
         _save_hub(sourceKey=key)
         source.source_key = key
@@ -1469,6 +1475,8 @@ def create_app(source) -> Flask:
             "negativeBuiltin": list(NEGATIVE_WORDS),
             "backupKeep": int(getattr(cfg, "backup_keep", BACKUP_KEEP) or BACKUP_KEEP),
             "backupKeepLimit": BACKUP_KEEP_LIMIT,
+            "pythonVenv": str(getattr(cfg, "python_venv", "") or ""),
+            "checkTimeout": int(getattr(cfg, "check_timeout", 300) or 300),
             "logLevel": str(getattr(cfg, "log_level", "") or ""),
             "logLevels": list(LOG_LEVELS),
             "requireAuth": bool(guard.require_auth),
@@ -1488,7 +1496,7 @@ def create_app(source) -> Flask:
         cfg = source.kernel.config
         supported = ("maxConcurrent", "retentionDays", "agentTimeout",
                      "negativeOptions", "backupKeep", "logLevel", "requireAuth",
-                     "systemPrompt", "promptTemplates")
+                     "systemPrompt", "promptTemplates", "pythonVenv", "checkTimeout")
         if not any(k in body for k in supported):
             return jsonify({"ok": False,
                             "error": "没有可改的配置项（支持 " + " / ".join(supported) + "）"}), 400
@@ -1598,6 +1606,51 @@ def create_app(source) -> Flask:
             cfg.backup_keep = keep
             changed["backupKeep"] = keep
             msgs.append(f"备份保留 {keep} 份，下次启动备份时生效")
+        if "pythonVenv" in body:
+            raw = body.get("pythonVenv")
+            if not isinstance(raw, str):
+                return jsonify({"ok": False, "error": "虚拟环境路径要传文本"}), 400
+            text = raw.strip()
+            if text:
+                path = Path(text).expanduser()
+                if not path.is_absolute():
+                    return jsonify({"ok": False,
+                                    "error": "虚拟环境路径要填绝对路径，例如 /home/me/venv；留空表示用系统 python"}), 400
+                if not path.is_dir():
+                    return jsonify({"ok": False,
+                                    "error": f"虚拟环境目录不存在：{path}"}), 400
+                interp = next((p for p in (path / "bin" / "python3", path / "bin" / "python",
+                                           path / "Scripts" / "python.exe") if p.is_file()), None)
+                if interp is None:
+                    return jsonify({"ok": False,
+                                    "error": f"{path} 不是可用的虚拟环境：找不到 bin/python3 或 Scripts/python.exe"}), 400
+                text = str(path)
+            save_config_value(home_dir(), "pythonVenv", text)
+            cfg.python_venv = text
+            from . import venv as _venv
+            _venv.configure(text)
+            svc = app.extensions.get("goal_v3_service")
+            if svc is not None and hasattr(svc, "set_python_venv"):
+                svc.set_python_venv(text)
+            changed["pythonVenv"] = text
+            msgs.append(f"检查点默认用虚拟环境 {text}，下一次试跑/验收立即生效" if text
+                        else "检查点恢复用系统 python")
+        if "checkTimeout" in body:
+            raw = body.get("checkTimeout")
+            try:
+                n = int(raw)
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "error": "检查点超时要传整数秒"}), 400
+            if n < CHECK_TIMEOUT_MIN or n > CHECK_TIMEOUT_MAX:
+                return jsonify({"ok": False,
+                                "error": f"检查点超时要在 {CHECK_TIMEOUT_MIN}～{CHECK_TIMEOUT_MAX} 秒之间"}), 400
+            save_config_value(home_dir(), "checkTimeout", n)
+            cfg.check_timeout = n
+            svc = app.extensions.get("goal_v3_service")
+            if svc is not None and hasattr(svc, "set_check_timeout"):
+                svc.set_check_timeout(n)
+            changed["checkTimeout"] = n
+            msgs.append(f"检查点超时 {n} 秒，下一次试跑/验收立即生效")
         if "logLevel" in body:
             lv = str(body.get("logLevel") or "").strip().lower()
             if lv not in LOG_LEVELS:
@@ -2013,6 +2066,9 @@ def create_app(source) -> Flask:
             if _role() != "admin":
                 r = _public_view_of_rule(r)
             out.append(r)
+        # 置顶排最前，组内保持 rules.json 里的顺序（拖拽排序改的就是文件顺序）。
+        # sort 是稳定排序，所以这里不会打乱同组相对次序。
+        out.sort(key=lambda r: 0 if isinstance(r, dict) and r.get("pinned") else 1)
         return jsonify({"rules": out})
 
     @app.post("/api/rules/<name>/enabled")
@@ -2037,6 +2093,82 @@ def create_app(source) -> Flask:
         return jsonify({"ok": True, "enabled": enabled,
                         "message": ("已启用，下一次到点就会执行" if enabled
                                     else "已置为无效，不再排期（配置和记录都保留）")})
+
+    @app.post("/api/rules/<name>/pin")
+    def api_rules_pin(name: str):
+        """置顶 / 取消置顶。
+
+        置顶不只是打个标记：把这条规则挪到 rules.json 最前面，所以置顶组里
+        最新置顶的排最上；取消置顶时它会自然落到普通组的最前面。
+        """
+        body = request.get_json(silent=True) or {}
+        if "pinned" not in body:
+            return jsonify({"ok": False, "error":
+                            "缺少 pinned（true/false）。下一步：请求体带上 pinned: true 或 false。"}), 400
+        pinned = bool(body.get("pinned"))
+        data = _read_rules_file(rules_path)
+        rules = data["rules"]
+        idx = next((i for i, r in enumerate(rules)
+                    if isinstance(r, dict) and str(r.get("name")) == name), None)
+        if idx is None:
+            return jsonify({"ok": False, "error": f"规则 {name} 不存在"}), 404
+        rule = rules.pop(idx)
+        if pinned:
+            rule["pinned"] = True
+            rules.insert(0, rule)
+        else:
+            rule.pop("pinned", None)
+            rules.insert(0, rule)      # 取消置顶后落在普通组最前面，不会跳到列表末尾
+        data["rules"] = rules
+        _write_rules_file(rules_path, data)
+        reload_kernel()
+        return jsonify({"ok": True, "pinned": pinned,
+                        "message": "已置顶，排在任务列表最前面" if pinned else "已取消置顶"})
+
+    @app.post("/api/rules/order")
+    def api_rules_order():
+        """拖拽排序：一次把整张表的顺序写回 rules.json。
+
+        只按传进来的名字重排，**不认识的规则原样留在末尾**——页面里有筛选时
+        只提交看得见的那部分顺序也不会把别的规则弄丢。
+        请求体：`{"order": ["规则 A", "规则 B", ...], "pinned": {"规则 A": true}}`
+        （pinned 可省略；带了就一并更新置顶状态）
+        """
+        body = request.get_json(silent=True) or {}
+        order = body.get("order")
+        if not isinstance(order, list) or not order:
+            return jsonify({"ok": False, "error":
+                            "缺少 order（规则名数组）。下一步：请求体带上 order: [\"规则 A\", \"规则 B\"]。"}), 400
+        data = _read_rules_file(rules_path)
+        rules = data["rules"]
+        by_name = {str(r.get("name")): r for r in rules if isinstance(r, dict)}
+        seen, unknown = [], []
+        for raw in order:
+            n = str(raw)
+            if n in by_name:
+                if n not in seen:
+                    seen.append(n)
+            elif n:
+                unknown.append(n)
+        missing = [n for n in by_name if n not in seen]
+        if unknown:
+            return jsonify({"ok": False, "error":
+                            "这些规则不存在：" + "、".join(unknown[:5])}), 404
+        pinned_map = body.get("pinned")
+        if isinstance(pinned_map, dict):
+            for n, v in pinned_map.items():
+                if n not in by_name:
+                    continue
+                if v:
+                    by_name[n]["pinned"] = True
+                else:
+                    by_name[n].pop("pinned", None)
+        data["rules"] = ([by_name[n] for n in seen]
+                         + [by_name[n] for n in missing]
+                         + [r for r in rules if not isinstance(r, dict)])
+        _write_rules_file(rules_path, data)
+        reload_kernel()
+        return jsonify({"ok": True, "count": len(seen) + len(missing)})
 
     @app.post("/api/rules/<name>/copy")
     def api_rules_copy(name: str):
@@ -2302,6 +2434,9 @@ def create_app(source) -> Flask:
         # 老接口调用方可能不带 visibility；不能因为改个提示词就把公开规则收回私有
         if "visibility" not in body:
             rule["visibility"] = _rule_visibility(old)
+        # 置顶是列表属性，不在编辑表单里；改提示词不能顺手把它取消掉
+        if old.get("pinned"):
+            rule["pinned"] = True
         # to 已从表单下线（内核本来也不按它投递），但老规则里的值别因为改个提示词就丢了
         if "to" not in body:
             rule["to"] = str(old.get("to") or "agent")
@@ -2981,7 +3116,7 @@ def create_app(source) -> Flask:
             public = _public_rule_names()
             jobs_iter = [j for j in jobs_iter if _can_see_job(j)]
         daily = {k: {"date": k, "label": k[5:], "done": 0, "failed": 0,
-                     "cancelled": 0, "other": 0, "total": 0} for k in day_keys}
+                     "cancelled": 0, "waiting": 0, "other": 0, "total": 0} for k in day_keys}
 
         by_rule: dict[str, dict] = {}
         by_trigger: dict[str, dict] = {}
@@ -2999,6 +3134,8 @@ def create_app(source) -> Flask:
                 d["total"] += 1
                 if j.status in ("done", "failed", "cancelled"):
                     d[j.status] += 1
+                elif j.status == "waiting":
+                    d["waiting"] += 1
                 else:
                     d["other"] += 1
             if key == today.isoformat():

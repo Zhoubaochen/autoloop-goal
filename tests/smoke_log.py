@@ -176,7 +176,7 @@ check("agent-autoloop" in with_contract("检查构建日志"), "契约里没有�
 check(with_contract(with_contract("检查构建日志")) == with_contract("检查构建日志"),
       "契约被重复追加")
 custom = "请按 ```agent-autoloop 块返回"
-check(custom in with_contract(custom) and "[输出约定 · 必须遵守]" not in with_contract(custom),
+check(custom in with_contract(custom) and "[输出约定]" not in with_contract(custom),
       "用户自己写过约定时不该重复注入约定正文")
 
 job, err = run_case({"echoer": {"use": "command", "command": ["python3", "-c", "print('ok')"]}},

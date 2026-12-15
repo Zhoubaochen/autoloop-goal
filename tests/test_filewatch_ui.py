@@ -518,7 +518,9 @@ class IngressPlacementTest(unittest.TestCase):
             self.assertIn(frag, settings)
 
     def test_rule_modal_points_to_settings(self):
-        self.assertIn("已统一放在「系统参数 → 外部事件入口」", self.html)
+        # 0.20.28：外部事件入口的设置仍在系统参数页，弹层里只留一个跳转，不重复讲规则
+        # 单页版只留一行指路，不再重复写规则说明
+        self.assertIn("白名单 / 限流在系统参数里配", self.html)
         # 投递台账是自己加的，用户明确不要，界面上不该再出现
         self.assertNotIn('id="f_audit"', self.html)
         self.assertNotIn("最近投递", self.html)
@@ -588,16 +590,21 @@ class RuleFormModeTest(unittest.TestCase):
         self.assertIn("要给至少一个目录", body)
 
     def test_form_sections_are_labelled(self):
-        # 0.6.6：表单按用途分 5 组，必填/可选都有标记，不再有「去顶部配」这种失效指引
-        for sec in ("1 · 这是条什么规则", "2 · 什么时候跑", "3 · 让它做什么",
-                    "4 · 谁来跑、在哪跑", "5 · 失败与并发"):
-            self.assertIn(sec, self.html)
-        self.assertNotIn("扫描间隔在本页顶部调", self.html)
+        # 0.20.29：单页三块 —— 必填 / 可选 / 更多设置；小字注释收掉，可见范围挪进折叠区
+        self.assertIn('<div class="blk-h"><i></i>必填</div>', self.html)
+        self.assertIn("可选 · 谁来跑、在哪跑", self.html)
+        self.assertIn("更多设置", self.html)
+        self.assertIn('id="advBox"', self.html)
         self.assertIn('class="req"', self.html)
         self.assertIn('class="opt"', self.html)
-        # 手动试跑跟 cron 放一起，高级组里只剩并发
         self.assertIn("允许在列表里点「试跑」", self.html)
-        self.assertIn("toggleAdv()", self.html)
+        # 可见范围不再排在第一，藏在「更多设置」里
+        vis = self.html.index('id="f_visibility"')
+        name = self.html.index('id="f_name"')
+        self.assertGreater(vis, name)
+        # 老的分区编号与向导都删了
+        self.assertNotIn("1 · 这是条什么规则", self.html)
+        self.assertNotIn('data-step="1"', self.html)
 
     def test_prompt_is_required_and_new_rule_defaults_to_manual(self):
         body = self._fn("saveRule")

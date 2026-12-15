@@ -242,6 +242,9 @@ def main() -> int:
     verdict = "met" if results and all(r["status"] == "pass" for r in results) else "not_met"
     evidence = {
         "checks": results,
+        # 留个执行者指纹：查「no module named」时先看这条命令到底跑在哪个 python 上
+        "python": sys.executable,
+        "virtual_env": os.environ.get("VIRTUAL_ENV", ""),
         "verdict": verdict,
         "reason": "检查全部通过。" if verdict == "met" else "至少一项检查未通过。",
     }

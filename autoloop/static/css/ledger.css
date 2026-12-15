@@ -209,6 +209,19 @@ tr:hover td{background:#FBF8EE}
    之前这条没限身份，宽屏下「操作」列被算成 0 宽，按钮溢出到表格外被裁掉 */
 body.guest .ruletable col.admin-only{visibility:collapse}
 .ruletable td,.ruletable th{white-space:nowrap}
+/* 拖拽排序 + 置顶：左侧把手只在管理端出现，行本身默认不可拖（否则文字选不中） */
+.ruletable .dragh{display:inline-block;width:16px;margin-right:6px;color:var(--faint);
+  font-family:"Fragment Mono",monospace;font-size:11px;letter-spacing:-.08em;cursor:grab;
+  user-select:none;vertical-align:middle;opacity:.55;transition:opacity .12s,color .12s}
+.ruletable .dragh:hover{opacity:1;color:var(--ink-2)}
+.ruletable .dragh:active{cursor:grabbing}
+.ruletable tr.pinned{background:var(--blue-soft)}
+.ruletable tr.pinned td.rule-name{border-left:2px solid var(--blue)}
+.ruletable tr.dragging{opacity:.5}
+.ruletable tr.drop-above td{box-shadow:inset 0 2px 0 var(--blue)}
+.ruletable tr.drop-below td{box-shadow:inset 0 -2px 0 var(--blue)}
+.ruletable tr.drop-above,.ruletable tr.drop-below{background:var(--surface-2)}
+.ruletable .pin-tag{background:var(--blue);color:#fff;border-color:var(--blue)}
 .rulecard{border:0!important;border-bottom:1px solid var(--line)!important;padding:14px 0!important}
 .rulefilter input,.rulefilter select{height:32px;font-size:10px}
 
@@ -295,7 +308,7 @@ body.guest .ruletable col.admin-only{visibility:collapse}
 }
 
 /* ---------- 新建规则：宽版双栏 ---------- */
-.rule-modal{max-width:1120px!important;width:calc(100vw - 80px);max-height:calc(100vh - 60px);overflow:auto;padding:26px 30px 20px}
+.rule-modal{max-width:1120px!important;width:calc((100vw - 80px)/var(--ui-zoom));max-height:calc((100vh - 60px)/var(--ui-zoom));overflow:auto;padding:26px 30px 20px}
 .rule-modal-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding-bottom:14px}
 .rule-modal-head .eyebrow{margin-bottom:7px}
 .rule-modal-head h3{margin:0;font-size:32px;line-height:1}
@@ -363,7 +376,7 @@ body.guest .ruletable col.admin-only{visibility:collapse}
 .term-fold{border-radius:0!important;border-color:var(--line)!important;background:var(--surface)!important}
 .term-fold summary{background:var(--surface-2)!important}
 @media(max-width:700px){.jd-summary{grid-template-columns:1fr 1fr}.jd-kpi:nth-child(2){border-right:0}.jd-kpi:nth-child(-n+2){border-bottom:1px solid var(--line)}}
-#jobMask .modal{display:flex;flex-direction:column;height:calc(100vh - 56px);max-height:calc(100vh - 56px)}
+#jobMask .modal{display:flex;flex-direction:column;height:calc((100vh - 56px)/var(--ui-zoom));max-height:calc((100vh - 56px)/var(--ui-zoom))}
 #jobMask .modal #jobDetail{flex:1;min-height:0;overflow:auto;padding-right:6px;scrollbar-width:thin}
 #jobMask .modal .foot{flex:none;position:static;margin:10px 0 0;padding-top:12px;border-top:1px solid var(--line);background:var(--surface)}
 .modal-eyebrow{font-family:"Fragment Mono",monospace;font-size:7.5px;letter-spacing:.14em;color:var(--muted);margin-bottom:5px}
@@ -447,9 +460,13 @@ body.guest .ruletable col.admin-only{visibility:collapse}
 }
 
 /* ---------- 宽屏整体放大，解决高分辨率下字号偏小 ---------- */
-@media (min-width:1500px){ body{zoom:1.10} }
-@media (min-width:1800px){ body{zoom:1.25} }
-@media (min-width:2200px){ body{zoom:1.40} }
+:root{--ui-zoom:1}
+/* 宽屏缩放：body 上的 zoom 是物理倍率，但 vh/vw 仍按未缩放视口计算，
+   所以缩放后的 100vh 会变成 1.25 倍视口高——弹层写 height:calc(100vh - 56px) 就会顶出屏幕，
+   底部按钮（关闭/次要操作）看不到。凡是在弹层里用视口高度，必须除以 --ui-zoom。 */
+@media (min-width:1500px){ body{zoom:1.10} :root{--ui-zoom:1.10} }
+@media (min-width:1800px){ body{zoom:1.25} :root{--ui-zoom:1.25} }
+@media (min-width:2200px){ body{zoom:1.40} :root{--ui-zoom:1.40} }
 
 /* ---------- 提高浅色工作区文字对比度 ---------- */
 :root{

@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -108,6 +109,20 @@ class GoalStore:
         self._atomic_write(self.run_dir(goal_id, run_no) / "run.json", run)
         return run
 
+    def clear_runs(self, goal_id: str) -> int:
+        """删掉这个目标的全部轮次目录（run.json / evidence.json / verify.py / 快照）。
+
+        改口径后旧轮次的判定绑的是旧契约，留着会和现在的定义对不上账，
+        所以调整定义时整段清掉、run_no 归零，而不是复制一个新目标。
+        返回被清掉的轮次数。
+        """
+        runs_dir = self.goal_dir(goal_id) / "runs"
+        if not runs_dir.is_dir():
+            return 0
+        nums = [p for p in runs_dir.iterdir() if p.is_dir() and p.name.isdigit()]
+        shutil.rmtree(runs_dir)
+        return len(nums)
+
     def latest_run_no(self, goal_id: str) -> int:
         runs = self.goal_dir(goal_id) / "runs"
         if not runs.is_dir():
@@ -175,6 +190,21 @@ class GoalStore:
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
     @staticmethod
+    def contract_fingerprint(checks: Any) -> str:
+        """契约指纹：只对验收检查本身做哈希。
+
+        `snapshot` 混了 id/title/cwd，改个名字就变，没法拿来比契约；这个指纹不看
+        标题和工作目录，同一条检查表在任何目标里指纹都相同，人可以把两次归档的
+        契约放在一起核对。
+        """
+        try:
+            body = GoalStore.normalise_checks(checks)
+        except ValueError:
+            body = checks if isinstance(checks, list) else []
+        raw = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
     def normalise_checks(checks: Any) -> list[dict]:
         if not isinstance(checks, list) or not checks:
             raise ValueError("至少需要一条检查")
@@ -207,8 +237,11 @@ class GoalStore:
             if not isinstance(deps, list):
                 raise ValueError(f"{cid}: dependsOn 必须是数组")
             deps = [str(x).strip() for x in deps if str(x).strip()]
+            unit = str(item.get("unit") or "").strip()[:12]
+            guard = str(item.get("guardrail") or "").strip()[:300]
             out.append({"id": cid, "type": kind, "cmd": cmd,
-                        "target": target, "description": desc, "dependsOn": deps})
+                        "target": target, "description": desc, "dependsOn": deps,
+                        "unit": unit, "guardrail": guard})
         known = {c["id"] for c in out}
         for c in out:
             missing = [d for d in c["dependsOn"] if d not in known]
@@ -262,21 +295,28 @@ class GoalStore:
             "outcome": outcome,
             "cwd": str(cwd_path.resolve()),
             "checks": checks,
+            "autoArchive": bool(data.get("autoArchive")),
             "created_at": now,
             "updated_at": now,
             "status": "ready",
             "snapshot": "",
+            "contract": "",
             "run_no": 0,
         }
         goal["snapshot"] = self.snapshot(goal)
+        goal["contract"] = self.contract_fingerprint(goal["checks"])
         self._atomic_write(self.snapshot_path(goal_id), {
             "id": goal["id"], "title": goal["title"], "outcome": goal["outcome"],
             "cwd": goal["cwd"], "checks": goal["checks"], "snapshot": goal["snapshot"],
+            "contract": goal["contract"],
             "created_at": goal["created_at"],
         })
         return self.save_goal(goal)
 
     def payload(self, goal: dict) -> dict:
+        # 老目标没有 contract 字段：只补在返回体里，不回写盘
+        if not goal.get("contract"):
+            goal["contract"] = self.contract_fingerprint(goal.get("checks"))
         run_no = self.latest_run_no(goal["id"])
         run = self.read_run(goal["id"], run_no) if run_no else None
         evidence = None
