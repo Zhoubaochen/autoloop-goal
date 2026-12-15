@@ -252,7 +252,7 @@ function render(){
   if(S.view==='projects'){renderProjects();}
   else if(S.view==='dash'){renderDash();}
   else {renderTicket();}
-  $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():renderSheet()):'';
+  $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():S.sheet==='ticketEdit'?renderEditSheet():renderSheet()):'';
   renderCrumb();
   const sel=$('actorSelect');
   if(sel.options.length!==S.users.length){
@@ -360,7 +360,7 @@ function renderTicket(){
     </div>
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
       <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.length}/${p.budget||3}</span>
-      <button class="btn" type="button" onclick="toast('编辑工单面板未接')">${T('编辑工单','Edit ticket')}</button>
+      <button class="btn" type="button" onclick="openTicketEdit()">${T('编辑工单','Edit ticket')}</button>
       ${srcOf(t)&&t.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()">${T('同步','Sync')}</button>`:''}
       <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${t.status==='merged'?'disabled':''}>${T('再跑一轮','Run again')}</button>
       <button class="btn primary" type="button" onclick="openSheet()" ${t.status==='merged'?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
@@ -588,6 +588,43 @@ function sayErr(e){
   S.errcode=e.code||'';S.errmsg=e.message;S.errhint=e.hint||'';
   const box=$('view');const d=document.createElement('div');d.innerHTML=errorBlock(S.errcode||'error',e.message,e.hint||'');
   box.insertBefore(d.firstChild,box.firstChild);
+}
+
+/* ---------- 编辑工单面板 ---------- */
+function renderEditSheet(){
+  const t=S.detail||{};
+  return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeEditSheet()"><div class="fx-sheet">
+    <div class="sh"><h2>${T('编辑工单','Edit ticket')} ${esc(t.id||'')}</h2>
+      <div class="sub">${esc(t.status?L(t.status):'')}</div></div>
+    <div class="fx-form" style="padding:4px 20px 0">
+      <label>${T('标题','Title')}</label>
+      <input id="eTitle" value="${esc(t.title||'')}">
+      <label>${T('说明','Brief')}</label>
+      <textarea id="eBrief" style="min-height:88px">${esc(t.brief||'')}</textarea>
+      <label>${T('验收条件','Acceptance')}</label>
+      <textarea id="eAc" style="min-height:66px">${esc((t.acceptance||[]).join('\n'))}</textarea>
+    </div>
+    ${S.errcode?errorBlock(S.errcode,S.errmsg||S.errcode,S.errhint||''):''}
+    <div class="sf"><button class="btn" type="button" onclick="closeEditSheet()">${T('取消','Cancel')}</button>
+      <button class="btn primary" type="button" onclick="saveTicketEdit()">${T('保存','Save')}</button></div>
+  </div></div>`;
+}
+function openTicketEdit(){
+  const st=(S.detail||{}).status||'';
+  if(['implementing','ci_running','reviewing','merged'].includes(st)){
+    toast(T('跑动中或已合并的工单不能改','Cannot edit now'));return;
+  }
+  S.sheet='ticketEdit';S.errcode='';render();
+}
+function closeEditSheet(){S.sheet=false;S.errcode='';render();}
+function saveTicketEdit(){
+  const ac=$('eAc').value.split('\n').map(s=>s.trim()).filter(Boolean);
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}`,
+      {method:'PATCH',body:JSON.stringify({
+        title:$('eTitle').value.trim(),brief:$('eBrief').value.trim(),acceptance:ac,actor:S.actor})})
+    .then(()=>{S.sheet=false;S.errcode='';toast(T('工单已保存','Saved'));
+      return Promise.all([loadTicket(),loadProject()]);})
+    .catch(e=>{S.errcode=e.code||'ticket_save_failed';S.errmsg=e.message;S.errhint=e.hint||'';render();});
 }
 
 /* ---------- 动作 ---------- */
