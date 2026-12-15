@@ -1,0 +1,206 @@
+"""软件工厂的 Flask 蓝图；只做 HTTP 装配，执行逻辑在 service。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from flask import Blueprint, current_app, jsonify, make_response, render_template, request
+
+from autoloop import __version__
+from autoloop import i18n
+from autoloop.config import home_dir
+from autoloop.security import role_allows
+
+from .service import FactoryError, FactoryService
+
+bp = Blueprint("factory", __name__, url_prefix="/factory")
+
+
+def _svc() -> FactoryService:
+    key = "factory_service"
+    if key in current_app.extensions:
+        return current_app.extensions[key]
+    source = current_app.extensions.get("al_source")
+    cfg = getattr(source, "config", None)
+    agent_name = cfg.default_agent() if cfg else ""
+    agents = getattr(cfg, "agents", {}) if cfg else {}
+    agent_cfg = dict(agents.get(agent_name) or {}) if agent_name else {}
+    timeout = int(agent_cfg.get("timeout") or 3600)
+    root = Path(current_app.config.get("FACTORY_HOME") or (home_dir() / "factory"))
+    svc = FactoryService(
+        root, agent_cfg=agent_cfg, agent_name=agent_name, timeout=timeout,
+        check_timeout=int(getattr(cfg, "check_timeout", 300) or 300),
+        python_venv=str(getattr(cfg, "python_venv", "") or ""),
+        agents=dict(agents or {}),
+    )
+    current_app.extensions[key] = svc
+    return svc
+
+
+def _role() -> str:
+    return str(request.environ.get("al_role") or "admin")
+
+
+def _actor() -> str:
+    """当前操作人。多机多人时由前端带 X-Factory-Actor，缺省是 local（单机兼容）。"""
+    raw = request.headers.get("X-Factory-Actor")
+    if not raw:
+        payload = request.get_json(silent=True)
+        if isinstance(payload, dict):
+            raw = payload.get("actor")
+    if not raw:
+        raw = request.args.get("actor")
+    return str(raw or "local").strip()[:64] or "local"
+
+
+def _deny():
+    return jsonify({"ok": False, "error": "当前角色没有这个操作权限"}), 403
+
+
+def _error(exc: Exception):
+    if isinstance(exc, FactoryError):
+        return jsonify({"ok": False, **exc.as_dict()}), exc.status
+    if isinstance(exc, KeyError):
+        message = str(exc.args[0]) if exc.args else "对象不存在"
+        return jsonify({"ok": False, "code": "missing", "error": message,
+                        "hint": "刷新列表后再试"}), 404
+    return jsonify({"ok": False, "code": "invalid", "error": str(exc), "hint": ""}), 400
+
+
+@bp.before_request
+def _guard():
+    role = _role()
+    if request.path in {"/factory", "/factory/"}:
+        if role not in ("admin", "operator", "reviewer", "viewer"):
+            return _deny()
+        return None
+    if request.path.startswith("/factory/api/"):
+        if not role_allows(role, request.method, request.path):
+            return _deny()
+    return None
+
+
+@bp.get("/")
+def page():
+    resp = make_response(render_template("factory.html",
+                                         current_role=_role(),
+                                         version=__version__,
+                                         ui_lang=i18n.get_language()))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
+
+
+@bp.get("/api/projects")
+def api_projects():
+    return jsonify({"ok": True, "projects": _svc().list_projects()})
+
+
+@bp.get("/api/users")
+def api_users():
+    return jsonify({"ok": True, "users": _svc().list_users(), "actor": _actor()})
+
+
+@bp.put("/api/users")
+@bp.post("/api/users")
+def api_save_users():
+    payload = request.get_json(silent=True) or {}
+    try:
+        users = _svc().save_users(payload.get("users") if isinstance(payload, dict) else payload)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "users": users})
+
+
+@bp.post("/api/projects")
+def api_create_project():
+    try:
+        project = _svc().create_project(request.get_json(silent=True) or {}, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "project": project})
+
+
+@bp.get("/api/projects/<pid>")
+def api_project(pid: str):
+    try:
+        project = _svc().get_project(pid)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "project": project,
+                    "metrics": _svc().metrics(pid)})
+
+
+@bp.patch("/api/projects/<pid>")
+@bp.put("/api/projects/<pid>")
+def api_update_project(pid: str):
+    try:
+        project = _svc().update_project(pid, request.get_json(silent=True) or {})
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "project": project})
+
+
+@bp.post("/api/projects/<pid>/tickets")
+def api_create_ticket(pid: str):
+    try:
+        ticket = _svc().create_ticket(pid, request.get_json(silent=True) or {}, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "ticket": ticket})
+
+
+@bp.get("/api/projects/<pid>/tickets/<tid>")
+def api_ticket(pid: str, tid: str):
+    try:
+        payload = _svc().get_ticket(pid, tid)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **payload})
+
+
+@bp.patch("/api/projects/<pid>/tickets/<tid>")
+@bp.put("/api/projects/<pid>/tickets/<tid>")
+def api_update_ticket(pid: str, tid: str):
+    try:
+        ticket = _svc().update_ticket(pid, tid, request.get_json(silent=True) or {})
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "ticket": ticket})
+
+
+@bp.post("/api/projects/<pid>/tickets/<tid>/attempts")
+def api_attempt(pid: str, tid: str):
+    try:
+        payload = _svc().start_attempt(pid, tid, request.get_json(silent=True) or {}, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **payload})
+
+
+@bp.get("/api/projects/<pid>/tickets/<tid>/precheck")
+def api_precheck(pid: str, tid: str):
+    try:
+        rows = _svc().prechecks(pid, tid, _actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "prechecks": rows, "actor": _actor()})
+
+
+@bp.post("/api/projects/<pid>/tickets/<tid>/review")
+def api_human_review(pid: str, tid: str):
+    payload = request.get_json(silent=True) or {}
+    try:
+        ticket = _svc().human_review(pid, tid, payload.get("decision") or "",
+                                     payload.get("note") or "", actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "ticket": ticket})
+
+
+@bp.post("/api/projects/<pid>/tickets/<tid>/merge")
+def api_merge(pid: str, tid: str):
+    try:
+        payload = _svc().merge(pid, tid, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **payload})

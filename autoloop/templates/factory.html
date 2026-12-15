@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>软件工厂</title>
+<link rel="stylesheet" href="/static/css/base.css?v={{ version }}">
+<link rel="stylesheet" href="/static/css/mock.css?v=0.19.71">
+<link rel="stylesheet" href="/static/css/ledger.css?v={{ version }}">
+<link rel="stylesheet" href="/static/css/theme-v1.css?v={{ version }}">
+<style>
+.f-shell{max-width:none;margin:0;padding:0}
+.fx-card{background:var(--surface);border:1px solid var(--line);border-radius:2px}
+.fx-ch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px 10px}
+.fx-ch h2{font-size:15.5px;margin:0;font-weight:500;line-height:1.4}
+.fx-cb{padding:14px 18px 16px}
+.fx-title{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:14px}
+.fx-title h1{font-size:23px;margin:0 0 6px;font-weight:600;letter-spacing:.2px}
+.fx-meta{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.fx-meta b{color:var(--ink);font-weight:500}
+.fx-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:4px}
+.fx-tools .btn{white-space:nowrap}
+.fx-net{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.fx-net b{color:var(--ink);font-weight:500}
+.fx-net a{color:var(--blue);text-decoration:none;font-size:12.5px}
+.fx-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:16px 0}
+.fx-kpi{background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:14px 18px}
+.fx-kpi label{display:block;font-size:11.5px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-family:"Fragment Mono",monospace;margin-bottom:6px}
+.fx-kpi .v{font-size:30px;font-weight:600;letter-spacing:-.5px}
+.fx-pills{display:flex;gap:6px;margin-bottom:12px}
+.fx-pill{font-size:12.5px;padding:5px 11px;border:1px solid var(--line-strong);border-radius:2px;background:var(--surface);cursor:pointer;color:var(--ink);white-space:nowrap}
+.fx-pill.on{background:var(--blue-soft);border-color:#C7D8FF;color:var(--blue-deep)}
+.fx-table{width:100%;border-collapse:collapse}
+.fx-table th{text-align:left;font-size:11.5px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);font-family:"Fragment Mono",monospace;padding:0 10px 8px;border-bottom:1px solid var(--line-strong);white-space:nowrap}
+.fx-table td{padding:13px 10px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
+.fx-table tr.click{cursor:pointer}
+.fx-table tr.click:hover td{background:#FAFBFC}
+.fx-tmain{font-size:13.5px;font-weight:500}
+.fx-tid{display:block;margin-top:2px;font-size:12px;color:var(--muted);font-family:"Fragment Mono",monospace}
+.fx-tag{display:inline-block;font-size:11.5px;padding:2px 8px;border:1px solid var(--line-strong);border-radius:2px;color:var(--muted);background:var(--surface);white-space:nowrap;line-height:1.6}
+.fx-tag.green{border-color:#C8DCC2;background:#F1F8EF;color:var(--ok)}
+.fx-tag.blue{border-color:#C7D8FF;background:#EEF3FF;color:var(--blue-deep)}
+.fx-tag.red{border-color:#E8CFC9;background:#FBF2F0;color:var(--bad)}
+.fx-tag.amber{border-color:#E6D5B8;background:#FCF6EC;color:var(--warn)}
+.fx-flow{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid var(--line)}
+.fx-step{padding:14px 12px 8px;position:relative}
+.fx-step:before{content:"";position:absolute;left:0;right:0;top:-1px;height:2px;background:var(--line)}
+.fx-step.done:before{background:#C8DCC2}
+.fx-step.act:before{background:var(--blue)}
+.fx-step .nm{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:500}
+.fx-step .d{width:9px;height:9px;border-radius:50%;background:var(--line-strong);flex:none}
+.fx-step.done .d{background:#5C8F4E}
+.fx-step.act .d{background:var(--blue)}
+.fx-step.skip .d{background:#fff;border:1px solid var(--line-strong)}
+.fx-step.skip .nm{color:var(--muted)}
+.fx-step p{margin:5px 0 0 16px;font-size:12px;color:var(--muted)}
+.fx-step .tm{margin:3px 0 0 16px;font:11.5px "Fragment Mono",monospace;color:var(--muted)}
+.fx-cols{display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:14px;margin-top:14px;align-items:start}
+.fx-att{padding:14px 18px;border-top:1px solid var(--line)}
+.fx-att:first-child{border-top:0}
+.fx-att-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.fx-att-h .l{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:500}
+.fx-att-h .r{font:12px "Fragment Mono",monospace;color:var(--muted);white-space:nowrap}
+.fx-gt{width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:10px}
+.fx-gt th{text-align:left;padding:0 0 5px;border-bottom:1px solid var(--line);font:11.5px "Fragment Mono",monospace;color:var(--muted);text-transform:uppercase}
+.fx-gt td{padding:7px 0;border-bottom:1px solid var(--line);color:var(--ink)}
+.fx-rv{border-left:2px solid #5C8F4E;background:#F7FBF5;padding:9px 12px;margin-bottom:10px;font-size:13px}
+.fx-rv.rej{border-color:#B9614F;background:#FDF6F4}
+.fx-rv.warn{border-color:#D9BE8A;background:#FCF6EC}
+.fx-rv b{font-weight:600}
+.fx-rv .m{display:block;margin-top:3px;font:12px "Fragment Mono",monospace;color:var(--muted)}
+.fx-chg{border:1px solid var(--line);border-radius:2px}
+.fx-chg-h{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);font-size:12.5px}
+.fx-diff{padding:8px 0;background:#FCFCFD;font:12.5px/1.7 "Fragment Mono",monospace;overflow:auto}
+.fx-diff div{padding:0 12px;white-space:pre-wrap}
+.fx-diff .hunk{color:var(--muted);background:#F5F6F7}
+.fx-diff .add{background:#F1F8EF;color:#33632A}
+.fx-diff .del{background:#FBF2F0;color:#8E3526}
+.fx-diff .ctx{color:var(--ink)}
+.fx-side{font-size:13px;line-height:1.8}
+.fx-side .sep{border-top:1px solid var(--line);margin:12px 0}
+.fx-acc{margin:0;padding:0;list-style:none}
+.fx-acc li{font-size:13px;padding:3px 0}
+.fx-acc li b{font-weight:400;color:var(--muted);margin-right:6px}
+.fx-err{border:1px solid #E8CFC9;background:#FBF2F0;border-radius:2px;padding:12px 14px;margin:0 20px 8px}
+.fx-err h3{display:flex;gap:8px;align-items:center;margin:0 0 6px;font-size:13.5px;font-weight:600;color:var(--bad)}
+.fx-err h3 span{font:11.5px "Fragment Mono",monospace;border:1px solid #E8CFC9;background:#fff;padding:1px 6px;font-weight:400}
+.fx-err p{margin:0 0 4px;font-size:13px;color:#5A4038}
+.fx-err .nx{margin-top:6px;color:var(--ink)}
+.fx-sheet-wrap{position:fixed;inset:0;background:rgba(31,35,41,.32);display:flex;align-items:flex-start;justify-content:center;padding:64px 20px;z-index:40}
+.fx-sheet{width:620px;max-width:100%;background:var(--surface);border:1px solid var(--line-strong);border-radius:2px}
+.fx-sheet .sh{padding:16px 20px 12px;border-bottom:1px solid var(--line)}
+.fx-sheet .sh h2{margin:0;font-size:17px;font-weight:600}
+.fx-sheet .sub{margin-top:4px;font:11.5px "Fragment Mono",monospace;color:var(--muted)}
+.fx-pre{padding:6px 20px}
+.fx-pre .row{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--line);font-size:13px}
+.fx-pre .row .k{flex:none;width:84px;color:var(--muted)}
+.fx-pre .row .v{flex:1;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-pre .row.bad .v{color:var(--bad)}
+.fx-pre .row.skip .v{color:var(--muted)}
+.fx-sheet .sf{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px}
+.fx-sw{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;user-select:none;white-space:nowrap;flex:none}
+.fx-sw .track{width:34px;height:18px;border-radius:9px;background:var(--line-strong);position:relative;transition:background .15s}
+.fx-sw .track.on{background:var(--blue)}
+.fx-sw .track:after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
+.fx-sw .track.on:after{left:18px}
+.fx-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.fx-pcard{background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:20px;cursor:pointer}
+.fx-pcard:hover{border-color:var(--line-strong)}
+.fx-pcard h3{margin:0 0 4px;font-size:16px;font-weight:600}
+.fx-pcard .rp{margin:0 0 14px;font:12px "Fragment Mono",monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-pcard .k{display:flex;gap:14px;font-size:13px;color:var(--muted)}
+.fx-pcard .k div b{display:block;font-size:20px;color:var(--ink);font-weight:600}
+.fx-pcard.new{display:grid;place-items:center;border-style:dashed;color:var(--muted);min-height:132px;font-size:13px}
+.fx-form{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px 14px;align-items:start}
+.fx-form label{font-size:12.5px;color:var(--muted);padding-top:8px}
+.fx-form input,.fx-form textarea,.fx-form select{width:100%;background:var(--surface);border:1px solid var(--line-strong);border-radius:2px;padding:7px 9px;font:inherit;font-size:13px;color:var(--ink)}
+.fx-form textarea{min-height:72px;resize:vertical}
+.fx-empty{padding:26px 18px;font-size:13px;color:var(--muted)}
+.fx-actor{display:flex;align-items:center;gap:6px;border:1px solid var(--line-strong);border-radius:2px;padding:3px 8px;background:var(--surface)}
+.fx-actor i{width:20px;height:20px;border-radius:2px;background:var(--blue);color:#fff;font-style:normal;font-size:11.5px;display:grid;place-items:center}
+.fx-actor select{border:0;background:transparent;font-size:13px;color:var(--ink);outline:none;padding:3px 0}
+@media (max-width:1180px){.fx-cols{grid-template-columns:minmax(0,1fr)} .fx-cards{grid-template-columns:repeat(2,minmax(0,1fr))} .fx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<div class="layout">
+{% set active = 'factory' %}
+{% include '_sidebar.html' %}
+<div class="main f-shell">
+  <div class="topbar">
+    <div class="crumb" id="crumb">autoloop / <b>软件工厂</b></div>
+    <div class="ops-top">
+      <div class="searchbox">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+        <input id="factorySearch" placeholder="搜索工单" aria-label="搜索工单" oninput="filterTickets(this.value)">
+        <kbd>⌘K</kbd>
+      </div>
+      <span class="local-pill"><i></i>本地</span>
+      <div class="fx-actor"><i id="actorAvatar">本</i><select id="actorSelect" onchange="setActor(this.value)"></select></div>
+      {% include '_userbox.html' %}
+    </div>
+  </div>
+
+  <div id="view"></div>
+  <div id="sheet"></div>
+
+  <div class="fx-card" id="projForm" hidden style="margin-top:14px;padding-bottom:16px">
+    <div class="fx-ch"><h2 id="projFormTitle">新建项目</h2></div>
+    <div class="fx-cb">
+      <div class="fx-form">
+        <label>项目 id</label><input id="pId" placeholder="autoloop-goal">
+        <label>名称</label><input id="pName" placeholder="autoloop-goal 仓库">
+        <label>仓库路径</label><input id="pRepo" placeholder="C:\path\to\git-repo">
+        <label>基线分支</label><input id="pBase" placeholder="留空取当前分支">
+        <label>每次预算</label><input id="pBudget" type="number" min="1" max="20" value="3">
+        <label>执行 Agent</label><input id="pAgent" placeholder="留空用系统默认 Agent">
+        <label>Agent 复核</label>
+        <select id="pReview"><option value="1">需要（Agent 复核通过才可合并）</option><option value="0">关闭（门禁通过即可合并）</option></select>
+        <label>他人复核</label>
+        <select id="pHumanReview"><option value="0">不要求（作者可自行合并）</option><option value="1">要求（合并前需他人批准）</option></select>
+        <label>门禁检查</label><input id="pChecks" placeholder="python -m pytest -q|退出码 0">
+      </div>
+      <div style="margin-top:14px;display:flex;gap:8px">
+        <button class="btn primary" type="button" onclick="saveProject()">保存</button>
+        <button class="btn" type="button" onclick="closeProjForm()">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="fx-card" id="ticketForm" hidden style="margin-top:14px;padding-bottom:16px">
+    <div class="fx-ch"><h2>新建工单</h2></div>
+    <div class="fx-cb">
+      <div class="fx-form">
+        <label>标题</label><input id="tTitle" placeholder="例如：修掉 release 页面的空指针">
+        <label>说明</label><textarea id="tBrief" placeholder="这个改动要解决什么，边界在哪"></textarea>
+        <label>验收条件</label><textarea id="tAc" placeholder="一行一条，由门禁脚本判定"></textarea>
+      </div>
+      <div style="margin-top:14px;display:flex;gap:8px">
+        <button class="btn primary" type="button" onclick="createTicket()">登记</button>
+        <button class="btn" type="button" onclick="closeTicketForm()">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+<script>window.__UI_LANG = {{ ui_lang|tojson }};</script>
+<script src="/static/js/ui-i18n.js?v={{ version }}"></script>
+<script>
+const ACTOR_KEY='fx_actor';
+const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detail:null,
+  prechecks:[],actor:localStorage.getItem(ACTOR_KEY)||'local',users:[],q:'',filter:'all',
+  timer:null,sheet:false,errcode:'',errhint:'',projEditing:false};
+
+const LABEL={queued:'排队',implementing:'实现中',ci_running:'门禁中',reviewing:'复核中',
+  changes_requested:'待改',ready_to_merge:'可合并',merged:'已合并',blocked:'阻塞'};
+const TONE={queued:'',implementing:'blue',ci_running:'amber',reviewing:'amber',
+  changes_requested:'red',ready_to_merge:'green',merged:'green',blocked:'red'};
+const LABEL_EN={queued:'Queued',implementing:'Implementing',ci_running:'Gate running',reviewing:'Reviewing',
+  changes_requested:'Changes requested',ready_to_merge:'Ready to merge',merged:'Merged',blocked:'Blocked'};
+
+function $(id){return document.getElementById(id);}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));}
+function en(){return !!(window.AutoLoopI18n&&window.AutoLoopI18n.lang==='en');}
+function T(zh,x){return window.t?window.t(zh,x):zh;}
+function L(s){return en()?(LABEL_EN[s]||LABEL[s]||s):(LABEL[s]||s);}
+function who(id){const u=(S.users||[]).find(x=>x.id===id);return u?u.name:(id||'本地');}
+function api(path,opt){
+  const o=Object.assign({headers:{'Content-Type':'application/json','X-Factory-Actor':S.actor}},opt||{});
+  return fetch(path,o).then(async r=>{
+    const d=await r.json().catch(()=>({ok:false,error:'HTTP '+r.status,code:'http_'+r.status,hint:''}));
+    if(!d.ok){const e=new Error(d.error||'请求失败');e.code=d.code||'';e.hint=d.hint||'';throw e;}
+    return d;});
+}
+function fmt(t){return String(t||'').replace('T',' ').slice(0,16);}
+function hm(t){const s=fmt(t);return s.slice(11,16)||s;}
+function netLine(t){
+  const pr=t.pr||{};
+  if(!pr.head_sha)return '还没有可合并的提交';
+  const at=(t.attemptsDetail||[]).slice(-1)[0]||{};
+  const files=(at.changes||[]);
+  if(!files.length)return '净改动 0 文件';
+  const head=`净改动 ${files.length} 文件`;
+  return head+' · '+files.slice(0,2).map(f=>esc(f)).join('、')+(files.length>2?' …':'');
+}
+
+/* ---------- 视图切换 ---------- */
+function go(view){S.view=view;S.errcode='';render();}
+function render(){
+  if(S.view==='projects'){renderProjects();}
+  else if(S.view==='dash'){renderDash();}
+  else {renderTicket();}
+  $('sheet').innerHTML=S.sheet?renderSheet():'';
+  renderCrumb();
+  const sel=$('actorSelect');
+  if(sel.options.length!==S.users.length){
+    sel.innerHTML=S.users.map(u=>`<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('');
+  }
+  sel.value=S.actor;
+  $('actorAvatar').textContent=who(S.actor).slice(0,1);
+}
+function renderCrumb(){
+  const p=S.project;
+  if(S.view==='projects'||!p){$('crumb').innerHTML='autoloop / <b>软件工厂</b>';return;}
+  if(S.view==='dash'){$('crumb').innerHTML='软件工厂 / <b>'+esc(p.name||p.id)+'</b>';return;}
+  $('crumb').innerHTML='软件工厂 / '+esc(p.name||p.id)+' / <b>'+esc(S.tid)+'</b>';
+}
+
+/* ---------- 一级：项目卡片 ---------- */
+function repoShort(r){const s=String(r||'');return s.split(/[\\/]/).filter(Boolean).pop()||s;}
+function renderProjects(){
+  const cards=S.projects.map(p=>`<div class="fx-pcard" onclick="openProject('${esc(p.id)}')">
+    <h3>${esc(p.name||p.id)}</h3>
+    <div class="rp" title="${esc(p.repo||'')}">${esc(repoShort(p.repo))} · ${esc(p.baseBranch||'main')}</div>
+    <div class="k"><div>${T('工单','Tickets')}<b>${(p.tickets||[]).length}</b></div>
+    <div>${T('可合并','Ready')}<b>${(p.tickets||[]).filter(t=>t.status==='ready_to_merge').length}</b></div>
+    <div>${T('已合并','Merged')}<b>${(p.tickets||[]).filter(t=>t.status==='merged').length}</b></div></div></div>`).join('');
+  $('view').innerHTML=`<div class="fx-title"><div><h1>${T('软件工厂','Software factory')}</h1></div></div>
+    <div class="fx-cards">${cards}<div class="fx-pcard new" onclick="openProjForm()">+ ${T('新建项目','New project')}</div></div>`;
+}
+
+/* ---------- 二级：项目仪表盘 ---------- */
+function renderDash(){
+  const p=S.project||{}, ts=S.tickets||[];
+  const ready=ts.filter(t=>t.status==='ready_to_merge').length;
+  const inReview=ts.filter(t=>t.status==='ready_to_merge'&&p.requireHumanReview&&!(t.human_review&&t.human_review.decision==='approve'&&t.human_review.head_sha===((t.pr||{}).head_sha)&&t.human_review.reviewer!==t.author)).length;
+  const merged=ts.filter(t=>t.status==='merged').length;
+  const rows=filtered();
+  $('view').innerHTML=`<div class="fx-title">
+    <div><h1>${esc(p.name||p.id||'')}</h1>
+      <div class="fx-meta"><span>${T('仓库','Repo')} <b>${esc(p.repo||'')}</b></span>
+      <span>${T('基线','Base')} <b>${esc(p.baseBranch||'main')}</b></span>
+      <span>Agent <b>${esc(p.agent||'默认')}</b></span>
+      <span>${T('预算','Budget')} <b>${p.budget||3}</b></span>
+      <span>${T('项目 owner','Owner')} <b>${esc(who(p.owner||'local'))}</b></span></div>
+    </div>
+    <div class="fx-tools">
+      <span class="fx-sw" onclick="toggleHumanReview()"><span class="track ${p.requireHumanReview?'on':''}"></span>${T('要求他人复核','Others must approve')}</span>
+      <button class="btn" type="button" onclick="openProjForm()">${T('编辑项目','Edit project')}</button>
+      <button class="btn primary" type="button" onclick="openTicketForm()">${T('新建工单','New ticket')}</button>
+    </div></div>
+  <div class="fx-kpis">
+    <div class="fx-kpi"><label>${T('工单','Tickets')}</label><div class="v">${ts.length}</div></div>
+    <div class="fx-kpi"><label>${T('可合并','Ready')}</label><div class="v">${ready}</div></div>
+    <div class="fx-kpi"><label>${T('待复核','In review')}</label><div class="v">${inReview}</div></div>
+    <div class="fx-kpi"><label>${T('已合并','Merged')}</label><div class="v">${merged}</div></div>
+  </div>
+  <div class="fx-pills">
+    <span class="fx-pill ${S.filter==='all'?'on':''}" onclick="setFilter('all')">${T('全部','All')}</span>
+    <span class="fx-pill ${S.filter==='mine'?'on':''}" onclick="setFilter('mine')">${T('我提的','Mine')}</span>
+    <span class="fx-pill ${S.filter==='review'?'on':''}" onclick="setFilter('review')">${T('待我复核','To review')}</span>
+  </div>
+  <div class="fx-card">${rows.length?`<table class="fx-table">
+    <tr><th style="width:34%">${T('工单','Ticket')}</th><th>${T('作者','Author')}</th><th>${T('状态','Status')}</th>
+      <th>${T('改动','Changes')}</th><th>${T('尝试','Attempts')}</th><th>${T('更新','Updated')}</th></tr>
+    ${rows.map(t=>`<tr class="click" onclick="openTicket('${esc(t.id)}')">
+      <td><span class="fx-tmain">${esc(t.title)}</span><span class="fx-tid">${esc(t.id)}</span></td>
+      <td>${esc(who(t.author))}</td>
+      <td><span class="fx-tag ${TONE[t.status]||''}">${L(t.status)}</span></td>
+      <td style="font-family:'Fragment Mono',monospace;color:var(--muted)">${t.pr&&t.pr.files?t.pr.files+' '+T('文件','files'):'—'}</td>
+      <td>${t.attempts?t.attempts+' '+T('次','x'):'—'}</td>
+      <td style="font-family:'Fragment Mono',monospace;color:var(--muted)">${esc(fmt(t.updated_at).slice(11))}</td></tr>`).join('')}
+  </table>`:`<div class="fx-empty">${S.filter==='review'?T('没有待你复核的工单','Nothing to review'):T('没有匹配的工单','No tickets')}</div>`}</div>`;
+}
+function filtered(){
+  const ts=S.tickets||[];
+  if(S.filter==='mine')return ts.filter(t=>t.author===S.actor);
+  if(S.filter==='review')return ts.filter(t=>t.author!==S.actor&&t.status==='ready_to_merge');
+  const q=S.q;
+  return ts.filter(t=>!q||((t.title||'')+' '+t.id).toLowerCase().includes(q));
+}
+function setFilter(f){S.filter=f;render();}
+function filterTickets(v){S.q=(v||'').trim().toLowerCase();if(S.view==='dash')render();}
+
+/* ---------- 三级：工单详情 ---------- */
+function statusOf(t,p){
+  if(t.status==='merged')return{t:'已合并',c:'green'};
+  if(p&&p.requireHumanReview&&t.status==='ready_to_merge'){
+    const hr=t.human_review||{};
+    const ok=hr.decision==='approve'&&hr.reviewer!==t.author&&hr.head_sha===((t.pr||{}).head_sha);
+    if(!ok)return{t:'待复核',c:'amber'};
+  }
+  if(t.status==='ready_to_merge')return{t:'可合并',c:'green'};
+  return{t:L(t.status),c:TONE[t.status]||''};
+}
+function renderTicket(){
+  const t=S.detail||{},p=S.project||{},ats=S.ats||[];
+  const st=statusOf(t,p),pr=t.pr||{};
+  const last=ats.slice(-1)[0]||{};
+  $('view').innerHTML=`<div class="fx-title">
+    <div><h1>${esc(t.title||'')}</h1>
+      <div class="fx-net"><span>${esc(netLine({...t,attemptsDetail:ats}))}</span>
+      ${last.commit?`<span>· ${T('第','round ')}${last.attempt}${T(' 次','')}</span>`:''}
+      ${t.human_review&&t.human_review.reviewer?`<span>· ${esc(who(t.human_review.reviewer))} ${t.human_review.decision==='approve'?T('已批准','approved'):T('已打回','changes requested')}</span>`:''}
+      <a href="#diff" onclick="jumpDiff();return false;">${T('看 diff →','See diff →')}</a></div>
+    </div>
+    <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
+      <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.length}/${p.budget||3}</span>
+      <button class="btn" type="button" onclick="toast('编辑工单面板未接')">${T('编辑工单','Edit ticket')}</button>
+      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${t.status==='merged'?'disabled':''}>${T('再跑一轮','Run again')}</button>
+      <button class="btn primary" type="button" onclick="openSheet()" ${t.status==='merged'?'disabled':''}>${T('合并到 main','Merge to main')}</button>
+    </div></div>
+  ${renderFlow(t,p)}
+  <div class="fx-cols">
+    <div class="fx-card" id="rounds"><div class="fx-ch"><h2>${T('轮次','Attempts')}</h2><span style="font-size:12px;color:var(--muted)">${ats.length} ${T('次','')}</span></div>
+      ${ats.length?ats.slice().reverse().map(a=>renderAttempt(a,t,p,ats)).join(''):`<div class="fx-empty">${T('还没有尝试','No attempts yet')}</div>`}
+    </div>
+    <div class="fx-card"><div class="fx-ch"><h2>${T('说明','Brief')}</h2><span style="font-size:12px;color:var(--muted)">${(t.acceptance||[]).length} ${T('条验收','checks')}</span></div>
+      <div class="fx-cb fx-side">${t.brief?`<p style="margin:0">${esc(t.brief)}</p>${(t.acceptance||[]).length?'<div class="sep"></div>':''}`:''}
+        ${(t.acceptance||[]).length?'<ol class="fx-acc">'+t.acceptance.map((x,i)=>`<li><b>${i+1}</b>${esc(x)}</li>`).join('')+'</ol>':`<p style="margin:0">${T('这条工单还没写验收条件','No acceptance yet')}</p>`}
+      </div></div>
+  </div>`;
+}
+function renderFlow(t,p){
+  const ats=S.ats||[],last=ats.slice(-1)[0]||{},pr=t.pr||{};
+  const head=pr.head_sha||'',commit=last.commit||'';
+  const gate=((last.ci||{}).status)==='pass';
+  const hr=t.human_review||{};
+  const hrOk=p.requireHumanReview?(hr.decision==='approve'&&hr.reviewer!==t.author&&hr.head_sha===head):false;
+  const settled=t.status==='merged';
+  const ready=t.status==='ready_to_merge';
+  const steps=[
+    {nm:T('排队','Queued'),p:T('登记完，等你开始','Registered'),tm:hm(t.created_at),s:ats.length?'done':'act'},
+    {nm:T('实现中','Implementing'),p:T('Agent 在仓库改文件','Agent edits repo'),tm:ats.length?hm(last.started_at):'—',s:ats.length?(last.status==='running'?'act':'done'):'pending'},
+    {nm:T('门禁 / PR','Gate / PR'),p:gate?T('提交分支并跑门禁','Branch committed, gate run'):T('门禁未通过','Gate failed'),tm:ats.length?'第 '+last.attempt+' 次':'—',s:ats.length?(gate?'done':'act'):'pending'},
+    {nm:T('他人复核','Peer review'),p:p.requireHumanReview?(hrOk?T('有人批准','Approved'):T('等他人批准','Waiting for another person')):T('本项目不要求复核','Not required by this project'),
+      tm:p.requireHumanReview?(hrOk?T('已批准','approved'):'—'):'—',s:p.requireHumanReview?(hrOk?'done':'act'):'skip'},
+    {nm:T('可合并','Ready'),
+     p:settled?T('已过门禁与复核','gate and review passed')
+       :(!ready?T('前一步没过','Not yet')
+         :((p.requireHumanReview&&!hrOk)?T('等他人批准，批完就能合','Waiting for approval'):T('门禁与复核都过，等你合并','All checks pass, waiting for you'))),
+     tm:settled?T('已处理','done'):(ready?T('待你处理','you'):'—'),s:settled||ready?'done':'pending'},
+    {nm:T('已合并','Merged'),p:settled?T('已进基线，只留档','In base branch'):'—',tm:settled?hm((t.merge||{}).at):'—',s:settled?'done':'pending'}
+  ];
+  return `<div class="fx-card"><div class="fx-ch"><h2>${T('生命周期','Lifecycle')}</h2>
+    <span style="font-size:12px;color:var(--muted)">${settled?T('已合并','Merged'):statusOf(t,p).t}</span></div>
+    <div class="fx-flow">${steps.map(s=>`<div class="fx-step ${s.s}"><div class="nm"><span class="d"></span>${s.nm}</div><p>${s.p}</p><div class="tm">${esc(s.tm)}</div></div>`).join('')}</div></div>`;
+}
+function renderAttempt(a,t,p,ats){
+  const last=ats[ats.length-1]||{};
+  const isLast=a.attempt===last.attempt;
+  const gateOk=((a.ci||{}).status)==='pass';
+  const tag=a.error?L(a.status||'blocked'):(gateOk?(isLast?statusOf(t,p).t:T('已落档','closed')):T('门禁未过','Gate failed'));
+  const tone=a.error?'red':(gateOk?'green':'red');
+  const obs=gateOk?'退出码 0':((a.error_code==='agent_noop')?'没有文件变动':T('未通过','failed'));
+  const files=(a.changes||[]);
+  let html=`<div class="fx-att" ${isLast?'id="diff"':''}>
+    <div class="fx-att-h"><div class="l">${T('第','Attempt ')}${a.attempt}${T(' 次','')} <span class="fx-tag ${tone}">${esc(tag)}</span></div>
+      <div class="r">${a.duration_sec||0}s · ${files.length} ${T('文件','files')} · ${esc((a.commit||'').slice(0,7))}</div></div>`;
+  if(a.error) html+=errorBlock(a.error_code||'blocked',a.error,a.error_hint||'');
+  if((a.ci||{}).status&&a.ci.status!=='idle'){
+    html+=`<table class="fx-gt"><tr><th style="width:60px">${T('门禁','Gate')}</th><th style="width:70px">${T('结果','Result')}</th><th>${T('观测','Observed')}</th></tr>
+      ${((a.ci.checks||[]).length?a.ci.checks:[{id:'—',status:gateOk?'pass':'fail',observed:obs}]).map(c=>`<tr><td style="font-family:'Fragment Mono',monospace">${esc(c.id)}</td><td>${esc(c.status)}</td><td style="color:var(--muted);font-family:'Fragment Mono',monospace">${esc(c.observed)}</td></tr>`).join('')}
+    </table>`;
+  }
+  const rv=a.review||{};
+  if(rv.status&&rv.status!=='not_run'&&rv.status!=='idle'){
+    html+=`<div class="fx-rv ${rv.verdict==='approve'?'':'rej'}"><b>${T('Agent 复核','Agent review')} · ${esc(rv.verdict||rv.status)}</b>
+      ${(rv.comments||[]).slice(0,2).map(c=>`<span class="m">${esc(c)}</span>`).join('')}</div>`;
+  }
+  if(isLast&&p.requireHumanReview){
+    const hr=t.human_review||{};
+    const sameRound=hr.head_sha&&hr.head_sha===((t.pr||{}).head_sha);
+    if(hr.reviewer&&sameRound){
+      const ok=hr.decision==='approve'&&hr.reviewer!==t.author;
+      html+=`<div class="fx-rv ${ok?'':'warn'}"><b>${esc(who(hr.reviewer))} · ${hr.decision==='approve'?(ok?T('批准','approved'):T('批准（作者本人，无效）','approve by author (invalid)')):T('打回','changes requested')}</b>
+        <span class="m">head_sha ${esc((hr.head_sha||'').slice(0,7))} · ${esc(fmt(hr.at))}</span>${hr.note?`<span class="m">${esc(hr.note)}</span>`:''}</div>`;
+    }
+    if(hr.reviewer&&!sameRound){
+      html+=`<div class="fx-rv warn"><b>${T('旧批准已失效','Approval expired')}</b>
+        <span class="m">${T('绑在','bound to')} ${esc((hr.head_sha||'').slice(0,7))} · ${T('本轮是','this round is')} ${esc(((t.pr||{}).head_sha||'').slice(0,7))}</span></div>`;
+    }
+    if(t.status!=='merged'){
+      html+=`<div style="display:flex;gap:8px;margin:4px 0 10px">
+        <button class="btn" type="button" onclick="humanReview('approve')">${T('以','as ')}${esc(who(S.actor))}${T('身份批准',' approve')}</button>
+        <button class="btn" type="button" onclick="humanReview('request_changes')">${T('打回','Request changes')}</button></div>`;
+    }
+  }
+  if(files.length){
+    html+=`<div class="fx-chg"><div class="fx-chg-h"><span>${T('变动内容','Changes')}</span><span style="font-family:'Fragment Mono',monospace;color:var(--muted)">${esc(files.join(' · '))}</span></div>
+      <div class="fx-diff" id="d${a.attempt}">${diffBody(a)}</div></div>`;
+  }
+  return html+'</div>';
+}
+function diffBody(a){
+  const raw=String(a.patch||'');
+  if(!raw.trim()){
+    const first=String(a.diffstat||'').trim().split('\n')[0];
+    return `<div class="hunk">${esc(first||T('这一轮没有留存补丁','no patch kept'))}</div>`;
+  }
+  const skip=/^(diff --git|index |new file mode|deleted file mode|similarity index|rename |--- |\+\+\+ )/;
+  const rows=raw.split('\n').filter(l=>l!==''&&!skip.test(l)).slice(0,160).map(l=>{
+    const cls=l.startsWith('@@')?'hunk':(l.startsWith('+')?'add':(l.startsWith('-')?'del':'ctx'));
+    return `<div class="${cls}">${esc(l)}</div>`;
+  }).join('');
+  const more=a.patch_truncated?`<div class="hunk">${T('补丁还有更多行，这里只展开前 160 行','more lines')}</div>`:'';
+  return rows+more;
+}
+function errorBlock(code,msg,hint){
+  const title=String(msg||'').split(/[：:]/)[0].slice(0,60)||String(code);
+  return `<div class="fx-err" style="margin:0 0 10px"><h3>${esc(title)}<span>${esc(code)}</span></h3>
+    <p>${esc(msg)}</p>${hint?`<p class="nx">${T('下一步：','Next: ')}${esc(hint)}</p>`:''}</div>`;
+}
+function jumpDiff(){const el=$('diff');if(el)el.scrollIntoView({block:'center',behavior:'smooth'});}
+
+/* ---------- 合并确认 ---------- */
+function renderSheet(){
+  const t=S.detail||{},last=(S.ats||[]).slice(-1)[0]||{},pr=t.pr||{};
+  const sub=`${esc(pr.branch||'')} → ${esc(pr.base||'')} · head ${esc((pr.head_sha||'').slice(0,7))} · base ${esc((last.base_sha||'').slice(0,7))}`;
+  const rows=S.prechecks||[];
+  return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeSheet()"><div class="fx-sheet">
+    <div class="sh"><h2>${T('合并','Merge')} ${esc(t.id||'')} → ${esc(pr.base||'main')}</h2><div class="sub">${sub}</div>
+      <div class="fx-net" style="margin-top:10px"><span>${esc(netLine({...t,attemptsDetail:S.ats}))}</span></div></div>
+    <div class="fx-pre">${rows.length?rows.map(r=>`<div class="row ${r.ok?'':(r.skip?'skip':'bad')}"><div class="k">${esc(r.label)}</div><div class="v">${esc(r.value)}</div></div>`).join(''):`<div class="row"><div class="k">预检</div><div class="v">读取中</div></div>`}</div>
+    ${S.errcode?errorBlock(S.errcode,S.errmsg||S.errcode,S.errhint||''):''}
+    <div class="sf"><button class="btn" type="button" onclick="closeSheet()">${T('取消','Cancel')}</button>
+      <button class="btn primary" type="button" onclick="doMerge()">${T('以','as ')}${esc(who(S.actor))}${T('身份合并',' merge')}</button></div>
+  </div></div>`;
+}
+function openSheet(){
+  S.sheet=true;S.errcode='';S.prechecks=[];render();
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/precheck`)
+    .then(d=>{S.prechecks=d.prechecks||[];render();}).catch(e=>sayErr(e));
+}
+function closeSheet(){S.sheet=false;S.errcode='';render();}
+function doMerge(){
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/merge`,{method:'POST',body:JSON.stringify({actor:S.actor})})
+    .then(d=>{S.sheet=false;S.errcode='';toast(T('已合并 ','Merged ')+String(d.sha||'').slice(0,7));loadTicket();loadProject();})
+    .catch(e=>{
+      S.errcode=e.code||'merge_failed';S.errmsg=e.message;S.errhint=e.hint;
+      if(S.sheet){render();}else{sayErr(e);}
+    });
+}
+function sayErr(e){
+  S.errcode=e.code||'';S.errmsg=e.message;S.errhint=e.hint||'';
+  const box=$('view');const d=document.createElement('div');d.innerHTML=errorBlock(S.errcode||'error',e.message,e.hint||'');
+  box.insertBefore(d.firstChild,box.firstChild);
+}
+
+/* ---------- 动作 ---------- */
+function openProject(pid){S.pid=pid;S.tid='';S.detail=null;S.filter='all';S.view='dash';
+  api('/factory/api/projects/'+encodeURIComponent(pid)).then(d=>{S.project=d.project;S.tickets=d.project.tickets||[];render();})
+    .catch(e=>sayErr(e));}
+function loadProject(){
+  if(!S.pid)return Promise.resolve();
+  return api('/factory/api/projects/'+encodeURIComponent(S.pid)).then(d=>{
+    S.project=d.project;S.tickets=d.project.tickets||[];
+    if(S.view!=='ticket')go(S.view);else render();
+  }).catch(e=>sayErr(e));
+}
+function openTicket(tid){
+  S.tid=tid;S.view='ticket';
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}`)
+    .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];render();
+      if(['implementing','ci_running','reviewing'].includes(d.ticket.status))startPoll();else stopPoll();})
+    .catch(e=>sayErr(e));
+}
+function loadTicket(){
+  if(!S.tid)return Promise.resolve();
+  return api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}`)
+    .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];
+      if(S.view==='ticket')render();
+      if(['implementing','ci_running','reviewing'].includes(d.ticket.status))startPoll();else stopPoll();})
+    .catch(e=>sayErr(e));
+}
+function runAttempt(tid){
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}/attempts`,{method:'POST',body:JSON.stringify({actor:S.actor})})
+    .then(()=>{toast(T('已开工，页面会自动刷新','Started'));loadTicket();startPoll();})
+    .catch(e=>sayErr(e));
+}
+function humanReview(decision){
+  const note=decision==='request_changes'?(prompt(T('打回原因（一句话）','Why?'))||''):'';
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/review`,
+      {method:'POST',body:JSON.stringify({decision,note,actor:S.actor})})
+    .then(()=>{toast(decision==='approve'?T('已批准','Approved'):T('已打回','Changes requested'));loadTicket();})
+    .catch(e=>sayErr(e));
+}
+function toggleHumanReview(){
+  const p=S.project||{},next=!p.requireHumanReview;
+  api('/factory/api/projects/'+encodeURIComponent(S.pid),{method:'PATCH',body:JSON.stringify({requireHumanReview:next})})
+    .then(()=>{toast(next?T('已要求他人复核','Requires others') : T('已关闭他人复核','Not required'));loadProject();})
+    .catch(e=>sayErr(e));
+}
+function setActor(id){S.actor=id;localStorage.setItem(ACTOR_KEY,id);render();}
+
+/* ---------- 轮询 ---------- */
+function startPoll(){if(S.timer)return;S.timer=setInterval(()=>loadTicket(),2000);}
+function stopPoll(){if(S.timer){clearInterval(S.timer);S.timer=null;}}
+let toastTimer;function toast(m){clearTimeout(toastTimer);const el=document.createElement('div');
+  el.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:28px;background:#1F2329;color:#fff;font-size:13px;padding:9px 14px;border-radius:2px;z-index:50';
+  el.textContent=m;document.body.appendChild(el);toastTimer=setTimeout(()=>el.remove(),1800);}
+
+/* ---------- 表单 ---------- */
+function openProjForm(){
+  const p=S.project;
+  $('projForm').hidden=false;
+  $('projFormTitle').textContent=p?T('编辑项目','Edit project'):T('新建项目','New project');
+  if(p){$('pId').value=p.id;$('pId').disabled=true;$('pName').value=p.name||'';$('pRepo').value=p.repo||'';
+    $('pBase').value=p.baseBranch||'';$('pBudget').value=p.budget||3;$('pAgent').value=p.agent||'';
+    $('pReview').value=p.requireReview===false?'0':'1';$('pHumanReview').value=p.requireHumanReview?'1':'0';
+    $('pChecks').value=(p.checks||[]).map(c=>`${c.cmd||''}|${c.target||'退出码 0'}`).join('\n');}
+  else {$('pId').value='';$('pId').disabled=false;$('pName').value='';$('pRepo').value='';$('pBase').value='';
+    $('pBudget').value=3;$('pAgent').value='';$('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';}
+}
+function closeProjForm(){$('projForm').hidden=true;}
+function saveProject(){
+  const checks=$('pChecks').value.split('\n').map(s=>s.trim()).filter(Boolean).map((line,i)=>{
+    const [cmd,target]=line.split('|');
+    return{id:'C'+(i+1),type:'command',cmd:(cmd||'').trim(),target:(target||'退出码 0').trim()};});
+  const body={name:$('pName').value.trim(),repo:$('pRepo').value.trim(),baseBranch:$('pBase').value.trim(),
+    budget:Number($('pBudget').value)||3,agent:$('pAgent').value.trim(),
+    requireReview:$('pReview').value==='1',requireHumanReview:$('pHumanReview').value==='1',checks,
+    actor:S.actor};
+  const editing=!!S.project;
+  if(!editing)body.id=$('pId').value.trim();
+  const req=editing
+    ?api('/factory/api/projects/'+encodeURIComponent(S.pid),{method:'PATCH',body:JSON.stringify(body)})
+    :api('/factory/api/projects',{method:'POST',body:JSON.stringify(body)});
+  req.then(d=>{closeProjForm();toast(T('已保存','Saved'));
+    if(editing){loadProject();}else{S.projects=null;S.pid=d.project.id;return reloadProjects();}})
+    .catch(e=>sayErr(e));
+}
+function openTicketForm(){$('ticketForm').hidden=false;}
+function closeTicketForm(){$('ticketForm').hidden=true;}
+function createTicket(){
+  const ac=$('tAc').value.split('\n').map(s=>s.trim()).filter(Boolean);
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets`,{method:'POST',body:JSON.stringify({
+    title:$('tTitle').value.trim(),brief:$('tBrief').value.trim(),acceptance:ac,actor:S.actor})})
+    .then(d=>{closeTicketForm();toast(T('工单已登记','Ticket created'));S.tid=d.ticket.id;return loadProject().then(()=>openTicket(d.ticket.id));})
+    .catch(e=>sayErr(e));
+}
+
+/* ---------- 启动 ---------- */
+function reloadProjects(){
+  return api('/factory/api/projects').then(d=>{S.projects=d.projects||[];
+    if(!S.projects.some(p=>p.id===S.pid))S.pid=S.projects.length?S.projects[0].id:'';
+    render();}).catch(e=>sayErr(e));
+}
+function boot(){
+  api('/factory/api/users').then(d=>{
+    S.users=d.users||[];S.actor=d.users.some(u=>u.id===S.actor)?S.actor:(d.users[0]||{}).id||'local';
+  }).catch(()=>{S.users=[{id:'local',name:'本地',role:'owner'}];}).then(()=>{
+    return api('/factory/api/projects').then(d=>{S.projects=d.projects||[];
+      const q=new URLSearchParams(location.search),pid=q.get('project'),tid=q.get('ticket');
+      if(pid&&S.projects.some(p=>p.id===pid))S.pid=pid;
+      render();
+      if(tid&&pid){
+        api('/factory/api/projects/'+encodeURIComponent(pid)).then(d=>{
+          S.project=d.project;S.tickets=d.project.tickets||[];openTicket(tid);
+        }).catch(e=>sayErr(e));
+        return;
+      }
+      if(pid){openProject(pid);return;}
+    });
+  }).catch(e=>sayErr(e));
+}
+boot();
+</script>
+</body>
+</html>

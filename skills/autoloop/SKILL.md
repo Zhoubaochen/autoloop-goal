@@ -331,3 +331,46 @@ curl -s -X POST http://127.0.0.1:4198/api/requests/<id>/respond \
 - **别在 metric 的 cmd 里打印多行**：验收解析第一个数，多行会判失败。
 - **别用不存在的 cwd**：创建直接 400，因为检查点要在那儿跑。
 - **别手改 `demo/goal_v3/<id>/goal.json`**：用 PUT，快照和契约指纹会跟着重算。
+
+# 三、软件工厂（/factory）
+
+目标管「做到没做到」，工厂管「把工单做成一次可合并的改动」。两边共用 Agent 协议、门禁脚本生成（verify.py）、evidence.json 和角色权限，但工厂有自己的状态机与存储。
+
+## 3.1 状态机
+
+`queued → implementing → ci_running → reviewing → ready_to_merge → merged`，任何一步失败落 `changes_requested`（可再跑一轮）或 `blocked`（环境/预算问题，要先修再跑）。预算按「尝试次数」算，超预算直接 blocked。
+
+## 3.2 接口
+
+```bash
+# 建项目（repo 必须是 git 仓库；checks 与目标检查点同构，走 normalise_checks）
+POST /factory/api/projects
+{"id":"demo","name":"demo","repo":"C:/path/repo","baseBranch":"main","budget":3,
+ "requireReview":true,"checks":[{"id":"C1","type":"command","cmd":"python -m pytest -q","target":"退出码 0"}]}
+
+GET  /factory/api/projects            # 列表
+GET  /factory/api/projects/<pid>      # 项目 + 指标（tickets/merged/attempts/firstPassRate/ciFails/reviewRejects）
+
+POST /factory/api/projects/<pid>/tickets
+{"title":"...","brief":"...","acceptance":["..."]}
+
+POST /factory/api/projects/<pid>/tickets/<tid>/attempts   # 起一轮（后台线程）
+GET  /factory/api/projects/<pid>/tickets/<tid>            # 工单 + 每轮 attempt（ci / review / diffstat）
+POST /factory/api/projects/<pid>/tickets/<tid>/merge      # 只接受 ready_to_merge
+```
+
+## 3.3 一轮里工厂替你做了什么
+
+1. 仓库必须干净，否则直接 blocked（不覆盖工作区）；
+2. `git checkout -b factory/<tid>-<n>`，基线 sha 记进 attempt；
+3. 调 Agent（实现提示词里明确禁止它执行 git、改门禁、伪造结果）；
+4. 没改动就 blocked；有改动则 `add_all_commit` + 存 `diff.patch`；
+5. 生成 verify.py 在仓库里跑门禁，**判定看 evidence.json 里每条检查，不看脚本退出码**（本地回显：verify.py 永远 exit 0）；
+6. requireReview 时再调一次 Agent 出 `{"verdict":"approve|request_changes","comments":[...]}`，解析不出 JSON 一律 request_changes；
+7. 门禁 + 复核都过才 `ready_to_merge`，合并用 `git merge --no-ff`，冲突 `merge --abort` 后报错。
+
+## 3.4 别做的事
+
+- 别以为 mock-agent 的 `mutations` 会写文件：它只是账本，工厂要的是 `git status` 里真出现改动，没有就 blocked。
+- 别把 `pythonVenv` 里的目录直接当解释器传：0.22.17 起 `_python()` 会把目录解析成 `Scripts/python.exe`。
+- 别在页面里改门禁命令：工厂只从项目定义读，改定义走 API。

@@ -1,0 +1,869 @@
+"""软件工厂的执行编排：工单 → 改动 → 分支提交（PR）→ 门禁 → 复核 → 合并。
+
+三条环路（借鉴 Tessl 的描述，各自独立）：
+1. 实现环：Agent 在仓库里改代码，改完由本模块提交到 factory/<工单>-<第N次> 分支
+2. 门禁环：用 goal_v3 同一套 checks 生成独立的 verify.py，在仓库根跑，产出 evidence
+3. 复核环：把 diff + 验收条件交给 Agent 复核，只接受结构化 verdict；复核打回就再跑一次实现
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from autoloop import clock
+from autoloop.log import error, info, warn
+
+from ..goal_v3.store import GoalStore
+from ..goal_v3.verifier import generate_verify_script
+from . import gitops
+from .store import FactoryStore
+
+MAX_PROMPT_DIFF = 20000
+DEFAULT_BUDGET = 3
+
+# 合并被拦时的文案：code -> (一句话原因, 下一步)
+MERGE_BLOCKERS = {
+    "gate_failed": ("本轮门禁没过，没有可合并的提交", "先看这一轮的门禁输出改代码，再跑一轮"),
+    "agent_review_rejected": ("这一轮的 Agent 复核没通过", "按复核意见改说明或代码，再跑一轮"),
+    "round_superseded": ("可合并的提交已经被更新的一轮覆盖", "以最新一轮为准，看它是否通过"),
+    "files_overlap": ("与还没合并的工单改了同一个文件", "先合其中一条，或让后一条在合并后的基线上重跑"),
+    "repo_dirty": ("仓库有未提交改动", "在仓库里 git commit 或 git stash 后再合并"),
+    "base_advanced": ("基线已经前进，这一轮不在最新基线上", "在这条工单上「再跑一轮」，让它在最新基线上重做"),
+    "merge_not_author": ("你不是这单的作者，也不是 owner", "让作者或 owner 合并；需要你也能合就把角色提到 owner"),
+    "merge_need_review": ("本项目要求他人复核，这单还没有他人批准", "让另一位成员在这一轮上点「批准」，或关掉项目的这个开关"),
+    "approval_stale": ("批准绑在旧一轮上，已失效", "让复核人在最新一轮上重新批准"),
+    "approval_by_author": ("作者自己批准不算", "让另一位成员批准"),
+}
+
+
+def _now() -> str:
+    return clock.now_iso()
+
+
+def _parse_json_object(raw: str) -> dict:
+    """从 Agent 回复里抠出第一个 JSON 对象；抠不出来抛 ValueError。"""
+    text = str(raw or "")
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        for i in range(start, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        data = json.loads(text[start:i + 1])
+                    except ValueError:
+                        break
+                    if isinstance(data, dict):
+                        return data
+                    break
+        start = text.find("{", start + 1)
+    raise ValueError("复核回复里没有可解析的 JSON")
+
+
+class FactoryError(ValueError):
+    """带机器码与下一步建议的错误，前端按 code 决定展示方式。
+
+    继承 ValueError 是为了兼容早期调用方与测试对 ValueError 的断言。
+    """
+
+    def __init__(self, code: str, message: str, hint: str = "", status: int = 400):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.hint = hint
+        self.status = status
+
+    def as_dict(self) -> dict:
+        return {"code": self.code, "error": self.message, "hint": self.hint}
+
+
+def _err(code: str, message: str, hint: str = "", status: int = 400) -> FactoryError:
+    return FactoryError(code, message, hint, status)
+
+
+class FactoryService:
+    def __init__(self, root: Path | str, agent_cfg: dict | None = None,
+                 agent_name: str = "", timeout: int = 3600,
+                 check_timeout: int = 300, python_venv: str = "",
+                 agent_runner: Callable[..., Any] | None = None,
+                 agents: dict | None = None):
+        self.store = FactoryStore(root)
+        self.agent_cfg = dict(agent_cfg or {})
+        self.agent_name = agent_name or "mockagent"
+        # 整张 Agent 表：项目可以指定用哪个 Agent（工厂默认取 home 的默认 Agent）
+        self.agents = {str(k): dict(v or {}) for k, v in (agents or {}).items()}
+        self.timeout = int(timeout or 3600)
+        self.check_timeout = int(check_timeout or 300)
+        self.python_venv = str(python_venv or "")
+        self._runner = agent_runner
+        self._lock = threading.RLock()
+        self._threads: dict[tuple[str, str], threading.Thread] = {}
+
+    # ---------------- 成员 ----------------
+    def list_users(self) -> list[dict]:
+        return self.store.load_users()
+
+    def save_users(self, users: list[dict]) -> list[dict]:
+        clean: list[dict] = []
+        seen: set[str] = set()
+        for row in users or []:
+            if not isinstance(row, dict):
+                raise _err("user_invalid", "成员必须是对象", "每行写 id / name / email / role")
+            uid = str(row.get("id") or "").strip()
+            if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$", uid):
+                raise _err("user_invalid", f"成员 id「{uid}」不合法",
+                           "用字母数字，允许 _ . -，长度 1–64")
+            if uid in seen:
+                raise _err("user_duplicated", f"成员 id「{uid}」重复", "同一个人只留一行")
+            seen.add(uid)
+            role = str(row.get("role") or "member").strip().lower()
+            clean.append({
+                "id": uid,
+                "name": str(row.get("name") or uid).strip()[:40],
+                "email": str(row.get("email") or "").strip()[:120],
+                "role": role if role == "owner" else "member",
+            })
+        if not clean:
+            raise _err("user_empty", "至少要留一个成员", "留一个 owner，否则没人能合并")
+        if not any(u["role"] == "owner" for u in clean):
+            clean[0]["role"] = "owner"
+        return self.store.save_users(clean)
+
+    def actor_info(self, actor: str) -> dict:
+        actor = str(actor or "local").strip() or "local"
+        for user in self.store.load_users():
+            if user["id"] == actor:
+                return user
+        return {"id": actor, "name": actor, "email": "", "role": "member"}
+
+    def is_owner(self, actor: str) -> bool:
+        return self.actor_info(actor)["role"] == "owner"
+
+    # ---------------- Agent 调用 ----------------
+    def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "") -> dict:
+        if self._runner is not None:
+            res = self._runner(prompt, cwd, job_id)
+            return dict(res or {})
+        cfg = self.agents.get(agent) or self.agent_cfg
+        from ..agent import run_agent  # 延迟导入，测试可以换成假 runner
+        receipt = run_agent(cfg, prompt, cwd=cwd, timeout=self.timeout,
+                            job_id=job_id, agent_type="Code",
+                            capture_session=True, allow_repair=False)
+        return {
+            "ok": bool(getattr(receipt, "ok", False)),
+            "output": str(getattr(receipt, "output", "") or ""),
+            "error": str(getattr(receipt, "error", "") or ""),
+            "session": str(getattr(receipt, "session_id", "") or ""),
+        }
+
+    def _python(self) -> str:
+        raw = str(self.python_venv or "").strip()
+        if not raw:
+            return "python"
+        # 系统参数里的 pythonVenv 是「虚拟环境目录」，不是可执行文件；两种都接受
+        folder = Path(raw)
+        if folder.is_dir():
+            for rel in ("Scripts/python.exe", "Scripts/python", "bin/python", "bin/python3"):
+                candidate = folder / rel
+                if candidate.exists():
+                    return str(candidate)
+            return "python"
+        return raw
+
+    # ---------------- 项目 ----------------
+    def create_project(self, body: dict, actor: str = "local") -> dict:
+        pid = str(body.get("id") or "").strip()
+        self.store.project_dir(pid)
+        if self.store.load_project(pid):
+            raise _err("project_exists", f"项目 id「{pid}」已存在",
+                       "换一个 id，或直接编辑已有项目", 409)
+        name = str(body.get("name") or "").strip() or pid
+        repo = str(body.get("repo") or "").strip()
+        if not repo:
+            raise _err("repo_empty", "仓库路径不能为空",
+                       "填一个绝对路径，例如 C:\\work\\my-repo 或 /srv/my-repo")
+        if not gitops.is_repo(repo):
+            raise _err("repo_invalid", f"「{repo}」不是 git 仓库",
+                       "先在那个目录 git init 并至少提交一次，再回来登记")
+        repo_abs = str(Path(repo).expanduser().resolve())
+        base = str(body.get("baseBranch") or "").strip() or gitops.current_branch(repo_abs)
+        checks = GoalStore.normalise_checks(body.get("checks")) if body.get("checks") else []
+        agent = str(body.get("agent") or "").strip()
+        if agent and agent not in self.agents and agent != self.agent_name:
+            raise _err("agent_unknown", f"没有这个 Agent：{agent}",
+                       f"可用的是：{', '.join(sorted(self.agents)) or self.agent_name}")
+        now = _now()
+        project = {
+            "id": pid, "name": name, "repo": repo_abs, "baseBranch": base,
+            "checks": checks, "budget": int(body.get("budget") or DEFAULT_BUDGET),
+            # requireReview 是「Agent 复核」（机器复核），requireHumanReview 是「他人复核」（第二个人）
+            "requireReview": bool(body.get("requireReview", True)),
+            "requireHumanReview": bool(body.get("requireHumanReview", False)),
+            "owner": actor,
+            "agent": agent,
+            "created_at": now, "updated_at": now,
+        }
+        return self.store.save_project(project)
+
+    def update_project(self, pid: str, body: dict) -> dict:
+        """改项目配置；仓库与基线在跑动期间不许改，避免半路换轨道。"""
+        project = self.store.load_project(pid)
+        if not project:
+            raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
+        running = [t["id"] for t in self.store.list_tickets(pid)
+                   if t.get("status") in {"implementing", "ci_running", "reviewing"}]
+        agent = str(body.get("agent") or "").strip()
+        if agent and agent not in self.agents and agent != self.agent_name:
+            raise _err("agent_unknown", f"没有这个 Agent：{agent}",
+                       f"可用的是：{', '.join(sorted(self.agents)) or self.agent_name}")
+        patch: dict = {}
+        if "name" in body:
+            patch["name"] = str(body.get("name") or "").strip() or pid
+        if "repo" in body:
+            repo = str(body.get("repo") or "").strip()
+            if running:
+                raise _err("project_running", "有工单正在跑，不能换仓库",
+                           f"等这些工单结束再改：{', '.join(running)}")
+            if not repo:
+                raise _err("repo_empty", "仓库路径不能为空", "填一个绝对路径")
+            if not gitops.is_repo(repo):
+                raise _err("repo_invalid", f"「{repo}」不是 git 仓库", "先 git init 并提交一次")
+            patch["repo"] = str(Path(repo).expanduser().resolve())
+        if "baseBranch" in body:
+            if running:
+                raise _err("project_running", "有工单正在跑，不能换基线分支",
+                           f"等这些工单结束再改：{', '.join(running)}")
+            base = str(body.get("baseBranch") or "").strip()
+            patch["baseBranch"] = base or gitops.current_branch(patch.get("repo") or project["repo"])
+        if "budget" in body:
+            try:
+                budget = int(body.get("budget"))
+            except (TypeError, ValueError):
+                raise _err("budget_invalid", "每次预算必须是整数", "填 1 到 10 之间的整数")
+            if budget < 1 or budget > 20:
+                raise _err("budget_invalid", f"每次预算 {budget} 超出范围", "取 1–20")
+            patch["budget"] = budget
+        if "requireReview" in body:
+            patch["requireReview"] = bool(body.get("requireReview"))
+        if "requireHumanReview" in body:
+            # 只影响之后的合并判定，不改写已经发生的批准记录
+            patch["requireHumanReview"] = bool(body.get("requireHumanReview"))
+        if "agent" in body:
+            patch["agent"] = agent
+        if "checks" in body:
+            raw = body.get("checks") or []
+            patch["checks"] = GoalStore.normalise_checks(raw) if raw else []
+        project.update(patch)
+        project["updated_at"] = _now()
+        info("factory", "项目已更新", project=pid, fields=",".join(sorted(patch)))
+        return self.store.save_project(project)
+
+    def list_projects(self) -> list[dict]:
+        """列表页要显示每条工单数，所以顺带带上工单摘要，别让前端数 0。"""
+        out = []
+        for project in self.store.list_projects():
+            item = dict(project)
+            item["tickets"] = [
+                self._ticket_summary(t, self.store.list_attempts(item["id"], t["id"]))
+                for t in self.store.list_tickets(item["id"])
+            ]
+            out.append(item)
+        return out
+
+    def get_project(self, pid: str) -> dict:
+        project = self.store.load_project(pid)
+        if not project:
+            raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
+        project["tickets"] = [
+            self._ticket_summary(t, self.store.list_attempts(pid, t["id"]))
+            for t in self.store.list_tickets(pid)
+        ]
+        return project
+
+    # ---------------- 工单 ----------------
+    @staticmethod
+    def _ticket_summary(ticket: dict, attempts: list[dict] | None = None) -> dict:
+        attempts = attempts or []
+        last = attempts[-1] if attempts else {}
+        return {
+            "id": ticket["id"], "project": ticket["project"],
+            "title": ticket["title"], "status": ticket.get("status"),
+            "author": ticket.get("author") or "local",
+            "attempts": len(attempts),
+            "pr": ticket.get("pr") or {},
+            "ci": (last.get("ci") or {}),
+            "review": (last.get("review") or {}),
+            "human_review": ticket.get("human_review") or {},
+            "merge": ticket.get("merge") or {},
+            "blocked": ticket.get("blocked") or "",
+            "updated_at": ticket.get("updated_at") or "",
+            "duration_sec": sum(float(a.get("duration_sec") or 0) for a in attempts),
+        }
+
+    def create_ticket(self, pid: str, body: dict, actor: str = "local") -> dict:
+        project = self.store.load_project(pid)
+        if not project:
+            raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
+        title = str(body.get("title") or "").strip()
+        if not title:
+            raise _err("ticket_title_empty", "工单标题不能为空", "一句话写清这次要改什么")
+        tid = str(body.get("id") or "").strip() or f"t_{int(time.time())}"
+        if self.store.load_ticket(pid, tid):
+            raise _err("ticket_exists", f"工单 id「{tid}」已存在", "换一个 id，或直接编辑已有工单", 409)
+        acceptance = body.get("acceptance") or []
+        if not isinstance(acceptance, list):
+            raise _err("acceptance_invalid", "验收条件必须是数组", "一行一条，由门禁脚本判定")
+        ticket = {
+            "id": tid, "project": pid, "title": title[:200],
+            "brief": str(body.get("brief") or "").strip()[:4000],
+            "acceptance": [str(x).strip()[:400] for x in acceptance if str(x).strip()],
+            "status": "queued", "attempts": [], "pr": {}, "blocked": "",
+            "author": actor, "human_review": {}, "merge": {},
+            "created_at": _now(), "updated_at": _now(),
+        }
+        return self.store.save_ticket(ticket)
+
+    def update_ticket(self, pid: str, tid: str, body: dict) -> dict:
+        """改工单内容；跑动中不许改，已合并的只留档不改验收口径。"""
+        project = self.store.load_project(pid)
+        ticket = self.store.load_ticket(pid, tid)
+        if not project or not ticket:
+            raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后再选", 404)
+        if ticket.get("status") in {"implementing", "ci_running", "reviewing"}:
+            raise _err("ticket_running", "这条工单正在跑，先等本轮结束再改",
+                       "跑动中改说明会让 Agent 的目标和门禁口径对不上")
+        if ticket.get("status") == "merged":
+            raise _err("ticket_merged", "已合并的工单只留档，不能再改",
+                       "要调整就新建一条工单，历史记录才能对得上")
+        if "title" in body:
+            title = str(body.get("title") or "").strip()
+            if not title:
+                raise _err("ticket_title_empty", "工单标题不能为空", "一句话写清这次要改什么")
+            ticket["title"] = title[:200]
+        if "brief" in body:
+            ticket["brief"] = str(body.get("brief") or "").strip()[:4000]
+        if "acceptance" in body:
+            acceptance = body.get("acceptance") or []
+            if not isinstance(acceptance, list):
+                raise _err("acceptance_invalid", "验收条件必须是数组", "一行一条")
+            ticket["acceptance"] = [str(x).strip()[:400] for x in acceptance if str(x).strip()]
+        if "status" in body and str(body.get("status") or "") == "queued":
+            # 允许把「待改」的工单收回队列，等于手工清除阻塞结论
+            ticket["blocked"] = ""
+            ticket["status"] = "queued"
+        ticket["updated_at"] = _now()
+        info("factory", "工单已更新", project=pid, ticket=tid)
+        return self.store.save_ticket(ticket)
+
+    def get_ticket(self, pid: str, tid: str) -> dict:
+        ticket = self.store.load_ticket(pid, tid)
+        if not ticket:
+            raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后再选", 404)
+        attempts = self.store.list_attempts(pid, tid)
+        # 把真实 patch 带进响应，前端才不会拿文件名冒充 diff。
+        for item in attempts:
+            patch = ""
+            try:
+                path = self.store.attempt_dir(pid, tid, item["attempt"]) / "diff.patch"
+                if path.exists():
+                    patch = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                patch = ""
+            item["patch"] = patch[:8000]
+            item["patch_truncated"] = len(patch) > 8000
+        return {"ticket": ticket, "attempts": attempts}
+
+    # ---------------- 尝试 ----------------
+    def start_attempt(self, pid: str, tid: str, body: dict | None = None,
+                      actor: str = "local") -> dict:
+        with self._lock:
+            project = self.store.load_project(pid)
+            ticket = self.store.load_ticket(pid, tid)
+            if not project or not ticket:
+                raise _err("ticket_missing", "项目或工单不存在", "刷新列表后再选", 404)
+            if ticket["status"] in {"implementing", "ci_running", "reviewing"}:
+                raise _err("ticket_running", "这条工单正在跑，不能重复启动",
+                           "等本轮出结果，页面每 2 秒会自动刷新状态", 409)
+            if ticket["status"] == "merged":
+                raise _err("ticket_merged", "已合并的工单不能再跑", "要再改就新建一条工单")
+            n = len(ticket.get("attempts") or []) + 1
+            if n > int(project.get("budget") or DEFAULT_BUDGET):
+                ticket["status"] = "blocked"
+                ticket["blocked"] = f"尝试次数已用尽（{project.get('budget')} 次）"
+                self.store.save_ticket(ticket)
+                raise _err("budget_exhausted", ticket["blocked"],
+                           "把项目「每次预算」调大，或把工单拆小一点再跑")
+            note = ""
+            if isinstance(body, dict):
+                note = str(body.get("note") or "").strip()[:1000]
+            attempt = {
+                "attempt": n, "status": "running", "started_at": _now(),
+                "ended_at": "", "duration_sec": 0, "branch": f"factory/{tid}-{n}",
+                "base": str(project.get("baseBranch") or ""),
+                "note": note, "changes": [], "commit": "", "error": "",
+                # 谁触发了这一轮；说明快照的指纹用来判断「本轮跑的是哪一版说明」
+                "actor": actor, "doc_sha": self._doc_sha(ticket),
+                "ci": {"status": "idle", "verdict": "", "checks": []},
+                "review": {"status": "not_run", "verdict": "", "comments": []},
+            }
+            self.store.save_attempt(pid, tid, n, attempt)
+            ticket["attempts"] = [a.get("attempt") for a in self.store.list_attempts(pid, tid)]
+            if not ticket.get("author"):
+                ticket["author"] = actor
+            ticket["status"] = "implementing"
+            ticket["blocked"] = ""
+            self.store.save_ticket(ticket)
+            thread = threading.Thread(
+                target=self._attempt_job, args=(pid, tid, n, dict(project)),
+                daemon=True, name=f"factory-{tid}-{n}")
+            self._threads[(pid, tid)] = thread
+            thread.start()
+            info("factory", "开工", project=pid, ticket=tid, attempt=n)
+            return {"ticket": ticket, "attempt": attempt}
+
+    def _attempt_job(self, pid: str, tid: str, n: int, project: dict) -> None:
+        started = time.monotonic()
+        attempt = self.store.read_attempt(pid, tid, n) or {}
+        status = "changes_requested"
+        try:
+            project = self.store.load_project(pid) or project
+            ticket = self.store.load_ticket(pid, tid) or {}
+            repo = project["repo"]
+            base = project.get("baseBranch") or ""
+            branch = attempt["branch"]
+
+            if not gitops.is_clean(repo):
+                raise _err("repo_dirty", "仓库有未提交改动，工厂不会覆盖你的工作区",
+                           "先在仓库里 git commit 或 git stash，再点「再跑一轮」")
+            base_sha = gitops.head_sha(repo, base)
+            gitops.create_branch(repo, branch, base)
+            attempt["base_sha"] = base_sha
+
+            result = self._agent(self._impl_prompt(ticket, project, n), repo,
+                                 f"factory_{tid}_{n}", agent=project.get("agent") or "")
+            attempt["agent_ok"] = bool(result.get("ok"))
+            attempt["agent_error"] = result.get("error") or ""
+            attempt["agent_output"] = str(result.get("output") or "")[:2000]
+
+            files = gitops.changed_files(repo)
+            attempt["changes"] = files
+            if not result.get("ok") and not files:
+                raise _err("agent_failed",
+                           f"Agent 执行失败：{str(result.get('error') or '未知错误')[:200]}",
+                           "先在本机手动跑一次这个 Agent，确认它能读到仓库；再检查项目的执行 Agent 配置")
+            if not files:
+                raise _err("agent_noop", "Agent 本轮没有改动任何文件，所以没有产生 PR",
+                           "在工单说明里写清要改哪个文件、改成什么样；或把执行 Agent 换成另一个再试")
+            attempt["commit"] = gitops.add_all_commit(repo, f"factory: {ticket.get('title')} (#{tid} r{n})")
+            patch = gitops.diff_patch(repo, base_sha)
+            self.store.write_text(self.store.attempt_dir(pid, tid, n) / "diff.patch", patch)
+            attempt["diffstat"] = gitops.diff_stat(repo, base_sha)[:2000]
+
+            with self._lock:
+                ticket = self.store.load_ticket(pid, tid) or ticket
+                ticket["status"] = "ci_running"
+                ticket["pr"] = {"branch": branch, "base": base, "base_sha": base_sha,
+                                "head_sha": attempt["commit"], "files": len(files)}
+                self.store.save_ticket(ticket)
+
+            ci = self._ci(project, attempt, n, repo, pid, tid)
+            attempt["ci"] = ci
+            # 先把门禁结果落盘再翻工单状态，否则页面轮询会先看到状态变了、详情还是 idle
+            self.store.save_attempt(pid, tid, n, attempt)
+
+            if ci["status"] == "pass":
+                # 只有通过才进复核态；门禁失败期间留在 ci_running，避免状态提前变成终态
+                # 让别人以为这条工单跑完了（会并发起第二轮，把结果覆盖掉）
+                with self._lock:
+                    ticket = self.store.load_ticket(pid, tid) or ticket
+                    ticket["status"] = "reviewing"
+                    self.store.save_ticket(ticket)
+
+            review = {"status": "not_run", "verdict": "", "comments": []}
+            if ci["status"] == "pass" and project.get("requireReview", True):
+                review = self._review(project, ticket, patch, repo, pid, tid, n)
+            elif ci["status"] == "pass":
+                review = {"status": "skipped", "verdict": "approve",
+                          "comments": ["项目关闭了 Agent 复核，门禁通过即可合并"]}
+            attempt["review"] = review
+            self.store.save_attempt(pid, tid, n, attempt)
+
+            ci_ok = ci["status"] == "pass"
+            review_ok = review.get("verdict") == "approve"
+            if ci_ok and review_ok:
+                status = "ready_to_merge"
+            else:
+                reasons = []
+                if not ci_ok:
+                    reasons.append("门禁未通过")
+                if project.get("requireReview", True) and not review_ok:
+                    reasons.append(f"复核未通过（{review.get('status')}）")
+                attempt["blocked_reason"] = "；".join(reasons) or "未满足合并条件"
+                status = "changes_requested"
+        except Exception as exc:  # noqa: BLE001 - 线程异常必须落盘
+            status = "blocked"
+            if isinstance(exc, FactoryError):
+                attempt["error"] = exc.message
+                attempt["error_code"] = exc.code
+                attempt["error_hint"] = exc.hint
+            else:
+                attempt["error"] = f"{type(exc).__name__}: {exc}"
+                attempt["error_code"] = "unexpected"
+                attempt["error_hint"] = "把这条 error 原文贴给维护者；先在仓库里手动跑一遍 git 命令，确认工作区可用"
+            error("factory", "尝试失败", project=pid, ticket=tid, attempt=n,
+                  error=attempt["error"][:300])
+        attempt.update({
+            "status": status, "ended_at": _now(),
+            "duration_sec": round(time.monotonic() - started, 1),
+        })
+        # 工作区回到基线分支，避免下一条工单误以为在工厂分支上工作
+        try:
+            proj = self.store.load_project(pid) or project
+            base = str(proj.get("baseBranch") or "")
+            if base and gitops.is_clean(proj["repo"]) and gitops.current_branch(proj["repo"]) != base:
+                gitops.checkout(proj["repo"], base)
+        except Exception:  # noqa: BLE001 - 收尾失败不影响本轮结论
+            pass
+        with self._lock:
+            self.store.save_attempt(pid, tid, n, attempt)
+            ticket = self.store.load_ticket(pid, tid)
+            if ticket:
+                ticket["status"] = status
+                if status == "blocked":
+                    ticket["blocked"] = attempt.get("error") or attempt.get("blocked_reason") or ""
+                self.store.save_ticket(ticket)
+        info("factory", "尝试结束", project=pid, ticket=tid, attempt=n, status=status)
+
+    # ---------------- 门禁 ----------------
+    def _ci(self, project: dict, attempt: dict, n: int, repo: str,
+            pid: str, tid: str) -> dict:
+        checks = project.get("checks") or []
+        if not checks:
+            return {"status": "none", "verdict": "", "checks": [],
+                    "note": "项目没有配置门禁检查，跳过"}
+        folder = self.store.attempt_dir(pid, tid, n)
+        script = generate_verify_script(checks, repo, timeout=self.check_timeout)
+        self.store.write_text(folder / "verify.py", script)
+        evidence_path = folder / "evidence.json"
+        started = time.monotonic()
+        try:
+            proc = subprocess.run(
+                [self._python(), str(folder / "verify.py"), str(evidence_path)],
+                cwd=repo, capture_output=True, text=True,
+                timeout=self.check_timeout + 30, encoding="utf-8", errors="replace",
+            )
+            code = proc.returncode
+            tail = ((proc.stdout or "") + (proc.stderr or ""))[-1500:]
+        except subprocess.TimeoutExpired:
+            return {"status": "fail", "verdict": f"门禁超时（>{self.check_timeout}s）",
+                    "checks": [], "duration_sec": round(time.monotonic() - started, 1)}
+        except OSError as exc:
+            return {"status": "fail", "verdict": f"门禁无法执行：{exc}", "checks": [],
+                    "duration_sec": round(time.monotonic() - started, 1)}
+        rows = []
+        try:
+            data = json.loads(evidence_path.read_text(encoding="utf-8"))
+            for row in data.get("checks") or []:
+                rows.append({"id": row.get("id"), "status": row.get("status"),
+                             "observed": str(row.get("observed") or "")[:200]})
+        except (OSError, ValueError, TypeError):
+            data = None
+        # verify.py 自己总是 exit 0，判定必须看证据里的每一条检查，不能看退出码——
+        # 否则门禁永远是 pass，工单会带着坏改动进入复核。
+        if data is None:
+            return {"status": "fail", "verdict": "门禁没有落下证据（脚本未产出 evidence.json）",
+                    "checks": [], "output": tail,
+                    "duration_sec": round(time.monotonic() - started, 1)}
+        failed = [r["id"] for r in rows if r.get("status") != "pass"]
+        passed = bool(rows) and not failed and data.get("verdict") == "met"
+        if passed:
+            verdict = f"{len(rows)} 条检查全部通过"
+            if code != 0:
+                verdict = f"{len(rows)} 条检查通过（脚本退出码 {code}）"
+        else:
+            verdict = "未通过: " + (", ".join(failed) or "证据为空")
+        return {"status": "pass" if passed else "fail", "verdict": verdict,
+                "checks": rows, "output": tail,
+                "duration_sec": round(time.monotonic() - started, 1)}
+
+    # ---------------- 复核 ----------------
+    def _review(self, project: dict, ticket: dict, patch: str, repo: str,
+                pid: str, tid: str, n: int) -> dict:
+        prompt = self._review_prompt(ticket, project, patch)
+        result = self._agent(prompt, repo, f"factory_review_{tid}_{n}",
+                             agent=project.get("agent") or "")
+        raw = str(result.get("output") or "")
+        try:
+            data = _parse_json_object(raw)
+        except ValueError:
+            return {"status": "unparsed", "verdict": "request_changes",
+                    "comments": ["复核回复无法解析成 JSON，按未通过处理"],
+                    "raw": raw[:2000]}
+        verdict = str(data.get("verdict") or "").strip().lower()
+        comments = data.get("comments") or []
+        if verdict not in {"approve", "request_changes"}:
+            return {"status": "unparsed", "verdict": "request_changes",
+                    "comments": ["verdict 只能是 approve / request_changes"], "raw": raw[:2000]}
+        return {"status": "done", "verdict": verdict,
+                "comments": [str(c)[:500] for c in comments if str(c).strip()][:20],
+                "raw": raw[:2000]}
+
+    # ---------------- 他人复核 ----------------
+    @staticmethod
+    def _doc_sha(ticket: dict) -> str:
+        raw = json.dumps({"brief": ticket.get("brief") or "",
+                          "acceptance": ticket.get("acceptance") or []},
+                         ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+    def human_review(self, pid: str, tid: str, decision: str, note: str = "",
+                     actor: str = "local") -> dict:
+        """记一条人工复核结论；批准绑在当前轮 head_sha 上。"""
+        with self._lock:
+            project = self.store.load_project(pid)
+            ticket = self.store.load_ticket(pid, tid)
+            if not project or not ticket:
+                raise _err("ticket_missing", "项目或工单不存在", "刷新列表后再选", 404)
+            decision = str(decision or "").strip()
+            if decision not in {"approve", "request_changes"}:
+                raise _err("review_decision_invalid", "复核结论只能是 approve 或 request_changes",
+                           "换一个结论，或先看这一轮的 diff")
+            if ticket.get("status") == "merged":
+                raise _err("ticket_merged", "已合并的工单不能再复核", "要改就新建一条工单")
+            author = ticket.get("author") or "local"
+            if decision == "approve" and actor == author:
+                raise _err("approval_by_author", "作者不能给自己批准",
+                           "让另一位成员在这一轮上点批准；或把项目的「要求他人复核」关掉")
+            head = str((ticket.get("pr") or {}).get("head_sha") or "")
+            if not head:
+                raise _err("ticket_no_round", "这条工单还没有可复核的提交", "先跑一轮再复核")
+            ticket["human_review"] = {
+                "reviewer": actor, "decision": decision, "head_sha": head,
+                "at": _now(), "note": str(note or "").strip()[:500],
+            }
+            attempts = self.store.list_attempts(pid, tid)
+            last = attempts[-1] if attempts else {}
+            if decision == "request_changes":
+                ticket["status"] = "changes_requested"
+                ticket["blocked"] = "他人复核打回"
+            else:
+                ci_ok = (last.get("ci") or {}).get("status") == "pass"
+                agent_ok = (not project.get("requireReview", True)) or \
+                           (last.get("review") or {}).get("verdict") == "approve"
+                if ci_ok and agent_ok and ticket.get("status") in {"changes_requested", "ready_to_merge"}:
+                    ticket["status"] = "ready_to_merge"
+                    ticket["blocked"] = ""
+            self.store.save_ticket(ticket)
+            info("factory", "他人复核", project=pid, ticket=tid,
+                 reviewer=actor, decision=decision)
+            return ticket
+
+    # ---------------- 合并预检 ----------------
+    def prechecks(self, pid: str, tid: str, actor: str = "local") -> list[dict]:
+        """合并前的七条预检；每条都是能落到具体原因的事实，不是汇总文案。"""
+        project = self.store.load_project(pid)
+        ticket = self.store.load_ticket(pid, tid)
+        if not project or not ticket:
+            raise _err("ticket_missing", "项目或工单不存在", "刷新列表后再选", 404)
+        attempts = self.store.list_attempts(pid, tid)
+        last = attempts[-1] if attempts else {}
+        pr = ticket.get("pr") or {}
+        rows: list[dict] = []
+
+        def row(key: str, label: str, value: str, ok: bool = True,
+                code: str = "", skip: bool = False) -> None:
+            rows.append({"key": key, "label": label, "value": value,
+                         "ok": bool(ok), "skip": bool(skip), "code": code})
+
+        # 1 门禁
+        ci = last.get("ci") or {}
+        if not attempts:
+            row("gate", "门禁", "还没有跑过任何一轮", False, "gate_failed")
+        elif ci.get("status") == "pass":
+            row("gate", "门禁", str(ci.get("verdict") or "通过"))
+        else:
+            row("gate", "门禁", str(ci.get("verdict") or "未通过"), False, "gate_failed")
+
+        # 2 当前轮：可合并的那个提交还在最新一轮上
+        head = str(last.get("commit") or "")
+        if head and str(pr.get("head_sha") or "") == head:
+            row("round", "当前轮", f"第 {last.get('attempt')} 次 · {head[:7]}")
+        else:
+            row("round", "当前轮", "可合并的提交已被更新的一轮覆盖", False, "round_superseded")
+
+        # 2.5 Agent 复核（机器复核，项目开关决定做不做）
+        if not project.get("requireReview", True):
+            row("agent_review", "Agent 复核", "本项目不做 Agent 复核", skip=True)
+        elif not attempts:
+            row("agent_review", "Agent 复核", "还没有复核结论", False, "agent_review_rejected")
+        else:
+            agent = last.get("review") or {}
+            if agent.get("verdict") == "approve":
+                row("agent_review", "Agent 复核", "approve")
+            else:
+                row("agent_review", "Agent 复核",
+                    f"{agent.get('status') or '未复核'} · 未通过", False, "agent_review_rejected")
+
+        # 3 与更早的未合并工单文件重叠：只拦后建的那条，先合先建的，避免互锁
+        mine = {str(p).replace("\\", "/") for p in (last.get("changes") or [])}
+        mine_key = (str(ticket.get("created_at") or ""), str(ticket["id"]))
+        others: dict[str, str] = {}
+        for other in self.store.list_tickets(pid):
+            if other["id"] == tid or other.get("status") == "merged":
+                continue
+            other_key = (str(other.get("created_at") or ""), str(other["id"]))
+            if other_key >= mine_key:
+                continue
+            other_attempts = self.store.list_attempts(pid, other["id"])
+            if not other_attempts:
+                continue
+            for path in (other_attempts[-1].get("changes") or []):
+                others.setdefault(str(path).replace("\\", "/"), other["id"])
+        clash = sorted(mine & set(others))
+        if clash:
+            row("overlap", "文件重叠",
+                f"与更早的 {others[clash[0]]} 都改了 {clash[0]}", False, "files_overlap")
+        else:
+            row("overlap", "文件重叠", "与更早的未合并工单没有同文件")
+
+        # 4 主仓库干净
+        repo = str(project.get("repo") or "")
+        try:
+            clean = gitops.is_clean(repo)
+            detail = "" if clean else gitops.changed_files(repo)[:3]
+        except gitops.GitError:
+            clean = False
+            detail = "仓库不可读"
+        row("dirty", "主仓库", "干净" if clean else f"有未提交改动 {detail if isinstance(detail, str) else '、'.join(detail)}",
+            clean, "" if clean else "repo_dirty")
+
+        # 5 基线没前进
+        base = str(project.get("baseBranch") or "")
+        base_sha = str(last.get("base_sha") or "")
+        try:
+            now_sha = gitops.head_sha(repo, base) if base else ""
+        except gitops.GitError:
+            now_sha = ""
+        if base_sha and now_sha and now_sha == base_sha:
+            row("base", "基线", f"{base} 未前进")
+        elif not base_sha:
+            row("base", "基线", "这一轮没有记录基线", False, "base_advanced")
+        else:
+            row("base", "基线", f"{base} 已前进 {now_sha[:7]}，本轮基于 {base_sha[:7]}", False, "base_advanced")
+
+        # 6 权限
+        author = ticket.get("author") or "local"
+        allowed = actor == author or self.is_owner(actor)
+        row("role", "权限", f"{self.actor_info(actor)['name']} 可合并" if allowed
+            else f"{self.actor_info(actor)['name']} 既不是作者也不是 owner",
+            allowed, "" if allowed else "merge_not_author")
+
+        # 7 他人复核（可选规则）
+        author_name = self.actor_info(author)["name"]
+        if not project.get("requireHumanReview"):
+            row("human_review", "复核", "本项目不要求复核", skip=True)
+        else:
+            rec = ticket.get("human_review") or {}
+            rv = str(rec.get("reviewer") or "")
+            if not rec:
+                row("human_review", "复核", "缺他人批准", False, "merge_need_review")
+            elif rec.get("decision") != "approve":
+                row("human_review", "复核", f"{self.actor_info(rv)['name']} 打回", False, "merge_need_review")
+            elif rv == author:
+                row("human_review", "复核", f"{author_name} 自己批准不算", False, "approval_by_author")
+            elif str(rec.get("head_sha") or "") != head:
+                row("human_review", "复核",
+                    f"审批过期 · 批准绑在 {str(rec.get('head_sha') or '')[:7]}", False, "approval_stale")
+            else:
+                row("human_review", "复核",
+                    f"{self.actor_info(rv)['name']} 批准 · {head[:7]}")
+        return rows
+
+    # ---------------- 合并 ----------------
+    def merge(self, pid: str, tid: str, actor: str = "local") -> dict:
+        with self._lock:
+            project = self.store.load_project(pid)
+            ticket = self.store.load_ticket(pid, tid)
+            if not project or not ticket:
+                raise _err("ticket_missing", "项目或工单不存在", "刷新列表后再选", 404)
+            if ticket.get("status") == "merged":
+                raise _err("ticket_merged", "这条工单已经合并过了", "要改就新建一条工单", 409)
+            rows = self.prechecks(pid, tid, actor)
+            bad = [r for r in rows if not r["ok"] and not r["skip"]]
+            if bad:
+                code = bad[0]["code"] or "merge_not_ready"
+                message, hint = MERGE_BLOCKERS.get(code, (bad[0]["label"] + " 未通过", ""))
+                raise _err(code, f"{bad[0]['value']}：{message}", hint, 409)
+            pr = ticket.get("pr") or {}
+            sha = gitops.merge_into_base(project["repo"], pr["base"], pr["branch"])
+            ticket["status"] = "merged"
+            ticket["merge"] = {"sha": sha, "at": _now(), "branch": pr["branch"],
+                               "base": pr["base"], "head_sha": pr.get("head_sha") or "",
+                               "by": actor}
+            self.store.save_ticket(ticket)
+            info("factory", "已合并", project=pid, ticket=tid, sha=sha[:8], by=actor)
+            return {"ticket": ticket, "sha": sha}
+
+    # ---------------- 指标 ----------------
+    def metrics(self, pid: str) -> dict:
+        tickets = self.store.list_tickets(pid)
+        attempts = []
+        for t in tickets:
+            attempts.extend(self.store.list_attempts(pid, t["id"]))
+        done = [a for a in attempts if a.get("ended_at")]
+        total = len(attempts)
+        merged = len([t for t in tickets if t.get("status") == "merged"])
+        return {
+            "tickets": len(tickets), "merged": merged,
+            "attempts": total,
+            "attemptsPerTicket": round(total / len(tickets), 2) if tickets else 0,
+            "avgAttemptSec": round(sum(float(a.get("duration_sec") or 0) for a in done) / len(done), 1) if done else 0,
+            "firstPassRate": round(len([a for a in attempts if a.get("status") == "ready_to_merge" and a.get("attempt") == 1]) / max(1, len([t for t in tickets if t.get("status") in {"merged", "ready_to_merge"}])) , 2),
+            "ciFails": len([a for a in attempts if (a.get("ci") or {}).get("status") == "fail"]),
+            "reviewRejects": len([a for a in attempts if (a.get("review") or {}).get("verdict") == "request_changes"]),
+        }
+
+    # ---------------- 提示词 ----------------
+    def _impl_prompt(self, ticket: dict, project: dict, n: int) -> str:
+        ac = "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) or "- （无显式验收条件）"
+        prev = ""
+        for a in reversed(self.store.list_attempts(ticket["project"], ticket["id"])):
+            if a.get("attempt") == n:
+                continue
+            comments = (a.get("review") or {}).get("comments") or []
+            if comments:
+                prev = "\n上一轮复核意见（必须逐条处理）：\n" + "\n".join(f"- {c}" for c in comments)
+                break
+        return (
+            f"你在一个软件工厂里执行工单，这是第 {n} 次尝试。\n"
+            f"仓库：{project['repo']}（基线分支 {project.get('baseBranch')}）。\n\n"
+            f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
+            f"验收条件（由独立脚本判定，不要自己宣称通过）：\n{ac}\n"
+            f"{prev}\n"
+            "只改仓库里的代码来满足工单，不要执行 git 命令（提交和开分支由工厂负责），"
+            "不要改门禁脚本，不要伪造日志或结果。完成后用三句话说明改了哪些文件、"
+            "如何对应验收条件、还有什么风险。"
+        )
+
+    def _review_prompt(self, ticket: dict, project: dict, patch: str) -> str:
+        if len(patch) > MAX_PROMPT_DIFF:
+            patch = patch[:MAX_PROMPT_DIFF] + "\n…（diff 过长已截断）"
+        return (
+            "你是这次变更的复核人。只做代码复核，不改代码。\n\n"
+            f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n"
+            f"验收条件：\n" + "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) + "\n\n"
+            f"变更 diff：\n```diff\n{patch}\n```\n\n"
+            "只输出一个 JSON 对象，不要别的文字：\n"
+            '{"verdict": "approve" 或 "request_changes", "comments": ["具体问题或证据"]}\n'
+            "有真实缺陷、会骗过门禁的空实现、或与验收条件不符时必须 request_changes。"
+        )

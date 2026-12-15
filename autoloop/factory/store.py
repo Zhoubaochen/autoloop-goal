@@ -1,0 +1,187 @@
+"""工厂的文件存储：一个项目一个目录，一条工单一个 JSON，尝试和产物落在 attempts/N。
+
+沿用 goal_v3 的做法（不入 SQLite），这样工厂可以独立回滚，旧工单不会被新语义改写。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from autoloop import clock
+
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+TICKET_STATUS = {
+    "queued",           # 已登记，未开始
+    "implementing",     # Agent 正在改
+    "ci_running",       # 改动已提交到分支，跑门禁
+    "reviewing",        # 跑复核
+    "changes_requested",# 复核或门禁打回，可再跑一轮
+    "ready_to_merge",   # 门禁 + 复核都过，等人拍板合并
+    "merged",           # 已合入基线
+    "blocked",          # 预算用尽或被硬拦
+}
+
+
+class FactoryStore:
+    def __init__(self, root: Path | str):
+        self.root = Path(root).expanduser()
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    # ---------- 路径 ----------
+    def project_dir(self, pid: str) -> Path:
+        if not ID_RE.match(str(pid or "")):
+            raise ValueError("项目 id 只能使用字母、数字、下划线、点和短横线")
+        return self.root / pid
+
+    def project_path(self, pid: str) -> Path:
+        return self.project_dir(pid) / "project.json"
+
+    def ticket_path(self, pid: str, tid: str) -> Path:
+        if not ID_RE.match(str(tid or "")):
+            raise ValueError("工单 id 不合法")
+        return self.project_dir(pid) / "tickets" / f"{tid}.json"
+
+    def attempt_dir(self, pid: str, tid: str, n: int) -> Path:
+        return self.project_dir(pid) / "tickets" / tid / "attempts" / str(int(n))
+
+    # ---------- 原子写 ----------
+    @staticmethod
+    def _atomic_write(path: Path, data: Any) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, indent=2)
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            # Windows 上目标文件可能被别的线程/杀软短暂打开，replace 会报 WinError 5；
+            # 重试几次比整轮流水线失败更合适。
+            for attempt in range(5):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.05 * (attempt + 1))
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+    def write_text(self, path: Path, text: str) -> None:
+        self._atomic_write(path, text)
+
+    # ---------- 成员 ----------
+    def users_path(self) -> Path:
+        return self.root / "users.json"
+
+    def load_users(self) -> list[dict]:
+        """成员表：{id, name, email, role}，role 只有 owner / member。
+
+        多机部署时用 email 对齐同一个人，授权判断只认 role，不认 email。
+        """
+        try:
+            data = json.loads(self.users_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return [{"id": "local", "name": "本地", "email": "", "role": "owner"}]
+        rows = data.get("users") if isinstance(data, dict) else data
+        out = []
+        for row in (rows or []):
+            if not isinstance(row, dict):
+                continue
+            uid = str(row.get("id") or "").strip()
+            if not ID_RE.match(uid):
+                continue
+            role = str(row.get("role") or "member").strip().lower()
+            out.append({
+                "id": uid,
+                "name": str(row.get("name") or uid).strip()[:40],
+                "email": str(row.get("email") or "").strip()[:120],
+                "role": role if role in {"owner", "member"} else "member",
+            })
+        return out or [{"id": "local", "name": "本地", "email": "", "role": "owner"}]
+
+    def save_users(self, users: list[dict]) -> list[dict]:
+        self._atomic_write(self.users_path(), {"users": users})
+        return users
+
+    # ---------- 项目 ----------
+    def save_project(self, project: dict) -> dict:
+        self._atomic_write(self.project_path(project["id"]), project)
+        return project
+
+    def load_project(self, pid: str) -> dict | None:
+        try:
+            data = json.loads(self.project_path(pid).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def list_projects(self) -> list[dict]:
+        out = []
+        for p in sorted(self.root.iterdir(), key=lambda x: x.name):
+            if not p.is_dir() or not ID_RE.match(p.name):
+                continue
+            project = self.load_project(p.name)
+            if project:
+                out.append(project)
+        out.sort(key=lambda x: str(x.get("updated_at") or ""), reverse=True)
+        return out
+
+    # ---------- 工单 ----------
+    def save_ticket(self, ticket: dict) -> dict:
+        ticket["updated_at"] = clock.now_iso()
+        self._atomic_write(self.ticket_path(ticket["project"], ticket["id"]), ticket)
+        return ticket
+
+    def load_ticket(self, pid: str, tid: str) -> dict | None:
+        try:
+            data = json.loads(self.ticket_path(pid, tid).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def list_tickets(self, pid: str) -> list[dict]:
+        folder = self.project_dir(pid) / "tickets"
+        if not folder.is_dir():
+            return []
+        out = []
+        for p in sorted(folder.glob("*.json")):
+            t = self.load_ticket(pid, p.stem)
+            if t:
+                out.append(t)
+        out.sort(key=lambda t: str(t.get("created_at") or ""), reverse=True)
+        return out
+
+    # ---------- 尝试 ----------
+    def save_attempt(self, pid: str, tid: str, n: int, attempt: dict) -> dict:
+        self._atomic_write(self.attempt_dir(pid, tid, n) / "attempt.json", attempt)
+        return attempt
+
+    def read_attempt(self, pid: str, tid: str, n: int) -> dict | None:
+        try:
+            data = json.loads((self.attempt_dir(pid, tid, n) / "attempt.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def list_attempts(self, pid: str, tid: str) -> list[dict]:
+        folder = self.project_dir(pid) / "tickets" / tid / "attempts"
+        if not folder.is_dir():
+            return []
+        out = []
+        for p in sorted(folder.iterdir(), key=lambda x: int(x.name) if x.name.isdigit() else -1):
+            if p.is_dir() and p.name.isdigit():
+                a = self.read_attempt(pid, tid, int(p.name))
+                if a:
+                    out.append(a)
+        return out

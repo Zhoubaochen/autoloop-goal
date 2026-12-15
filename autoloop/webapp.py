@@ -3513,4 +3513,7 @@ def create_app(source) -> Flask:
     from .goal_v3.web import bp as goal_v3_bp
     app.register_blueprint(goal_v3_bp)
 
+    from .factory.web import bp as factory_bp
+    app.register_blueprint(factory_bp)
+
     return app
