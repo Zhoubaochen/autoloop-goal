@@ -265,6 +265,11 @@ class FactoryService:
             patch["agent"] = agent
         if "issueRepo" in body:
             patch["issueRepo"] = str(body.get("issueRepo") or "").strip()
+        if "workCopy" in body:
+            if running:
+                raise _err("project_running", "有工单正在跑，不能切工作副本",
+                           f"等这些工单结束再改：{', '.join(running)}")
+            patch["workCopy"] = bool(body.get("workCopy"))
         if "checks" in body:
             raw = body.get("checks") or []
             patch["checks"] = GoalStore.normalise_checks(raw) if raw else []
@@ -617,6 +622,27 @@ class FactoryService:
                 "failed": sum(1 for r in rows if r.get("error"))}
 
     # ---------------- 尝试 ----------------
+    def _repo_for(self, project: dict) -> str:
+        """这条项目干活用的仓库目录。
+
+        默认就用用户自己的仓库原地切分支（不复制、不联网）；项目开了「工作副本」时，
+        在工厂目录里建一个 `git clone --shared` 的副本，对象库和主仓库共用，
+        历史不复制、建一次几秒，之后所有工单都在副本里折腾，不碰用户的仓库。
+        """
+        main = str(project["repo"])
+        if not project.get("workCopy"):
+            return main
+        base = str(project.get("baseBranch") or "") or gitops.current_branch(main)
+        work = str(self.store.project_dir(project["id"]) / "work")
+        if not gitops.is_repo(work):
+            return gitops.make_shared_copy(main, work, base)
+        try:
+            gitops.sync_work_copy(work, base)
+        except gitops.GitError:
+            # 同步失败不致命：本轮照旧在副本里干活，合并时再处理
+            pass
+        return work
+
     def start_attempt(self, pid: str, tid: str, body: dict | None = None,
                       actor: str = "local") -> dict:
         with self._lock:
@@ -668,10 +694,11 @@ class FactoryService:
         started = time.monotonic()
         attempt = self.store.read_attempt(pid, tid, n) or {}
         status = "changes_requested"
+        repo = str(project.get("repo") or "")
         try:
             project = self.store.load_project(pid) or project
             ticket = self.store.load_ticket(pid, tid) or {}
-            repo = project["repo"]
+            repo = self._repo_for(project)
             base = project.get("baseBranch") or ""
             branch = attempt["branch"]
 
@@ -679,11 +706,20 @@ class FactoryService:
                 raise _err("repo_dirty", "仓库有未提交改动，工厂不会覆盖你的工作区",
                            "先在仓库里 git commit 或 git stash，再点「再跑一轮」")
             base_sha = gitops.head_sha(repo, base)
-            gitops.create_branch(repo, branch, base)
+            # 上一轮已经提交、但这张工单还没合并时，新分支从上一轮的提交接上，
+            # 而不是从基线重开——否则复核退回一次，前面做好的改动就全丢了。
+            prev_runs = [a for a in self.store.list_attempts(pid, tid)
+                         if int(a.get("attempt") or 0) < n]
+            prev_commit = str((prev_runs[-1] if prev_runs else {}).get("commit") or "")
+            start_sha = prev_commit if gitops.commit_exists(repo, prev_commit) else base_sha
+            gitops.create_branch(repo, branch, start_sha)
             attempt["base_sha"] = base_sha
+            attempt["start_sha"] = start_sha
+            attempt["continued_from"] = start_sha if start_sha != base_sha else ""
 
-            result = self._agent(self._impl_prompt(ticket, project, n), repo,
-                                 f"factory_{tid}_{n}", agent=project.get("agent") or "")
+            result = self._agent(
+                self._impl_prompt(ticket, project, n, attempt["continued_from"]), repo,
+                f"factory_{tid}_{n}", agent=project.get("agent") or "")
             attempt["agent_ok"] = bool(result.get("ok"))
             attempt["agent_error"] = result.get("error") or ""
             attempt["agent_output"] = str(result.get("output") or "")[:2000]
@@ -698,9 +734,9 @@ class FactoryService:
                 raise _err("agent_noop", "Agent 本轮没有改动任何文件，所以没有产生 PR",
                            "在工单说明里写清要改哪个文件、改成什么样；或把执行 Agent 换成另一个再试")
             attempt["commit"] = gitops.add_all_commit(repo, f"factory: {ticket.get('title')} (#{tid} r{n})")
-            patch = gitops.diff_patch(repo, base_sha)
+            patch, stat = gitops.collect_changes(repo, base_sha)
             self.store.write_text(self.store.attempt_dir(pid, tid, n) / "diff.patch", patch)
-            attempt["diffstat"] = gitops.diff_stat(repo, base_sha)[:2000]
+            attempt["diffstat"] = stat[:2000]
 
             with self._lock:
                 ticket = self.store.load_ticket(pid, tid) or ticket
@@ -759,12 +795,12 @@ class FactoryService:
             "status": status, "ended_at": _now(),
             "duration_sec": round(time.monotonic() - started, 1),
         })
-        # 工作区回到基线分支，避免下一条工单误以为在工厂分支上工作
+        # 工作区回到基线分支，避免下一条工单误以为在工厂分支上工作。
+        # 直接 checkout：脏工作区时 git 自己会拒绝，不必先跑一次 git status（大仓库很贵）。
         try:
-            proj = self.store.load_project(pid) or project
-            base = str(proj.get("baseBranch") or "")
-            if base and gitops.is_clean(proj["repo"]) and gitops.current_branch(proj["repo"]) != base:
-                gitops.checkout(proj["repo"], base)
+            base = str(project.get("baseBranch") or "")
+            if base and repo and gitops.current_branch(repo) != base:
+                gitops.checkout(repo, base)
         except Exception:  # noqa: BLE001 - 收尾失败不影响本轮结论
             pass
         with self._lock:
@@ -1038,14 +1074,27 @@ class FactoryService:
                 message, hint = MERGE_BLOCKERS.get(code, (bad[0]["label"] + " 未通过", ""))
                 raise _err(code, f"{bad[0]['value']}：{message}", hint, 409)
             pr = ticket.get("pr") or {}
-            sha = gitops.merge_into_base(project["repo"], pr["base"], pr["branch"])
+            repo = self._repo_for(project)
+            sha = gitops.merge_into_base(repo, pr["base"], pr["branch"])
+            merged = {"sha": sha, "at": _now(), "branch": pr["branch"],
+                      "base": pr["base"], "head_sha": pr.get("head_sha") or "",
+                      "by": actor}
+            if project.get("workCopy"):
+                # 合并发生在工作副本里，把基线推回主仓库，主仓库那边才算真的落地
+                try:
+                    gitops.push_back(repo, pr["base"])
+                except gitops.GitError as exc:
+                    merged["push_error"] = str(exc)[:200]
+                    warn = merged["push_error"]
+                    info("factory", "推回主仓库失败", project=pid, ticket=tid, error=warn[:200])
             ticket["status"] = "merged"
-            ticket["merge"] = {"sha": sha, "at": _now(), "branch": pr["branch"],
-                               "base": pr["base"], "head_sha": pr.get("head_sha") or "",
-                               "by": actor}
+            ticket["merge"] = merged
             self.store.save_ticket(ticket)
             info("factory", "已合并", project=pid, ticket=tid, sha=sha[:8], by=actor)
-            return {"ticket": ticket, "sha": sha}
+            out = {"ticket": ticket, "sha": sha}
+            if merged.get("push_error"):
+                out["warn"] = f"合并完成，但基线没推回主仓库：{merged['push_error']}"
+            return out
 
     # ---------------- 指标 ----------------
     def metrics(self, pid: str) -> dict:
@@ -1067,7 +1116,8 @@ class FactoryService:
         }
 
     # ---------------- 提示词 ----------------
-    def _impl_prompt(self, ticket: dict, project: dict, n: int) -> str:
+    def _impl_prompt(self, ticket: dict, project: dict, n: int,
+                     continued_from: str = "") -> str:
         ac = "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) or "- （无显式验收条件）"
         prev = ""
         for a in reversed(self.store.list_attempts(ticket["project"], ticket["id"])):
@@ -1077,9 +1127,16 @@ class FactoryService:
             if comments:
                 prev = "\n上一轮复核意见（必须逐条处理）：\n" + "\n".join(f"- {c}" for c in comments)
                 break
+        cont = ""
+        if continued_from:
+            cont = (
+                f"\n本轮接着上一轮做：分支上已经有你上一轮提交的改动（{continued_from[:7]}），"
+                "它们还没合并。不要删掉重做，只补这一轮要改的部分；"
+                "改之前先把现有代码读一遍。\n"
+            )
         return (
             f"你在一个软件工厂里执行工单，这是第 {n} 次尝试。\n"
-            f"仓库：{project['repo']}（基线分支 {project.get('baseBranch')}）。\n\n"
+            f"仓库：{project['repo']}（基线分支 {project.get('baseBranch')}）。\n{cont}\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
             f"验收条件（由独立脚本判定，不要自己宣称通过）：\n{ac}\n"
             f"{prev}\n"

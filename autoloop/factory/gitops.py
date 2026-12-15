@@ -84,6 +84,14 @@ def branch_exists(repo: str, name: str) -> bool:
         return False
 
 
+def commit_exists(repo: str, sha: str) -> bool:
+    """这个 commit 还在仓库里吗；空 sha 一律当不存在。"""
+    if not sha:
+        return False
+    proc = _run(repo, ["cat-file", "-e", f"{sha}^{{commit}}"])
+    return proc.returncode == 0
+
+
 def changed_files(repo: str) -> list[str]:
     # 直接用 _run 的 stdout：_out 会 strip 整段输出，把第一行的前导空格吃掉，
     # 之后按 [3:] 切就会少一个字符（" M CHANGELOG.md" → "HANGELOG.md"）。
@@ -134,3 +142,80 @@ def merge_into_base(repo: str, base: str, branch: str) -> str:
 def delete_branch(repo: str, branch: str) -> None:
     if branch_exists(repo, branch):
         _run(repo, ["branch", "-D", branch])
+
+
+def collect_changes(repo: str, base: str) -> tuple[str, str]:
+    """提交后拿「累计补丁 / 统计」：一次 git diff 就够。
+
+    以前这里还要单独跑 `git diff --stat`，大仓库上多一次全工作区扫描就是几秒；
+    统计改成在补丁上数行。
+    """
+    proc = _run(repo, ["diff", f"{base}...HEAD"])
+    if proc.returncode != 0:
+        raise GitError((proc.stderr or proc.stdout or "").strip()[:500] or "git diff 失败")
+    patch = proc.stdout
+    added = removed = 0
+    touched: list[str] = []
+    for line in patch.splitlines():
+        if line.startswith("+++ b/"):
+            touched.append(line[6:])
+        elif line.startswith("+") and not line.startswith("+++"):
+            added += 1
+        elif line.startswith("-") and not line.startswith("---"):
+            removed += 1
+    stat = f" {len(touched)} file(s) changed, {added} insertion(+), {removed} deletion(-)"
+    return patch, stat
+
+
+def make_shared_copy(main_repo: str, dest: str, base: str) -> str:
+    """给工厂建专用工作副本：对象库共享主仓库，不复制历史。
+
+    大仓库的大头通常是 .git 历史，--shared 只写工作区文件、不搬 objects，
+    建一次几秒；之后所有工单都在副本里切分支，不再打扰用户正在用的仓库。
+    """
+    if Path(dest).exists():
+        if is_repo(dest):
+            return dest
+        raise GitError(f"{dest} 已存在但不是 git 仓库，先把它删掉或改名")
+    parent = str(Path(dest).parent)
+    os.makedirs(parent, exist_ok=True)
+    proc = _run(parent, ["clone", "--shared", "-q", "--branch", base, main_repo, dest],
+                timeout=900)
+    if proc.returncode != 0:
+        raise GitError((proc.stderr or proc.stdout or "").strip()[:500] or "建工作副本失败")
+    allow_update_instead(main_repo)
+    return dest
+
+
+def sync_work_copy(work: str, base: str) -> None:
+    """开工前把副本的基线推进到主仓库最新；有本地改动就跳过，不覆盖任何东西。"""
+    if not is_clean(work):
+        return
+    if _run(work, ["fetch", "-q", "--prune", "origin"], timeout=300).returncode != 0:
+        return
+    if not branch_exists(work, base):
+        _run(work, ["fetch", "-q", "origin", f"{base}:{base}"], timeout=300)
+        return
+    if current_branch(work) == base:
+        _run(work, ["merge", "-q", "--ff-only", f"origin/{base}"])
+    else:
+        # 不在基线分支上就只平移引用，不动当前工作区
+        proc = _run(work, ["rev-parse", f"origin/{base}"])
+        if proc.returncode == 0:
+            _run(work, ["update-ref", f"refs/heads/{base}", proc.stdout.strip()])
+
+
+def push_back(work: str, base: str) -> None:
+    proc = _run(work, ["push", "-q", "origin", f"{base}:{base}"], timeout=300)
+    if proc.returncode != 0:
+        raise GitError((proc.stderr or proc.stdout or "").strip()[:500]
+                       or f"把 {base} 推回主仓库失败")
+
+
+def allow_update_instead(repo: str) -> None:
+    """主仓库正停在基线上时，推送会被 denyCurrentBranch 挡掉。
+
+    改成 updateInstead 后允许推送并顺手同步工作区；主仓库有未提交改动时 git 仍会
+    拒绝，所以不会覆盖正在写的东西。
+    """
+    _run(repo, ["config", "receive.denyCurrentBranch", "updateInstead"])

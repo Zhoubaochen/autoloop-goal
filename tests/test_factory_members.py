@@ -43,11 +43,15 @@ def repo(tmp_path: Path) -> Path:
     return path
 
 
-def _runner(value: str = "42"):
+def _runner(value: str = "42", touch_each_round: bool = False):
     def run(prompt: str, cwd: str, job_id: str) -> dict:
         if job_id.startswith("factory_review_"):
             return {"ok": True, "output": json.dumps({"verdict": "approve", "comments": []})}
         Path(cwd, "answer.txt").write_text(value + "\n", encoding="utf-8")
+        if touch_each_round:
+            # 工厂会从上一轮提交续跑，同一个文件重写一遍等于没改动（判 noop）。
+            # 这里给每轮留一个独有的痕迹，模拟"每轮确实动了新地方"。
+            Path(cwd, f"{job_id}.txt").write_text("run\n", encoding="utf-8")
         return {"ok": True, "output": "ok"}
     return run
 
@@ -121,7 +125,7 @@ def test_human_review_gate_and_merge_permission(tmp_path: Path, repo: Path):
 
 
 def test_approval_expires_after_new_round(tmp_path: Path, repo: Path):
-    svc = _svc(tmp_path)
+    svc = _svc(tmp_path, _runner(touch_each_round=True))
     svc.create_project({"id": "p1", "repo": str(repo), "checks": [CHECK], "budget": 2,
                         "requireReview": False, "requireHumanReview": True}, actor="alice")
     svc.create_ticket("p1", {"id": "t1", "title": "产出 answer.txt"}, actor="alice")
