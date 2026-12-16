@@ -471,20 +471,26 @@ function renderFlow(t,p){
 function renderAttempt(a,t,p,ats){
   const last=ats[ats.length-1]||{};
   const isLast=a.attempt===last.attempt;
-  const isDoc=(a.stage==='analysis'||a.stage==='design');
+  const st=a.stage||'dev';
+  const isDoc=(st==='analysis'||st==='design');
   const gateOk=((a.ci||{}).status)==='pass';
   let tag='',tone='',obs='';
   if(a.error){
     tag=L(a.status||'blocked');tone='red';obs=T('未通过','failed');
   }else if(isDoc){
     const pending=isLast&&t.status==='awaiting_gate';
-    tag=T(stageName(a.stage,false),stageName(a.stage,true))+' · '+(pending?T('待你复核','in review'):T('已复核','reviewed'));
+    tag=T(stageName(st,false),stageName(st,true))+' · '+(pending?T('待你复核','in review'):T('已复核','reviewed'));
     tone=pending?'amber':'green';
     obs=T('只产出文档','doc only');
-  }else{
-    tag=gateOk?(isLast?statusOf(t,p).t:T('已落档','closed')):T('门禁未过','Gate failed');
+  }else if(st==='test'){
+    tag=gateOk?T('测试通过','tests passed'):T('测试未通过','tests failed');
     tone=gateOk?'green':'red';
     obs=gateOk?'退出码 0':((a.error_code==='agent_noop')?'没有文件变动':T('未通过','failed'));
+  }else{
+    const rv=a.review||{};
+    if(a.commit&&rv.verdict==='approve'){ tag=T('已提交 · 复核通过','committed · approved'); tone='green'; obs='commit '+String(a.commit).slice(0,7); }
+    else if(a.commit){ tag=T('已提交 · 复核打回','committed · changes requested'); tone='red'; obs='commit '+String(a.commit).slice(0,7); }
+    else { tag=(isLast&&t.status==='implementing')?T('开发中','coding'):T('没有提交','no commit'); tone='amber'; obs=T('没有文件变动','no change'); }
   }
   const files=(a.changes||[]);
   let html=`<div class="fx-att" ${isLast?'id="diff"':''}>
