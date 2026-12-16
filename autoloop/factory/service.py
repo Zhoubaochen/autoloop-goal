@@ -1274,6 +1274,9 @@ class FactoryService:
             row("base", "基线", f"{base} 未前进")
         elif not base_sha:
             row("base", "基线", "这一轮没有记录基线", False, "base_advanced")
+        elif now_sha and gitops.is_ancestor(repo, base_sha, now_sha):
+            # 工单开着的时候基线前进了：本轮基线还是它的祖先，合并时 git 会把新基线一起带进来
+            row("base", "基线", f"{base} 前进到 {now_sha[:7]}，本轮 {base_sha[:7]} 是它的祖先，合并会带上新基线")
         else:
             row("base", "基线", f"{base} 已前进 {now_sha[:7]}，本轮基于 {base_sha[:7]}", False, "base_advanced")
 

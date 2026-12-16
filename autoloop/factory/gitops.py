@@ -92,6 +92,13 @@ def commit_exists(repo: str, sha: str) -> bool:
     return proc.returncode == 0
 
 
+def is_ancestor(repo: str, older: str, newer: str) -> bool:
+    """older 是不是 newer 的祖先提交。"""
+    if not older or not newer:
+        return False
+    return _run(repo, ["merge-base", "--is-ancestor", older, newer]).returncode == 0
+
+
 def changed_files(repo: str) -> list[str]:
     # 直接用 _run 的 stdout：_out 会 strip 整段输出，把第一行的前导空格吃掉，
     # 之后按 [3:] 切就会少一个字符（" M CHANGELOG.md" → "HANGELOG.md"）。
