@@ -24,6 +24,7 @@ from .service import RUNNING_STATUS, STAGE_LABEL, FactoryError, FactoryService
 _ACTS = [
     # 先认可执行动词，再认查询：否则「把卡住的那单再跑一轮」会被「卡住」抢成查询
     ("cancel", r"强制终止|终止|停止|停掉|停下|别跑了|中断这轮|取消这轮|杀掉"),
+    ("delete", r"删掉|删除|删了|清掉|清理掉"),
     ("create", r"建个工单|建一?个?工单|新建工单|提个工单|提一?个?工单|登记工单|开个工单|做个需求|加个工单"),
     ("run", r"跑一轮|再跑|重跑|开工|跑起来|接着跑|继续跑|开始跑|跑一下"),
     ("merge", r"合并|合进|并入基线|merge"),
@@ -123,19 +124,34 @@ def _find_ticket(svc: FactoryService, pid: str, text: str) -> dict:
 _PID_RE = re.compile(r"[\w\-]{2,}")
 
 
+def _project_ids(svc: FactoryService) -> list[str]:
+    return [p["id"] for p in svc.list_projects()]
+
+
+def _project_exists(svc: FactoryService, pid: str) -> bool:
+    """id 里带中文、斜杠之类会让 store 直接抛 ValueError：这里统一当成「没这个项目」。"""
+    if not pid:
+        return False
+    try:
+        return bool(svc.store.load_project(pid))
+    except Exception:  # noqa: BLE001 - 非法 id 不该把对话打崩
+        return False
+
+
 def _find_project(svc: FactoryService, pid: str, text: str) -> str:
+    """只按真 id 认项目。显示名不做匹配：两个项目显示名撞车或近似时，按名字会打错项目。"""
     projects = svc.list_projects()
     if pid and any(p["id"] == pid for p in projects):
         return pid
     if len(projects) == 1:
         return projects[0]["id"]
     for p in projects:
-        if p["id"] in text or str(p.get("name") or "") in text:
+        if p["id"] in text:
             return p["id"]
     if not projects:
         raise FactoryError("project_missing", "一个项目都没有", "先在首页新建一个项目")
     raise FactoryError("project_ambiguous", "没说是哪个项目",
-                       "带上项目名或 id 再说一遍，比如「autoloop-ui 那单再跑一轮」")
+                       "带上项目 id 再说一遍，现场有：" + "、".join(_project_ids(svc)))
 
 
 def _title_and_brief(text: str) -> tuple[str, str, list[str]]:
@@ -158,22 +174,84 @@ def _title_and_brief(text: str) -> tuple[str, str, list[str]]:
     return title[:120], brief, acceptance[:6]
 
 
-def _delete_guidance(text: str) -> str:
-    """删除不做成对话动作：只告诉人在哪儿点，别让 Agent 猜着重删。"""
-    if "删" not in text:
-        return ""
-    if "项目" in text:
-        return ("删除项目我不代劳：首页项目卡右上角的 × 就是删项目，会连工单记录一起删。"
-                "有工单在跑会先拦住，先在详情页点「强制终止」。")
-    if "工单" in text or "这单" in text or "那单" in text:
-        return ("删工单我也不代劳：在工单详情右上角点「删除工单」，在跑的先「强制终止」。")
-    return ""
+# 删除是不可逆的：对话里要两步，先说清删什么，等人回一句「确认删除」才真动手。
+# 待确认状态放在进程内存里，按人分开，3 分钟不说话就作废。
+_PENDING: dict[str, dict] = {}
+_PENDING_TTL = 180
+_CONFIRM_RE = re.compile(r"(确认|确定|是的|对的|执行|可以|嗯|删)")
+_CANCEL_RE = re.compile(r"(不删|别删|取消|算了|先不|不要删)")
+
+
+def _pending_of(actor: str) -> dict:
+    item = _PENDING.get(actor or "local") or {}
+    if item and time.time() - float(item.get("at") or 0) > _PENDING_TTL:
+        _PENDING.pop(actor or "local", None)
+        return {}
+    return item
+
+
+def _start_delete(svc: FactoryService, pid: str, args: dict, raw: str,
+                  ticket_id: str, actor: str) -> dict:
+    """第一步：认清楚要删什么、把影响说全，然后等人确认。"""
+    want_ticket = str((args or {}).get("ticket") or "").strip()
+    by_word = re.search(r"工单|这单|那单|单子", raw)
+    kind = "ticket" if want_ticket or (by_word and "项目" not in raw) else "project"
+    if kind == "ticket":
+        project_pid = _pick_project(svc, pid, args, raw)
+        ticket = _pick_ticket(svc, project_pid, args, ticket_id, raw) if not want_ticket \
+            else svc.store.load_ticket(project_pid, want_ticket)
+        if not ticket:
+            raise FactoryError("ticket_missing", "没说删哪条工单",
+                               "带上工单 id 或标题，比如「删掉 t_123 这单」")
+        _PENDING[actor or "local"] = {"kind": "ticket", "pid": project_pid,
+                                      "tid": ticket["id"], "at": time.time()}
+        return {"reply": f"要删的是 {project_pid} 里的 {ticket['id']}「{ticket.get('title')}」，"
+                         f"它的轮次记录和产物一起没，删了没法恢复。\n回一句「确认删除」我就删；"
+                         f"不想删就说「算了」。",
+                "actions": [], "refresh": False, "_confirm": "delete"}
+    project_pid = _pick_project(svc, pid, args, raw)
+    project = svc.get_project(project_pid) or {}
+    tickets = project.get("tickets") or []
+    running = [t["id"] for t in tickets if t.get("status") in RUNNING_STATUS]
+    _PENDING[actor or "local"] = {"kind": "project", "pid": project_pid, "at": time.time()}
+    reply = (f"要删的是项目「{project.get('name') or project_pid}」（{project_pid}），"
+             f"连它下面 {len(tickets)} 张工单的记录一起删，仓库和分支不动。")
+    if running:
+        reply += f"\n现在还有 {len(running)} 单在跑（{', '.join(running)}），删之前会先拦住，你要先「强制终止」。"
+    reply += "\n回一句「确认删除」我就删；不想删就说「算了」。"
+    return {"reply": reply, "actions": [], "refresh": False, "_confirm": "delete"}
+
+
+def _run_delete(svc: FactoryService, item: dict, actor: str) -> dict:
+    kind = item.get("kind")
+    pid, tid = str(item.get("pid") or ""), str(item.get("tid") or "")
+    if kind == "ticket":
+        ticket = svc.store.load_ticket(pid, tid)
+        if not ticket:
+            raise FactoryError("ticket_missing", f"工单 {tid} 已经不在了", "刷新列表看看")
+        svc.delete_ticket(pid, tid, actor=actor)
+        return {"reply": f"已删掉工单 {tid}「{ticket.get('title')}」。", "actions": [{"op": "delete", "ok": True}],
+                "ticket": tid, "refresh": True}
+    project = svc.store.load_project(pid)
+    if not project:
+        raise FactoryError("project_missing", f"项目 {pid} 已经不在了", "刷新列表看看")
+    res = svc.delete_project(pid, actor=actor)
+    return {"reply": f"已删掉项目 {pid}「{project.get('name') or pid}」，连同 {res.get('tickets', 0)} 张工单记录。",
+            "actions": [{"op": "delete", "ok": True}], "refresh": True}
+
+
+_CHATTER_RE = re.compile(r"^(好的|好的呀|收到|没问题|明白了|我这就|我现在|我来|马上|稍等|请稍等)"
+                         r"[，,。！!~～ ]*")
 
 
 def _strip_chatter(reply: str) -> str:
     """去掉 Agent 的客套开场（「好的，我现在帮你…」「稍等」），结果以服务事实为准。"""
     lines = [x.strip() for x in (reply or "").splitlines() if x.strip()]
-    while len(lines) > 1 and re.match(r"^(好的|好的呀|收到|没问题|我来|我这就|我现在|马上|稍等|请稍等)", lines[0]):
+    while lines:
+        first = _CHATTER_RE.sub("", lines[0]).strip()
+        if first:
+            lines[0] = first
+            break
         lines.pop(0)
     return "\n".join(lines)
 
@@ -217,6 +295,27 @@ def _reply_status_any(svc: FactoryService) -> str:
     return "各项目状态：\n" + "\n".join(lines)
 
 
+def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
+                    ticket_id: str, actor: str) -> dict:
+    """Agent 的 project 必须是真 id。填了显示名就让它带真 id 重说一遍，不按名字糊。"""
+    want = str(plan.get("project") or "").strip()
+    if not want or _project_exists(svc, want):
+        return plan
+    ids = "、".join(_project_ids(svc)) or "（还没有项目）"
+    correction = (f"project 写成了「{want}」，它不是任何项目的 id。"
+                  f"project 只能原样填这些 id：{ids}；显示名、名字片段都不行，也不许编。")
+    try:
+        fixed = ask_agent(svc, raw, pid, ticket_id, actor, correction=correction)
+    except Exception:  # noqa: BLE001
+        raise FactoryError("project_id_unknown", f"Agent 把项目写成了「{want}」，本机没有这个 id",
+                           f"现场的项目 id 是：{ids}；要不要在下拉框里先选项目再问？")
+    still = str(fixed.get("project") or "").strip()
+    if still and not _project_exists(svc, still):
+        raise FactoryError("project_id_unknown", f"Agent 还是把项目写成「{still}」，本机没有这个 id",
+                           f"现场的项目 id 是：{ids}")
+    return fixed
+
+
 def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
            use_agent: bool = False, ticket_id: str = "") -> dict:
     """执行一句话，返回 {reply, actions, ticket, refresh}。
@@ -228,6 +327,15 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
     raw = _norm(text)
     if not raw:
         raise FactoryError("empty_command", "说一句话我再动手", "比如：" + _EXAMPLES[0])
+    # 删除的第二步：上一句已经问过「确认删除」了，这句就是在回答
+    item = _pending_of(actor)
+    if item:
+        if _CANCEL_RE.search(raw):
+            _PENDING.pop(actor or "local", None)
+            return {"reply": "好，不删了，什么都没动。", "actions": [], "refresh": False}
+        if len(raw) <= 24 and _CONFIRM_RE.search(raw):
+            _PENDING.pop(actor or "local", None)
+            return _run_delete(svc, item, actor)
     plan = None
     via = ""
     if use_agent:
@@ -237,6 +345,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             hint = str(getattr(exc, "hint", "") or "").strip()
             via = f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）"
     if plan:
+        plan = _fix_project_id(svc, plan, raw, pid, ticket_id, actor)
         act = str(plan.get("action") or "")
         if act and act not in _PLAN_ACTIONS:
             # Agent 自造动作名：给它一次纠正机会，再不行就按「没听懂」处理，绝不瞎执行
@@ -251,28 +360,33 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 raise FactoryError("agent_bad_action", f"Agent 给的动作「{act or '空'}」不在白名单里",
                                    "只允许：" + "、".join(sorted(_PLAN_ACTIONS)))
         if act == "none":
-            hint = _delete_guidance(raw)
-            return {"reply": hint or str(plan.get("reply") or "这句没对上任何动作，换个说法。"),
-                    "actions": [], "refresh": False, "_via": "agent"}
+            if re.search(r"删|清掉|清理掉", raw):
+                act = "delete"
+            else:
+                return {"reply": str(plan.get("reply") or "这句没对上任何动作，换个说法。"),
+                        "actions": [], "refresh": False, "_via": "agent"}
         if act not in _PLAN_ACTIONS:
             raise FactoryError("agent_bad_action", f"Agent 给的动作「{act}」不在白名单里",
                                "只允许：" + "、".join(sorted(_PLAN_ACTIONS)))
         res = _exec(svc, act, raw, plan, pid, actor, ticket_id)
         res["_via"] = "agent"
+        if res.get("_confirm"):
+            # 删除要先问人确认：这一句只说明「要删什么」，不能把 Agent 的「我这就删」拼接上去
+            return res
         said = _strip_chatter(str(plan.get("reply") or ""))
         if said and said not in res["reply"]:
             res["reply"] = said + "\n" + res["reply"]
         return res
     act = detect(raw)
     if not act:
-        hint = _delete_guidance(raw)
-        if hint:
-            return {"reply": hint, "actions": [], "refresh": False}
-        if "预算" in raw:
+        if re.search(r"删|清掉|清理掉", raw):
+            act = "delete"
+        elif "预算" in raw:
             return {"reply": "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
                     "actions": [], "refresh": False}
-        raise FactoryError("not_understood", "这句话我没认出要做什么",
-                           (via + "\n" if via else "") + "能这么写：" + "；".join(_EXAMPLES[:4]))
+        else:
+            raise FactoryError("not_understood", "这句话我没认出要做什么",
+                               (via + "\n" if via else "") + "能这么写：" + "；".join(_EXAMPLES[:4]))
     res = _exec(svc, act, raw, {}, pid, actor, ticket_id)
     if via:
         res["reply"] += f"\n（{via}，这句是按关键词认出来的）"
@@ -305,10 +419,13 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
             project_pid = _pick_project(svc, pid, args, raw)
             reply = _reply_status(svc, project_pid)
         except FactoryError as exc:
-            if exc.code != "project_ambiguous":
+            if exc.code not in {"project_ambiguous", "project_missing"}:
                 raise
             reply = _reply_status_any(svc)
         return {"reply": reply, "actions": [{"op": "status", "ok": True}], "refresh": False}
+
+    if act == "delete":
+        return _start_delete(svc, pid, args, raw, ticket_id, actor)
 
     project_pid = _pick_project(svc, pid, args, raw)
 
@@ -409,7 +526,7 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
 
 
 _PLAN_ACTIONS = {
-    "status", "create", "run", "cancel", "pause", "resume",
+    "status", "create", "run", "cancel", "pause", "resume", "delete",
     "approve", "reject", "note", "rewind", "merge",
     "issues_pull", "issues_sync", "none",
 }
@@ -418,6 +535,7 @@ _ACTION_DOC = """- status：查状态/进度/有哪些在跑/卡在哪
 - create：建工单，args: {"project", "title", "brief", "acceptance": ["..."]}
 - run：真的跑一轮/开工/重跑（要花 Agent 成本），args: {"project", "ticket", "resume": true|false}
 - cancel：强制终止当前这一轮，args: {"project", "ticket"}
+- delete：删项目或删工单（不可逆，执行前会问人确认），args: {"project", "ticket"}（删项目时不要填 ticket）
 - pause / resume：只是「自动推进」开关（暂停/恢复连锁），不跑新一轮；args: {"project", "ticket"}
 - approve：复核通过（分析/设计闸门），args: {"project", "ticket", "stage"}
 - reject：复核退回重做，args: {"project", "ticket", "stage", "note"（必须写清哪里不行）}
@@ -464,6 +582,7 @@ def _prompt(text: str, ctx: str) -> str:
         "\"stage\":\"analysis|design|dev|test|merge\", \"title\":\"\", \"brief\":\"\", "
         "\"acceptance\":[], \"note\":\"\", \"text\":\"\", \"resume\":false, \"reply\":\"一句中文\"}\n"
         "只填这个动作需要的字段，其余省略；id 优先用下面现场里的真 id。\n"
+        "project 必须原样填现场里「项目 xxx」的那个 id，不许填显示名、名字片段或自己编。\n"
         "否定句按语义走：『不通过、别合并、先不暂停』不是要执行那个动作。\n"
         "action 只能用上面列出的英文名（" + "、".join(sorted(_PLAN_ACTIONS)) + "），不许自造新词。\n"
         "拿不准就用 none，并在 reply 里说清缺什么信息，不要瞎执行。\n\n"
@@ -529,15 +648,19 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
 
 def _pick_project(svc: FactoryService, pid: str, args: dict, raw: str) -> str:
     # 界面上用户自己选的项目优先：他点了下拉框，就别让 Agent 猜成别的项目
-    if pid and svc.store.load_project(pid):
+    if pid and _project_exists(svc, pid):
         return pid
     want = str((args or {}).get("project") or "").strip()
-    if want and svc.store.load_project(want):
-        return want
+    if want:
+        # Agent 可能填显示名：只认真 id，认不出就让它重说，绝不按名字糊过去
+        if _project_exists(svc, want):
+            return want
+        raise FactoryError("project_id_unknown", f"「{want}」不是本机项目的 id",
+                           "用现场列表里的 id，比如：" + "、".join(_project_ids(svc)[:5]))
     try:
         return _find_project(svc, pid, raw)
     except FactoryError:
-        if pid and svc.store.load_project(pid):
+        if pid and _project_exists(svc, pid):
             return pid
         raise
 
@@ -563,4 +686,5 @@ def prompt_templates() -> list[dict]:
         {"label": "打回需求分析", "text": "把这单打回需求分析，理由：边界没写清"},
         {"label": "同步 issue", "text": "同步一下 gitee 上的 issue"},
     ]
+
 

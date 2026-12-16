@@ -338,7 +338,5 @@ def test_chat_with_huge_text_and_bad_agent_still_answers(tmp_path):
 def test_chat_on_empty_factory_explains_instead_of_exploding(tmp_path):
     svc = FactoryService(tmp_path / "f", python_venv=sys.executable,
                          agent_runner=_doc_runner)
-    with pytest.raises(FactoryError) as e:
-        handle(svc, "现在什么状态")
-    assert e.value.code == "project_missing"
-    assert "新建" in e.value.hint
+    res = handle(svc, "现在什么状态")
+    assert "一个项目都没有" in res["reply"], "空工厂问状态要直接说清楚，不能抛异常"

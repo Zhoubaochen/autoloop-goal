@@ -343,7 +343,7 @@ function renderCrumb(){
 function repoShort(r){const s=String(r||'');return s.split(/[\\/]/).filter(Boolean).pop()||s;}
 function renderProjects(){
   const cards=S.projects.map(p=>`<div class="fx-pcard" onclick="openProject('${esc(p.id)}')">
-    <button class="fx-del" type="button" title="${T('删除项目','Delete project')}" onclick="event.stopPropagation();delProject('${esc(p.id)}','${esc(p.name||p.id)}')">×</button>
+    <button class="fx-del" type="button" title="${T('删除项目','Delete project')}" onclick="event.stopPropagation();delProject('${esc(p.id)}')">×</button>
     <h3>${esc(p.name||p.id)}</h3>
     <div class="rp" title="${esc(p.repo||'')}">${esc(repoShort(p.repo))} · ${esc(p.baseBranch||'main')}</div>
     <div class="k"><div>${T('工单','Tickets')}<b>${(p.tickets||[]).length}</b></div>
@@ -356,7 +356,10 @@ function renderProjects(){
 
 /* ---------- 首页对话框：一句话操作 ---------- */
 function chatCard(){
-  const msgs=(S.chat||[]).map(m=>`<div class="fx-msg ${m.role==='me'?'me':(m.bad?'bot bad':'bot')}"><div class="b">${esc(m.text)}</div></div>`).join('');
+  const msgs=(S.chat||[]).map(m=>{
+    const acts=m.confirm?`<div class="fx-chips" style="margin-top:8px"><button class="fx-chip" type="button" onclick="chatChip('确认删除')">${T('确认删除','Delete it')}</button><button class="fx-chip" type="button" onclick="chatChip('算了')">${T('算了','Cancel')}</button></div>`:'';
+    return `<div class="fx-msg ${m.role==='me'?'me':(m.bad?'bot bad':'bot')}"><div class="b">${esc(m.text)}</div>${acts}</div>`;
+  }).join('');
   const chips=(S.chatChips||[]).map(c=>`<button class="fx-chip" type="button" data-t="${esc(c.text)}" onclick="chatChip(this.dataset.t)">${esc(c.label)}</button>`).join('');
   const cur=S.chatPid||'';
   const opts=`<option value=""${cur?'':' selected'}>${T('全部项目（按说法判断）','All projects')}</option>`+
@@ -392,7 +395,7 @@ function chatSend(){
   api('/factory/api/assistant',{method:'POST',body:JSON.stringify({text,project:S.chatPid||'',ticket:S.tid||'',actor:S.actor})})
     .then(d=>{
       S.chat.pop();
-      S.chat.push({role:'bot',text:d.reply||'已处理'});
+      S.chat.push({role:'bot',text:d.reply||'已处理',confirm:d._confirm==='delete'});
       S.chatBusy=false;render();
       if(d.refresh){return reloadProjects();}
     })
@@ -422,7 +425,7 @@ function renderDash(){
       <button class="btn" type="button" onclick="openIssueSheet()">${T('拉取','Pull')}</button>
       <button class="btn" type="button" onclick="syncAllIssues()">${T('同步','Sync')}</button>
       <button class="btn" type="button" onclick="openProjForm()">${T('编辑','Edit')}</button>
-      <button class="btn danger" type="button" onclick="delProject('${esc(p.id)}','${esc(p.name||p.id)}')">${T('删除项目','Delete')}</button>
+      <button class="btn danger" type="button" onclick="delProject('${esc(p.id)}')">${T('删除项目','Delete')}</button>
       <button class="btn primary" type="button" onclick="openTicketForm()">${T('新建工单','New ticket')}</button>
     </div></div>
   <div class="fx-kpis">
@@ -533,7 +536,7 @@ function renderTicket(){
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
       <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')}</span>
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
-      <button class="btn danger" type="button" onclick="delTicket('${esc(t.id)}','${esc(t.title)}')" ${running?'disabled':''}>${T('删除工单','Delete')}</button>
+      <button class="btn danger" type="button" onclick="delTicket('${esc(t.id)}')" ${running?'disabled':''}>${T('删除工单','Delete')}</button>
       ${srcOf(t)&&te.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()" ${running?'disabled':''}>${T('同步','Sync')}</button>`:''}
       <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(te.status==='merged'||te.status==='awaiting_gate'||running)?'disabled':''}>${T('再跑一轮','Run again')}</button>
       ${running?`<button class="btn danger" type="button" onclick="cancelRun()">${T('强制终止','Stop now')}</button>`:''}
@@ -857,7 +860,10 @@ function sayErr(e){
   box.insertBefore(d.firstChild,box.firstChild);
 }
 /* ---------- 删除 ---------- */
-function delProject(pid,name){
+function delProject(pid){
+  // 只传来 id，名字在函数里查：标题里带引号/反斜杠会打断内联 onclick，也不该拼进 JS
+  const p=(S.projects||[]).find(x=>x.id===pid)||{};
+  const name=p.name||pid;
   if(!confirm(T('删掉项目「'+name+'」？\n它会连这个项目的所有工单和轮次记录一起删掉，删了找不回来。\n仓库和已经建好的分支不会动。','Delete project "'+name+'"?\nAll its tickets and attempts go away too.\nThe repo and its branches stay untouched.')))return;
   api('/factory/api/projects/'+encodeURIComponent(pid),{method:'DELETE'}).then(()=>{
     if(S.chatPid===pid)S.chatPid='';
@@ -865,7 +871,9 @@ function delProject(pid,name){
     reloadProjects();
   }).catch(e=>sayErr(e));
 }
-function delTicket(tid,title){
+function delTicket(tid){
+  const t=S.detail&&S.detail.id===tid?S.detail:((S.tickets||[]).find(x=>x.id===tid)||{});
+  const title=t.title||tid;
   if(!confirm(T('删掉工单「'+title+'」？\n它的轮次记录也一起删，删了找不回来；分支和提交不动。','Delete ticket "'+title+'"?\nIts attempts go too; branches and commits stay.')))return;
   api('/factory/api/projects/'+encodeURIComponent(S.pid)+'/tickets/'+encodeURIComponent(tid),{method:'DELETE'}).then(()=>{
     S.tid='';S.detail=null;S.view='dash';loadProject();

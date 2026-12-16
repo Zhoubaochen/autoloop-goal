@@ -124,6 +124,26 @@ def _err(code: str, message: str, hint: str = "", status: int = 400) -> FactoryE
     return FactoryError(code, message, hint, status)
 
 
+def _num(value, default: float = 0.0) -> float:
+    """盘上的数字字段可能是人手改坏的字符串：算不动就当 0，别让统计整页 500。"""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _dict(value) -> dict:
+    """ci/review/merge 这类字段被写成字符串时按空处理，别让 .get 抛 AttributeError。"""
+    return value if isinstance(value, dict) else {}
+
+
+def _int(value, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 # 本进程里「正在跑」的轮次。键是 (root, 项目, 工单) → 线程。
 # 进程活着时线程也就活着；进程一死这张表跟着消失，正好用来判断盘上的
 # implementing / running 是「真在跑」还是「上一进程留下的尸体」。
@@ -183,15 +203,15 @@ class FactoryService:
                 if self._live(pid, tid):
                     continue  # 同进程里真在跑，别动它
                 try:
-                    n = int(ticket.get("attempt") or 0)
+                    n = _int(ticket.get("attempt") or 0)
                     if not n:
                         # attempts 里可能是轮次号（int），也可能是完整的轮次对象
                         nums: list[int] = []
                         for a in ticket.get("attempts") or []:
                             if isinstance(a, dict):
-                                nums.append(int(a.get("attempt") or 0))
+                                nums.append(_int(a.get("attempt") or 0))
                             else:
-                                nums.append(int(a or 0))
+                                nums.append(_int(a or 0))
                         n = max(nums) if nums else 0
                     attempt = self.store.read_attempt(pid, tid, n) if n else None
                     where = STAGE_LABEL.get(str(ticket.get("stage") or ""), "当前阶段")
@@ -393,31 +413,35 @@ class FactoryService:
 
     def delete_project(self, pid: str, actor: str = "local") -> dict:
         """删项目：连带工单和轮次记录一起删；仓库和已建分支不动，只在库里留痕。"""
-        project = self.store.load_project(pid)
-        if not project:
-            raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再试", 404)
-        running = [t["id"] for t in self.store.list_tickets(pid) if self._live(pid, t["id"])]
-        if running:
-            raise _err("project_running", "还有工单在跑，不能删项目",
-                       f"先在这些工单上点「强制终止」：{', '.join(running)}")
-        tickets = [t["id"] for t in self.store.list_tickets(pid)]
-        ok = self.store.delete_project(pid)
-        if not ok:
-            raise _err("delete_failed", "项目目录没删掉", "可能是文件被占用，重试一次")
+        # 和「开工」抢同一把锁：否则刚检查完没有在跑的单，另一边正好开工，
+        # 就会一边删目录一边往里写 attempt，结果是删到一半失败、留下半拉项目。
+        with self._lock:
+            project = self.store.load_project(pid)
+            if not project:
+                raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再试", 404)
+            running = [t["id"] for t in self.store.list_tickets(pid) if self._live(pid, t["id"])]
+            if running:
+                raise _err("project_running", "还有工单在跑，不能删项目",
+                           f"先在这些工单上点「强制终止」：{', '.join(running)}")
+            tickets = [t["id"] for t in self.store.list_tickets(pid)]
+            ok = self.store.delete_project(pid)
+            if not ok:
+                raise _err("delete_failed", "项目目录没删掉", "可能是文件被占用，重试一次")
         info("factory", "项目已删除", project=pid, tickets=len(tickets), actor=actor)
         return {"project": pid, "tickets": len(tickets)}
 
     def delete_ticket(self, pid: str, tid: str, actor: str = "local") -> dict:
         """删工单：json 和轮次记录一起删；在跑就先让人终止，别留孤儿进程。"""
-        ticket = self.store.load_ticket(pid, tid)
-        if not ticket:
-            raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后再试", 404)
-        if self._live(pid, tid):
-            raise _err("ticket_running", "这单还在跑，不能删",
-                       "先在页面上点「强制终止」，等它停下来再删")
-        ok = self.store.delete_ticket(pid, tid)
-        if not ok:
-            raise _err("delete_failed", "工单文件没删掉", "可能是文件被占用，重试一次")
+        with self._lock:
+            ticket = self.store.load_ticket(pid, tid)
+            if not ticket:
+                raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后再试", 404)
+            if self._live(pid, tid):
+                raise _err("ticket_running", "这单还在跑，不能删",
+                           "先在页面上点「强制终止」，等它停下来再删")
+            ok = self.store.delete_ticket(pid, tid)
+            if not ok:
+                raise _err("delete_failed", "工单文件没删掉", "可能是文件被占用，重试一次")
         info("factory", "工单已删除", project=pid, ticket=tid, actor=actor)
         return {"project": pid, "ticket": tid}
 
@@ -467,7 +491,7 @@ class FactoryService:
             "blocked": ticket.get("blocked") or "",
             "source": FactoryService._source_summary(ticket),
             "updated_at": ticket.get("updated_at") or "",
-            "duration_sec": sum(float(a.get("duration_sec") or 0) for a in attempts),
+            "duration_sec": sum(_num(a.get("duration_sec")) for a in attempts),
         }
 
     # ---------------- 工单来源（人工 / Gitee issue） ----------------
@@ -1049,7 +1073,7 @@ class FactoryService:
                 # 上一进程留下的残局（盘上 implementing、进程里没线程）：走重启巡检那套
                 raise _err("not_running", "这条工单没有在本服务进程里跑",
                            "它可能是上次服务被杀留下的，点「再跑一轮」会重新开工", 409)
-            n = int(ticket.get("attempt") or 0) or len(ticket.get("attempts") or [])
+            n = _int(ticket.get("attempt") or 0) or len(ticket.get("attempts") or [])
             stage = str(ticket.get("stage") or "")
             ev.set()
             thread = _LIVE_RUNS.get(key)
@@ -1091,7 +1115,7 @@ class FactoryService:
         # 只认「有提交」的轮次：测试段那轮没有 commit，不能拿它当续跑起点
         rewind_at = str((ticket.get("rewind") or {}).get("at") or "")
         prev_runs = [a for a in self.store.list_attempts(pid, tid)
-                     if int(a.get("attempt") or 0) < n and str(a.get("commit") or "")
+                     if _int(a.get("attempt") or 0) < n and str(a.get("commit") or "")
                      and str(a.get("started_at") or "") > rewind_at]
         prev_commit = str((prev_runs[-1] if prev_runs else {}).get("commit") or "")
         start_sha = prev_commit if gitops.commit_exists(repo, prev_commit) else base_sha
@@ -1150,7 +1174,7 @@ class FactoryService:
                     attempt: dict, repo: str, base: str) -> str:
         prev = None
         for a in reversed(self.store.list_attempts(pid, tid)):
-            if int(a.get("attempt") or 0) < n and a.get("commit") and a.get("branch"):
+            if _int(a.get("attempt") or 0) < n and a.get("commit") and a.get("branch"):
                 prev = a
                 break
         if not prev:
@@ -1163,7 +1187,7 @@ class FactoryService:
         attempt["branch"] = branch
         attempt["commit"] = str(prev.get("commit") or "")
         attempt["base_sha"] = str(prev.get("base_sha") or "")
-        attempt["tested_from"] = int(prev.get("attempt") or 0)
+        attempt["tested_from"] = _int(prev.get("attempt") or 0)
         with self._lock:
             ticket = self.store.load_ticket(pid, tid) or ticket
             ticket["status"] = "ci_running"
@@ -1217,7 +1241,7 @@ class FactoryService:
             ticket["gate"] = {**gate, "status": "approved" if act == "approve" else "rejected",
                               "note": text, "at": _now(), "by": actor}
             self._mark_stage(ticket, stage, "approved" if act == "approve" else "rejected",
-                             int(gate.get("attempt") or 0))
+                             _int(gate.get("attempt") or 0))
             nxt = ""
             rerun = stage
             if act == "approve":
@@ -1699,10 +1723,11 @@ class FactoryService:
             "tickets": len(tickets), "merged": merged,
             "attempts": total,
             "attemptsPerTicket": round(total / len(tickets), 2) if tickets else 0,
-            "avgAttemptSec": round(sum(float(a.get("duration_sec") or 0) for a in done) / len(done), 1) if done else 0,
+            "avgAttemptSec": round(sum(_num(a.get("duration_sec")) for a in done) / len(done), 1) if done else 0,
             "firstPassRate": round(len([a for a in attempts if a.get("status") == "ready_to_merge" and a.get("attempt") == 1]) / max(1, len([t for t in tickets if t.get("status") in {"merged", "ready_to_merge"}])) , 2),
-            "ciFails": len([a for a in attempts if (a.get("ci") or {}).get("status") == "fail"]),
-            "reviewRejects": len([a for a in attempts if (a.get("review") or {}).get("verdict") == "request_changes"]),
+            "ciFails": len([a for a in attempts if _dict(a.get("ci")).get("status") == "fail"]),
+            "reviewRejects": len([a for a in attempts
+                                  if _dict(a.get("review")).get("verdict") == "request_changes"]),
         }
 
     # ---------------- 提示词 ----------------
@@ -1755,3 +1780,4 @@ class FactoryService:
             '{"verdict": "approve" 或 "request_changes", "comments": ["具体问题或证据"]}\n'
             "有真实缺陷、会骗过门禁的空实现、或与验收条件不符时必须 request_changes。"
         )
+

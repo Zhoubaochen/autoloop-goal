@@ -9,6 +9,8 @@ from autoloop.factory.service import FactoryError, FactoryService
 
 
 def _svc(tmp_path, runner=None):
+    from autoloop.factory import assistant as A
+    A._PENDING.clear()
     svc = FactoryService(tmp_path / "f", agent_runner=runner or (lambda prompt, cwd, job_id, cancel=None: {"ok": True, "output": "# 需求分析\n- x"}))
     svc.store.save_project({"id": "p1", "name": "演示项目", "repo": "", "baseBranch": "main", "budget": 3})
     svc.store.save_ticket({"id": "t_100", "project": "p1", "title": "导出对话记录", "brief": "b",
@@ -153,18 +155,81 @@ def test_selected_project_beats_agent_guess(tmp_path):
     assert not svc.store.load_ticket("p1", "t_100").get("hold")
 
 
-def test_delete_request_points_to_the_button(tmp_path):
-    """说删除时不能让 Agent 自由发挥，要明确指到页面按钮上，且不真删东西。"""
+def test_delete_project_needs_confirmation(tmp_path):
+    """一句「删了」只问不删；回「确认删除」才真删。"""
+    svc = _svc(tmp_path)
+    res = handle(svc, "把演示项目删了")
+    assert res["_confirm"] == "delete"
+    assert "确认删除" in res["reply"]
+    assert svc.store.load_project("p1") is not None, "没确认前不许动数据"
+    done = handle(svc, "确认删除")
+    assert svc.store.load_project("p1") is None
+    assert "已删掉项目 p1" in done["reply"]
+
+
+def test_delete_ticket_two_step_cancel(tmp_path):
+    svc = _svc(tmp_path)
+    ask = handle(svc, "把 t_100 这单删了")
+    assert "t_100" in ask["reply"] and "确认删除" in ask["reply"]
+    assert svc.store.load_ticket("p1", "t_100") is not None
+    no = handle(svc, "算了")
+    assert "不删了" in no["reply"]
+    assert svc.store.load_ticket("p1", "t_100") is not None
+
+
+def test_delete_confirmation_expires(tmp_path):
+    """问完不回答就作废：过期的「确认」不能把很久以前的删除指令执行掉。"""
+    from autoloop.factory import assistant as A
+    svc = _svc(tmp_path)
+    handle(svc, "把演示项目删了")
+    A._PENDING["local"]["at"] -= 400
+    res = handle(svc, "确认删除")
+    assert svc.store.load_project("p1") is not None
+    assert res.get("refresh") is not True
+
+
+def test_agent_says_none_on_delete_still_asks(tmp_path):
+    """Agent 回 none 想自己「帮」着删，也只能进确认流程。"""
     def runner(prompt, cwd, job_id, cancel=None):
         return {"ok": True, "output": '{"action":"none","reply":"好的，我这就帮你删掉"}'}
     svc = _svc(tmp_path, runner)
     res = handle(svc, "把这个项目删了", "p1", use_agent=True)
-    assert "×" in res["reply"] and "删项目" in res["reply"]
     assert "我这就帮你删" not in res["reply"]
+    assert "确认删除" in res["reply"]
     assert svc.store.load_project("p1") is not None
-    res2 = handle(svc, "把 t_100 这个工单删了")
-    assert "删除工单" in res2["reply"]
-    assert svc.store.load_ticket("p1", "t_100") is not None
+
+
+def test_agent_display_name_project_is_corrected(tmp_path):
+    """Agent 把项目写成显示名：带真 id 纠正一次，纠正不过来就报错，不按名字猜。"""
+    def runner(prompt, cwd, job_id, cancel=None):
+        import pathlib
+        text = (pathlib.Path(cwd) / "prompt.txt").read_text(encoding="utf-8")
+        if "上一次的回复不合格" in text:
+            return {"ok": True, "output": '{"action":"status","project":"p1","reply":"查过了"}'}
+        return {"ok": True, "output": '{"action":"status","project":"演示项目","reply":"查过了"}'}
+    svc = _svc(tmp_path, runner)
+    res = handle(svc, "看看这项目状态", use_agent=True)
+    assert res["_via"] == "agent"
+    assert "共 1 单" in res["reply"]
+
+
+def test_agent_display_name_twice_errors(tmp_path):
+    def runner(prompt, cwd, job_id, cancel=None):
+        return {"ok": True, "output": '{"action":"status","project":"演示项目","reply":"查过了"}'}
+    svc = _svc(tmp_path, runner)
+    with pytest.raises(FactoryError) as e:
+        handle(svc, "看看这项目状态", use_agent=True)
+    assert e.value.code == "project_id_unknown"
+
+
+def test_display_name_in_text_is_not_guessed(tmp_path):
+    """两个项目时，只报显示名不报 id 要报歧义，别猜。"""
+    svc = _svc(tmp_path)
+    svc.store.save_project({"id": "p2", "name": "演示项目", "repo": "", "baseBranch": "main"})
+    with pytest.raises(FactoryError) as e:
+        handle(svc, "演示项目那单再跑一轮")
+    assert e.value.code == "project_ambiguous"
+    assert "p1" in e.value.hint and "p2" in e.value.hint
 
 
 def test_prompt_templates_are_actionable():
