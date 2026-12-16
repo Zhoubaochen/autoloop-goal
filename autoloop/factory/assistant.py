@@ -263,20 +263,22 @@ def _reply_status(svc: FactoryService, pid: str) -> str:
     if not tickets:
         return f"「{project.get('name') or pid}」还没有工单。"
     running = [t for t in tickets if t.get("status") in RUNNING_STATUS]
+    waiting = [t for t in tickets if t.get("status") == "waiting"]
     gates = [t for t in tickets if t.get("status") == "awaiting_gate"]
     blocked = [t for t in tickets if t.get("status") == "blocked"]
     ready = [t for t in tickets if t.get("status") == "ready_to_merge"]
     merged = [t for t in tickets if t.get("status") == "merged"]
     lines = [f"「{project.get('name') or pid}」共 {len(tickets)} 单，"
-             f"在跑 {len(running)}、待你复核 {len(gates)}、阻塞 {len(blocked)}、"
-             f"可合并 {len(ready)}、已合并 {len(merged)}。"]
-    for group, label in ((running, "在跑"), (gates, "待复核"), (blocked, "阻塞"), (ready, "可合并")):
+             f"在跑 {len(running)}、排队 {len(waiting)}、待你复核 {len(gates)}、"
+             f"阻塞 {len(blocked)}、可合并 {len(ready)}、已合并 {len(merged)}。"]
+    if waiting and running:
+        lines.append(f"（同时在跑的上限是 {svc.max_runs} 个，排队的会等前面的跑完自动开工）")
+    for group, label in ((running, "在跑"), (waiting, "排队"), (gates, "待复核"),
+                         (blocked, "阻塞"), (ready, "可合并")):
         for t in group[:3]:
-            why = ""
-            if label == "阻塞" and t.get("status") == "blocked":
-                why = ""
-            lines.append(f"· {'在跑' if label=='在跑' else label}：{t['id']}「{t.get('title')}」"
-                         f"（{STAGE_LABEL.get(t.get('stage') or '', '') or t.get('stage')}）")
+            pos = f" 第 {t.get('queue_pos')} 位" if label == "排队" else ""
+            lines.append(f"· {label}：{t['id']}「{t.get('title')}」"
+                         f"（{STAGE_LABEL.get(t.get('stage') or '', '') or t.get('stage')}{pos}）")
     return "\n".join(lines)
 
 
@@ -286,11 +288,12 @@ def _reply_status_any(svc: FactoryService) -> str:
     for p in svc.list_projects():
         tickets = p.get("tickets") or []
         running = sum(1 for t in tickets if t.get("status") in RUNNING_STATUS)
+        waiting = sum(1 for t in tickets if t.get("status") == "waiting")
         gates = sum(1 for t in tickets if t.get("status") == "awaiting_gate")
         blocked = sum(1 for t in tickets if t.get("status") == "blocked")
         ready = sum(1 for t in tickets if t.get("status") == "ready_to_merge")
         lines.append(f"· 「{p.get('name') or p['id']}」{len(tickets)} 单：在跑 {running}、"
-                     f"待复核 {gates}、阻塞 {blocked}、可合并 {ready}")
+                     f"排队 {waiting}、待复核 {gates}、阻塞 {blocked}、可合并 {ready}")
     if not lines:
         return "一个项目都没有，先在下面点「新建项目」。"
     return "各项目状态：\n" + "\n".join(lines)
@@ -491,6 +494,10 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
 
     if act == "cancel":
         res = svc.cancel_attempt(project_pid, tid, actor=actor)
+        if res.get("from_queue"):
+            return {"reply": f"{title} 还在排队、没真跑，已经从队里撤下来了（回到未开工）。",
+                    "actions": [{"op": "cancel", "ok": True}], "ticket": tid, "refresh": True,
+                    "_status": res["ticket"].get("status")}
         return {"reply": f"已强制终止 {title} 的当前这一轮，这轮作废，随时可以再跑。",
                 "actions": [{"op": "cancel", "ok": True}], "ticket": tid, "refresh": True,
                 "_status": res["ticket"].get("status")}
@@ -502,6 +509,12 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
         if m or args.get("resume"):
             body["resume"] = True
         res = svc.start_attempt(project_pid, tid, body, actor=actor)
+        if res.get("queued"):
+            return {"reply": f"{title} 已排进队列：第 {res.get('queue_pos')} 位，"
+                             f"现在有 {res.get('running')} 个在跑（上限 {res.get('cap')} 个），"
+                             f"前面的跑完就自动开工。不想等了说「终止」就撤下来。",
+                    "actions": [{"op": "run", "ok": True, "queued": True}], "ticket": tid,
+                    "refresh": True, "_status": res["ticket"].get("status")}
         return {"reply": f"{title} 已开工：第 {res['attempt']['attempt']} 轮，"
                          f"「{STAGE_LABEL.get(res['attempt'].get('stage') or '', '')}」。",
                 "actions": [{"op": "run", "ok": True}], "ticket": tid, "refresh": True}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, make_response, render_template, request
@@ -26,12 +27,16 @@ def _svc() -> FactoryService:
     agents = getattr(cfg, "agents", {}) if cfg else {}
     agent_cfg = dict(agents.get(agent_name) or {}) if agent_name else {}
     timeout = int(agent_cfg.get("timeout") or 3600)
+    try:
+        max_runs = int(os.environ.get("AUTOLOOP_FACTORY_MAX_RUNS") or 0)
+    except ValueError:
+        max_runs = 0
     root = Path(current_app.config.get("FACTORY_HOME") or (home_dir() / "factory"))
     svc = FactoryService(
         root, agent_cfg=agent_cfg, agent_name=agent_name, timeout=timeout,
         check_timeout=int(getattr(cfg, "check_timeout", 300) or 300),
         python_venv=str(getattr(cfg, "python_venv", "") or ""),
-        agents=dict(agents or {}),
+        agents=dict(agents or {}), max_runs=max_runs,
     )
     current_app.extensions[key] = svc
     return svc

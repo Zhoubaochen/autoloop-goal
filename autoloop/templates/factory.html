@@ -269,14 +269,14 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
   issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null,
   chat:[],chatChips:[],chatBusy:false,chatPid:''};
-const LABEL={queued:'未开工',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',cancelled:'已终止',
+const LABEL={queued:'未开工',waiting:'排队中',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',cancelled:'已终止',
   awaiting_gate:'待人工复核',
   failed:'中断',
   changes_requested:'待改',ready_to_merge:'可合并',merged:'已合并',blocked:'阻塞',held:'已暂停'};
-const TONE={queued:'',implementing:'blue',ci_running:'amber',reviewing:'amber',awaiting_gate:'amber',cancelled:'red',
+const TONE={queued:'',waiting:'amber',implementing:'blue',ci_running:'amber',reviewing:'amber',awaiting_gate:'amber',cancelled:'red',
   failed:'red',
   changes_requested:'red',ready_to_merge:'green',merged:'green',blocked:'red',held:'amber'};
-const LABEL_EN={queued:'Not started',implementing:'Running',ci_running:'Testing',reviewing:'Code review',cancelled:'Stopped',
+const LABEL_EN={queued:'Not started',waiting:'Queued',implementing:'Running',ci_running:'Testing',reviewing:'Code review',cancelled:'Stopped',
   awaiting_gate:'Awaiting review',
   failed:'Interrupted',
   changes_requested:'Changes requested',ready_to_merge:'Ready to merge',merged:'Merged',blocked:'Blocked',
@@ -485,6 +485,8 @@ function statusOf(t,p){
   /* 只有真在跑的状态才带阶段名；没开工就只说没开工，不拿阶段名冒充进度 */
   if(['implementing','ci_running','reviewing'].includes(t.status)&&stg)
     return{t:stg+' · '+L(t.status),c:TONE[t.status]||''};
+  if(t.status==='waiting')
+    return{t:T('排队中'+(t.queue_pos?' · 第 '+t.queue_pos+' 位':''),'Queued'+(t.queue_pos?' · #'+t.queue_pos:'')),c:'amber'};
   return{t:L(t.status),c:TONE[t.status]||''};
 }
 /* 一句话说清「现在谁在动、动多久、下一步等谁」 */
@@ -512,6 +514,7 @@ function nowLine(t,p){
   if(t.status==='blocked')return{dot:'bad',txt:T('阻塞：'+(t.blocked||'本轮失败'), 'Blocked: '+(t.blocked||'failed')),k:''};
   if(t.status==='changes_requested')return{dot:'bad',txt:T('上一轮没通过'+(t.blocked?'：'+t.blocked:''), 'Last round failed'+(t.blocked?': '+t.blocked:'')),k:T('点「跑一轮」重做'+stg,'Run again → '+stg)};
   if(run)return{dot:'run',txt:T('第 '+n+' 轮 · '+(t.status==='ci_running'?'门禁检查':t.status==='reviewing'?'Agent 复核':'Agent 在改「'+stg+'」'), 'Round '+n+' · '+(t.status==='ci_running'?'gate checks':t.status==='reviewing'?'agent review':'agent on "'+stg+'"')),k:el?T('已跑 '+el,'running '+el):''};
+  if(t.status==='waiting')return{dot:'warn',txt:T('排队中'+(t.queue_pos?'，第 '+t.queue_pos+' 位':'')+'：同时能跑的名额满了', 'Queued'+(t.queue_pos?' #'+t.queue_pos:'')+': no free slot'),k:T('前面的跑完会自动开工；不想等点「撤出排队」','Starts automatically when a slot frees')};
   if(t.status==='queued')return{dot:'wait',txt:T('还没开工，这一单没人在跑', 'Not started, nothing is running'),k:T('点右上「跑一轮」从'+stg+'开始','Click Run to start '+stg)};
   return{dot:'wait',txt:L(t.status),k:''};
 }
@@ -523,6 +526,7 @@ function renderTicket(){
   const te=live?{...t,status:'implementing',stage:(live.stage||t.stage)}:t;
   const st=statusOf(te,p),pr=t.pr||{};
   const running=['implementing','ci_running','reviewing'].includes(te.status);
+  const waiting=te.status==='waiting';
   const last=ats.slice(-1)[0]||{};
   $('view').innerHTML=`<div class="fx-title">
     <div><div style="margin-bottom:6px"><a href="#" onclick="backToProject();return false;" style="font-size:13px;color:var(--muted);text-decoration:none">← ${T('返回工单列表','Back to tickets')}</a></div>
@@ -538,8 +542,9 @@ function renderTicket(){
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
       <button class="btn danger" type="button" onclick="delTicket('${esc(t.id)}')" ${running?'disabled':''}>${T('删除工单','Delete')}</button>
       ${srcOf(t)&&te.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()" ${running?'disabled':''}>${T('同步','Sync')}</button>`:''}
-      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(te.status==='merged'||te.status==='awaiting_gate'||running)?'disabled':''}>${T('再跑一轮','Run again')}</button>
+      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(te.status==='merged'||te.status==='awaiting_gate'||running||waiting)?'disabled':''}>${T('再跑一轮','Run again')}</button>
       ${running?`<button class="btn danger" type="button" onclick="cancelRun()">${T('强制终止','Stop now')}</button>`:''}
+      ${waiting?`<button class="btn danger" type="button" onclick="cancelRun()">${T('撤出排队','Leave queue')}</button>`:''}
       <button class="btn primary" type="button" onclick="openSheet()" ${(te.status==='merged'||te.status==='awaiting_gate'||running||te.status!=='ready_to_merge')?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
     </div></div>
   ${renderFlow(te,p)}
@@ -941,7 +946,7 @@ function openTicket(tid){
   S.tid=tid;S.view='ticket';
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}`)
     .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];render();
-      if(['implementing','ci_running','reviewing'].includes(d.ticket.status))startPoll();else stopPoll();})
+      if(['implementing','ci_running','reviewing','waiting'].includes(d.ticket.status))startPoll();else stopPoll();})
     .catch(e=>sayErr(e));
 }
 function loadTicket(){
@@ -949,7 +954,7 @@ function loadTicket(){
   return api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}`)
     .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];
       if(S.view==='ticket')render();
-      if(['implementing','ci_running','reviewing'].includes(d.ticket.status))startPoll();else stopPoll();})
+      if(['implementing','ci_running','reviewing','waiting'].includes(d.ticket.status))startPoll();else stopPoll();})
     .catch(e=>sayErr(e));
 }
 function cancelRun(){

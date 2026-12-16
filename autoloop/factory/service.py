@@ -26,6 +26,11 @@ from . import gitops, issues
 from .store import FactoryStore
 
 RUNNING_STATUS = {"implementing", "ci_running", "reviewing"}
+# 排队等空闲槽位：已经点了开工，但机器同时在跑的轮次已经到了上限。
+WAITING_STATUS = "waiting"
+# 同时跑几轮默认 2：一台笔记本起两个命令行 Agent 就已经很吃机器了，第三个开始互相拖。
+DEFAULT_MAX_RUNS = 2
+
 
 MAX_PROMPT_DIFF = 20000
 DEFAULT_BUDGET = 10
@@ -160,8 +165,9 @@ class FactoryService:
                  agent_name: str = "", timeout: int = 3600,
                  check_timeout: int = 300, python_venv: str = "",
                  agent_runner: Callable[..., Any] | None = None,
-                 agents: dict | None = None):
+                 agents: dict | None = None, max_runs: int = 0):
         self.store = FactoryStore(root)
+        self.max_runs = max(1, _int(max_runs)) if max_runs else _int(DEFAULT_MAX_RUNS)
         self.agent_cfg = dict(agent_cfg or {})
         self.agent_name = agent_name or "mockagent"
         # 整张 Agent 表：项目可以指定用哪个 Agent（工厂默认取 home 的默认 Agent）
@@ -181,6 +187,87 @@ class FactoryService:
     def _live(self, pid: str, tid: str) -> bool:
         thread = _LIVE_RUNS.get((str(self.store.root), pid, tid))
         return bool(thread and thread.is_alive())
+
+    # ---------------- 并发槽位与排队 ----------------
+    def _active_runs(self) -> int:
+        """本服务里真在跑的轮次数（线程活着才算，不算盘上的状态）。"""
+        root = str(self.store.root)
+        return sum(1 for (r, _p, _t), th in list(_LIVE_RUNS.items())
+                   if r == root and th.is_alive())
+
+    def queue_rows(self) -> list[dict]:
+        """排队队列：所有 waiting 的工单，按排进来的时间先来先跑。"""
+        rows = []
+        for project in self.store.list_projects():
+            pid = str(project.get("id") or "")
+            for ticket in self.store.list_tickets(pid):
+                if ticket.get("status") != WAITING_STATUS:
+                    continue
+                wait = ticket.get("waiting") if isinstance(ticket.get("waiting"), dict) else {}
+                rows.append({"project": pid, "ticket": str(ticket.get("id") or ""),
+                             "title": str(ticket.get("title") or ""),
+                             "at": str(wait.get("at") or ticket.get("updated_at") or ""),
+                             "actor": str(wait.get("actor") or ""),
+                             "note": str(wait.get("note") or "")})
+        rows.sort(key=lambda x: (x["at"], x["project"], x["ticket"]))
+        return rows
+
+    def queue_positions(self) -> dict[tuple[str, str], int]:
+        return {(r["project"], r["ticket"]): i + 1 for i, r in enumerate(self.queue_rows())}
+
+    def _queue_ticket(self, pid: str, ticket: dict, actor: str, note: str) -> dict:
+        """没空槽位：把工单挂到队尾，盘上落 waiting，页面就能看到「排队中 第 N 位」。"""
+        ticket["status"] = WAITING_STATUS
+        ticket["waiting"] = {"at": _now(), "actor": actor, "note": note}
+        ticket["updated_at"] = _now()
+        self.store.save_ticket(ticket)
+        pos = self.queue_positions().get((pid, ticket.get("id") or ""), 0)
+        active = self._active_runs()
+        info("factory", "排队等槽位", project=pid, ticket=ticket.get("id"), position=pos,
+             active=active, cap=self.max_runs)
+        return {"ticket": ticket, "attempt": {}, "queued": True, "queue_pos": pos,
+                "running": active, "cap": self.max_runs}
+
+    def _pop_queue(self) -> dict | None:
+        """取队头，并把它从队列里摘掉（状态先改成 queued，交给 start_attempt 正常开工）。"""
+        rows = self.queue_rows()
+        for row in rows:
+            ticket = self.store.load_ticket(row["project"], row["ticket"])
+            if not ticket or ticket.get("status") != WAITING_STATUS:
+                continue
+            ticket["status"] = "queued"
+            ticket.pop("waiting", None)
+            ticket["updated_at"] = _now()
+            self.store.save_ticket(ticket)
+            return row
+        return None
+
+    def dispatch_queue(self, actor: str = "factory") -> list[dict]:
+        """有空槽位就把队头放出来跑；一轮跑完、被终止、或服务刚起来时都调一次。"""
+        started: list[dict] = []
+        with self._lock:
+            while self._active_runs() < self.max_runs:
+                row = self._pop_queue()
+                if not row:
+                    break
+                try:
+                    res = self.start_attempt(row["project"], row["ticket"],
+                                             {"note": row.get("note") or "排队轮到，自动开工"},
+                                             actor=actor)
+                except FactoryError as exc:
+                    warn("factory", "排队的工单没开起来", project=row["project"],
+                         ticket=row["ticket"], error=exc.message)
+                    ticket = self.store.load_ticket(row["project"], row["ticket"])
+                    if ticket:
+                        ticket["status"] = "blocked"
+                        ticket["blocked"] = f"排队轮到但没开起来：{exc.message}"
+                        ticket["updated_at"] = _now()
+                        self.store.save_ticket(ticket)
+                    continue
+                started.append({"project": row["project"], "ticket": row["ticket"],
+                                "attempt": (res.get("attempt") or {}).get("attempt")})
+        return started
+
 
     def recover_interrupted(self) -> list[dict]:
         """服务重启后收拾上一进程留下的「跑到一半」工单。
@@ -244,6 +331,13 @@ class FactoryService:
                 fixed.append({"project": pid, "ticket": tid, "attempt": n})
                 warn("factory", "重启巡检：标记中断", project=pid, ticket=tid,
                      attempt=n, stage=str(ticket.get("stage") or ""))
+        # 上一次进程里排着队的工单，重启后槽位是空的，接着往下跑
+        try:
+            started = self.dispatch_queue(actor="factory-restart")
+            if started:
+                info("factory", "重启后继续排队", started=len(started))
+        except Exception as exc:  # noqa: BLE001
+            warn("factory", "重启后队列没放出来", error=f"{type(exc).__name__}: {exc}")
         return fixed
 
     # ---------------- 成员 ----------------
@@ -447,11 +541,13 @@ class FactoryService:
 
     def list_projects(self) -> list[dict]:
         """列表页要显示每条工单数，所以顺带带上工单摘要，别让前端数 0。"""
+        pos = self.queue_positions()
         out = []
         for project in self.store.list_projects():
             item = dict(project)
             item["tickets"] = [
-                self._ticket_summary(t, self.store.list_attempts(item["id"], t["id"]))
+                self._queue_pos(self._ticket_summary(t, self.store.list_attempts(item["id"], t["id"])),
+                                item["id"], pos)
                 for t in self.store.list_tickets(item["id"])
             ]
             out.append(item)
@@ -461,11 +557,18 @@ class FactoryService:
         project = self.store.load_project(pid)
         if not project:
             raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
+        pos = self.queue_positions()
         project["tickets"] = [
-            self._ticket_summary(t, self.store.list_attempts(pid, t["id"]))
+            self._queue_pos(self._ticket_summary(t, self.store.list_attempts(pid, t["id"])), pid, pos)
             for t in self.store.list_tickets(pid)
         ]
         return project
+
+    @staticmethod
+    def _queue_pos(summary: dict, pid: str, positions: dict) -> dict:
+        if summary.get("status") == WAITING_STATUS:
+            summary["queue_pos"] = positions.get((pid, summary.get("id") or ""), 0)
+        return summary
 
     # ---------------- 工单 ----------------
     @staticmethod
@@ -544,7 +647,15 @@ class FactoryService:
         title = str(body.get("title") or "").strip()
         if not title:
             raise _err("ticket_title_empty", "工单标题不能为空", "一句话写清这次要改什么")
-        tid = str(body.get("id") or "").strip() or f"t_{int(time.time())}"
+        tid = str(body.get("id") or "").strip()
+        if not tid:
+            # 自动 id：同一秒里连着建多张（脚本批量导入/手快连点）不能互相撞车
+            stamp = int(time.time())
+            tid = f"t_{stamp}"
+            k = 2
+            while self.store.load_ticket(pid, tid):
+                tid = f"t_{stamp}_{k}"
+                k += 1
         if self.store.load_ticket(pid, tid):
             raise _err("ticket_exists", f"工单 id「{tid}」已存在", "换一个 id，或直接编辑已有工单", 409)
         acceptance = body.get("acceptance") or []
@@ -878,13 +989,16 @@ class FactoryService:
             if stage not in STAGES:
                 stage = "dev" if ticket.get("attempts") else "analysis"
                 ticket["stage"] = stage
-            n = len(ticket.get("attempts") or []) + 1
             note = ""
             if isinstance(body, dict):
                 note = str(body.get("note") or "").strip()[:1000]
                 if body.get("resume"):
                     ticket["hold"] = False
                     ticket["hold_at"] = ""
+            # 槽位满了就排队，不再硬起新线程：三个命令行 Agent 一起跑会把机器拖死。
+            if self._active_runs() >= self.max_runs:
+                return self._queue_ticket(pid, ticket, actor, note)
+            n = len(ticket.get("attempts") or []) + 1
             attempt = {
                 "attempt": n, "status": "running", "started_at": _now(),
                 "ended_at": "", "duration_sec": 0, "branch": f"factory/{tid}-{n}",
@@ -1048,6 +1162,11 @@ class FactoryService:
         if _LIVE_RUNS.get(key) is threading.current_thread():
             _LIVE_RUNS.pop(key, None)
             _CANCEL.pop(key, None)
+            # 槽位空出来了：把队头放出来跑（放在 finally 末尾，跑完这一轮才轮下一个）
+            try:
+                self.dispatch_queue()
+            except Exception as exc:  # noqa: BLE001 - 放不出来也不能把这轮的收尾搞坏
+                warn("factory", "队头没放出来", error=f"{type(exc).__name__}: {exc}")
 
     def cancel_attempt(self, pid: str, tid: str, actor: str = "local") -> dict:
         """强制终止正在跑的这一轮：杀掉 Agent 进程，这轮结果作废，工单回到 blocked。
@@ -1065,6 +1184,14 @@ class FactoryService:
             ticket = self.store.load_ticket(pid, tid)
             if not project or not ticket:
                 raise _err("ticket_missing", "项目或工单不存在", "刷新列表后再选", 404)
+            if ticket.get("status") == WAITING_STATUS:
+                # 还在排队、没真跑：直接从队里撤下来，回到「未开工」
+                ticket["status"] = "queued"
+                ticket.pop("waiting", None)
+                ticket["updated_at"] = _now()
+                self.store.save_ticket(ticket)
+                info("factory", "已撤出排队", project=pid, ticket=tid, actor=actor)
+                return {"ticket": ticket, "canceled": True, "attempt": {}, "from_queue": True}
             if ticket.get("status") not in RUNNING_STATUS:
                 raise _err("not_running", "这条工单现在没在跑，不需要终止",
                            "要看当前状态就刷新页面", 409)
@@ -1100,6 +1227,11 @@ class FactoryService:
                                     "error_code": "cancelled",
                                     "error_hint": "要接着做就点「再跑一轮」；这轮已产出的东西不算数"})
                     self.store.save_attempt(pid, tid, n, attempt)
+            # 这一轮被收掉了，槽位空出来，队头可以进来了
+            try:
+                self.dispatch_queue()
+            except Exception as exc:  # noqa: BLE001
+                warn("factory", "队头没放出来", error=f"{type(exc).__name__}: {exc}")
             return {"ticket": ticket, "canceled": True,
                     "attempt": self.store.read_attempt(pid, tid, n) or attempt}
 
@@ -1722,6 +1854,8 @@ class FactoryService:
         return {
             "tickets": len(tickets), "merged": merged,
             "attempts": total,
+            "running": self._active_runs(), "cap": self.max_runs,
+            "queued": len([t for t in tickets if t.get("status") == WAITING_STATUS]),
             "attemptsPerTicket": round(total / len(tickets), 2) if tickets else 0,
             "avgAttemptSec": round(sum(_num(a.get("duration_sec")) for a in done) / len(done), 1) if done else 0,
             "firstPassRate": round(len([a for a in attempts if a.get("status") == "ready_to_merge" and a.get("attempt") == 1]) / max(1, len([t for t in tickets if t.get("status") in {"merged", "ready_to_merge"}])) , 2),
