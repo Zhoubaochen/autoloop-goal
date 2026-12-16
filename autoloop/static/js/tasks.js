@@ -334,6 +334,32 @@ function exportRules(){
   window.location.href = '/api/rules/export';
 }
 
+function exportConversations(){
+  // 带筛选条件导出对话记录：先取命中条数，再让浏览器下载返回的 Markdown
+  const start = (document.getElementById('expStart') || {}).value || '';
+  const end = (document.getElementById('expEnd') || {}).value || '';
+  const title = (document.getElementById('expTitle') || {}).value || '';
+  const hint = document.getElementById('expHint');
+  const qs = new URLSearchParams();
+  if (start) qs.set('start', start);
+  if (end) qs.set('end', end);
+  if (title) qs.set('title', title);
+  const url = '/api/export/conversations' + (qs.toString() ? '?' + qs.toString() : '');
+  if (hint) hint.textContent = '导出中…';
+  fetch(url).then(res => {
+    const n = res.headers.get('X-Export-Count');
+    if (!res.ok) return res.json().then(j => { throw new Error(j.error || '导出失败'); });
+    return res.blob().then(blob => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'conversations-' + (start || 'all') + '-' + (end || 'all') + '.md';
+      a.click();
+      URL.revokeObjectURL(a.href);
+      if (hint) hint.textContent = n === '0' ? '没有符合条件的记录' : '已导出 ' + n + ' 条 · 已下载';
+    });
+  }).catch(err => { if (hint) hint.textContent = err.message; });
+}
+
 function pickImport(){ document.getElementById('importFile').click(); }
 
 function doImport(el){

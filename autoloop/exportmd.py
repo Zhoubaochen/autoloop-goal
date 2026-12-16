@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from datetime import datetime, time
+
 CHANGED_CN = {"created": "新建", "modified": "修改", "deleted": "删除", "moved": "移动"}
 
 STATUS_CN = {
@@ -226,3 +228,57 @@ class _Round:
         self.reply = d.get("reply") or ""
         self.output = d.get("output") or ""
         self.prompt = d.get("prompt") or ""
+
+def _parse_bound(value, is_end: bool = False) -> "datetime | None":
+    """把 ``YYYY-MM-DD`` 或完整 ISO 时间解析成 datetime；结束只给日期时补到当天 23:59:59。"""
+    if value is None or str(value).strip() == "":
+        return None
+    raw = str(value).strip()
+    try:
+        if len(raw) == 10:
+            d = datetime.fromisoformat(raw).date()
+            return datetime.combine(d, time(23, 59, 59) if is_end else time.min)
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        raise ValueError(f"日期格式应为 YYYY-MM-DD 或 ISO 时间，收到「{raw}」")
+
+
+def _conv_time(item) -> "datetime | None":
+    raw = item.get("created_at") or item.get("createdAt") or item.get("started_at") if isinstance(item, dict) else None
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(str(raw).replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def filter_conversations(conversations, start=None, end=None, title=None):
+    """按起止时间与标题筛选对话记录，返回新列表，不改入参。
+
+    - 时间边界闭区间；只给日期时，开始取 00:00:00、结束取 23:59:59。
+    - 标题为不区分大小写的子串匹配，空串视为不过滤。
+    - 没有时间字段的记录在给了时间条件时不算命中；日期非法抛 ValueError。
+    """
+    lo = _parse_bound(start)
+    hi = _parse_bound(end, is_end=True)
+    key = str(title or "").strip().lower()
+    out = []
+    for item in conversations or []:
+        if not isinstance(item, dict):
+            continue
+        if lo or hi:
+            at = _conv_time(item)
+            if at is None:
+                continue
+            if lo and at < lo:
+                continue
+            if hi and at > hi:
+                continue
+        if key:
+            name = item.get("title") or item.get("name") or item.get("subject") or ""
+            if key not in str(name).lower():
+                continue
+        out.append(item)
+    return out
+

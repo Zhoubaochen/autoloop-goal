@@ -120,6 +120,14 @@
           每次启动会自动备份一份到 ~/.agent-autoloop/state/backups/（留最近 30 份）
         </span>
       </div>
+      <div class="quick admin-only" style="margin-bottom:10px">
+        <span class="muted" style="font-size:12px">导出对话记录</span>
+        <input type="date" id="expStart" title="起始日期（含当天）">
+        <input type="date" id="expEnd" title="结束日期（含当天）">
+        <input id="expTitle" placeholder="标题关键词，可不填" style="width:150px">
+        <button class="btn" onclick="exportConversations()">导出</button>
+        <span class="muted" id="expHint" style="font-size:12px"></span>
+      </div>
       <div class="rulefilter">
         <select id="ruleTrigFilter" onchange="loadRules()">
           <option value="">全部触发类型</option>
