@@ -225,7 +225,6 @@
         <label>名称</label><input id="pName" placeholder="autoloop-goal 仓库">
         <label>仓库路径</label><input id="pRepo" placeholder="C:\path\to\git-repo">
         <label>基线分支</label><input id="pBase" placeholder="留空取当前分支">
-        <label>每次预算</label><input id="pBudget" type="number" min="1" max="20" value="10">
         <label>执行 Agent</label><input id="pAgent" placeholder="留空用系统默认 Agent">
         <label>Agent 复核</label>
         <select id="pReview"><option value="1">需要（Agent 复核通过才可合并）</option><option value="0">关闭（门禁通过即可合并）</option></select>
@@ -353,7 +352,7 @@ function renderProjects(){
 function chatCard(){
   const msgs=(S.chat||[]).map(m=>`<div class="fx-msg ${m.role==='me'?'me':(m.bad?'bot bad':'bot')}"><div class="b">${esc(m.text)}</div></div>`).join('');
   const chips=(S.chatChips||[]).map(c=>`<button class="fx-chip" type="button" data-t="${esc(c.text)}" onclick="chatChip(this.dataset.t)">${esc(c.label)}</button>`).join('');
-  const intro=(S.chat||[]).length?'':`<div class="fx-msg bot"><div class="b">${T('直接说要干什么：建单、开工、停掉、通过或退回、合并、改预算、同步 issue。','Just say what to do: create, run, stop, approve or reject, merge, budget, sync issues.')}</div></div>`;
+  const intro=(S.chat||[]).length?'':`<div class="fx-msg bot"><div class="b">${T('直接说要干什么：建单、开工、停掉、通过或退回、合并、同步 issue。','Just say what to do: create, run, stop, approve or reject, merge, sync issues.')}</div></div>`;
   return `<div class="fx-card" style="margin-bottom:16px">
     <div class="fx-ch"><h2>${T('对话操作','Ask to act')}</h2>
       <span style="font-size:12px;color:var(--muted)">${T('一句话一次操作，回复里会说清动了哪条工单','One sentence, one action - the reply names the ticket')}</span></div>
@@ -402,8 +401,7 @@ function renderDash(){
     <div><h1>${esc(p.name||p.id||'')}</h1>
       <div class="fx-meta"><span title="${esc(p.repo||'')}">${T('仓库','Repo')} <b>${esc(p.repo||'')}</b></span>
       <span>${T('基线','Base')} <b>${esc(p.baseBranch||'main')}</b></span>
-      <span>Agent <b>${esc(p.agent||'默认')}</b></span>
-      <span>${T('预算','Budget')} <b>${p.budget||10}</b></span></div>
+      <span>Agent <b>${esc(p.agent||'默认')}</b></span></div>
     </div>
     <div class="fx-tools">
       <span class="fx-sw" onclick="toggleHumanReview()"><span class="track ${p.requireHumanReview?'on':''}"></span>${T('要求他人复核','Others must approve')}</span>
@@ -453,15 +451,18 @@ function stageName(k,en_){
   if(!s)return k||'';
   return en_?s.en:s.zh;
 }
+/* 项目要求他人复核时，测试通过也只是「等你复核批准」，不是「等你合并」 */
+function needHumanReview(t,p){
+  if(!p||!p.requireHumanReview||t.status!=='ready_to_merge')return false;
+  const hr=t.human_review||{};
+  const ok=hr.decision==='approve'&&hr.reviewer!==t.author&&hr.head_sha===((t.pr||{}).head_sha);
+  return !ok;
+}
 function statusOf(t,p){
   const stg=stageName(t.stage,en());
   if(t.status==='merged')return{t:T('已合并','Merged'),c:'green'};
   if(t.status==='awaiting_gate')return{t:T('待复核 · '+(stg||''),'Review · '+(stg||'')),c:'amber'};
-  if(p&&p.requireHumanReview&&t.status==='ready_to_merge'){
-    const hr=t.human_review||{};
-    const ok=hr.decision==='approve'&&hr.reviewer!==t.author&&hr.head_sha===((t.pr||{}).head_sha);
-    if(!ok)return{t:T('待复核','Awaiting approval'),c:'amber'};
-  }
+  if(needHumanReview(t,p))return{t:T('待复核 · 等你批准','Awaiting approval'),c:'amber'};
   if(t.status==='ready_to_merge')return{t:T('可合并','Ready to merge'),c:'green'};
   /* 只有真在跑的状态才带阶段名；没开工就只说没开工，不拿阶段名冒充进度 */
   if(['implementing','ci_running','reviewing'].includes(t.status)&&stg)
@@ -484,6 +485,9 @@ function nowLine(t,p){
   const idx=STAGES.findIndex(x=>x.k===t.stage);
   const nx=idx>=0&&idx<STAGES.length-1?STAGES[idx+1]:null;
   if(t.status==='merged')return{dot:'ok',txt:T('已合并进基线', 'Merged into base'),k:n?T('第 '+n+' 轮','round '+n):''};
+  if(t.status==='ready_to_merge'&&needHumanReview(t,p))
+    return{dot:'warn',txt:T('测试通过，等你复核批准', 'Tests passed, waiting for your approval'),
+           k:T('你批了才能合并，批完再点「合并」','Approve first, then merge')};
   if(t.status==='ready_to_merge')return{dot:'ok',txt:T('测试通过，等你合并', 'Tests passed, waiting for your merge'),k:''};
   if(t.status==='awaiting_gate')return{dot:'warn',txt:T('第 '+n+' 轮已产出「'+stg+'」，等你复核', 'Round '+n+' produced "'+stg+'", waiting for you'),k:nx?T('通过后自动进入'+nx.zh,'Approve → '+nx.en):''};
   if(t.status==='held')return{dot:'warn',txt:T('已暂停：本轮跑完不再往下走', 'Paused: no further stage after this round'),k:T('点「继续」恢复','Click Resume')};
@@ -510,7 +514,7 @@ function renderTicket(){
       <a href="#diff" onclick="jumpDiff();return false;">${T('看 diff →','See diff →')}</a></div>
     </div>
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
-      <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.filter(a=>String(a.status||'')!=='cancelled').length}/${p.budget||10}</span>
+      <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')}</span>
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
       ${srcOf(t)&&te.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()" ${running?'disabled':''}>${T('同步','Sync')}</button>`:''}
       <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(te.status==='merged'||te.status==='awaiting_gate'||running)?'disabled':''}>${T('再跑一轮','Run again')}</button>
@@ -553,6 +557,7 @@ function renderFlow(t,p){
     const a=lastAt(k),st=stateOf(k),tm=a.ended_at?hm(a.ended_at):'—';
     if(k==='merge'){
       if(merged)return [T('已进基线','In base branch'),(t.merge&&t.merge.at)?hm(t.merge.at):'—'];
+      if(t.status==='ready_to_merge'&&needHumanReview(t,p))return [T('等你复核批准','Waiting for your approval'),'—'];
       if(t.status==='ready_to_merge')return [T('等你合并','Waiting for you'),'—'];
       return [T('待开始','Not started'),'—'];
     }
@@ -993,11 +998,11 @@ function openProjForm(){
   $('projForm').hidden=false;
   $('projFormTitle').textContent=p?T('编辑项目','Edit project'):T('新建项目','New project');
   if(p){$('pId').value=p.id;$('pId').disabled=true;$('pName').value=p.name||'';$('pRepo').value=p.repo||'';
-    $('pBase').value=p.baseBranch||'';$('pBudget').value=p.budget||10;$('pAgent').value=p.agent||'';
+    $('pBase').value=p.baseBranch||'';$('pAgent').value=p.agent||'';
     $('pReview').value=p.requireReview===false?'0':'1';$('pHumanReview').value=p.requireHumanReview?'1':'0';
     $('pChecks').value=(p.checks||[]).map(c=>`${c.cmd||''}|${c.target||'退出码 0'}`).join('\n');}
   else {$('pId').value='';$('pId').disabled=false;$('pName').value='';$('pRepo').value='';$('pBase').value='';
-    $('pBudget').value=10;$('pAgent').value='';$('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';}
+    $('pAgent').value='';$('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';}
 }
 function closeProjForm(){$('projForm').hidden=true;}
 function saveProject(){
@@ -1005,7 +1010,7 @@ function saveProject(){
     const [cmd,target]=line.split('|');
     return{id:'C'+(i+1),type:'command',cmd:(cmd||'').trim(),target:(target||'退出码 0').trim()};});
   const body={name:$('pName').value.trim(),repo:$('pRepo').value.trim(),baseBranch:$('pBase').value.trim(),
-    budget:Number($('pBudget').value)||10,agent:$('pAgent').value.trim(),
+    agent:$('pAgent').value.trim(),
     requireReview:$('pReview').value==='1',requireHumanReview:$('pHumanReview').value==='1',checks,
     actor:S.actor};
   const editing=!!S.project;

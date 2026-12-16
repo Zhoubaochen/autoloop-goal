@@ -277,17 +277,17 @@ def test_review_reject_blocks_without_marking_ready(tmp_path: Path, repo: Path):
         svc.merge("p1", "t1")
 
 
-def test_budget_exhausted_blocks_the_ticket(tmp_path: Path, repo: Path):
+def test_no_budget_limit_any_more(tmp_path: Path, repo: Path):
+    """预算已经取消：项目里就算还写着旧的 budget=1，也不会再把工单拦下来。"""
     svc = FactoryService(tmp_path / "factory", python_venv=sys.executable,
                          agent_runner=_runner())
-    svc.create_project({"id": "p1", "repo": str(repo), "checks": [CHECK], "budget": 2})
+    svc.create_project({"id": "p1", "repo": str(repo), "checks": [CHECK], "budget": 1})
     svc.create_ticket("p1", {"id": "t1", "title": "产出 answer.txt"})
     svc.start_attempt("p1", "t1")
     _wait(svc, "p1", "t1")
     svc.stage_gate("p1", "t1", "approve", note="分析可以")
-    _wait(svc, "p1", "t1")   # 预算只给 2 轮，设计段之后就跑不动了
-    with pytest.raises(ValueError):
-        svc.start_attempt("p1", "t1")
+    _wait(svc, "p1", "t1")   # 第 2 轮照样能跑，不再看 budget
+    assert svc.get_ticket("p1", "t1")["attempts"] != []
 
 
 def test_dirty_worktree_is_refused_instead_of_overwritten(tmp_path: Path, repo: Path):

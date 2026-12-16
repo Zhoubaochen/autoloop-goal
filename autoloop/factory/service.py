@@ -60,6 +60,7 @@ MERGE_BLOCKERS = {
     "merge_need_review": ("本项目要求他人复核，这单还没有他人批准", "让另一位成员在这一轮上点「批准」，或关掉项目的这个开关"),
     "approval_stale": ("批准绑在旧一轮上，已失效", "让复核人在最新一轮上重新批准"),
     "approval_by_author": ("作者自己批准不算", "让另一位成员批准"),
+    "ticket_running": ("这一轮还在跑，不能合并", "先在页面上「强制终止」，或等这一轮结束再合并"),
 }
 
 
@@ -326,7 +327,7 @@ class FactoryService:
         now = _now()
         project = {
             "id": pid, "name": name, "repo": repo_abs, "baseBranch": base,
-            "checks": checks, "budget": int(body.get("budget") or DEFAULT_BUDGET),
+            "checks": checks,
             # requireReview 是「Agent 复核」（机器复核），requireHumanReview 是「他人复核」（第二个人）
             "requireReview": bool(body.get("requireReview", True)),
             "requireHumanReview": bool(body.get("requireHumanReview", False)),
@@ -367,14 +368,6 @@ class FactoryService:
                            f"等这些工单结束再改：{', '.join(running)}")
             base = str(body.get("baseBranch") or "").strip()
             patch["baseBranch"] = base or gitops.current_branch(patch.get("repo") or project["repo"])
-        if "budget" in body:
-            try:
-                budget = int(body.get("budget"))
-            except (TypeError, ValueError):
-                raise _err("budget_invalid", "每次预算必须是整数", "填 1 到 10 之间的整数")
-            if budget < 1 or budget > 20:
-                raise _err("budget_invalid", f"每次预算 {budget} 超出范围", "取 1–20")
-            patch["budget"] = budget
         if "requireReview" in body:
             patch["requireReview"] = bool(body.get("requireReview"))
         if "requireHumanReview" in body:
@@ -829,16 +822,6 @@ class FactoryService:
                 stage = "dev" if ticket.get("attempts") else "analysis"
                 ticket["stage"] = stage
             n = len(ticket.get("attempts") or []) + 1
-            # 人工终止的轮次不占预算：不然连点几次「强制终止」就把预算耗光，
-            # 想接着跑反而不让跑了，等于终止一次就卡死工单。
-            used = len([a for a in self.store.list_attempts(pid, tid)
-                        if str(a.get("status") or "") != "cancelled"])
-            if used + 1 > int(project.get("budget") or DEFAULT_BUDGET):
-                ticket["status"] = "blocked"
-                ticket["blocked"] = f"尝试次数已用尽（{project.get('budget')} 次）"
-                self.store.save_ticket(ticket)
-                raise _err("budget_exhausted", ticket["blocked"],
-                           "把项目「每次预算」调大，或把工单拆小一点再跑")
             note = ""
             if isinstance(body, dict):
                 note = str(body.get("note") or "").strip()[:1000]
@@ -1276,7 +1259,7 @@ class FactoryService:
             ticket["gate"] = {}
             ticket["pr"] = {}
             ticket["updated_at"] = _now()
-            self.store.save_ticket(ticket)
+        self.store.save_ticket(ticket)
         try:
             self.start_attempt(
                 pid, tid,
@@ -1495,6 +1478,13 @@ class FactoryService:
                 code: str = "", skip: bool = False) -> None:
             rows.append({"key": key, "label": label, "value": value,
                          "ok": bool(ok), "skip": bool(skip), "code": code})
+
+        # 0 还在跑：有轮次没结束就不许合并，否则两个动作会互相覆写状态
+        if ticket.get("status") in {"implementing", "ci_running", "reviewing"}:
+            row("running", "当前轮", "第 %s 轮还在跑" % (last.get("attempt") or "?"),
+                False, "ticket_running")
+        else:
+            row("running", "当前轮", "没有在跑的轮次")
 
         # 1 门禁
         ci = last.get("ci") or {}

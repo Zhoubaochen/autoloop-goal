@@ -25,7 +25,6 @@ def _svc(tmp_path, runner=None):
     ("把卡住的那单再跑一轮", "run"),
     ("通过这单的需求分析，进方案设计", "approve"),
     ("把这单打回需求分析，理由：边界没写清", "reject"),
-    ("项目预算改成10", "budget"),
     ("同步一下 gitee 上的 issue", "issues_sync"),
     ("暂停自动推进", "pause"),
     ("恢复自动推进", "resume"),
@@ -60,26 +59,34 @@ def test_unknown_gets_examples(tmp_path):
     assert "建个工单" in e.value.hint
 
 
-def test_budget_command(tmp_path):
+def test_budget_command_explains_removal(tmp_path):
     svc = _svc(tmp_path)
     res = handle(svc, "演示项目预算改成10")
-    assert res["reply"].startswith("「p1」")
-    assert svc.store.load_project("p1")["budget"] == 10
+    assert "预算限制已经去掉" in res["reply"]
+    assert svc.store.load_project("p1")["budget"] == 3, "不该再改项目字段"
 
 
-def test_create_then_start(tmp_path):
+@pytest.mark.parametrize("text,act", [
+    ("不通过这单的需求分析，退回重做", "reject"),
+    ("别合并，先等等", ""),
+    ("先不合并", ""),
+    ("别停，继续跑", "run"),
+    ("不要终止这一轮", ""),
+])
+def test_negated_phrases_are_not_inverted(text, act):
+    assert detect(text) == act
+
+
+def test_create_does_not_autostart(tmp_path):
     svc = _svc(tmp_path)
     res = handle(svc, "给导出功能建个工单，要求能选时间范围")
     tid = res["ticket"]
     t = svc.store.load_ticket("p1", tid)
-    assert t["title"], "标题不能空"
-    assert "导出功能" in t["title"]
-    # 建完直接开工，状态应马上离开 queued
-    assert t["status"] != "queued"
-    try:
-        svc.cancel_attempt("p1", tid)
-    except FactoryError:
-        pass
+    assert t["title"] and "导出功能" in t["title"]
+    # 建单跟页面一致：只建不跑，开工要人再说一句
+    assert t["status"] == "queued"
+    assert t["attempts"] == []
+    assert "还没开工" in res["reply"]
 
 
 def test_prompt_templates_are_actionable():

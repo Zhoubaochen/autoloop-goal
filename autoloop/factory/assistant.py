@@ -6,7 +6,7 @@
 
 动作一览（都是页面上真有的按钮，没有额外造能力）：
   status 查状态 / create 建工单 / run 跑一轮 / cancel 强制终止 / pause 暂停 / resume 恢复
-  approve 通过 / reject 退回 / note 补需求 / rewind 打回前段 / merge 合并 / budget 改预算
+  approve 通过 / reject 退回 / note 补需求 / rewind 打回前段 / merge 合并
   issues 拉取 issue / sync 同步 issue
 """
 from __future__ import annotations
@@ -29,7 +29,6 @@ _ACTS = [
     ("note", r"补充需求|补个需求|加个需求|需求补充|补充点"),
     ("resume", r"恢复|继续自动|放开|不要暂停"),
     ("pause", r"暂停|挂起|先别往下"),
-    ("budget", r"预算"),
     ("issues_pull", r"拉取\s*issue|拉issue|拉工单池|看看issue|列出issue"),
     ("issues_sync", r"同步.{0,20}issue|issue.{0,10}同步|刷新issue|同步工单池"),
     ("status", r"状态|进度|情况|哪些|有什么|在跑|卡住|阻塞|待复核|还有多少|概览|看看"),
@@ -42,7 +41,6 @@ _EXAMPLES = [
     "停掉正在跑的那单",
     "通过这单的需求分析，进方案设计",
     "把这单打回需求分析，理由：边界没写清",
-    "项目预算改成10",
     "同步一下 gitee 上的 issue",
 ]
 
@@ -51,11 +49,21 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
 
+_NEG = re.compile(r"(?:先不|不要|不用|不必|别|不|未|没)[^，。！？;；]{0,4}$")
+
+
+def _negated(text: str, at: int) -> bool:
+    """关键字前面紧跟否定词时不算命中：不通过、别合并、先不合并、别停。"""
+    return bool(_NEG.search(text[:at]))
+
+
 def detect(text: str) -> str:
     """认动作。没认出来返回空串。"""
     t = _norm(text)
     for act, pat in _ACTS:
-        if re.search(pat, t, re.I):
+        for m in re.finditer(pat, t, re.I):
+            if _negated(t, m.start()):
+                continue
             return act
     return ""
 
@@ -123,7 +131,7 @@ def _find_project(svc: FactoryService, pid: str, text: str) -> str:
     if not projects:
         raise FactoryError("project_missing", "一个项目都没有", "先在首页新建一个项目")
     raise FactoryError("project_ambiguous", "没说是哪个项目",
-                       "带上项目名或 id 再说一遍，比如「autoloop-ui 预算改成10」")
+                       "带上项目名或 id 再说一遍，比如「autoloop-ui 那单再跑一轮」")
 
 
 def _title_and_brief(text: str) -> tuple[str, str, list[str]]:
@@ -190,21 +198,15 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") 
     raw = _norm(text)
     if not raw:
         raise FactoryError("empty_command", "说一句话我再动手", "比如：" + _EXAMPLES[0])
+    # 预算已经取消：不再限制轮次，什么时候停由人按「强制终止」决定
+    if "预算" in raw:
+        return {"reply": "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
+                "actions": [], "refresh": False}
     act = detect(raw)
     if not act:
         raise FactoryError("not_understood", "这句话我没认出要做什么",
                            "能这么写：" + "；".join(_EXAMPLES[:4]))
 
-    # 预算和 issue 是项目级操作，不需要先认工单
-    if act == "budget":
-        target = _find_project(svc, pid, raw)
-        m = re.search(r"(\d+)", raw)
-        if not m:
-            raise FactoryError("budget_missing", "没说改成几次", "比如「预算改成10」")
-        n = int(m.group(1))
-        svc.update_project(target, {"budget": n})
-        return {"reply": f"「{target}」每次预算已改成 {n} 轮。", "actions": [{"op": "budget", "ok": True}],
-                "refresh": True}
     if act in {"issues_pull", "issues_sync"}:
         target = _find_project(svc, pid, raw)
         if act == "issues_pull":
@@ -240,12 +242,8 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") 
         reply = f"已建工单 {tid}「{title}」。"
         if acceptance:
             reply += f"\n验收 {len(acceptance)} 条：" + "；".join(acceptance)
-        # 建完直接开工，跟页面上「登记」按钮的行为一致
-        try:
-            svc.start_attempt(project_pid, tid, actor=actor)
-            reply += "\n已开工，从需求分析开始跑；跑完会停在你复核的闸门。"
-        except FactoryError as exc:
-            reply += f"\n还没开工：{exc.message}（{exc.hint}）"
+        # 建单不偷偷开工：跟页面「登记」按钮一致，开工要人再说一句
+        reply += "\n还没开工：说「开工」或点这一单的「跑一轮」，从需求分析开始。"
         return {"reply": reply, "actions": [{"op": "create", "ok": True, "ticket": tid}],
                 "ticket": tid, "refresh": True}
 
@@ -333,7 +331,6 @@ def prompt_templates() -> list[dict]:
         {"label": "停掉正在跑的", "text": "停掉正在跑的那单"},
         {"label": "通过需求分析", "text": "通过这单的需求分析，进方案设计"},
         {"label": "打回需求分析", "text": "把这单打回需求分析，理由：边界没写清"},
-        {"label": "改预算", "text": "项目预算改成10"},
         {"label": "同步 issue", "text": "同步一下 gitee 上的 issue"},
     ]
 
