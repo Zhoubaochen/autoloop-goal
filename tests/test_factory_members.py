@@ -7,6 +7,7 @@ Agent 与门禁都沿用 test_factory_flow 的假 runner。
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import time
@@ -15,6 +16,12 @@ from pathlib import Path
 import pytest
 
 from autoloop.factory.service import FactoryError, FactoryService
+
+STAGE_RE = re.compile(r"_(analysis|design)_\d+$")
+DOC = {"analysis": "# 需求分析\n## 要做什么\n产出 answer.txt\n## 不做什么\n无\n"
+                  "## 影响面\nanswer.txt\n## 验收怎么落地\nC1\n## 风险与待澄清\n无",
+       "design": "# 方案设计\n## 改动清单\nanswer.txt — 写入值\n## 关键实现\n直接写\n"
+                "## 接口与数据变化\n无\n## 测试点\nanswer.txt == 42\n## 风险与回滚\n删除"}
 
 CHECK = {
     "id": "C1", "type": "command",
@@ -45,6 +52,10 @@ def repo(tmp_path: Path) -> Path:
 
 def _runner(value: str = "42", touch_each_round: bool = False):
     def run(prompt: str, cwd: str, job_id: str) -> dict:
+        doc = STAGE_RE.search(job_id)
+        if doc:
+            # 分析与设计段只出文档，不许动仓库
+            return {"ok": True, "output": DOC[doc.group(1)]}
         if job_id.startswith("factory_review_"):
             return {"ok": True, "output": json.dumps({"verdict": "approve", "comments": []})}
         Path(cwd, "answer.txt").write_text(value + "\n", encoding="utf-8")
@@ -56,7 +67,7 @@ def _runner(value: str = "42", touch_each_round: bool = False):
     return run
 
 
-def _wait(svc: FactoryService, pid: str, tid: str, timeout: float = 20.0) -> dict:
+def _wait(svc: FactoryService, pid: str, tid: str, timeout: float = 60.0) -> dict:
     deadline = time.time() + timeout
     while time.time() < deadline:
         ticket = svc.get_ticket(pid, tid)["ticket"]
@@ -78,10 +89,19 @@ def _svc(tmp_path: Path, runner=None) -> FactoryService:
 
 
 def _ready(svc: FactoryService, pid: str, tid: str) -> dict:
+    """跑完整条流水线并替人点掉两个闸门，停在 ready_to_merge。"""
     svc.start_attempt(pid, tid, actor="alice")
-    ticket = _wait(svc, pid, tid)
-    assert ticket["status"] == "ready_to_merge", ticket
-    return ticket
+    for _ in range(12):
+        ticket = _wait(svc, pid, tid)
+        if ticket["status"] == "awaiting_gate":
+            svc.stage_gate(pid, tid, "approve", actor="alice")
+            continue
+        if ticket["status"] == "queued":
+            time.sleep(0.3)
+            continue
+        assert ticket["status"] == "ready_to_merge", ticket
+        return ticket
+    raise AssertionError("流水线没有在限定步数内跑到 ready_to_merge")
 
 
 def test_author_cannot_approve_own_ticket(tmp_path: Path, repo: Path):
@@ -126,7 +146,7 @@ def test_human_review_gate_and_merge_permission(tmp_path: Path, repo: Path):
 
 def test_approval_expires_after_new_round(tmp_path: Path, repo: Path):
     svc = _svc(tmp_path, _runner(touch_each_round=True))
-    svc.create_project({"id": "p1", "repo": str(repo), "checks": [CHECK], "budget": 2,
+    svc.create_project({"id": "p1", "repo": str(repo), "checks": [CHECK], "budget": 8,
                         "requireReview": False, "requireHumanReview": True}, actor="alice")
     svc.create_ticket("p1", {"id": "t1", "title": "产出 answer.txt"}, actor="alice")
     _ready(svc, "p1", "t1")

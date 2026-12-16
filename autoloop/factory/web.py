@@ -197,6 +197,17 @@ def api_human_review(pid: str, tid: str):
     return jsonify({"ok": True, "ticket": ticket})
 
 
+@bp.post("/api/projects/<pid>/tickets/<tid>/stage")
+def api_stage_gate(pid: str, tid: str):
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = _svc().stage_gate(pid, tid, payload.get("action") or "",
+                                   payload.get("note") or "", actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **result})
+
+
 @bp.post("/api/projects/<pid>/tickets/<tid>/merge")
 def api_merge(pid: str, tid: str):
     try:

@@ -74,6 +74,29 @@
 .fx-step.skip .nm{color:var(--muted)}
 .fx-step p{margin:5px 0 0 16px;font-size:12px;color:var(--muted)}
 .fx-step .tm{margin:3px 0 0 16px;font:11.5px "Fragment Mono",monospace;color:var(--muted)}
+.fx-stg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--line)}
+.fx-st{position:relative;padding:14px 14px 12px}
+.fx-st:before{content:"";position:absolute;left:0;right:0;top:-1px;height:2px;background:var(--line)}
+.fx-st.done:before{background:#5C8F4E}
+.fx-st.act:before{background:var(--blue)}
+.fx-st.gate:before{background:var(--warn)}
+.fx-st.bad:before{background:#B9614F}
+.fx-st .h{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:500}
+.fx-st .h i{width:9px;height:9px;border-radius:50%;background:var(--line-strong);flex:none}
+.fx-st.done .h i{background:#5C8F4E}
+.fx-st.act .h i{background:var(--blue)}
+.fx-st.gate .h i{background:var(--warn)}
+.fx-st.bad .h i{background:#B9614F}
+.fx-st .s{margin-top:6px;font-size:12.5px;color:var(--muted);line-height:1.5}
+.fx-st .t{margin-top:4px;font:11.5px "Fragment Mono",monospace;color:var(--muted)}
+.fx-gate{display:flex;gap:10px;align-items:center;padding:12px 14px;border-top:1px solid var(--line);background:#FCF6EC;flex-wrap:wrap}
+.fx-gate .lbl{font-size:13px;font-weight:500;flex:none}
+.fx-gate input{flex:1 1 240px;height:32px;font-size:13px;padding:0 10px;border:1px solid var(--line-strong);border-radius:2px;background:#fff;color:var(--ink);font-family:inherit}
+.fx-gate .btn{flex:none}
+.fx-gate .dep{font-size:12.5px;color:var(--muted);flex:none}
+.fx-doc-h{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 14px 9px;border-top:1px solid var(--line);font-size:13px;font-weight:500}
+.fx-doc-h span{font:11.5px "Fragment Mono",monospace;color:var(--muted);font-weight:400}
+.fx-doc{padding:0 14px 14px;font-size:13px;line-height:1.7;white-space:pre-wrap;max-height:340px;overflow:auto}
 .fx-cols{display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:14px;margin-top:14px;align-items:start}
 .fx-att{padding:14px 18px;border-top:1px solid var(--line)}
 .fx-att:first-child{border-top:0}
@@ -212,13 +235,19 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
   issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null};
 
-const LABEL={queued:'排队',implementing:'实现中',ci_running:'门禁中',reviewing:'复核中',
+const LABEL={queued:'排队',implementing:'跑阶段',ci_running:'测试中',reviewing:'代码复核中',
+  awaiting_gate:'待人工复核',
   changes_requested:'待改',ready_to_merge:'可合并',merged:'已合并',blocked:'阻塞'};
-const TONE={queued:'',implementing:'blue',ci_running:'amber',reviewing:'amber',
+const TONE={queued:'',implementing:'blue',ci_running:'amber',reviewing:'amber',awaiting_gate:'amber',
   changes_requested:'red',ready_to_merge:'green',merged:'green',blocked:'red'};
-const LABEL_EN={queued:'Queued',implementing:'Implementing',ci_running:'Gate running',reviewing:'Reviewing',
+const LABEL_EN={queued:'Queued',implementing:'Running',ci_running:'Testing',reviewing:'Code review',
+  awaiting_gate:'Awaiting review',
   changes_requested:'Changes requested',ready_to_merge:'Ready to merge',merged:'Merged',blocked:'Blocked'};
-/* 这几种状态可以直接再开一轮；跑动中、已合并的只给「查看」 */
+/* 流水线五段：前两段只出文档，必须人工复核才往下走 */
+const STAGES=[{k:'analysis',zh:'需求分析',en:'Analysis'},{k:'design',zh:'方案设计',en:'Design'},
+  {k:'dev',zh:'开发',en:'Build'},{k:'test',zh:'测试',en:'Test'},{k:'merge',zh:'合并',en:'Merge'}];
+const STAGE_ZH={analysis:'需求分析',design:'方案设计',dev:'开发',test:'测试',merge:'合并'};
+/* 这几种状态可以直接再开一轮；跑动中、待复核、已合并的只给「查看」 */
 const CANRUN=['queued','blocked','changes_requested'];
 
 function $(id){return document.getElementById(id);}
@@ -319,10 +348,12 @@ function renderDash(){
     ${rows.map(t=>`<tr class="click" onclick="openTicket('${esc(t.id)}')">
       <td><span class="fx-tmain">${esc(t.title)}</span><span class="fx-tid">${esc(t.id)}<span style="margin:0 6px">·</span>${srcTag(t)}</span></td>
       <td>${esc(who(t.author))}</td>
-      <td><span class="fx-tag ${TONE[t.status]||''}">${L(t.status)}</span></td>
+      <td><span class="fx-tag ${statusOf(t,p).c}">${statusOf(t,p).t}</span></td>
       <td style="font-family:'Fragment Mono',monospace;color:var(--muted)">${t.pr&&t.pr.files?t.pr.files+' '+T('文件','files'):'—'}</td>
       <td>${t.attempts?t.attempts+' '+T('次','x'):'—'}</td>
-      <td>${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="event.stopPropagation();runAttempt('${esc(t.id)}')">${T('跑一轮','Run')}</button>`:`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('查看','Open')}</button>`}</td></tr>`).join('')}
+      <td>${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="event.stopPropagation();runAttempt('${esc(t.id)}')">${T('跑一轮','Run')}</button>`
+        :(t.status==='awaiting_gate'?`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('去复核','Review')}</button>`
+        :`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('查看','Open')}</button>`)}</td></tr>`).join('')}
   </table>`:`<div class="fx-empty">${S.filter==='review'?T('没有待你复核的工单','Nothing to review'):T('没有匹配的工单','No tickets')}</div>`}</div>`;
 }
 function filtered(){
@@ -336,15 +367,23 @@ function setFilter(f){S.filter=f;render();}
 function filterTickets(v){S.q=(v||'').trim().toLowerCase();if(S.view==='dash')render();}
 
 /* ---------- 三级：工单详情 ---------- */
+function stageName(k,en_){
+  const s=STAGES.find(x=>x.k===k);
+  if(!s)return k||'';
+  return en_?s.en:s.zh;
+}
 function statusOf(t,p){
-  if(t.status==='merged')return{t:'已合并',c:'green'};
+  const stg=stageName(t.stage,en());
+  if(t.status==='merged')return{t:T('已合并','Merged'),c:'green'};
+  if(t.status==='awaiting_gate')return{t:T('待复核 · '+(stg||''),'Review · '+(stg||'')),c:'amber'};
   if(p&&p.requireHumanReview&&t.status==='ready_to_merge'){
     const hr=t.human_review||{};
     const ok=hr.decision==='approve'&&hr.reviewer!==t.author&&hr.head_sha===((t.pr||{}).head_sha);
-    if(!ok)return{t:'待复核',c:'amber'};
+    if(!ok)return{t:T('待复核','Awaiting approval'),c:'amber'};
   }
-  if(t.status==='ready_to_merge')return{t:'可合并',c:'green'};
-  return{t:L(t.status),c:TONE[t.status]||''};
+  if(t.status==='ready_to_merge')return{t:T('可合并','Ready to merge'),c:'green'};
+  const base=L(t.status);
+  return{t:stg?(stg+' · '+base):base,c:TONE[t.status]||''};
 }
 function renderTicket(){
   const t=S.detail||{},p=S.project||{},ats=S.ats||[];
@@ -362,8 +401,8 @@ function renderTicket(){
       <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.length}/${p.budget||10}</span>
       <button class="btn" type="button" onclick="openTicketEdit()">${T('编辑工单','Edit ticket')}</button>
       ${srcOf(t)&&t.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()">${T('同步','Sync')}</button>`:''}
-      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${t.status==='merged'?'disabled':''}>${T('再跑一轮','Run again')}</button>
-      <button class="btn primary" type="button" onclick="openSheet()" ${t.status==='merged'?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
+      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(t.status==='merged'||t.status==='awaiting_gate')?'disabled':''}>${T('再跑一轮','Run again')}</button>
+      <button class="btn primary" type="button" onclick="openSheet()" ${(t.status==='merged'||t.status==='awaiting_gate')?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
     </div></div>
   ${renderFlow(t,p)}
   <div class="fx-cols">
@@ -377,37 +416,76 @@ function renderTicket(){
   </div>`;
 }
 function renderFlow(t,p){
-  const ats=S.ats||[],last=ats.slice(-1)[0]||{},pr=t.pr||{};
-  const head=pr.head_sha||'',commit=last.commit||'';
-  const gate=((last.ci||{}).status)==='pass';
-  const hr=t.human_review||{};
-  const hrOk=p.requireHumanReview?(hr.decision==='approve'&&hr.reviewer!==t.author&&hr.head_sha===head):false;
-  const settled=t.status==='merged';
-  const ready=t.status==='ready_to_merge';
-  const steps=[
-    {nm:T('排队','Queued'),p:T('登记完，等你开始','Registered'),tm:hm(t.created_at),s:ats.length?'done':'act'},
-    {nm:T('实现中','Implementing'),p:T('Agent 在仓库改文件','Agent edits repo'),tm:ats.length?hm(last.started_at):'—',s:ats.length?(last.status==='running'?'act':'done'):'pending'},
-    {nm:T('门禁 / PR','Gate / PR'),p:gate?T('提交分支并跑门禁','Branch committed, gate run'):T('门禁未通过','Gate failed'),tm:ats.length?'第 '+last.attempt+' 次':'—',s:ats.length?(gate?'done':'act'):'pending'},
-    {nm:T('他人复核','Peer review'),p:p.requireHumanReview?(hrOk?T('有人批准','Approved'):T('等他人批准','Waiting for another person')):T('本项目不要求复核','Not required by this project'),
-      tm:p.requireHumanReview?(hrOk?T('已批准','approved'):'—'):'—',s:p.requireHumanReview?(hrOk?'done':'act'):'skip'},
-    {nm:T('可合并','Ready'),
-     p:settled?T('已过门禁与复核','gate and review passed')
-       :(!ready?T('前一步没过','Not yet')
-         :((p.requireHumanReview&&!hrOk)?T('等他人批准，批完就能合','Waiting for approval'):T('门禁与复核都过，等你合并','All checks pass, waiting for you'))),
-     tm:settled?T('已处理','done'):(ready?T('待你处理','you'):'—'),s:settled||ready?'done':'pending'},
-    {nm:T('已合并','Merged'),p:settled?T('已进基线，只留档','In base branch'):'—',tm:settled?hm((t.merge||{}).at):'—',s:settled?'done':'pending'}
-  ];
-  return `<div class="fx-card"><div class="fx-ch"><h2>${T('生命周期','Lifecycle')}</h2>
-    <span style="font-size:12px;color:var(--muted)">${settled?T('已合并','Merged'):statusOf(t,p).t}</span></div>
-    <div class="fx-flow">${steps.map(s=>`<div class="fx-step ${s.s}"><div class="nm"><span class="d"></span>${s.nm}</div><p>${s.p}</p><div class="tm">${esc(s.tm)}</div></div>`).join('')}</div></div>`;
+  const ats=S.ats||[],cur=t.stage||'analysis',merged=t.status==='merged';
+  const iCur=Math.max(0,STAGES.findIndex(x=>x.k===cur));
+  const idxOf=k=>STAGES.findIndex(x=>x.k===k);
+  const lastAt=k=>ats.filter(a=>a.stage===k).slice(-1)[0]||{};
+  const stateOf=k=>{
+    const i=idxOf(k);
+    if(merged)return 'done';
+    if(i<iCur)return 'done';
+    if(i>iCur)return 'pending';
+    if(t.status==='awaiting_gate')return 'gate';
+    if(t.status==='blocked'||t.status==='changes_requested')return 'bad';
+    if(t.status==='ready_to_merge')return k==='merge'?'gate':'done';
+    return 'act';
+  };
+  const subOf=k=>{
+    const a=lastAt(k),st=stateOf(k),tm=a.ended_at?hm(a.ended_at):'—';
+    if(k==='merge'){
+      if(merged)return [T('已进基线','In base branch'),(t.merge&&t.merge.at)?hm(t.merge.at):'—'];
+      if(t.status==='ready_to_merge')return [T('等你合并','Waiting for you'),'—'];
+      return [T('待开始','Not started'),'—'];
+    }
+    if(st==='pending')return [T('待开始','Not started'),'—'];
+    if(st==='done')return [(a.attempt?T('第','round ')+a.attempt+T(' 轮通过',' ok'):T('已通过','Passed')),tm];
+    if(st==='gate')return [T('待你复核','Awaiting your review'),tm];
+    if(st==='bad')return [T('需重做','Needs redo'),tm];
+    return [T('进行中','Running'),'—'];
+  };
+  const cells=STAGES.map(x=>{
+    const st=stateOf(x.k),s=subOf(x.k);
+    return `<div class="fx-st ${st}"><div class="h"><i></i>${T(x.zh,x.en)}</div>
+      <div class="s">${esc(s[0])}</div><div class="t">${esc(s[1])}</div></div>`;
+  }).join('');
+
+  let gateBar='';
+  if(t.status==='awaiting_gate'){
+    const gk=(t.gate||{}).stage||cur;
+    const nx=STAGES[Math.min(idxOf(gk)+1,STAGES.length-1)];
+    gateBar=`<div class="fx-gate"><span class="lbl">${T((stageName(gk,false))+'的产物等你复核',(stageName(gk,true))+' output needs your review')}</span>
+      <input id="gateNote" type="text" placeholder="${T('退回时写清哪里不行（必填）','Reason (required when rejecting)')}">
+      <button class="btn primary" type="button" onclick="gateAct('approve')">${T('通过，进入'+nx.zh,'Approve → '+nx.en)}</button>
+      <button class="btn" type="button" onclick="gateAct('reject')">${T('退回重做','Reject &amp; redo')}</button></div>`;
+  }
+
+  const curAt=lastAt(cur);
+  const docBlock=(curAt&&curAt.artifact)?`<div class="fx-doc-h">${T('本阶段产物','Stage output')} · ${esc(stageName(cur))}
+    <span>${T('第','round ')}${curAt.attempt}${T(' 轮','')}${curAt.ended_at?' · '+esc(fmt(curAt.ended_at)):''}</span></div>
+    <div class="fx-doc">${esc(curAt.artifact)}</div>`:'';
+
+  return `<div class="fx-card"><div class="fx-ch"><h2>${T('流水线','Pipeline')}</h2>
+    <span style="font-size:12px;color:var(--muted)">${statusOf(t,p).t}</span></div>
+    <div class="fx-stg">${cells}</div>${gateBar}${docBlock}</div>`;
 }
 function renderAttempt(a,t,p,ats){
   const last=ats[ats.length-1]||{};
   const isLast=a.attempt===last.attempt;
+  const isDoc=(a.stage==='analysis'||a.stage==='design');
   const gateOk=((a.ci||{}).status)==='pass';
-  const tag=a.error?L(a.status||'blocked'):(gateOk?(isLast?statusOf(t,p).t:T('已落档','closed')):T('门禁未过','Gate failed'));
-  const tone=a.error?'red':(gateOk?'green':'red');
-  const obs=gateOk?'退出码 0':((a.error_code==='agent_noop')?'没有文件变动':T('未通过','failed'));
+  let tag='',tone='',obs='';
+  if(a.error){
+    tag=L(a.status||'blocked');tone='red';obs=T('未通过','failed');
+  }else if(isDoc){
+    const pending=isLast&&t.status==='awaiting_gate';
+    tag=T(stageName(a.stage,false),stageName(a.stage,true))+' · '+(pending?T('待你复核','in review'):T('已复核','reviewed'));
+    tone=pending?'amber':'green';
+    obs=T('只产出文档','doc only');
+  }else{
+    tag=gateOk?(isLast?statusOf(t,p).t:T('已落档','closed')):T('门禁未过','Gate failed');
+    tone=gateOk?'green':'red';
+    obs=gateOk?'退出码 0':((a.error_code==='agent_noop')?'没有文件变动':T('未通过','failed'));
+  }
   const files=(a.changes||[]);
   let html=`<div class="fx-att" ${isLast?'id="diff"':''}>
     <div class="fx-att-h"><div class="l">${T('第','Attempt ')}${a.attempt}${T(' 次','')} <span class="fx-tag ${tone}">${esc(tag)}</span></div>
@@ -665,6 +743,17 @@ function loadTicket(){
 function runAttempt(tid){
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}/attempts`,{method:'POST',body:JSON.stringify({actor:S.actor})})
     .then(()=>{toast(T('已开工，页面会自动刷新','Started'));loadTicket();startPoll();})
+    .catch(e=>sayErr(e));
+}
+function gateAct(act){
+  const el=$('gateNote');
+  const note=el?(el.value||'').trim():'';
+  if(act==='reject'&&!note){toast(T('退回要写清哪里不行','Reason required when rejecting'));if(el)el.focus();return;}
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/stage`,
+      {method:'POST',body:JSON.stringify({action:act,note,actor:S.actor})})
+    .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];render();
+      toast(act==='approve'?T('已通过，下一段开始跑','Approved, next stage started'):T('已退回，重做这一阶段','Rejected, stage will be redone'));
+      loadTicket();startPoll();})
     .catch(e=>sayErr(e));
 }
 function humanReview(decision){

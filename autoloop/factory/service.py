@@ -30,6 +30,24 @@ RUNNING_STATUS = {"implementing", "ci_running", "reviewing"}
 MAX_PROMPT_DIFF = 20000
 DEFAULT_BUDGET = 10
 
+# 流水线阶段：前两段只出文档、必须人工复核；开发段自动带 Agent 代码复核；
+# 测试段跑项目门禁脚本；合并段由人拍板。GATE_STAGES 里的阶段过了不自动往下走。
+STAGES = ("analysis", "design", "dev", "test", "merge")
+STAGE_LABEL = {
+    "analysis": "需求分析", "design": "方案设计",
+    "dev": "开发", "test": "测试", "merge": "合并",
+}
+GATE_STAGES = {"analysis", "design"}
+DOC_STAGES = {"analysis", "design"}
+
+
+def next_stage(stage: str) -> str:
+    try:
+        i = STAGES.index(stage)
+    except ValueError:
+        return "analysis"
+    return STAGES[i + 1] if i + 1 < len(STAGES) else "merge"
+
 # 合并被拦时的文案：code -> (一句话原因, 下一步)
 MERGE_BLOCKERS = {
     "gate_failed": ("本轮门禁没过，没有可合并的提交", "先看这一轮的门禁输出改代码，再跑一轮"),
@@ -308,6 +326,10 @@ class FactoryService:
         return {
             "id": ticket["id"], "project": ticket["project"],
             "title": ticket["title"], "status": ticket.get("status"),
+            "stage": ticket.get("stage") or "analysis",
+            "stage_label": STAGE_LABEL.get(ticket.get("stage") or "analysis"),
+            "gate": ticket.get("gate") or {},
+            "stages": ticket.get("stages") or [],
             "author": ticket.get("author") or "local",
             "attempts": len(attempts),
             "pr": ticket.get("pr") or {},
@@ -390,6 +412,7 @@ class FactoryService:
             "brief": str(body.get("brief") or "").strip()[:4000],
             "acceptance": [str(x).strip()[:400] for x in acceptance if str(x).strip()],
             "status": "queued", "attempts": [], "pr": {}, "blocked": "",
+            "stage": "analysis", "gate": {}, "stages": [],
             "author": actor, "human_review": {}, "merge": {}, "source": source,
             "created_at": _now(), "updated_at": _now(),
         }
@@ -655,6 +678,17 @@ class FactoryService:
                            "等本轮出结果，页面每 2 秒会自动刷新状态", 409)
             if ticket["status"] == "merged":
                 raise _err("ticket_merged", "已合并的工单不能再跑", "要再改就新建一条工单")
+            if ticket["status"] == "awaiting_gate":
+                gate = ticket.get("gate") or {}
+                label = STAGE_LABEL.get(str(gate.get("stage") or ticket.get("stage") or ""), "当前阶段")
+                raise _err("gate_pending", f"「{label}」的产物还在等人工复核",
+                           "在详情页上点「通过继续」或「退回重做」，复核完工厂才会往下跑", 409)
+            # 老工单没有 stage 字段：没跑过的从需求分析起步，跑过的按开发段接上，
+            # 不把它们硬塞回分析段（那等于让历史改动重新解释一遍）。
+            stage = str(ticket.get("stage") or "").strip()
+            if stage not in STAGES:
+                stage = "dev" if ticket.get("attempts") else "analysis"
+                ticket["stage"] = stage
             n = len(ticket.get("attempts") or []) + 1
             if n > int(project.get("budget") or DEFAULT_BUDGET):
                 ticket["status"] = "blocked"
@@ -670,6 +704,7 @@ class FactoryService:
                 "ended_at": "", "duration_sec": 0, "branch": f"factory/{tid}-{n}",
                 "base": str(project.get("baseBranch") or ""),
                 "note": note, "changes": [], "commit": "", "error": "",
+                "stage": stage, "artifact": "",
                 # 谁触发了这一轮；说明快照的指纹用来判断「本轮跑的是哪一版说明」
                 "actor": actor, "doc_sha": self._doc_sha(ticket),
                 "ci": {"status": "idle", "verdict": "", "checks": []},
@@ -695,90 +730,47 @@ class FactoryService:
         attempt = self.store.read_attempt(pid, tid, n) or {}
         status = "changes_requested"
         repo = str(project.get("repo") or "")
+        stage = str(attempt.get("stage") or "analysis")
+        ticket_stage = stage  # 本轮结束后工单该停在哪个阶段（可能因测试失败回退）
+        auto_next = ""
         try:
             project = self.store.load_project(pid) or project
             ticket = self.store.load_ticket(pid, tid) or {}
             repo = self._repo_for(project)
             base = project.get("baseBranch") or ""
-            branch = attempt["branch"]
+            if stage not in STAGES:
+                stage = "dev"
+                attempt["stage"] = stage
 
-            if not gitops.is_clean(repo):
-                raise _err("repo_dirty", "仓库有未提交改动，工厂不会覆盖你的工作区",
-                           "先在仓库里 git commit 或 git stash，再点「再跑一轮」")
-            base_sha = gitops.head_sha(repo, base)
-            # 上一轮已经提交、但这张工单还没合并时，新分支从上一轮的提交接上，
-            # 而不是从基线重开——否则复核退回一次，前面做好的改动就全丢了。
-            prev_runs = [a for a in self.store.list_attempts(pid, tid)
-                         if int(a.get("attempt") or 0) < n]
-            prev_commit = str((prev_runs[-1] if prev_runs else {}).get("commit") or "")
-            start_sha = prev_commit if gitops.commit_exists(repo, prev_commit) else base_sha
-            gitops.create_branch(repo, branch, start_sha)
-            attempt["base_sha"] = base_sha
-            attempt["start_sha"] = start_sha
-            attempt["continued_from"] = start_sha if start_sha != base_sha else ""
-
-            result = self._agent(
-                self._impl_prompt(ticket, project, n, attempt["continued_from"]), repo,
-                f"factory_{tid}_{n}", agent=project.get("agent") or "")
-            attempt["agent_ok"] = bool(result.get("ok"))
-            attempt["agent_error"] = result.get("error") or ""
-            attempt["agent_output"] = str(result.get("output") or "")[:2000]
-
-            files = gitops.changed_files(repo)
-            attempt["changes"] = files
-            if not result.get("ok") and not files:
-                raise _err("agent_failed",
-                           f"Agent 执行失败：{str(result.get('error') or '未知错误')[:200]}",
-                           "先在本机手动跑一次这个 Agent，确认它能读到仓库；再检查项目的执行 Agent 配置")
-            if not files:
-                raise _err("agent_noop", "Agent 本轮没有改动任何文件，所以没有产生 PR",
-                           "在工单说明里写清要改哪个文件、改成什么样；或把执行 Agent 换成另一个再试")
-            attempt["commit"] = gitops.add_all_commit(repo, f"factory: {ticket.get('title')} (#{tid} r{n})")
-            patch, stat = gitops.collect_changes(repo, base_sha)
-            self.store.write_text(self.store.attempt_dir(pid, tid, n) / "diff.patch", patch)
-            attempt["diffstat"] = stat[:2000]
-
-            with self._lock:
-                ticket = self.store.load_ticket(pid, tid) or ticket
-                ticket["status"] = "ci_running"
-                ticket["pr"] = {"branch": branch, "base": base, "base_sha": base_sha,
-                                "head_sha": attempt["commit"], "files": len(files)}
-                self.store.save_ticket(ticket)
-
-            ci = self._ci(project, attempt, n, repo, pid, tid)
-            attempt["ci"] = ci
-            # 先把门禁结果落盘再翻工单状态，否则页面轮询会先看到状态变了、详情还是 idle
-            self.store.save_attempt(pid, tid, n, attempt)
-
-            if ci["status"] == "pass":
-                # 只有通过才进复核态；门禁失败期间留在 ci_running，避免状态提前变成终态
-                # 让别人以为这条工单跑完了（会并发起第二轮，把结果覆盖掉）
-                with self._lock:
-                    ticket = self.store.load_ticket(pid, tid) or ticket
-                    ticket["status"] = "reviewing"
-                    self.store.save_ticket(ticket)
-
-            review = {"status": "not_run", "verdict": "", "comments": []}
-            if ci["status"] == "pass" and project.get("requireReview", True):
-                review = self._review(project, ticket, patch, repo, pid, tid, n)
-            elif ci["status"] == "pass":
-                review = {"status": "skipped", "verdict": "approve",
-                          "comments": ["项目关闭了 Agent 复核，门禁通过即可合并"]}
-            attempt["review"] = review
-            self.store.save_attempt(pid, tid, n, attempt)
-
-            ci_ok = ci["status"] == "pass"
-            review_ok = review.get("verdict") == "approve"
-            if ci_ok and review_ok:
-                status = "ready_to_merge"
+            if stage in DOC_STAGES:
+                # 文档阶段只读仓库：不开分支、不落提交，产物是一份给人复核的 Markdown
+                result = self._agent(
+                    self._doc_prompt(ticket, project, stage, n), repo,
+                    f"factory_{tid}_{stage}_{n}", agent=project.get("agent") or "")
+                attempt["agent_ok"] = bool(result.get("ok"))
+                attempt["agent_error"] = result.get("error") or ""
+                attempt["agent_output"] = str(result.get("output") or "")[:2000]
+                text = self._artifact_text(str(result.get("output") or ""))
+                if not text.strip():
+                    raise _err("artifact_empty",
+                               f"Agent 没产出{STAGE_LABEL[stage]}文档",
+                               "先确认执行 Agent 能读到仓库；或在工单说明里把要分析的点写具体")
+                attempt["artifact"] = text[:20000]
+                self.store.write_text(
+                    self.store.attempt_dir(pid, tid, n) / f"{stage}.md", text)
+                status = "awaiting_gate"
+            elif stage == "test":
+                if self._test_stage(pid, tid, n, project, ticket, attempt, repo, base) == "passed":
+                    status = "ready_to_merge"
+                else:
+                    status = "changes_requested"
+                    ticket_stage = "dev"  # 测试戳穿了实现，下一轮回开发段重做
             else:
-                reasons = []
-                if not ci_ok:
-                    reasons.append("门禁未通过")
-                if project.get("requireReview", True) and not review_ok:
-                    reasons.append(f"复核未通过（{review.get('status')}）")
-                attempt["blocked_reason"] = "；".join(reasons) or "未满足合并条件"
-                status = "changes_requested"
+                if self._dev_stage(pid, tid, n, project, ticket, attempt, repo, base) == "passed":
+                    status = "passed"
+                    auto_next = "test"
+                else:
+                    status = "changes_requested"
         except Exception as exc:  # noqa: BLE001 - 线程异常必须落盘
             status = "blocked"
             if isinstance(exc, FactoryError):
@@ -807,11 +799,248 @@ class FactoryService:
             self.store.save_attempt(pid, tid, n, attempt)
             ticket = self.store.load_ticket(pid, tid)
             if ticket:
-                ticket["status"] = status
-                if status == "blocked":
-                    ticket["blocked"] = attempt.get("error") or attempt.get("blocked_reason") or ""
+                ticket["stage"] = ticket_stage
+                if status == "awaiting_gate":
+                    ticket["gate"] = {"stage": stage, "status": "pending", "attempt": n,
+                                      "at": _now(), "by": "", "note": ""}
+                    self._mark_stage(ticket, stage, "awaiting_gate", n)
+                    ticket["status"] = "awaiting_gate"
+                elif auto_next:
+                    self._mark_stage(ticket, stage, "passed", n)
+                    ticket["gate"] = {}
+                    ticket["stage"] = auto_next
+                    ticket["status"] = "queued"
+                elif status == "ready_to_merge":
+                    self._mark_stage(ticket, stage, "passed", n)
+                    ticket["gate"] = {}
+                    ticket["stage"] = "merge"
+                    ticket["status"] = "ready_to_merge"
+                else:
+                    self._mark_stage(ticket, stage,
+                                     "changes_requested" if status == "changes_requested" else "blocked", n)
+                    ticket["stage"] = ticket_stage
+                    ticket["status"] = status
+                    if status == "blocked":
+                        ticket["blocked"] = attempt.get("error") or attempt.get("blocked_reason") or ""
+                ticket["updated_at"] = _now()
                 self.store.save_ticket(ticket)
-        info("factory", "尝试结束", project=pid, ticket=tid, attempt=n, status=status)
+        info("factory", "尝试结束", project=pid, ticket=tid, attempt=n,
+              stage=stage, status=status)
+        if auto_next:
+            # 开发过了自动进测试：这一段不需要人拍板，让流水线自己往下走
+            try:
+                self.start_attempt(pid, tid, {"note": f"{STAGE_LABEL[stage]}通过，自动进入{STAGE_LABEL[auto_next]}"},
+                                   actor="factory")
+            except FactoryError as exc:
+                warn("factory", "下一段没跑起来", project=pid, ticket=tid,
+                     stage=auto_next, error=exc.message)
+
+    # ---------------- 各阶段 ----------------
+    def _dev_stage(self, pid: str, tid: str, n: int, project: dict, ticket: dict,
+                   attempt: dict, repo: str, base: str) -> str:
+        if not gitops.is_clean(repo):
+            raise _err("repo_dirty", "仓库有未提交改动，工厂不会覆盖你的工作区",
+                       "先在仓库里 git commit 或 git stash，再点「再跑一轮」")
+        base_sha = gitops.head_sha(repo, base)
+        # 上一轮已经提交、但这张工单还没合并时，新分支从上一轮的提交接上，
+        # 而不是从基线重开——否则复核退回一次，前面做好的改动就全丢了。
+        prev_runs = [a for a in self.store.list_attempts(pid, tid)
+                     if int(a.get("attempt") or 0) < n]
+        prev_commit = str((prev_runs[-1] if prev_runs else {}).get("commit") or "")
+        start_sha = prev_commit if gitops.commit_exists(repo, prev_commit) else base_sha
+        gitops.create_branch(repo, attempt["branch"], start_sha)
+        attempt["base_sha"] = base_sha
+        attempt["start_sha"] = start_sha
+        attempt["continued_from"] = start_sha if start_sha != base_sha else ""
+
+        result = self._agent(
+            self._impl_prompt(ticket, project, n, attempt["continued_from"]), repo,
+            f"factory_{tid}_{n}", agent=project.get("agent") or "")
+        attempt["agent_ok"] = bool(result.get("ok"))
+        attempt["agent_error"] = result.get("error") or ""
+        attempt["agent_output"] = str(result.get("output") or "")[:2000]
+
+        files = gitops.changed_files(repo)
+        attempt["changes"] = files
+        if not result.get("ok") and not files:
+            raise _err("agent_failed",
+                       f"Agent 执行失败：{str(result.get('error') or '未知错误')[:200]}",
+                       "先在本机手动跑一次这个 Agent，确认它能读到仓库；再检查项目的执行 Agent 配置")
+        if not files:
+            raise _err("agent_noop", "Agent 本轮没有改动任何文件，所以没有产生 PR",
+                       "在工单说明里写清要改哪个文件、改成什么样；或把执行 Agent 换成另一个再试")
+        attempt["commit"] = gitops.add_all_commit(repo, f"factory: {ticket.get('title')} (#{tid} r{n})")
+        patch, stat = gitops.collect_changes(repo, base_sha)
+        self.store.write_text(self.store.attempt_dir(pid, tid, n) / "diff.patch", patch)
+        attempt["diffstat"] = stat[:2000]
+        attempt["artifact"] = (
+            f"提交 {str(attempt['commit'])[:7]} · {len(files)} 个文件\n"
+            + "\n".join(f"- {f}" for f in files[:40])
+            + "\n\n" + str(result.get("output") or "")[:2000]
+        )
+
+        with self._lock:
+            ticket = self.store.load_ticket(pid, tid) or ticket
+            ticket["status"] = "reviewing"
+            ticket["pr"] = {"branch": attempt["branch"], "base": base, "base_sha": base_sha,
+                            "head_sha": attempt["commit"], "files": len(files)}
+            self.store.save_ticket(ticket)
+
+        review = {"status": "not_run", "verdict": "", "comments": []}
+        if project.get("requireReview", True):
+            review = self._review(project, ticket, patch, repo, pid, tid, n)
+        else:
+            review = {"status": "skipped", "verdict": "approve",
+                      "comments": ["项目关闭了 Agent 复核，提交后直接进测试段"]}
+        attempt["review"] = review
+        self.store.save_attempt(pid, tid, n, attempt)
+        if review.get("verdict") == "approve":
+            return "passed"
+        attempt["blocked_reason"] = f"代码复核未通过（{review.get('status')}）"
+        return "changes_requested"
+
+    def _test_stage(self, pid: str, tid: str, n: int, project: dict, ticket: dict,
+                    attempt: dict, repo: str, base: str) -> str:
+        prev = None
+        for a in reversed(self.store.list_attempts(pid, tid)):
+            if int(a.get("attempt") or 0) < n and a.get("commit") and a.get("branch"):
+                prev = a
+                break
+        if not prev:
+            raise _err("no_dev_commit", "还没有可测的提交", "先在「开发」段跑一轮，产出提交再测")
+        if not gitops.is_clean(repo):
+            raise _err("repo_dirty", "仓库有未提交改动，工厂不会覆盖你的工作区",
+                       "先在仓库里 git commit 或 git stash，再重跑测试段")
+        branch = str(prev.get("branch") or "")
+        gitops.checkout(repo, branch)
+        attempt["branch"] = branch
+        attempt["commit"] = str(prev.get("commit") or "")
+        attempt["base_sha"] = str(prev.get("base_sha") or "")
+        attempt["tested_from"] = int(prev.get("attempt") or 0)
+        with self._lock:
+            ticket = self.store.load_ticket(pid, tid) or ticket
+            ticket["status"] = "ci_running"
+            ticket["stage"] = "test"
+            self.store.save_ticket(ticket)
+
+        ci = self._ci(project, attempt, n, repo, pid, tid)
+        attempt["ci"] = ci
+        rows = ci.get("checks") or []
+        lines = [f"待测提交 {attempt['commit'][:7]}（来自第 {attempt['tested_from']} 轮开发）",
+                 f"门禁结论：{ci.get('status')} {ci.get('verdict') or ''}".strip()]
+        for r in rows:
+            lines.append(f"- {r.get('id')} · {r.get('status')} · {str(r.get('detail') or '')[:120]}")
+        attempt["artifact"] = "\n".join(lines)[:20000]
+        self.store.write_text(self.store.attempt_dir(pid, tid, n) / "test.md", attempt["artifact"])
+        self.store.save_attempt(pid, tid, n, attempt)
+        if ci.get("status") in {"pass", "none"}:
+            return "passed"
+        attempt["blocked_reason"] = f"测试未通过：{ci.get('verdict') or ci.get('status')}"
+        return "changes_requested"
+
+    # ---------------- 人工复核（分析与设计段的闸门） ----------------
+    @staticmethod
+    def _mark_stage(ticket: dict, stage: str, state: str, attempt: int = 0) -> None:
+        rows = [r for r in (ticket.get("stages") or []) if r.get("stage") != stage]
+        rows.append({"stage": stage, "state": state, "attempt": attempt, "at": _now()})
+        order = {s: i for i, s in enumerate(STAGES)}
+        rows.sort(key=lambda r: order.get(str(r.get("stage")), 99))
+        ticket["stages"] = rows
+
+    def stage_gate(self, pid: str, tid: str, action: str, note: str = "",
+                   actor: str = "local") -> dict:
+        """分析/设计段的闸门：通过就往下走，退回就重做这一阶段。"""
+        with self._lock:
+            ticket = self.store.load_ticket(pid, tid)
+            if not ticket:
+                raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后重试", 404)
+            if ticket.get("status") != "awaiting_gate":
+                raise _err("gate_not_pending", "当前没有等人工复核的产物",
+                           "先让这一阶段跑一轮，产物出来才会出现复核按钮", 409)
+            gate = ticket.get("gate") or {}
+            stage = str(gate.get("stage") or ticket.get("stage") or "analysis")
+            act = str(action or "").strip()
+            if act not in {"approve", "reject"}:
+                raise _err("gate_action_invalid", "复核动作只能是 approve 或 reject",
+                           "点「通过继续」或「退回重做」")
+            text = str(note or "").strip()[:1000]
+            if act == "reject" and not text:
+                raise _err("gate_note_empty", "退回必须写清哪里不行",
+                           "把要改的点写进退回理由，下一轮 Agent 会照着改")
+            ticket["gate"] = {**gate, "status": "approved" if act == "approve" else "rejected",
+                              "note": text, "at": _now(), "by": actor}
+            self._mark_stage(ticket, stage, "approved" if act == "approve" else "rejected",
+                             int(gate.get("attempt") or 0))
+            nxt = ""
+            if act == "approve":
+                nxt = next_stage(stage)
+                ticket["stage"] = nxt
+            ticket["status"] = "queued"
+            ticket["blocked"] = ""
+            ticket["updated_at"] = _now()
+            self.store.save_ticket(ticket)
+        if act == "approve":
+            try:
+                self.start_attempt(
+                    pid, tid,
+                    {"note": f"{STAGE_LABEL.get(stage, stage)}复核通过，进入{STAGE_LABEL.get(nxt, nxt)}"},
+                    actor=actor)
+            except FactoryError as exc:
+                warn("factory", "下一段没跑起来", project=pid, ticket=tid,
+                     stage=nxt, error=exc.message)
+        info("factory", "阶段复核", project=pid, ticket=tid, stage=stage, action=act, actor=actor)
+        return self.get_ticket(pid, tid)
+
+    # ---------------- 文档阶段 prompt ----------------
+    @staticmethod
+    def _artifact_text(raw: str) -> str:
+        text = (raw or "").strip()
+        blocks = re.findall(r"```[a-zA-Z]*\n([\s\S]*?)```", text)
+        if blocks:
+            longest = max(blocks, key=len).strip()
+            if len(longest) * 3 >= len(text):
+                text = longest
+        return text.strip()
+
+    def _stage_doc(self, ticket: dict, stage: str) -> str:
+        for a in reversed(self.store.list_attempts(ticket["project"], ticket["id"])):
+            if a.get("stage") == stage and a.get("artifact"):
+                return str(a["artifact"])
+        return ""
+
+    def _doc_prompt(self, ticket: dict, project: dict, stage: str, n: int) -> str:
+        ac = "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) or "- （无显式验收条件）"
+        gate = ticket.get("gate") or {}
+        prev_note = ""
+        if gate.get("status") == "rejected" and gate.get("note"):
+            prev_note = f"\n上一版被退回的理由（必须处理）：\n- {gate['note']}\n"
+        head = (
+            f"你在一个软件工厂里做「{STAGE_LABEL[stage]}」，这是第 {n} 次尝试。\n"
+            f"仓库：{project.get('repo')}（基线分支 {project.get('baseBranch')}）。\n"
+            f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
+            f"验收条件：\n{ac}\n{prev_note}\n"
+        )
+        tail = ("\n只输出这份文档本身（Markdown），不要寒暄、不要复述任务、不要改代码、"
+                "不要执行 git 命令。文档会被人工复核，写不实的内容会被退回。")
+        if stage == "analysis":
+            return head + (
+                "输出需求分析，固定这几节：\n"
+                "## 要做什么\n一句话说清这次改动的目标，以及从哪个行为上能看出来。\n"
+                "## 不做什么\n明确排除的相邻需求，防止后面顺手扩大范围。\n"
+                "## 影响面\n列出会碰到的文件、模块、接口、数据结构；不存在的文件也要说清新建在哪。\n"
+                "## 验收怎么落地\n逐条把验收条件对应到可观察的现象或可跑的脚本。\n"
+                "## 风险与待澄清\n会导致回滚或需要人拍板的点；没有就写「无」。"
+            ) + tail
+        analysis = self._stage_doc(ticket, "analysis")
+        return head + (
+            f"上一阶段的需求分析：\n{analysis or '（没有可用的分析文档，按工单原文设计）'}\n\n"
+            "输出方案设计，固定这几节：\n"
+            "## 改动清单\n按文件列，每行「路径 — 改什么」，只列真正要动的文件。\n"
+            "## 关键实现\n每处改法的要点，涉及已有函数就写函数名和所在行附近的位置。\n"
+            "## 接口与数据变化\n新增/修改的接口、字段、返回结构；没有就写「无」。\n"
+            "## 测试点\n能被独立脚本验证的具体断言，一条一行。\n"
+            "## 风险与回滚\n最坏情况怎么退回去。"
+        ) + tail
 
     # ---------------- 门禁 ----------------
     def _ci(self, project: dict, attempt: dict, n: int, repo: str,
@@ -971,20 +1200,32 @@ class FactoryService:
             row("round", "当前轮", "可合并的提交已被更新的一轮覆盖", False, "round_superseded")
 
         # 2.5 Agent 复核（机器复核，项目开关决定做不做）
+        # 复核结论挂在开发段那一轮上，测试段没有 review，所以取最近一次有结论的
+        reviewed = {}
+        for a in reversed(attempts):
+            if (a.get("review") or {}).get("verdict"):
+                reviewed = a
+                break
         if not project.get("requireReview", True):
             row("agent_review", "Agent 复核", "本项目不做 Agent 复核", skip=True)
-        elif not attempts:
+        elif not reviewed:
             row("agent_review", "Agent 复核", "还没有复核结论", False, "agent_review_rejected")
         else:
-            agent = last.get("review") or {}
+            agent = reviewed.get("review") or {}
             if agent.get("verdict") == "approve":
-                row("agent_review", "Agent 复核", "approve")
+                row("agent_review", "Agent 复核", f"approve（第 {reviewed.get('attempt')} 轮）")
             else:
                 row("agent_review", "Agent 复核",
                     f"{agent.get('status') or '未复核'} · 未通过", False, "agent_review_rejected")
 
         # 3 与更早的未合并工单文件重叠：只拦后建的那条，先合先建的，避免互锁
-        mine = {str(p).replace("\\", "/") for p in (last.get("changes") or [])}
+        # 改了哪些文件只有开发段知道，测试段不带 changes，所以要找最近一轮有改动的
+        code_round = {}
+        for a in reversed(attempts):
+            if a.get("changes"):
+                code_round = a
+                break
+        mine = {str(p).replace("\\", "/") for p in (code_round.get("changes") or [])}
         mine_key = (str(ticket.get("created_at") or ""), str(ticket["id"]))
         others: dict[str, str] = {}
         for other in self.store.list_tickets(pid):
@@ -996,7 +1237,12 @@ class FactoryService:
             other_attempts = self.store.list_attempts(pid, other["id"])
             if not other_attempts:
                 continue
-            for path in (other_attempts[-1].get("changes") or []):
+            other_changes: list = []
+            for a in reversed(other_attempts):
+                if a.get("changes"):
+                    other_changes = list(a["changes"])
+                    break
+            for path in other_changes:
                 others.setdefault(str(path).replace("\\", "/"), other["id"])
         clash = sorted(mine & set(others))
         if clash:
@@ -1088,6 +1334,8 @@ class FactoryService:
                     warn = merged["push_error"]
                     info("factory", "推回主仓库失败", project=pid, ticket=tid, error=warn[:200])
             ticket["status"] = "merged"
+            ticket["stage"] = "merge"
+            self._mark_stage(ticket, "merge", "merged")
             ticket["merge"] = merged
             self.store.save_ticket(ticket)
             info("factory", "已合并", project=pid, ticket=tid, sha=sha[:8], by=actor)
@@ -1134,12 +1382,19 @@ class FactoryService:
                 "它们还没合并。不要删掉重做，只补这一轮要改的部分；"
                 "改之前先把现有代码读一遍。\n"
             )
+        design = self._stage_doc(ticket, "design")
+        design_block = ""
+        if design:
+            design_block = (
+                f"\n已通过人工复核的方案设计（照着做）：\n{design[:4000]}\n"
+                "实现必须与这份设计对得上；确实要偏离时，在最后的说明里讲清为什么。\n"
+            )
         return (
-            f"你在一个软件工厂里执行工单，这是第 {n} 次尝试。\n"
+            f"你在一个软件工厂里执行工单，这是第 {n} 次尝试，当前是「开发」段。\n"
             f"仓库：{project['repo']}（基线分支 {project.get('baseBranch')}）。\n{cont}\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
             f"验收条件（由独立脚本判定，不要自己宣称通过）：\n{ac}\n"
-            f"{prev}\n"
+            f"{design_block}{prev}\n"
             "只改仓库里的代码来满足工单，不要执行 git 命令（提交和开分支由工厂负责），"
             "不要改门禁脚本，不要伪造日志或结果。完成后用三句话说明改了哪些文件、"
             "如何对应验收条件、还有什么风险。"
