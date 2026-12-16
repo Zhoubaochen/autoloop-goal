@@ -219,6 +219,16 @@ def api_add_note(pid: str, tid: str):
     return jsonify({"ok": True, **result})
 
 
+@bp.post("/api/projects/<pid>/tickets/<tid>/cancel")
+def api_cancel(pid: str, tid: str):
+    """强制终止正在跑的这一轮：Agent 进程被收掉，这轮作废。"""
+    try:
+        result = _svc().cancel_attempt(pid, tid, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **result})
+
+
 @bp.post("/api/projects/<pid>/tickets/<tid>/hold")
 def api_hold(pid: str, tid: str):
     """暂停 / 恢复自动推进。"""

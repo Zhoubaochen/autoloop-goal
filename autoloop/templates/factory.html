@@ -250,14 +250,14 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
   issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null};
 
-const LABEL={queued:'未开工',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',
+const LABEL={queued:'未开工',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',cancelled:'已终止',
   awaiting_gate:'待人工复核',
   failed:'中断',
   changes_requested:'待改',ready_to_merge:'可合并',merged:'已合并',blocked:'阻塞',held:'已暂停'};
-const TONE={queued:'',implementing:'blue',ci_running:'amber',reviewing:'amber',awaiting_gate:'amber',
+const TONE={queued:'',implementing:'blue',ci_running:'amber',reviewing:'amber',awaiting_gate:'amber',cancelled:'red',
   failed:'red',
   changes_requested:'red',ready_to_merge:'green',merged:'green',blocked:'red',held:'amber'};
-const LABEL_EN={queued:'Not started',implementing:'Running',ci_running:'Testing',reviewing:'Code review',
+const LABEL_EN={queued:'Not started',implementing:'Running',ci_running:'Testing',reviewing:'Code review',cancelled:'Stopped',
   awaiting_gate:'Awaiting review',
   failed:'Interrupted',
   changes_requested:'Changes requested',ready_to_merge:'Ready to merge',merged:'Merged',blocked:'Blocked',
@@ -445,10 +445,11 @@ function renderTicket(){
       <a href="#diff" onclick="jumpDiff();return false;">${T('看 diff →','See diff →')}</a></div>
     </div>
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
-      <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.length}/${p.budget||10}</span>
+      <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.filter(a=>String(a.status||'')!=='cancelled').length}/${p.budget||10}</span>
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
       ${srcOf(t)&&t.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()" ${running?'disabled':''}>${T('同步','Sync')}</button>`:''}
       <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(t.status==='merged'||t.status==='awaiting_gate'||running)?'disabled':''}>${T('再跑一轮','Run again')}</button>
+      ${running?`<button class="btn danger" type="button" onclick="cancelRun()">${T('强制终止','Stop now')}</button>`:''}
       <button class="btn primary" type="button" onclick="openSheet()" ${(t.status==='merged'||t.status==='awaiting_gate'||running||t.status!=='ready_to_merge')?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
     </div></div>
   ${renderFlow(t,p)}
@@ -494,7 +495,7 @@ function renderFlow(t,p){
     if(st==='wait')return [T('未开工','Not started'),'—'];
     if(st==='done')return [(a.attempt?T('第','round ')+a.attempt+T(' 轮通过',' ok'):T('已通过','Passed')),tm];
     if(st==='gate')return [t.status==='held'?T('等你继续','Waiting for you'):T('待你复核','Awaiting your review'),tm];
-    if(st==='bad')return [T('需重做','Needs redo'),tm];
+    if(st==='bad')return [a.status==='cancelled'?T('已终止','Stopped'):T('需重做','Needs redo'),tm];
     if(st==='act')return [T('第','round ')+(a.attempt||0)+T(' 轮在跑',' running'),a.started_at?T('已跑 ','')+elapsedText(a.started_at):'—'];
     return [T('待开始','Not started'),'—'];
   };
@@ -639,8 +640,10 @@ function diffBody(a){
 }
 function errorBlock(code,msg,hint){
   const title=String(msg||'').split(/[：:]/)[0].slice(0,60)||String(code);
+  /* 短消息本身就是标题，再铺一行一样的正文就是纯噪音 */
+  const body=String(msg||'').startsWith(title)?'':`<p>${esc(msg)}</p>`;
   return `<div class="fx-err" style="margin:0 0 10px"><h3>${esc(title)}<span>${esc(code)}</span></h3>
-    <p>${esc(msg)}</p>${hint?`<p class="nx">${T('下一步：','Next: ')}${esc(hint)}</p>`:''}</div>`;
+    ${body}${hint?`<p class="nx">${T('下一步：','Next: ')}${esc(hint)}</p>`:''}</div>`;
 }
 function jumpDiff(){const el=$('diff');if(el)el.scrollIntoView({block:'center',behavior:'smooth'});}
 
@@ -838,6 +841,15 @@ function loadTicket(){
       if(['implementing','ci_running','reviewing'].includes(d.ticket.status))startPoll();else stopPoll();})
     .catch(e=>sayErr(e));
 }
+function cancelRun(){
+  if(!confirm(T('强制终止这一轮？Agent 进程会被杀掉，这轮产出不算数；之后可以点「再跑一轮」接着来',
+               'Stop this round? The agent is killed and this round does not count. You can rerun afterwards.')))return;
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/cancel`,{method:'POST',body:JSON.stringify({actor:S.actor})})
+    .then(d=>{S.detail=d.ticket;S.ats=(S.ats||[]);
+      toast(T('已终止，可以点「再跑一轮」接着来','Stopped. Hit “Run again” to continue.'));
+      loadTicket();})
+    .catch(e=>sayErr(e));
+}
 function runAttempt(tid){
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}/attempts`,{method:'POST',body:JSON.stringify({actor:S.actor})})
     .then(()=>{toast(T('已开工，页面会自动刷新','Started'));loadTicket();startPoll();})
@@ -920,7 +932,7 @@ function openProjForm(){
     $('pReview').value=p.requireReview===false?'0':'1';$('pHumanReview').value=p.requireHumanReview?'1':'0';
     $('pChecks').value=(p.checks||[]).map(c=>`${c.cmd||''}|${c.target||'退出码 0'}`).join('\n');}
   else {$('pId').value='';$('pId').disabled=false;$('pName').value='';$('pRepo').value='';$('pBase').value='';
-    $('pBudget').value=3;$('pAgent').value='';$('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';}
+    $('pBudget').value=10;$('pAgent').value='';$('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';}
 }
 function closeProjForm(){$('projForm').hidden=true;}
 function saveProject(){
@@ -928,7 +940,7 @@ function saveProject(){
     const [cmd,target]=line.split('|');
     return{id:'C'+(i+1),type:'command',cmd:(cmd||'').trim(),target:(target||'退出码 0').trim()};});
   const body={name:$('pName').value.trim(),repo:$('pRepo').value.trim(),baseBranch:$('pBase').value.trim(),
-    budget:Number($('pBudget').value)||3,agent:$('pAgent').value.trim(),
+    budget:Number($('pBudget').value)||10,agent:$('pAgent').value.trim(),
     requireReview:$('pReview').value==='1',requireHumanReview:$('pHumanReview').value==='1',checks,
     actor:S.actor};
   const editing=!!S.project;

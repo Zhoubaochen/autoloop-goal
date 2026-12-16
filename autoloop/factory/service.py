@@ -127,6 +127,11 @@ def _err(code: str, message: str, hint: str = "", status: int = 400) -> FactoryE
 # 进程活着时线程也就活着；进程一死这张表跟着消失，正好用来判断盘上的
 # implementing / running 是「真在跑」还是「上一进程留下的尸体」。
 _LIVE_RUNS: dict[tuple[str, str, str], threading.Thread] = {}
+# 人工「强制终止」用的取消开关，键与 _LIVE_RUNS 相同。
+# 置位后该轮 Agent 进程连同子进程一起被收掉，这一轮作废。
+_CANCEL: dict[tuple[str, str, str], threading.Event] = {}
+# 取消开关跟着线程走：_agent() 里不用每次传参，本轮所有 Agent 调用都吃同一个开关
+_TL = threading.local()
 
 
 class FactoryService:
@@ -262,13 +267,18 @@ class FactoryService:
 
     # ---------------- Agent 调用 ----------------
     def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "") -> dict:
+        cancel = getattr(_TL, "cancel", None)
         if self._runner is not None:
-            res = self._runner(prompt, cwd, job_id)
+            try:
+                res = self._runner(prompt, cwd, job_id, cancel=cancel)
+            except TypeError:
+                res = self._runner(prompt, cwd, job_id)
             return dict(res or {})
         cfg = self.agents.get(agent) or self.agent_cfg
         from ..agent import run_agent  # 延迟导入，测试可以换成假 runner
         receipt = run_agent(cfg, prompt, cwd=cwd, timeout=self.timeout,
                             job_id=job_id, agent_type="Code",
+                            cancel=cancel,
                             capture_session=True, allow_repair=False)
         return {
             "ok": bool(getattr(receipt, "ok", False)),
@@ -819,7 +829,11 @@ class FactoryService:
                 stage = "dev" if ticket.get("attempts") else "analysis"
                 ticket["stage"] = stage
             n = len(ticket.get("attempts") or []) + 1
-            if n > int(project.get("budget") or DEFAULT_BUDGET):
+            # 人工终止的轮次不占预算：不然连点几次「强制终止」就把预算耗光，
+            # 想接着跑反而不让跑了，等于终止一次就卡死工单。
+            used = len([a for a in self.store.list_attempts(pid, tid)
+                        if str(a.get("status") or "") != "cancelled"])
+            if used + 1 > int(project.get("budget") or DEFAULT_BUDGET):
                 ticket["status"] = "blocked"
                 ticket["blocked"] = f"尝试次数已用尽（{project.get('budget')} 次）"
                 self.store.save_ticket(ticket)
@@ -853,13 +867,18 @@ class FactoryService:
                 target=self._attempt_job, args=(pid, tid, n, dict(project)),
                 daemon=True, name=f"factory-{tid}-{n}")
             self._threads[(pid, tid)] = thread
-            _LIVE_RUNS[(str(self.store.root), pid, tid)] = thread
+            key = (str(self.store.root), pid, tid)
+            _LIVE_RUNS[key] = thread
+            _CANCEL[key] = threading.Event()
             thread.start()
             info("factory", "开工", project=pid, ticket=tid, attempt=n)
             return {"ticket": ticket, "attempt": attempt}
 
     def _attempt_job(self, pid: str, tid: str, n: int, project: dict) -> None:
         started = time.monotonic()
+        key = (str(self.store.root), pid, tid)
+        cancel = _CANCEL.get(key) or threading.Event()
+        _TL.cancel = cancel  # 本轮所有 _agent() 调用共用这一个取消开关
         attempt = self.store.read_attempt(pid, tid, n) or {}
         status = "changes_requested"
         repo = str(project.get("repo") or "")
@@ -916,6 +935,13 @@ class FactoryService:
                 attempt["error_hint"] = "把这条 error 原文贴给维护者；先在仓库里手动跑一遍 git 命令，确认工作区可用"
             error("factory", "尝试失败", project=pid, ticket=tid, attempt=n,
                   error=attempt["error"][:300])
+        if cancel.is_set():
+            # 人按了「强制终止」：这一轮不管跑到哪都作废，不能把半截结果当通过
+            status = "cancelled"
+            auto_next = ""
+            attempt["error"] = "被人工强制终止，这一轮作废"
+            attempt["error_code"] = "cancelled"
+            attempt["error_hint"] = "要接着做就点「再跑一轮」；这轮已产出的东西不算数"
         attempt.update({
             "status": status, "ended_at": _now(),
             "duration_sec": round(time.monotonic() - started, 1),
@@ -934,7 +960,13 @@ class FactoryService:
             hold = bool((ticket or {}).get("hold"))
             if ticket:
                 ticket["stage"] = ticket_stage
-                if status == "awaiting_gate":
+                if status == "cancelled":
+                    ticket["gate"] = {}
+                    self._mark_stage(ticket, stage, "blocked", n)
+                    ticket["status"] = "blocked"
+                    ticket["blocked"] = (f"第 {n} 轮「{STAGE_LABEL.get(stage, stage)}」"
+                                         f"被人工强制终止，这轮结果作废")
+                elif status == "awaiting_gate":
                     ticket["gate"] = {"stage": stage, "status": "pending", "attempt": n,
                                       "at": _now(), "by": "", "note": ""}
                     self._mark_stage(ticket, stage, "awaiting_gate", n)
@@ -969,6 +1001,64 @@ class FactoryService:
             except FactoryError as exc:
                 warn("factory", "下一段没跑起来", project=pid, ticket=tid,
                      stage=auto_next, error=exc.message)
+        _TL.cancel = None
+        if _LIVE_RUNS.get(key) is threading.current_thread():
+            _LIVE_RUNS.pop(key, None)
+            _CANCEL.pop(key, None)
+
+    def cancel_attempt(self, pid: str, tid: str, actor: str = "local") -> dict:
+        """强制终止正在跑的这一轮：杀掉 Agent 进程，这轮结果作废，工单回到 blocked。
+
+        为什么要单独一个开关而不是直接改盘上的状态：Agent 进程还活着的时候改状态，
+        它跑完会把自己的结论（可能还是「通过」）写回去，人看到的就是「终止了又自己
+        通过」。这里先把取消开关举起来，Agent 被收掉后线程收尾时只能落 cancelled。
+        """
+        key = (str(self.store.root), pid, tid)
+        thread = None
+        n = 0
+        stage = ""
+        with self._lock:
+            project = self.store.load_project(pid)
+            ticket = self.store.load_ticket(pid, tid)
+            if not project or not ticket:
+                raise _err("ticket_missing", "项目或工单不存在", "刷新列表后再选", 404)
+            if ticket.get("status") not in RUNNING_STATUS:
+                raise _err("not_running", "这条工单现在没在跑，不需要终止",
+                           "要看当前状态就刷新页面", 409)
+            ev = _CANCEL.get(key)
+            if ev is None:
+                # 上一进程留下的残局（盘上 implementing、进程里没线程）：走重启巡检那套
+                raise _err("not_running", "这条工单没有在本服务进程里跑",
+                           "它可能是上次服务被杀留下的，点「再跑一轮」会重新开工", 409)
+            n = int(ticket.get("attempt") or 0) or len(ticket.get("attempts") or [])
+            stage = str(ticket.get("stage") or "")
+            ev.set()
+            thread = _LIVE_RUNS.get(key)
+        info("factory", "人工强制终止", project=pid, ticket=tid, attempt=n, stage=stage,
+             actor=actor)
+        if thread is not None:
+            # 等线程收尾；Agent 进程可能卡在系统调用里，等不到就用下面的兜底直接落盘
+            thread.join(timeout=8)
+        with self._lock:
+            ticket = self.store.load_ticket(pid, tid) or {}
+            attempt = self.store.read_attempt(pid, tid, n) or {}
+            still = ticket.get("status") in RUNNING_STATUS
+            if still:
+                ticket["status"] = "blocked"
+                ticket["blocked"] = (f"第 {n} 轮「{STAGE_LABEL.get(stage, stage)}」"
+                                     f"被人工强制终止，这轮结果作废")
+                ticket["gate"] = {}
+                self._mark_stage(ticket, stage if stage in STAGES else "dev", "blocked", n)
+                ticket["updated_at"] = _now()
+                self.store.save_ticket(ticket)
+                if attempt:
+                    attempt.update({"status": "cancelled", "ended_at": _now(),
+                                    "error": "被人工强制终止，这一轮作废",
+                                    "error_code": "cancelled",
+                                    "error_hint": "要接着做就点「再跑一轮」；这轮已产出的东西不算数"})
+                    self.store.save_attempt(pid, tid, n, attempt)
+            return {"ticket": ticket, "canceled": True,
+                    "attempt": self.store.read_attempt(pid, tid, n) or attempt}
 
     # ---------------- 各阶段 ----------------
     def _dev_stage(self, pid: str, tid: str, n: int, project: dict, ticket: dict,
