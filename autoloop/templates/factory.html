@@ -242,12 +242,13 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
 
 const LABEL={queued:'排队',implementing:'跑阶段',ci_running:'测试中',reviewing:'代码复核中',
   awaiting_gate:'待人工复核',
-  changes_requested:'待改',ready_to_merge:'可合并',merged:'已合并',blocked:'阻塞'};
+  changes_requested:'待改',ready_to_merge:'可合并',merged:'已合并',blocked:'阻塞',held:'已暂停'};
 const TONE={queued:'',implementing:'blue',ci_running:'amber',reviewing:'amber',awaiting_gate:'amber',
-  changes_requested:'red',ready_to_merge:'green',merged:'green',blocked:'red'};
+  changes_requested:'red',ready_to_merge:'green',merged:'green',blocked:'red',held:'amber'};
 const LABEL_EN={queued:'Queued',implementing:'Running',ci_running:'Testing',reviewing:'Code review',
   awaiting_gate:'Awaiting review',
-  changes_requested:'Changes requested',ready_to_merge:'Ready to merge',merged:'Merged',blocked:'Blocked'};
+  changes_requested:'Changes requested',ready_to_merge:'Ready to merge',merged:'Merged',blocked:'Blocked',
+  held:'Paused'};
 /* 流水线五段：前两段只出文档，必须人工复核才往下走 */
 const STAGES=[{k:'analysis',zh:'需求分析',en:'Analysis'},{k:'design',zh:'方案设计',en:'Design'},
   {k:'dev',zh:'开发',en:'Build'},{k:'test',zh:'测试',en:'Test'},{k:'merge',zh:'合并',en:'Merge'}];
@@ -431,6 +432,7 @@ function renderFlow(t,p){
     if(i<iCur)return 'done';
     if(i>iCur)return 'pending';
     if(t.status==='awaiting_gate')return 'gate';
+    if(t.status==='held')return i===iCur?'gate':'pending';
     if(t.status==='blocked'||t.status==='changes_requested')return 'bad';
     if(t.status==='ready_to_merge')return k==='merge'?'gate':'done';
     return 'act';
@@ -444,7 +446,7 @@ function renderFlow(t,p){
     }
     if(st==='pending')return [T('待开始','Not started'),'—'];
     if(st==='done')return [(a.attempt?T('第','round ')+a.attempt+T(' 轮通过',' ok'):T('已通过','Passed')),tm];
-    if(st==='gate')return [T('待你复核','Awaiting your review'),tm];
+    if(st==='gate')return [t.status==='held'?T('等你继续','Waiting for you'):T('待你复核','Awaiting your review'),tm];
     if(st==='bad')return [T('需重做','Needs redo'),tm];
     return [T('进行中','Running'),'—'];
   };
@@ -465,13 +467,31 @@ function renderFlow(t,p){
   }
 
   const curAt=lastAt(cur);
+  /* 开发/测试段的人工干预：暂停自动推进、打回前两段重做 */
+  let opsBar='';
+  if(!merged&&t.status!=='awaiting_gate'&&(cur==='dev'||cur==='test')){
+    const hold=!!t.hold;
+    const running=['implementing','ci_running','reviewing'].includes(t.status);
+    const pauseBtn=hold
+      ? `<button class="btn primary" type="button" onclick="resumeRun()">${T('继续','Resume')}</button>`
+      : `<button class="btn" type="button" onclick="setHold(true)" ${running?'':'disabled'}>${T('暂停自动推进','Pause')}</button>`;
+    opsBar=running
+      ? `<div class="fx-gate"><span class="lbl">${T('本轮跑完才能打回','Wait for this round')}</span>
+          <span class="dep">${T('只暂停下一步，不中断正在跑的 Agent','Pauses the next stage only')}</span>${pauseBtn}</div>`
+      : `<div class="fx-gate"><span class="lbl">${hold?T('已暂停自动推进','Auto-advance paused'):T('人工干预','Manual control')}</span>
+          <input id="rwNote" type="text" placeholder="${T('打回要改什么（必填）','Why send it back (required)')}">
+          <button class="btn" type="button" onclick="rewindTo('design')">${T('打回方案设计','→ design')}</button>
+          <button class="btn" type="button" onclick="rewindTo('analysis')">${T('打回需求分析','→ analysis')}</button>
+          ${pauseBtn}</div>`;
+  }
+
   const docBlock=(curAt&&curAt.artifact)?`<div class="fx-doc-h">${T('本阶段产物','Stage output')} · ${esc(stageName(cur))}
     <span>${T('第','round ')}${curAt.attempt}${T(' 轮','')}${curAt.ended_at?' · '+esc(fmt(curAt.ended_at)):''}</span></div>
     <div class="fx-doc">${esc(curAt.artifact)}</div>`:'';
 
   return `<div class="fx-card"><div class="fx-ch"><h2>${T('流水线','Pipeline')}</h2>
     <span style="font-size:12px;color:var(--muted)">${statusOf(t,p).t}</span></div>
-    <div class="fx-stg">${cells}</div>${gateBar}${docBlock}</div>`;
+    <div class="fx-stg">${cells}</div>${gateBar}${opsBar}${docBlock}</div>`;
 }
 function renderAttempt(a,t,p,ats){
   const last=ats[ats.length-1]||{};
@@ -767,8 +787,31 @@ function gateAct(act){
       loadTicket();startPoll();})
     .catch(e=>sayErr(e));
 }
-function humanReview(decision){
-  const note=decision==='request_changes'?(prompt(T('打回原因（一句话）','Why?'))||''):'';
+function setHold(on){
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/hold`,
+      {method:'POST',body:JSON.stringify({hold:on,actor:S.actor})})
+    .then(d=>{S.detail=d.ticket;render();
+      toast(on?T('已暂停，本轮结束后不再往下跑','Paused after this round'):T('已恢复自动推进','Auto-advance resumed'));
+      loadTicket();})
+    .catch(e=>sayErr(e));
+}
+function resumeRun(){
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/attempts`,
+      {method:'POST',body:JSON.stringify({resume:true,note:T('人工继续','resumed by human'),actor:S.actor})})
+    .then(d=>{S.detail=d.ticket;render();toast(T('继续，跑下一段','Resuming next stage'));loadTicket();startPoll();})
+    .catch(e=>sayErr(e));
+}
+function rewindTo(stage){
+  const el=$('rwNote'),note=el?(el.value||'').trim():'';
+  if(!note){toast(T('先写清为什么要打回','Reason required'));if(el)el.focus();return;}
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/rewind`,
+      {method:'POST',body:JSON.stringify({stage,note,actor:S.actor})})
+    .then(d=>{S.detail=d.ticket;render();
+      toast(T('已打回，重跑'+(stage==='analysis'?'需求分析':'方案设计'),'Sent back, restarting'));
+      loadTicket();startPoll();})
+    .catch(e=>sayErr(e));
+}
+function humanReview(decision){  const note=decision==='request_changes'?(prompt(T('打回原因（一句话）','Why?'))||''):'';
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/review`,
       {method:'POST',body:JSON.stringify({decision,note,actor:S.actor})})
     .then(()=>{toast(decision==='approve'?T('已批准','Approved'):T('已打回','Changes requested'));loadTicket();})

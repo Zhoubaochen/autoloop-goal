@@ -699,6 +699,9 @@ class FactoryService:
             note = ""
             if isinstance(body, dict):
                 note = str(body.get("note") or "").strip()[:1000]
+                if body.get("resume"):
+                    ticket["hold"] = False
+                    ticket["hold_at"] = ""
             attempt = {
                 "attempt": n, "status": "running", "started_at": _now(),
                 "ended_at": "", "duration_sec": 0, "branch": f"factory/{tid}-{n}",
@@ -798,6 +801,7 @@ class FactoryService:
         with self._lock:
             self.store.save_attempt(pid, tid, n, attempt)
             ticket = self.store.load_ticket(pid, tid)
+            hold = bool((ticket or {}).get("hold"))
             if ticket:
                 ticket["stage"] = ticket_stage
                 if status == "awaiting_gate":
@@ -809,7 +813,8 @@ class FactoryService:
                     self._mark_stage(ticket, stage, "passed", n)
                     ticket["gate"] = {}
                     ticket["stage"] = auto_next
-                    ticket["status"] = "queued"
+                    # 人按了「暂停自动推进」：停在下一段门口等人点「继续」
+                    ticket["status"] = "held" if hold else "queued"
                 elif status == "ready_to_merge":
                     self._mark_stage(ticket, stage, "passed", n)
                     ticket["gate"] = {}
@@ -826,7 +831,7 @@ class FactoryService:
                 self.store.save_ticket(ticket)
         info("factory", "尝试结束", project=pid, ticket=tid, attempt=n,
               stage=stage, status=status)
-        if auto_next:
+        if auto_next and not hold:
             # 开发过了自动进测试：这一段不需要人拍板，让流水线自己往下走
             try:
                 self.start_attempt(pid, tid, {"note": f"{STAGE_LABEL[stage]}通过，自动进入{STAGE_LABEL[auto_next]}"},
@@ -845,8 +850,10 @@ class FactoryService:
         # 上一轮已经提交、但这张工单还没合并时，新分支从上一轮的提交接上，
         # 而不是从基线重开——否则复核退回一次，前面做好的改动就全丢了。
         # 只认「有提交」的轮次：测试段那轮没有 commit，不能拿它当续跑起点
+        rewind_at = str((ticket.get("rewind") or {}).get("at") or "")
         prev_runs = [a for a in self.store.list_attempts(pid, tid)
-                     if int(a.get("attempt") or 0) < n and str(a.get("commit") or "")]
+                     if int(a.get("attempt") or 0) < n and str(a.get("commit") or "")
+                     and str(a.get("started_at") or "") > rewind_at]
         prev_commit = str((prev_runs[-1] if prev_runs else {}).get("commit") or "")
         start_sha = prev_commit if gitops.commit_exists(repo, prev_commit) else base_sha
         gitops.create_branch(repo, attempt["branch"], start_sha)
@@ -973,23 +980,91 @@ class FactoryService:
             self._mark_stage(ticket, stage, "approved" if act == "approve" else "rejected",
                              int(gate.get("attempt") or 0))
             nxt = ""
+            rerun = stage
             if act == "approve":
                 nxt = next_stage(stage)
                 ticket["stage"] = nxt
+                rerun = nxt
             ticket["status"] = "queued"
             ticket["blocked"] = ""
             ticket["updated_at"] = _now()
             self.store.save_ticket(ticket)
-        if act == "approve":
-            try:
-                self.start_attempt(
-                    pid, tid,
-                    {"note": f"{STAGE_LABEL.get(stage, stage)}复核通过，进入{STAGE_LABEL.get(nxt, nxt)}"},
-                    actor=actor)
-            except FactoryError as exc:
-                warn("factory", "下一段没跑起来", project=pid, ticket=tid,
-                     stage=nxt, error=exc.message)
+        # 两种结论都往下走：通过进下一段，退回就在本段按理由重做，不用人再点一次
+        try:
+            note2 = (f"{STAGE_LABEL.get(stage, stage)}复核通过，进入{STAGE_LABEL.get(nxt, nxt)}"
+                     if act == "approve" else
+                     f"{STAGE_LABEL.get(stage, stage)}被退回，按复核意见重做")
+            self.start_attempt(pid, tid, {"note": note2}, actor=actor)
+        except FactoryError as exc:
+            warn("factory", "复核后没跑起来", project=pid, ticket=tid,
+                 stage=rerun, error=exc.message)
         info("factory", "阶段复核", project=pid, ticket=tid, stage=stage, action=act, actor=actor)
+        return self.get_ticket(pid, tid)
+
+    def set_hold(self, pid: str, tid: str, hold: bool, actor: str = "local") -> dict:
+        """人工暂停自动推进：开发段过了不再自动进测试，等人点「继续」。"""
+        with self._lock:
+            ticket = self.store.load_ticket(pid, tid)
+            if not ticket:
+                raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后重试", 404)
+            if ticket.get("status") == "merged":
+                raise _err("ticket_merged", "这条工单已经合并了", "合并后的工单不用再暂停")
+            ticket["hold"] = bool(hold)
+            ticket["hold_at"] = _now() if hold else ""
+            ticket["hold_by"] = actor if hold else ""
+            ticket["updated_at"] = _now()
+            self.store.save_ticket(ticket)
+        info("factory", "暂停开关", project=pid, ticket=tid, hold=bool(hold), actor=actor)
+        return self.get_ticket(pid, tid)
+
+    def rewind(self, pid: str, tid: str, target: str, note: str = "",
+               actor: str = "local") -> dict:
+        """把工单打回需求分析/方案设计段重来：开发或测试中发现方案要调时用。
+
+        历史提交不删，但下一轮开发从基线重做，不再从上一轮提交续跑，
+        免得基于已经作废的方案继续往上叠代码。
+        """
+        tgt = str(target or "").strip()
+        if tgt not in {"analysis", "design"}:
+            raise _err("rewind_stage_invalid", "只能打回需求分析或方案设计",
+                       "点「打回需求分析」或「打回方案设计」")
+        text = str(note or "").strip()[:1000]
+        if not text:
+            raise _err("rewind_note_empty", "打回必须写清为什么要重来",
+                       "把要调整的点写进理由，下一轮会照着改")
+        with self._lock:
+            ticket = self.store.load_ticket(pid, tid)
+            if not ticket:
+                raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后重试", 404)
+            if ticket.get("status") in {"implementing", "ci_running", "reviewing"}:
+                raise _err("ticket_running", "这条工单正在跑，等这一轮出结果再打回",
+                           "本轮结束后状态会变，再点打回", 409)
+            if ticket.get("status") == "merged":
+                raise _err("ticket_merged", "已合并的工单不能打回", "要改就新建一条工单")
+            frm = str(ticket.get("stage") or "")
+            ticket["rewind"] = {"at": _now(), "from": frm, "to": tgt, "by": actor, "note": text}
+            keep = []
+            for st in (ticket.get("stages") or []):
+                k = str(st.get("stage") or "")
+                if k in STAGES and STAGES.index(k) <= STAGES.index(tgt):
+                    keep.append(st)
+            ticket["stages"] = keep
+            self._mark_stage(ticket, tgt, "rewound")
+            ticket["stage"] = tgt
+            ticket["status"] = "queued"
+            ticket["blocked"] = ""
+            ticket["gate"] = {}
+            ticket["pr"] = {}
+            ticket["updated_at"] = _now()
+            self.store.save_ticket(ticket)
+        try:
+            self.start_attempt(
+                pid, tid,
+                {"note": f"被人工从{STAGE_LABEL.get(frm, frm)}打回，重做{STAGE_LABEL[tgt]}：{text}"},
+                actor=actor)
+        except FactoryError as exc:
+            warn("factory", "打回后没跑起来", project=pid, ticket=tid, error=exc.message)
+        info("factory", "打回重做", project=pid, ticket=tid, frm=frm, to=tgt, actor=actor)
         return self.get_ticket(pid, tid)
 
     # ---------------- 文档阶段 prompt ----------------
@@ -1013,13 +1088,19 @@ class FactoryService:
         ac = "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) or "- （无显式验收条件）"
         gate = ticket.get("gate") or {}
         prev_note = ""
-        if gate.get("status") == "rejected" and gate.get("note"):
+        if (gate.get("status") == "rejected" and gate.get("note")
+                and str(gate.get("stage") or stage) == stage):
             prev_note = f"\n上一版被退回的理由（必须处理）：\n- {gate['note']}\n"
+        rw = ticket.get("rewind") or {}
+        rw_note = ""
+        # 被人工从开发/测试段打回这一段时，把打回理由放进参考信息
+        if str(rw.get("to") or "") == stage and rw.get("note"):
+            rw_note = f"\n人工打回的理由（必须处理）：\n- {rw['note']}\n"
         head = (
             f"你在一个软件工厂里做「{STAGE_LABEL[stage]}」，这是第 {n} 次尝试。\n"
             f"仓库：{project.get('repo')}（基线分支 {project.get('baseBranch')}）。\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
-            f"验收条件：\n{ac}\n{prev_note}\n"
+            f"验收条件：\n{ac}\n{prev_note}{rw_note}\n"
         )
         tail = ("\n只输出这份文档本身（Markdown），不要寒暄、不要复述任务、不要改代码、"
                 "不要执行 git 命令。文档会被人工复核，写不实的内容会被退回。")

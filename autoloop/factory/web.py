@@ -208,6 +208,29 @@ def api_stage_gate(pid: str, tid: str):
     return jsonify({"ok": True, **result})
 
 
+@bp.post("/api/projects/<pid>/tickets/<tid>/hold")
+def api_hold(pid: str, tid: str):
+    """暂停 / 恢复自动推进。"""
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = _svc().set_hold(pid, tid, bool(payload.get("hold")), actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **result})
+
+
+@bp.post("/api/projects/<pid>/tickets/<tid>/rewind")
+def api_rewind(pid: str, tid: str):
+    """把工单打回需求分析 / 方案设计段重做。"""
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = _svc().rewind(pid, tid, payload.get("stage") or "",
+                               payload.get("note") or "", actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **result})
+
+
 @bp.post("/api/projects/<pid>/tickets/<tid>/merge")
 def api_merge(pid: str, tid: str):
     try:
