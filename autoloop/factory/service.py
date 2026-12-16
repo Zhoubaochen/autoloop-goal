@@ -541,6 +541,44 @@ class FactoryService:
         info("factory", "工单已更新", project=pid, ticket=tid)
         return self.store.save_ticket(ticket)
 
+    def add_note(self, pid: str, tid: str, body: dict, actor: str = "local") -> dict:
+        """人工在工单上补一条需求点。
+
+        复核分析/设计时最常发生的事是「这份文档方向对，但少了 X」，以前只能
+        退回重做，退回理由跟着 gate 走，下一轮就看不见了。现在补的需求点落成
+        addendum 列表，从下一轮开始一起进 prompt，并且能直接触发重跑。
+        """
+        text = str((body or {}).get("text") or "").strip()
+        if not text:
+            raise _err("note_empty", "补充的需求点不能为空", "一句话写清还缺什么，比如「还要支持批量导入」")
+        with self._lock:
+            project = self.store.load_project(pid)
+            ticket = self.store.load_ticket(pid, tid)
+            if not project or not ticket:
+                raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后再选", 404)
+            if ticket.get("status") in {"implementing", "ci_running", "reviewing"}:
+                raise _err("ticket_running", "这条工单正在跑，等本轮结束再补需求",
+                           "跑动中改口径会让 Agent 的目标和验收条件对不上")
+            if ticket.get("status") == "merged":
+                raise _err("ticket_merged", "已合并的工单只留档，不能再补需求", "要加需求就新建一条工单")
+            notes = list(ticket.get("addendum") or [])
+            notes.append({"text": text[:2000], "at": _now(), "by": actor,
+                          "stage": str(ticket.get("stage") or "")})
+            ticket["addendum"] = notes[-50:]
+            rerun = bool((body or {}).get("rerun", False))
+            if ticket.get("status") == "awaiting_gate":
+                # 产物按旧口径出的，补了需求就要重新出，把闸门收回自己手里
+                ticket["gate"] = {}
+                ticket["status"] = "queued"
+                self._mark_stage(ticket, str(ticket.get("stage") or ""), "changes_requested", 0)
+            ticket["updated_at"] = _now()
+            self.store.save_ticket(ticket)
+            info("factory", "补了需求点", project=pid, ticket=tid)
+        if rerun and ticket.get("status") == "queued":
+            started = self.start_attempt(pid, tid, {"note": "补了需求点，按新口径重跑"}, actor=actor)
+            return {"ticket": started["ticket"], "attempt": started["attempt"], "addendum": notes}
+        return {"ticket": ticket, "addendum": notes}
+
     def get_ticket(self, pid: str, tid: str) -> dict:
         ticket = self.store.load_ticket(pid, tid)
         if not ticket:
@@ -1176,6 +1214,17 @@ class FactoryService:
                 return str(a["artifact"])
         return ""
 
+    def _addendum_block(self, ticket: dict) -> str:
+        """人工补的需求点：复核阶段临时补的，必须和原说明同样算数。"""
+        rows = ticket.get("addendum") or []
+        if not rows:
+            return ""
+        lines = [f"- {r.get('text')}" for r in rows if isinstance(r, dict) and r.get("text")]
+        if not lines:
+            return ""
+        return ("\n人工补充的需求点（后补的，优先于上面原文，必须处理）：\n"
+                + "\n".join(lines) + "\n")
+
     def _doc_prompt(self, ticket: dict, project: dict, stage: str, n: int) -> str:
         ac = "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) or "- （无显式验收条件）"
         gate = ticket.get("gate") or {}
@@ -1192,7 +1241,7 @@ class FactoryService:
             f"你在一个软件工厂里做「{STAGE_LABEL[stage]}」，这是第 {n} 次尝试。\n"
             f"仓库：{project.get('repo')}（基线分支 {project.get('baseBranch')}）。\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
-            f"验收条件：\n{ac}\n{prev_note}{rw_note}\n"
+            f"验收条件：\n{ac}\n{self._addendum_block(ticket)}{prev_note}{rw_note}\n"
         )
         tail = ("\n只输出这份文档本身（Markdown），不要寒暄、不要复述任务、不要改代码、"
                 "不要执行 git 命令。文档会被人工复核，写不实的内容会被退回。")
@@ -1571,7 +1620,7 @@ class FactoryService:
             f"仓库：{project['repo']}（基线分支 {project.get('baseBranch')}）。\n{cont}\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
             f"验收条件（由独立脚本判定，不要自己宣称通过）：\n{ac}\n"
-            f"{design_block}{prev}\n"
+            f"{self._addendum_block(ticket)}{design_block}{prev}\n"
             "只改仓库里的代码来满足工单，不要执行 git 命令（提交和开分支由工厂负责），"
             "不要改门禁脚本，不要伪造日志或结果。完成后用三句话说明改了哪些文件、"
             "如何对应验收条件、还有什么风险。"
@@ -1583,7 +1632,8 @@ class FactoryService:
         return (
             "你是这次变更的复核人。只做代码复核，不改代码。\n\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n"
-            f"验收条件：\n" + "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) + "\n\n"
+            f"验收条件：\n" + "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) + "\n"
+            + self._addendum_block(ticket) + "\n"
             f"变更 diff：\n```diff\n{patch}\n```\n\n"
             "只输出一个 JSON 对象，不要别的文字：\n"
             '{"verdict": "approve" 或 "request_changes", "comments": ["具体问题或证据"]}\n'

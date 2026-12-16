@@ -460,6 +460,9 @@ function renderTicket(){
     <div class="fx-card"><div class="fx-ch"><h2>${T('说明','Brief')}</h2><span style="font-size:12px;color:var(--muted)">${(t.acceptance||[]).length} ${T('条验收','checks')}</span></div>
       <div class="fx-cb fx-side">${t.brief?`<p style="margin:0">${esc(t.brief)}</p>${(t.acceptance||[]).length?'<div class="sep"></div>':''}`:''}
         ${(t.acceptance||[]).length?'<ol class="fx-acc">'+t.acceptance.map((x,i)=>`<li><b>${i+1}</b>${esc(x)}</li>`).join('')+'</ol>':`<p style="margin:0">${T('这条工单还没写验收条件','No acceptance yet')}</p>`}
+        ${(t.addendum||[]).length?`<div class="sep"></div>
+          <div style="font-size:12px;color:var(--muted)">${T('人工补充的需求点','Added requirements')} · ${(t.addendum||[]).length}</div>
+          ${(t.addendum||[]).map(r=>`<p style="margin:6px 0 0">· ${esc(r.text)} <span style="font-size:11.5px;color:var(--muted)">${esc(fmt(r.at))}${r.by?' · '+esc(who(r.by)):''}</span></p>`).join('')}`:''}
       </div></div>
   </div>`;
 }
@@ -510,10 +513,20 @@ function renderFlow(t,p){
   if(t.status==='awaiting_gate'){
     const gk=(t.gate||{}).stage||cur;
     const nx=STAGES[Math.min(idxOf(gk)+1,STAGES.length-1)];
-    gateBar=`<div class="fx-gate"><span class="lbl">${T((stageName(gk,false))+'的产物等你复核',(stageName(gk,true))+' output needs your review')}</span>
-      <input id="gateNote" type="text" placeholder="${T('退回时写清哪里不行（必填）','Reason (required when rejecting)')}">
-      <button class="btn primary" type="button" onclick="gateAct('approve')">${T('通过，进入'+nx.zh,'Approve → '+nx.en)}</button>
-      <button class="btn" type="button" onclick="gateAct('reject')">${T('退回重做','Reject &amp; redo')}</button></div>`;
+    gateBar=`<div class="fx-gate">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;width:100%">
+        <span class="lbl">${T((stageName(gk,false))+'的产物等你复核',(stageName(gk,true))+' output needs your review')}</span>
+        <span class="dep" style="margin-left:auto">${T('有缺的就在下面补，会并入下一轮','Add missing points below; they join the next round')}</span>
+        <button class="btn primary" type="button" onclick="gateAct('approve')">${T('通过，进入'+nx.zh,'Approve → '+nx.en)}</button>
+        <button class="btn" type="button" onclick="gateAct('reject')">${T('退回重做','Reject &amp; redo')}</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%;flex:1 1 100%">
+        <input id="gateNote" type="text" style="flex:1 1 300px;height:32px" placeholder="${T('退回时写清哪里不行（必填）','Reason (required when rejecting)')}">
+        <input id="addNote" type="text" style="flex:1 1 300px;height:32px" placeholder="${T('还有需求没写到？补一条（回车即补并重跑）','Missing requirement? Add one (Enter adds &amp; reruns)')}"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();addNote(true);}">
+        <button class="btn" type="button" onclick="addNote(true)">${T('补上并重跑','Add &amp; rerun')}</button>
+        <button class="btn" type="button" onclick="addNote(false)">${T('只补不跑','Add only')}</button>
+      </div></div>`;
   }
 
   const curAt=lastAt(cur);
@@ -828,6 +841,17 @@ function loadTicket(){
 function runAttempt(tid){
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}/attempts`,{method:'POST',body:JSON.stringify({actor:S.actor})})
     .then(()=>{toast(T('已开工，页面会自动刷新','Started'));loadTicket();startPoll();})
+    .catch(e=>sayErr(e));
+}
+function addNote(rerun){
+  const el=$('addNote');
+  const text=el?(el.value||'').trim():'';
+  if(!text){toast(T('先把要补的需求点写进去','Type the missing requirement first'));if(el)el.focus();return;}
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/notes`,
+      {method:'POST',body:JSON.stringify({text,rerun:!!rerun,actor:S.actor})})
+    .then(d=>{S.detail=d.ticket;render();
+      toast(rerun?T('已补上，按新口径重跑','Added, rerunning'):T('已补上，下一轮会带上','Added to next round'));
+      loadTicket();if(rerun)startPoll();})
     .catch(e=>sayErr(e));
 }
 function gateAct(act){

@@ -208,6 +208,17 @@ def api_stage_gate(pid: str, tid: str):
     return jsonify({"ok": True, **result})
 
 
+@bp.post("/api/projects/<pid>/tickets/<tid>/notes")
+def api_add_note(pid: str, tid: str):
+    """人工补一条需求点；awaiting_gate 时补了就自动重跑这一阶段。"""
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = _svc().add_note(pid, tid, payload, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **result})
+
+
 @bp.post("/api/projects/<pid>/tickets/<tid>/hold")
 def api_hold(pid: str, tid: str):
     """暂停 / 恢复自动推进。"""
