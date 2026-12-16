@@ -304,7 +304,11 @@ function netLine(t){
   if(!pr.head_sha)return '还没有可合并的提交';
   const at=(t.attemptsDetail||[]).slice(-1)[0]||{};
   const files=(at.changes||[]);
-  if(!files.length)return '净改动 0 文件';
+  if(!files.length){
+    // 本轮 head 已等于对比点、diff 变空时，退回 PR 元数据的文件数，别让「净改动 0 文件」和「3 文件」互相打架
+    const n=Number(pr.files||0);
+    return n?`本单累计改动 ${n} 文件`:'净改动 0 文件';
+  }
   const head=`净改动 ${files.length} 文件`;
   return head+' · '+files.slice(0,2).map(f=>esc(f)).join('、')+(files.length>2?' …':'');
 }
@@ -491,8 +495,11 @@ function nowLine(t,p){
 }
 function renderTicket(){
   const t=S.detail||{},p=S.project||{},ats=S.ats||[];
-  const st=statusOf(t,p),pr=t.pr||{};
-  const running=['implementing','ci_running','reviewing'].includes(t.status);
+  // 有轮次还在跑就以它为准：工单状态可能是上一轮刚回写的旧值，页面不能同时显示「未开工」和「第 N 次进行中」
+  const live=ats.slice().reverse().find(a=>String(a.status||'')==='running');
+  const te=live?{...t,status:'implementing',stage:(live.stage||t.stage)}:t;
+  const st=statusOf(te,p),pr=t.pr||{};
+  const running=['implementing','ci_running','reviewing'].includes(te.status);
   const last=ats.slice(-1)[0]||{};
   $('view').innerHTML=`<div class="fx-title">
     <div><h1>${esc(t.title||'')}</h1>
@@ -505,12 +512,12 @@ function renderTicket(){
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
       <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.filter(a=>String(a.status||'')!=='cancelled').length}/${p.budget||10}</span>
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
-      ${srcOf(t)&&t.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()" ${running?'disabled':''}>${T('同步','Sync')}</button>`:''}
-      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(t.status==='merged'||t.status==='awaiting_gate'||running)?'disabled':''}>${T('再跑一轮','Run again')}</button>
+      ${srcOf(t)&&te.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()" ${running?'disabled':''}>${T('同步','Sync')}</button>`:''}
+      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(te.status==='merged'||te.status==='awaiting_gate'||running)?'disabled':''}>${T('再跑一轮','Run again')}</button>
       ${running?`<button class="btn danger" type="button" onclick="cancelRun()">${T('强制终止','Stop now')}</button>`:''}
-      <button class="btn primary" type="button" onclick="openSheet()" ${(t.status==='merged'||t.status==='awaiting_gate'||running||t.status!=='ready_to_merge')?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
+      <button class="btn primary" type="button" onclick="openSheet()" ${(te.status==='merged'||te.status==='awaiting_gate'||running||te.status!=='ready_to_merge')?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
     </div></div>
-  ${renderFlow(t,p)}
+  ${renderFlow(te,p)}
   <div class="fx-cols">
     <div class="fx-card" id="rounds"><div class="fx-ch"><h2>${T('轮次','Attempts')}</h2><span style="font-size:12px;color:var(--muted)">${ats.length} ${T('次','')}</span></div>
       ${ats.length?ats.slice().reverse().map(a=>renderAttempt(a,t,p,ats)).join(''):`<div class="fx-empty">${T('还没跑过。','Not run yet.')}
