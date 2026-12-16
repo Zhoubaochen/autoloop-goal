@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -232,10 +233,37 @@ def test_display_name_in_text_is_not_guessed(tmp_path):
     assert "p1" in e.value.hint and "p2" in e.value.hint
 
 
+def test_concurrent_chat_is_rejected_not_queued(tmp_path):
+    """连着发第二句时 Agent 还在理解：直接拒绝并说清原因，不叠着起进程把机器卡死。"""
+    started = threading.Event()
+
+    def runner(prompt, cwd, job_id, cancel=None):
+        started.set()
+        time.sleep(1.0)
+        return {"ok": True, "output": '{"action":"status","project":"p1","reply":"查过了"}'}
+
+    svc = _svc(tmp_path, runner)
+    got = {}
+
+    def first():
+        got["first"] = handle(svc, "看看状态", "p1", use_agent=True)
+
+    t = threading.Thread(target=first)
+    t.start()
+    started.wait(2)
+    with pytest.raises(FactoryError) as e:
+        handle(svc, "再看看一次状态", "p1", use_agent=True)
+    assert e.value.code == "chat_busy"
+    assert e.value.status == 429
+    t.join()
+    assert got["first"]["reply"]
+
+
 def test_prompt_templates_are_actionable():
     chips = prompt_templates()
     assert len(chips) >= 6
     for c in chips:
         assert c["label"] and c["text"]
         assert detect(c["text"]), f"快捷提示词「{c['label']}」认不出动作：{c['text']}"
+
 

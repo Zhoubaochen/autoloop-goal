@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -305,7 +306,12 @@ def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
     correction = (f"project 写成了「{want}」，它不是任何项目的 id。"
                   f"project 只能原样填这些 id：{ids}；显示名、名字片段都不行，也不许编。")
     try:
-        fixed = ask_agent(svc, raw, pid, ticket_id, actor, correction=correction)
+        fixed = _ask_guarded(svc, raw, pid, ticket_id, actor, correction=correction)
+    except FactoryError as exc:
+        if exc.code == "chat_busy":
+            raise
+        raise FactoryError("project_id_unknown", f"Agent 把项目写成了「{want}」，本机没有这个 id",
+                           f"现场的项目 id 是：{ids}；要不要在下拉框里先选项目再问？")
     except Exception:  # noqa: BLE001
         raise FactoryError("project_id_unknown", f"Agent 把项目写成了「{want}」，本机没有这个 id",
                            f"现场的项目 id 是：{ids}；要不要在下拉框里先选项目再问？")
@@ -314,6 +320,28 @@ def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
         raise FactoryError("project_id_unknown", f"Agent 还是把项目写成「{still}」，本机没有这个 id",
                            f"现场的项目 id 是：{ids}")
     return fixed
+
+
+# 一句话一次：同一个人连着发十句会让十个命令行 Agent 一起起进程，机器直接卡死。
+# 这里只挡「还在理解中」的重复请求，不排队，回一句人话让他等。
+_CHAT_GUARD = threading.Lock()
+_CHAT_BUSY: set[str] = set()
+
+
+def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
+                 actor: str, correction: str = "") -> dict:
+    """同一个人的 Agent 调用串行：重复请求直接拒绝，不排队堆进程。"""
+    actor_key = actor or "local"
+    with _CHAT_GUARD:
+        if actor_key in _CHAT_BUSY:
+            raise FactoryError("chat_busy", "上一句还在让 Agent 理解",
+                               "等它回完再发；连着发只会一起卡住这台机器", 429)
+        _CHAT_BUSY.add(actor_key)
+    try:
+        return ask_agent(svc, raw, pid, ticket_id, actor, correction=correction)
+    finally:
+        with _CHAT_GUARD:
+            _CHAT_BUSY.discard(actor_key)
 
 
 def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
@@ -340,7 +368,12 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
     via = ""
     if use_agent:
         try:
-            plan = ask_agent(svc, raw, pid, ticket_id, actor)
+            plan = _ask_guarded(svc, raw, pid, ticket_id, actor)
+        except FactoryError as exc:
+            if exc.code == "chat_busy":  # 上一次还在理解，这句不排队，直接告诉人
+                raise
+            hint = str(getattr(exc, "hint", "") or "").strip()
+            via = f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）"
         except Exception as exc:  # noqa: BLE001 - Agent 挂了不该让对话整条死掉
             hint = str(getattr(exc, "hint", "") or "").strip()
             via = f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）"
@@ -350,10 +383,14 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
         if act and act not in _PLAN_ACTIONS:
             # Agent 自造动作名：给它一次纠正机会，再不行就按「没听懂」处理，绝不瞎执行
             try:
-                plan = ask_agent(svc, raw, pid, ticket_id, actor,
-                                 correction=f"动作「{act}」不存在，action 只能是："
-                                            + "、".join(sorted(_PLAN_ACTIONS)))
+                plan = _ask_guarded(svc, raw, pid, ticket_id, actor,
+                                    correction=f"动作「{act}」不存在，action 只能是："
+                                               + "、".join(sorted(_PLAN_ACTIONS)))
                 act = str(plan.get("action") or "")
+            except FactoryError as exc:
+                if exc.code == "chat_busy":
+                    raise
+                act = ""
             except Exception:  # noqa: BLE001
                 act = ""
             if act not in _PLAN_ACTIONS:
