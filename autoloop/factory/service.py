@@ -391,6 +391,36 @@ class FactoryService:
         info("factory", "项目已更新", project=pid, fields=",".join(sorted(patch)))
         return self.store.save_project(project)
 
+    def delete_project(self, pid: str, actor: str = "local") -> dict:
+        """删项目：连带工单和轮次记录一起删；仓库和已建分支不动，只在库里留痕。"""
+        project = self.store.load_project(pid)
+        if not project:
+            raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再试", 404)
+        running = [t["id"] for t in self.store.list_tickets(pid) if self._live(pid, t["id"])]
+        if running:
+            raise _err("project_running", "还有工单在跑，不能删项目",
+                       f"先在这些工单上点「强制终止」：{', '.join(running)}")
+        tickets = [t["id"] for t in self.store.list_tickets(pid)]
+        ok = self.store.delete_project(pid)
+        if not ok:
+            raise _err("delete_failed", "项目目录没删掉", "可能是文件被占用，重试一次")
+        info("factory", "项目已删除", project=pid, tickets=len(tickets), actor=actor)
+        return {"project": pid, "tickets": len(tickets)}
+
+    def delete_ticket(self, pid: str, tid: str, actor: str = "local") -> dict:
+        """删工单：json 和轮次记录一起删；在跑就先让人终止，别留孤儿进程。"""
+        ticket = self.store.load_ticket(pid, tid)
+        if not ticket:
+            raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后再试", 404)
+        if self._live(pid, tid):
+            raise _err("ticket_running", "这单还在跑，不能删",
+                       "先在页面上点「强制终止」，等它停下来再删")
+        ok = self.store.delete_ticket(pid, tid)
+        if not ok:
+            raise _err("delete_failed", "工单文件没删掉", "可能是文件被占用，重试一次")
+        info("factory", "工单已删除", project=pid, ticket=tid, actor=actor)
+        return {"project": pid, "ticket": tid}
+
     def list_projects(self) -> list[dict]:
         """列表页要显示每条工单数，所以顺带带上工单摘要，别让前端数 0。"""
         out = []

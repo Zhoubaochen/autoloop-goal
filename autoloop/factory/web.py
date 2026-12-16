@@ -140,6 +140,15 @@ def api_update_project(pid: str):
     return jsonify({"ok": True, "project": project})
 
 
+@bp.delete("/api/projects/<pid>")
+def api_delete_project(pid: str):
+    try:
+        res = _svc().delete_project(pid, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **res})
+
+
 @bp.post("/api/projects/<pid>/tickets")
 def api_create_ticket(pid: str):
     try:
@@ -166,6 +175,15 @@ def api_update_ticket(pid: str, tid: str):
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify({"ok": True, "ticket": ticket})
+
+
+@bp.delete("/api/projects/<pid>/tickets/<tid>")
+def api_delete_ticket(pid: str, tid: str):
+    try:
+        res = _svc().delete_ticket(pid, tid, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **res})
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/attempts")

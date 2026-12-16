@@ -175,6 +175,30 @@ class FactoryStore:
         out.sort(key=lambda t: str(t.get("created_at") or ""), reverse=True)
         return out
 
+    # ---------- 删除 ----------
+    def delete_ticket(self, pid: str, tid: str) -> bool:
+        """删工单：json 和它的轮次记录一起清掉，别留半截。"""
+        removed = False
+        f = self.ticket_path(pid, tid)
+        if f.exists():
+            f.unlink()
+            removed = True
+        folder = self.project_dir(pid) / "tickets" / tid
+        if folder.is_dir():
+            import shutil
+            shutil.rmtree(folder, ignore_errors=True)
+            removed = True
+        return removed
+
+    def delete_project(self, pid: str) -> bool:
+        """删项目：整个项目目录（含所有工单与轮次记录）一起删。"""
+        folder = self.project_dir(pid)
+        if not folder.is_dir():
+            return False
+        import shutil
+        shutil.rmtree(folder, ignore_errors=True)
+        return not folder.exists()
+
     # ---------- 尝试 ----------
     def save_attempt(self, pid: str, tid: str, n: int, attempt: dict) -> dict:
         self._atomic_write(self.attempt_dir(pid, tid, n) / "attempt.json", attempt)
