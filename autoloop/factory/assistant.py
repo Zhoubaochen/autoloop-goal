@@ -419,7 +419,10 @@ def _context(svc: FactoryService, pid: str, tid: str) -> str:
             if tid and t.get("id") == tid and not found:
                 found = f"用户当前打开的是项目「{p.get('id')}」里的工单「{tid}」"
     if pid:
-        lines.append(f"用户当前在项目「{pid}」页面" + (f"，看的是工单「{tid}」" if tid else ""))
+        if tid:
+            lines.append(f"用户这次操作的范围是项目「{pid}」，看的是工单「{tid}」")
+        else:
+            lines.append(f"用户在下拉框里选了项目「{pid}」，用户没明说别的项目时就按它办")
     elif found:
         lines.append(found + "，「这单」就是指它")
     return "\n".join(lines) or "（还没有任何项目）"
@@ -500,6 +503,9 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
 
 
 def _pick_project(svc: FactoryService, pid: str, args: dict, raw: str) -> str:
+    # 界面上用户自己选的项目优先：他点了下拉框，就别让 Agent 猜成别的项目
+    if pid and svc.store.load_project(pid):
+        return pid
     want = str((args or {}).get("project") or "").strip()
     if want and svc.store.load_project(want):
         return want

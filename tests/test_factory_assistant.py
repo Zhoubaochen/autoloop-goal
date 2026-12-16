@@ -135,6 +135,24 @@ def test_agent_rejects_made_up_action(tmp_path):
     assert e.value.code == "agent_bad_action"
 
 
+def test_selected_project_beats_agent_guess(tmp_path):
+    """下拉框里选定的项目优先：Agent 猜成别的项目也不能跑偏。"""
+    def runner(prompt, cwd, job_id, cancel=None):
+        import pathlib
+        real = pathlib.Path(cwd) / "prompt.txt"
+        assert "下拉框" in real.read_text(encoding="utf-8"), "提示词里要说清项目是用户在下拉框选的"
+        return {"ok": True, "output": '{"action":"pause","project":"p1","ticket":"t_200","reply":"暂停了"}'}
+    svc = _svc(tmp_path, runner)
+    svc.store.save_project({"id": "p2", "name": "第二个项目", "repo": "", "baseBranch": "main"})
+    svc.store.save_ticket({"id": "t_200", "project": "p2", "title": "补日志", "brief": "b",
+                           "acceptance": ["a"], "status": "blocked", "stage": "dev", "attempt": 1,
+                           "attempts": [1], "created_at": "2026-12-16T10:00:00+08:00"})
+    res = handle(svc, "暂停这单自动推进", "p2", use_agent=True)
+    assert res["_via"] == "agent"
+    assert svc.store.load_ticket("p2", "t_200").get("hold") is True
+    assert not svc.store.load_ticket("p1", "t_100").get("hold")
+
+
 def test_prompt_templates_are_actionable():
     chips = prompt_templates()
     assert len(chips) >= 6

@@ -147,9 +147,11 @@
   background:var(--surface);color:var(--ink);cursor:pointer;white-space:nowrap}
 .fx-chip:hover{border-color:var(--blue);color:var(--blue-deep);background:var(--blue-soft)}
 .fx-chat-row{display:flex;gap:8px}
-.fx-chat-row input{flex:1;height:36px;font-size:13px;padding:0 11px;border:1px solid var(--line-strong);
+.fx-chat-row input,.fx-chat-row select{height:36px;font-size:13px;padding:0 9px;border:1px solid var(--line-strong);
   border-radius:2px;background:#fff;color:var(--ink);font-family:inherit}
-.fx-chat-row input:focus{outline:none;border-color:var(--blue)}
+.fx-chat-row input{flex:1;padding:0 11px}
+.fx-chat-row select{max-width:190px;cursor:pointer}
+.fx-chat-row input:focus,.fx-chat-row select:focus{outline:none;border-color:var(--blue)}
 .fx-side{font-size:13px;line-height:1.7}.fx-side .sep{border-top:1px solid var(--line);margin:12px 0}
 .fx-acc{margin:0;padding:0;list-style:none}
 .fx-acc li{font-size:13px;padding:3px 0}
@@ -263,7 +265,7 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   prechecks:[],actor:localStorage.getItem(ACTOR_KEY)||'local',users:[],q:'',filter:'all',
   timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
   issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null,
-  chat:[],chatChips:[],chatBusy:false};
+  chat:[],chatChips:[],chatBusy:false,chatPid:''};
 const LABEL={queued:'未开工',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',cancelled:'已终止',
   awaiting_gate:'待人工复核',
   failed:'中断',
@@ -352,7 +354,10 @@ function renderProjects(){
 function chatCard(){
   const msgs=(S.chat||[]).map(m=>`<div class="fx-msg ${m.role==='me'?'me':(m.bad?'bot bad':'bot')}"><div class="b">${esc(m.text)}</div></div>`).join('');
   const chips=(S.chatChips||[]).map(c=>`<button class="fx-chip" type="button" data-t="${esc(c.text)}" onclick="chatChip(this.dataset.t)">${esc(c.label)}</button>`).join('');
-  const intro=(S.chat||[]).length?'':`<div class="fx-msg bot"><div class="b">${T('直接说要干什么：建单、开工、停掉、通过或退回、合并、同步 issue。','Just say what to do: create, run, stop, approve or reject, merge, sync issues.')}</div></div>`;
+  const cur=S.chatPid||'';
+  const opts=`<option value=""${cur?'':' selected'}>${T('全部项目（按说法判断）','All projects')}</option>`+
+    (S.projects||[]).map(p=>`<option value="${esc(p.id)}"${cur===p.id?' selected':''}>${esc(p.name||p.id)}</option>`).join('');
+  const intro=(S.chat||[]).length?'':`<div class="fx-msg bot"><div class="b">${T('先在上面选项目，再说一句要干什么：建单、开工、停掉、通过或退回、合并、同步 issue。','Pick a project above, then say what to do: create, run, stop, approve or reject, merge, sync issues.')}</div></div>`;
   return `<div class="fx-card" style="margin-bottom:16px">
     <div class="fx-ch"><h2>${T('对话操作','Ask to act')}</h2>
       <span style="font-size:12px;color:var(--muted)">${T('一句话一次操作，回复里会说清动了哪条工单','One sentence, one action - the reply names the ticket')}</span></div>
@@ -360,12 +365,14 @@ function chatCard(){
       <div class="fx-msgs" id="chatMsgs">${intro}${msgs}</div>
       <div class="fx-chips">${chips}</div>
       <div class="fx-chat-row">
+        <select id="chatProj" title="${T('这次操作作用到哪个项目','Which project this applies to')}" onchange="chatPickProj(this.value)">${opts}</select>
         <input id="chatInput" placeholder="${T('比如：给导出功能建个工单，要求能选时间范围','e.g. create a ticket for exporting with a date range')}"
           onkeydown="if(event.key==='Enter'){event.preventDefault();chatSend();}">
         <button class="btn primary" type="button" onclick="chatSend()" ${S.chatBusy?'disabled':''}>${S.chatBusy?T('Agent 在理解…','Agent thinking…'):T('发送','Send')}</button>
       </div>
     </div></div>`;
 }
+function chatPickProj(pid){S.chatPid=pid||'';}
 function chatChip(text){
   const el=$('chatInput');if(el)el.value=text;
   chatSend();
@@ -378,7 +385,7 @@ function chatSend(){
   S.chat.push({role:'me',text});
   S.chatBusy=true;render();
   S.chat.push({role:'bot',text:T('交给 Agent 理解，稍等…','Handing to the agent…')});render();
-  api('/factory/api/assistant',{method:'POST',body:JSON.stringify({text,project:S.pid||'',ticket:S.tid||'',actor:S.actor})})
+  api('/factory/api/assistant',{method:'POST',body:JSON.stringify({text,project:S.chatPid||'',ticket:S.tid||'',actor:S.actor})})
     .then(d=>{
       S.chat.pop();
       S.chat.push({role:'bot',text:d.reply||'已处理'});
@@ -891,7 +898,7 @@ function saveTicketEdit(){
 }
 
 /* ---------- 动作 ---------- */
-function openProject(pid){S.pid=pid;S.tid='';S.detail=null;S.filter='all';S.view='dash';
+function openProject(pid){S.pid=pid;S.chatPid=pid;S.tid='';S.detail=null;S.filter='all';S.view='dash';
   api('/factory/api/projects/'+encodeURIComponent(pid)).then(d=>{S.project=d.project;S.tickets=d.project.tickets||[];render();})
     .catch(e=>sayErr(e));}
 function loadProject(){
