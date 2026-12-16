@@ -89,6 +89,15 @@
 .fx-st.bad .h i{background:#B9614F}
 .fx-st .s{margin-top:6px;font-size:12.5px;color:var(--muted);line-height:1.5}
 .fx-st .t{margin-top:4px;font:11.5px "Fragment Mono",monospace;color:var(--muted)}
+.fx-now{display:flex;gap:9px;align-items:center;padding:11px 14px;border-top:1px solid var(--line);font-size:13px}
+.fx-now .dot{width:7px;height:7px;border-radius:50%;background:var(--line-strong);flex:none}
+.fx-now .dot.run{background:var(--blue)}
+.fx-now .dot.wait{background:var(--line-strong)}
+.fx-now .dot.ok{background:#5C8F4E}
+.fx-now .dot.warn{background:var(--warn)}
+.fx-now .dot.bad{background:#B9614F}
+.fx-now .k{color:var(--muted)}
+.fx-now .run-btn{margin-left:auto;flex:none}
 .fx-gate{display:flex;gap:10px;align-items:center;padding:12px 14px;border-top:1px solid var(--line);background:#FCF6EC;flex-wrap:wrap}
 .fx-gate .lbl{font-size:13px;font-weight:500;flex:none}
 .fx-gate input{flex:1 1 240px;height:32px;font-size:13px;padding:0 10px;border:1px solid var(--line-strong);border-radius:2px;background:#fff;color:var(--ink);font-family:inherit}
@@ -241,12 +250,12 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
   issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null};
 
-const LABEL={queued:'排队',implementing:'跑阶段',ci_running:'测试中',reviewing:'代码复核中',
+const LABEL={queued:'未开工',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',
   awaiting_gate:'待人工复核',
   changes_requested:'待改',ready_to_merge:'可合并',merged:'已合并',blocked:'阻塞',held:'已暂停'};
 const TONE={queued:'',implementing:'blue',ci_running:'amber',reviewing:'amber',awaiting_gate:'amber',
   changes_requested:'red',ready_to_merge:'green',merged:'green',blocked:'red',held:'amber'};
-const LABEL_EN={queued:'Queued',implementing:'Running',ci_running:'Testing',reviewing:'Code review',
+const LABEL_EN={queued:'Not started',implementing:'Running',ci_running:'Testing',reviewing:'Code review',
   awaiting_gate:'Awaiting review',
   changes_requested:'Changes requested',ready_to_merge:'Ready to merge',merged:'Merged',blocked:'Blocked',
   held:'Paused'};
@@ -389,12 +398,40 @@ function statusOf(t,p){
     if(!ok)return{t:T('待复核','Awaiting approval'),c:'amber'};
   }
   if(t.status==='ready_to_merge')return{t:T('可合并','Ready to merge'),c:'green'};
-  const base=L(t.status);
-  return{t:stg?(stg+' · '+base):base,c:TONE[t.status]||''};
+  /* 只有真在跑的状态才带阶段名；没开工就只说没开工，不拿阶段名冒充进度 */
+  if(['implementing','ci_running','reviewing'].includes(t.status)&&stg)
+    return{t:stg+' · '+L(t.status),c:TONE[t.status]||''};
+  return{t:L(t.status),c:TONE[t.status]||''};
+}
+/* 一句话说清「现在谁在动、动多久、下一步等谁」 */
+function elapsedText(start){
+  if(!start)return '';
+  const sec=Math.max(0,Math.round((Date.now()-new Date(String(start).replace(' ','T')).getTime())/1000));
+  if(!isFinite(sec))return '';
+  const m=Math.floor(sec/60),s=sec%60;
+  return (m>=60?(Math.floor(m/60)+'h'+(m%60)+'m'):(m+'m'+String(s).padStart(2,'0')+'s'));
+}
+function nowLine(t,p){
+  const ats=S.ats||[],last=ats.slice(-1)[0]||{},stg=stageName(t.stage,en())||'';
+  const n=last.attempt||0;
+  const run=['implementing','ci_running','reviewing'].includes(t.status);
+  const el=run?elapsedText(last.started_at):'';
+  const idx=STAGES.findIndex(x=>x.k===t.stage);
+  const nx=idx>=0&&idx<STAGES.length-1?STAGES[idx+1]:null;
+  if(t.status==='merged')return{dot:'ok',txt:T('已合并进基线', 'Merged into base'),k:n?T('第 '+n+' 轮','round '+n):''};
+  if(t.status==='ready_to_merge')return{dot:'ok',txt:T('测试通过，等你合并', 'Tests passed, waiting for your merge'),k:''};
+  if(t.status==='awaiting_gate')return{dot:'warn',txt:T('第 '+n+' 轮已产出「'+stg+'」，等你复核', 'Round '+n+' produced "'+stg+'", waiting for you'),k:nx?T('通过后自动进入'+nx.zh,'Approve → '+nx.en):''};
+  if(t.status==='held')return{dot:'warn',txt:T('已暂停：本轮跑完不再往下走', 'Paused: no further stage after this round'),k:T('点「继续」恢复','Click Resume')};
+  if(t.status==='blocked')return{dot:'bad',txt:T('阻塞：'+(t.blocked||'本轮失败'), 'Blocked: '+(t.blocked||'failed')),k:''};
+  if(t.status==='changes_requested')return{dot:'bad',txt:T('上一轮没通过'+(t.blocked?'：'+t.blocked:''), 'Last round failed'+(t.blocked?': '+t.blocked:'')),k:T('点「跑一轮」重做'+stg,'Run again → '+stg)};
+  if(run)return{dot:'run',txt:T('第 '+n+' 轮 · '+(t.status==='ci_running'?'门禁检查':t.status==='reviewing'?'Agent 复核':'Agent 在改「'+stg+'」'), 'Round '+n+' · '+(t.status==='ci_running'?'gate checks':t.status==='reviewing'?'agent review':'agent on "'+stg+'"')),k:el?T('已跑 '+el,'running '+el):''};
+  if(t.status==='queued')return{dot:'wait',txt:T('还没开工，这一单没人在跑', 'Not started, nothing is running'),k:T('点右上「跑一轮」从'+stg+'开始','Click Run to start '+stg)};
+  return{dot:'wait',txt:L(t.status),k:''};
 }
 function renderTicket(){
   const t=S.detail||{},p=S.project||{},ats=S.ats||[];
   const st=statusOf(t,p),pr=t.pr||{};
+  const running=['implementing','ci_running','reviewing'].includes(t.status);
   const last=ats.slice(-1)[0]||{};
   $('view').innerHTML=`<div class="fx-title">
     <div><h1>${esc(t.title||'')}</h1>
@@ -406,15 +443,16 @@ function renderTicket(){
     </div>
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
       <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')} · ${T('预算','budget')} ${ats.length}/${p.budget||10}</span>
-      <button class="btn" type="button" onclick="openTicketEdit()">${T('编辑工单','Edit ticket')}</button>
-      ${srcOf(t)&&t.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()">${T('同步','Sync')}</button>`:''}
-      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(t.status==='merged'||t.status==='awaiting_gate')?'disabled':''}>${T('再跑一轮','Run again')}</button>
-      <button class="btn primary" type="button" onclick="openSheet()" ${(t.status==='merged'||t.status==='awaiting_gate')?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
+      <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
+      ${srcOf(t)&&t.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()" ${running?'disabled':''}>${T('同步','Sync')}</button>`:''}
+      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(t.status==='merged'||t.status==='awaiting_gate'||running)?'disabled':''}>${T('再跑一轮','Run again')}</button>
+      <button class="btn primary" type="button" onclick="openSheet()" ${(t.status==='merged'||t.status==='awaiting_gate'||running||t.status!=='ready_to_merge')?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
     </div></div>
   ${renderFlow(t,p)}
   <div class="fx-cols">
     <div class="fx-card" id="rounds"><div class="fx-ch"><h2>${T('轮次','Attempts')}</h2><span style="font-size:12px;color:var(--muted)">${ats.length} ${T('次','')}</span></div>
-      ${ats.length?ats.slice().reverse().map(a=>renderAttempt(a,t,p,ats)).join(''):`<div class="fx-empty">${T('还没有尝试','No attempts yet')}</div>`}
+      ${ats.length?ats.slice().reverse().map(a=>renderAttempt(a,t,p,ats)).join(''):`<div class="fx-empty">${T('还没跑过。','Not run yet.')}
+        ${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="runAttempt('${esc(t.id)}')">${T('从'+stageName(t.stage||'analysis',false)+'开始跑','Start '+stageName(t.stage||'analysis',true))}</button>`:''}</div>`}
     </div>
     <div class="fx-card"><div class="fx-ch"><h2>${T('说明','Brief')}</h2><span style="font-size:12px;color:var(--muted)">${(t.acceptance||[]).length} ${T('条验收','checks')}</span></div>
       <div class="fx-cb fx-side">${t.brief?`<p style="margin:0">${esc(t.brief)}</p>${(t.acceptance||[]).length?'<div class="sep"></div>':''}`:''}
@@ -432,6 +470,7 @@ function renderFlow(t,p){
     if(merged)return 'done';
     if(i<iCur)return 'done';
     if(i>iCur)return 'pending';
+    if(t.status==='queued')return 'wait';
     if(t.status==='awaiting_gate')return 'gate';
     if(t.status==='held')return i===iCur?'gate':'pending';
     if(t.status==='blocked'||t.status==='changes_requested')return 'bad';
@@ -446,16 +485,23 @@ function renderFlow(t,p){
       return [T('待开始','Not started'),'—'];
     }
     if(st==='pending')return [T('待开始','Not started'),'—'];
+    if(st==='wait')return [T('未开工','Not started'),'—'];
     if(st==='done')return [(a.attempt?T('第','round ')+a.attempt+T(' 轮通过',' ok'):T('已通过','Passed')),tm];
     if(st==='gate')return [t.status==='held'?T('等你继续','Waiting for you'):T('待你复核','Awaiting your review'),tm];
     if(st==='bad')return [T('需重做','Needs redo'),tm];
-    return [T('进行中','Running'),'—'];
+    if(st==='act')return [T('第','round ')+(a.attempt||0)+T(' 轮在跑',' running'),a.started_at?T('已跑 ','')+elapsedText(a.started_at):'—'];
+    return [T('待开始','Not started'),'—'];
   };
   const cells=STAGES.map(x=>{
     const st=stateOf(x.k),s=subOf(x.k);
     return `<div class="fx-st ${st}"><div class="h"><i></i>${T(x.zh,x.en)}</div>
       <div class="s">${esc(s[0])}</div><div class="t">${esc(s[1])}</div></div>`;
   }).join('');
+
+  const nw=nowLine(t,p);
+  const nowBar=`<div class="fx-now"><span class="dot ${nw.dot}"></span><span>${esc(nw.txt)}</span>
+    ${nw.k?`<span class="k">· ${esc(nw.k)}</span>`:''}
+    ${CANRUN.includes(t.status)?`<button class="fx-run run-btn" type="button" onclick="runAttempt('${esc(t.id)}')">${T('跑一轮','Run')}</button>`:''}</div>`;
 
   let gateBar='';
   if(t.status==='awaiting_gate'){
@@ -492,7 +538,7 @@ function renderFlow(t,p){
 
   return `<div class="fx-card"><div class="fx-ch"><h2>${T('流水线','Pipeline')}</h2>
     <span style="font-size:12px;color:var(--muted)">${statusOf(t,p).t}</span></div>
-    <div class="fx-stg">${cells}</div>${gateBar}${opsBar}${docBlock}</div>`;
+    <div class="fx-stg">${cells}</div>${nowBar}${gateBar}${opsBar}${docBlock}</div>`;
 }
 function renderAttempt(a,t,p,ats){
   const last=ats[ats.length-1]||{};
@@ -501,8 +547,12 @@ function renderAttempt(a,t,p,ats){
   const isDoc=(st==='analysis'||st==='design');
   const gateOk=((a.ci||{}).status)==='pass';
   let tag='',tone='',obs='';
+  const stillRunning=(String(a.status||'')==='running')&&isLast;
   if(a.error){
     tag=L(a.status||'blocked');tone='red';obs=T('未通过','failed');
+  }else if(stillRunning){
+    tag=isDoc?T('写文档中','writing doc'):T('进行中','running');tone='amber';
+    obs=a.started_at?T('已跑 ','' )+elapsedText(a.started_at):T('刚起步','just started');
   }else if(isDoc){
     const pending=isLast&&t.status==='awaiting_gate';
     tag=T(stageName(st,false),stageName(st,true))+' · '+(pending?T('待你复核','in review'):T('已复核','reviewed'));
@@ -869,7 +919,13 @@ function createTicket(){
   const ac=$('tAc').value.split('\n').map(s=>s.trim()).filter(Boolean);
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets`,{method:'POST',body:JSON.stringify({
     title:$('tTitle').value.trim(),brief:$('tBrief').value.trim(),acceptance:ac,actor:S.actor})})
-    .then(d=>{closeTicketForm();toast(T('工单已登记','Ticket created'));S.tid=d.ticket.id;return loadProject().then(()=>openTicket(d.ticket.id));})
+    .then(d=>{closeTicketForm();S.tid=d.ticket.id;
+      /* 建单即开工：不让工单停在「没人跑」的状态里让人猜 */
+      return api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(d.ticket.id)}/attempts`,
+          {method:'POST',body:JSON.stringify({actor:S.actor})})
+        .then(()=>{toast(T('已开工：需求分析','Started: analysis'));return loadProject();})
+        .catch(e=>{toast(T('工单已登记，点「跑一轮」开工','Ticket created, click Run'));sayErr(e);return loadProject();})
+        .then(()=>openTicket(d.ticket.id));})
     .catch(e=>sayErr(e));
 }
 
