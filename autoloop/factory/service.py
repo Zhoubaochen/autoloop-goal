@@ -844,8 +844,9 @@ class FactoryService:
         base_sha = gitops.head_sha(repo, base)
         # 上一轮已经提交、但这张工单还没合并时，新分支从上一轮的提交接上，
         # 而不是从基线重开——否则复核退回一次，前面做好的改动就全丢了。
+        # 只认「有提交」的轮次：测试段那轮没有 commit，不能拿它当续跑起点
         prev_runs = [a for a in self.store.list_attempts(pid, tid)
-                     if int(a.get("attempt") or 0) < n]
+                     if int(a.get("attempt") or 0) < n and str(a.get("commit") or "")]
         prev_commit = str((prev_runs[-1] if prev_runs else {}).get("commit") or "")
         start_sha = prev_commit if gitops.commit_exists(repo, prev_commit) else base_sha
         gitops.create_branch(repo, attempt["branch"], start_sha)
