@@ -3060,6 +3060,48 @@ def create_app(source) -> Flask:
                          mimetype="text/markdown", as_attachment=True,
                          download_name=name, max_age=0)
 
+    @app.get("/api/export/conversations")
+    def api_export_conversations():
+        """按起止时间与标题筛选导出对话记录（每一轮执行记录）。
+
+        时间边界闭区间；标题不区分大小写子串匹配；无命中照样返回 200 和只有表头的文件，
+        命中条数放在 X-Export-Count 头里，页面据此显示「已导出 N 条」。
+        """
+        start = (request.args.get("start") or "").strip()
+        end = (request.args.get("end") or "").strip()
+        title = (request.args.get("title") or "").strip()
+        rows = []
+        for j in source.kernel.jobs.values():
+            if not _can_see_job(j):
+                continue
+            created = getattr(j, "created", None)
+            rows.append({
+                "id": j.id,
+                "title": getattr(j, "rule", "") or j.id,
+                "created_at": created.isoformat() if hasattr(created, "isoformat") else str(created or ""),
+                "status": getattr(j, "status", ""),
+            })
+        rows.sort(key=lambda r: r["created_at"], reverse=True)
+        try:
+            hits = exportmd.filter_conversations(rows, start=start or None,
+                                                 end=end or None, title=title or None)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        lines = ["# 对话记录导出", "",
+                 f"- 起：{start or '不限'}　止：{end or '不限'}　标题：{title or '不限'}",
+                 f"- 命中：{len(hits)} 条", ""]
+        lines.append("| 时间 | 任务 | 状态 | id |")
+        lines.append("| --- | --- | --- | --- |")
+        for r in hits:
+            at = (r["created_at"] or "")[:19].replace("T", " ")
+            lines.append(f"| {at} | {r['title']} | {r['status']} | {r['id']} |")
+        md = "\n".join(lines) + "\n"
+        name = exportmd.safe_filename(f"conversations-{start or 'all'}-{end or 'all'}") + ".md"
+        resp = send_file(io.BytesIO(md.encode("utf-8")), mimetype="text/markdown",
+                         as_attachment=True, download_name=name, max_age=0)
+        resp.headers["X-Export-Count"] = str(len(hits))
+        return resp
+
     # ---------------- API：手动干预执行记录 ----------------
     @app.post("/api/jobs/<job_id>/action")
     def api_job_action(job_id: str):
