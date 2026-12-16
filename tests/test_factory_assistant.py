@@ -153,6 +153,20 @@ def test_selected_project_beats_agent_guess(tmp_path):
     assert not svc.store.load_ticket("p1", "t_100").get("hold")
 
 
+def test_delete_request_points_to_the_button(tmp_path):
+    """说删除时不能让 Agent 自由发挥，要明确指到页面按钮上，且不真删东西。"""
+    def runner(prompt, cwd, job_id, cancel=None):
+        return {"ok": True, "output": '{"action":"none","reply":"好的，我这就帮你删掉"}'}
+    svc = _svc(tmp_path, runner)
+    res = handle(svc, "把这个项目删了", "p1", use_agent=True)
+    assert "×" in res["reply"] and "删项目" in res["reply"]
+    assert "我这就帮你删" not in res["reply"]
+    assert svc.store.load_project("p1") is not None
+    res2 = handle(svc, "把 t_100 这个工单删了")
+    assert "删除工单" in res2["reply"]
+    assert svc.store.load_ticket("p1", "t_100") is not None
+
+
 def test_prompt_templates_are_actionable():
     chips = prompt_templates()
     assert len(chips) >= 6

@@ -158,6 +158,18 @@ def _title_and_brief(text: str) -> tuple[str, str, list[str]]:
     return title[:120], brief, acceptance[:6]
 
 
+def _delete_guidance(text: str) -> str:
+    """删除不做成对话动作：只告诉人在哪儿点，别让 Agent 猜着重删。"""
+    if "删" not in text:
+        return ""
+    if "项目" in text:
+        return ("删除项目我不代劳：首页项目卡右上角的 × 就是删项目，会连工单记录一起删。"
+                "有工单在跑会先拦住，先在详情页点「强制终止」。")
+    if "工单" in text or "这单" in text or "那单" in text:
+        return ("删工单我也不代劳：在工单详情右上角点「删除工单」，在跑的先「强制终止」。")
+    return ""
+
+
 def _strip_chatter(reply: str) -> str:
     """去掉 Agent 的客套开场（「好的，我现在帮你…」「稍等」），结果以服务事实为准。"""
     lines = [x.strip() for x in (reply or "").splitlines() if x.strip()]
@@ -239,7 +251,8 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 raise FactoryError("agent_bad_action", f"Agent 给的动作「{act or '空'}」不在白名单里",
                                    "只允许：" + "、".join(sorted(_PLAN_ACTIONS)))
         if act == "none":
-            return {"reply": str(plan.get("reply") or "这句没对上任何动作，换个说法。"),
+            hint = _delete_guidance(raw)
+            return {"reply": hint or str(plan.get("reply") or "这句没对上任何动作，换个说法。"),
                     "actions": [], "refresh": False, "_via": "agent"}
         if act not in _PLAN_ACTIONS:
             raise FactoryError("agent_bad_action", f"Agent 给的动作「{act}」不在白名单里",
@@ -252,6 +265,9 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
         return res
     act = detect(raw)
     if not act:
+        hint = _delete_guidance(raw)
+        if hint:
+            return {"reply": hint, "actions": [], "refresh": False}
         if "预算" in raw:
             return {"reply": "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
                     "actions": [], "refresh": False}

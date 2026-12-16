@@ -449,8 +449,10 @@ class FactoryService:
         attempts = attempts or []
         last = attempts[-1] if attempts else {}
         return {
-            "id": ticket["id"], "project": ticket["project"],
-            "title": ticket["title"], "status": ticket.get("status"),
+            # 手改/老版本/半截写入的工单可能缺字段：缺了也给个能渲染的值，别让整页 500
+            "id": str(ticket.get("id") or ""), "project": str(ticket.get("project") or ""),
+            "title": str(ticket.get("title") or "（无标题）"),
+            "status": ticket.get("status") or "queued",
             "stage": ticket.get("stage") or "analysis",
             "stage_label": STAGE_LABEL.get(ticket.get("stage") or "analysis"),
             "gate": ticket.get("gate") or {},
@@ -904,6 +906,9 @@ class FactoryService:
             ticket = self.store.load_ticket(pid, tid) or {}
             repo = self._repo_for(project)
             base = project.get("baseBranch") or ""
+            if repo and not Path(repo).is_dir():
+                raise _err("repo_missing", f"仓库目录不在了：{repo}",
+                           "项目里的仓库路径被删/被移走了，在项目设置里改成存在的仓库再跑")
             if stage not in STAGES:
                 stage = "dev"
                 attempt["stage"] = stage
