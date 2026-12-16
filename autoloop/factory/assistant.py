@@ -158,6 +158,14 @@ def _title_and_brief(text: str) -> tuple[str, str, list[str]]:
     return title[:120], brief, acceptance[:6]
 
 
+def _strip_chatter(reply: str) -> str:
+    """去掉 Agent 的客套开场（「好的，我现在帮你…」「稍等」），结果以服务事实为准。"""
+    lines = [x.strip() for x in (reply or "").splitlines() if x.strip()]
+    while len(lines) > 1 and re.match(r"^(好的|好的呀|收到|没问题|我来|我这就|我现在|马上|稍等|请稍等)", lines[0]):
+        lines.pop(0)
+    return "\n".join(lines)
+
+
 def _reply_status(svc: FactoryService, pid: str) -> str:
     project = svc.get_project(pid)
     tickets = project.get("tickets") or []
@@ -238,8 +246,9 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                                "只允许：" + "、".join(sorted(_PLAN_ACTIONS)))
         res = _exec(svc, act, raw, plan, pid, actor, ticket_id)
         res["_via"] = "agent"
-        if plan.get("reply") and plan.get("reply") not in res["reply"]:
-            res["reply"] = str(plan["reply"]).strip() + "\n" + res["reply"]
+        said = _strip_chatter(str(plan.get("reply") or ""))
+        if said and said not in res["reply"]:
+            res["reply"] = said + "\n" + res["reply"]
         return res
     act = detect(raw)
     if not act:
