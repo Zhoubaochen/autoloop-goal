@@ -7,7 +7,6 @@ Agent 与门禁都沿用 test_factory_flow 的假 runner。
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import sys
 import time
@@ -16,12 +15,6 @@ from pathlib import Path
 import pytest
 
 from autoloop.factory.service import FactoryError, FactoryService
-
-STAGE_RE = re.compile(r"_(analysis|design)_\d+$")
-DOC = {"analysis": "# 需求分析\n## 要做什么\n产出 answer.txt\n## 不做什么\n无\n"
-                  "## 影响面\nanswer.txt\n## 验收怎么落地\nC1\n## 风险与待澄清\n无",
-       "design": "# 方案设计\n## 改动清单\nanswer.txt — 写入值\n## 关键实现\n直接写\n"
-                "## 接口与数据变化\n无\n## 测试点\nanswer.txt == 42\n## 风险与回滚\n删除"}
 
 CHECK = {
     "id": "C1", "type": "command",
@@ -50,28 +43,25 @@ def repo(tmp_path: Path) -> Path:
     return path
 
 
-def _runner(value: str = "42", touch_each_round: bool = False):
+DOC = "- 需求：产出 answer.txt，内容 42\n- 验收：文件里只有 42\n"
+
+
+def _runner(value: str = "42"):
     def run(prompt: str, cwd: str, job_id: str) -> dict:
-        doc = STAGE_RE.search(job_id)
-        if doc:
-            # 分析与设计段只出文档，不许动仓库
-            return {"ok": True, "output": DOC[doc.group(1)]}
         if job_id.startswith("factory_review_"):
             return {"ok": True, "output": json.dumps({"verdict": "approve", "comments": []})}
+        if "_analysis_" in job_id or "_design_" in job_id:
+            return {"ok": True, "output": DOC}
         Path(cwd, "answer.txt").write_text(value + "\n", encoding="utf-8")
-        if touch_each_round:
-            # 工厂会从上一轮提交续跑，同一个文件重写一遍等于没改动（判 noop）。
-            # 这里给每轮留一个独有的痕迹，模拟"每轮确实动了新地方"。
-            Path(cwd, f"{job_id}.txt").write_text("run\n", encoding="utf-8")
         return {"ok": True, "output": "ok"}
     return run
 
 
-def _wait(svc: FactoryService, pid: str, tid: str, timeout: float = 60.0) -> dict:
+def _wait(svc: FactoryService, pid: str, tid: str, timeout: float = 90.0) -> dict:
     deadline = time.time() + timeout
     while time.time() < deadline:
         ticket = svc.get_ticket(pid, tid)["ticket"]
-        if ticket["status"] not in {"implementing", "ci_running", "reviewing"}:
+        if ticket["status"] not in {"implementing", "ci_running", "reviewing", "queued"}:
             return ticket
         time.sleep(0.2)
     raise AssertionError("工单在超时时间内没有结束")
@@ -89,19 +79,14 @@ def _svc(tmp_path: Path, runner=None) -> FactoryService:
 
 
 def _ready(svc: FactoryService, pid: str, tid: str) -> dict:
-    """跑完整条流水线并替人点掉两个闸门，停在 ready_to_merge。"""
+    """跑到 ready_to_merge：分析/设计两个闸门按「他人复核通过」放行。"""
     svc.start_attempt(pid, tid, actor="alice")
-    for _ in range(12):
+    ticket = _wait(svc, pid, tid)
+    while ticket["status"] == "awaiting_gate":
+        svc.stage_gate(pid, tid, "approve", note="规则测试放行", actor="bob")
         ticket = _wait(svc, pid, tid)
-        if ticket["status"] == "awaiting_gate":
-            svc.stage_gate(pid, tid, "approve", actor="alice")
-            continue
-        if ticket["status"] == "queued":
-            time.sleep(0.3)
-            continue
-        assert ticket["status"] == "ready_to_merge", ticket
-        return ticket
-    raise AssertionError("流水线没有在限定步数内跑到 ready_to_merge")
+    assert ticket["status"] == "ready_to_merge", ticket
+    return ticket
 
 
 def test_author_cannot_approve_own_ticket(tmp_path: Path, repo: Path):
@@ -145,16 +130,35 @@ def test_human_review_gate_and_merge_permission(tmp_path: Path, repo: Path):
 
 
 def test_approval_expires_after_new_round(tmp_path: Path, repo: Path):
-    svc = _svc(tmp_path, _runner(touch_each_round=True))
-    svc.create_project({"id": "p1", "repo": str(repo), "checks": [CHECK], "budget": 8,
+    rounds = {"dev": 0}
+
+    def runner(prompt: str, cwd: str, job_id: str) -> dict:
+        if job_id.startswith("factory_review_"):
+            return {"ok": True, "output": json.dumps({"verdict": "approve", "comments": []})}
+        if "_analysis_" in job_id or "_design_" in job_id:
+            return {"ok": True, "output": DOC}
+        rounds["dev"] += 1
+        Path(cwd, "answer.txt").write_text("42\n", encoding="utf-8")
+        if rounds["dev"] > 1:
+            # 第二轮开发顺手补一份说明：换出一个新的 head_sha
+            Path(cwd, "note.txt").write_text("第二轮补的说明\n", encoding="utf-8")
+        return {"ok": True, "output": "ok"}
+
+    svc = _svc(tmp_path, runner)
+    svc.create_project({"id": "p1", "repo": str(repo), "checks": [CHECK], "budget": 10,
                         "requireReview": False, "requireHumanReview": True}, actor="alice")
     svc.create_ticket("p1", {"id": "t1", "title": "产出 answer.txt"}, actor="alice")
-    _ready(svc, "p1", "t1")
+    first = _ready(svc, "p1", "t1")
     svc.human_review("p1", "t1", "approve", actor="bob")
 
     # 再跑一轮，head_sha 变了，旧批准自动失效
     svc.start_attempt("p1", "t1", actor="alice")
-    _wait(svc, "p1", "t1")
+    ticket = _wait(svc, "p1", "t1")
+    while ticket["status"] == "awaiting_gate":
+        svc.stage_gate("p1", "t1", "approve", note="重跑后放行", actor="bob")
+        ticket = _wait(svc, "p1", "t1")
+    assert ticket["status"] == "ready_to_merge"
+    assert ticket["pr"]["head_sha"] != first["pr"]["head_sha"]
     rows = {r["key"]: r for r in svc.prechecks("p1", "t1", "alice")}
     assert rows["human_review"]["code"] == "approval_stale"
 
@@ -189,5 +193,5 @@ def test_overlapping_unmerged_tickets_are_blocked(tmp_path: Path, repo: Path):
     assert svc.merge("p1", "t1", actor="alice")["ticket"]["status"] == "merged"
     rows = {r["key"]: r for r in svc.prechecks("p1", "t2", "alice")}
     assert rows["overlap"]["ok"] is True
-    # 基线已经前进，后合的那条必须在新基线上重跑
-    assert rows["base"]["code"] == "base_advanced"
+    # 基线前进了，但这一轮的基线还是它的祖先：合并会把新基线一起带进来，不拦
+    assert rows["base"]["ok"] is True

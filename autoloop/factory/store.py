@@ -119,12 +119,29 @@ class FactoryStore:
         self._atomic_write(self.project_path(project["id"]), project)
         return project
 
+    @staticmethod
+    def _read_json(path: Path) -> dict | None:
+        """读 JSON：Windows 上可能正好撞上 os.replace，open 会短暂报 WinError 5/32。
+
+        重试几次比把「工单不存在」抛给页面更合适；文件真不存在时第一次就返回 None。
+        """
+        for attempt in range(6):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except OSError:
+                if not path.exists():
+                    return None
+                if attempt == 5:
+                    return None
+                time.sleep(0.02 * (attempt + 1))
+                continue
+            except (ValueError, TypeError):
+                return None
+            return data if isinstance(data, dict) else None
+        return None
+
     def load_project(self, pid: str) -> dict | None:
-        try:
-            data = json.loads(self.project_path(pid).read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            return None
-        return data if isinstance(data, dict) else None
+        return self._read_json(self.project_path(pid))
 
     def list_projects(self) -> list[dict]:
         out = []
@@ -144,11 +161,7 @@ class FactoryStore:
         return ticket
 
     def load_ticket(self, pid: str, tid: str) -> dict | None:
-        try:
-            data = json.loads(self.ticket_path(pid, tid).read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            return None
-        return data if isinstance(data, dict) else None
+        return self._read_json(self.ticket_path(pid, tid))
 
     def list_tickets(self, pid: str) -> list[dict]:
         folder = self.project_dir(pid) / "tickets"
