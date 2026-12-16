@@ -219,6 +219,26 @@ def api_add_note(pid: str, tid: str):
     return jsonify({"ok": True, **result})
 
 
+@bp.get("/api/assistant/prompts")
+def api_assistant_prompts():
+    """首页对话框的快捷提示词：每条都对应一个真能执行的动作。"""
+    from .assistant import prompt_templates
+    return jsonify({"ok": True, "prompts": prompt_templates()})
+
+
+@bp.post("/api/assistant")
+def api_assistant():
+    """一句话操作：建单、跑、停、复核、合并、改预算、同步 issue。"""
+    from .assistant import handle
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = handle(_svc(), payload.get("text") or "",
+                        payload.get("project") or "", actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **result})
+
+
 @bp.post("/api/projects/<pid>/tickets/<tid>/cancel")
 def api_cancel(pid: str, tid: str):
     """强制终止正在跑的这一轮：Agent 进程被收掉，这轮作废。"""

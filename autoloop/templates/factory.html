@@ -134,8 +134,23 @@
 .fx-diff .add{background:#F1F8EF;color:#33632A}
 .fx-diff .del{background:#FBF2F0;color:#8E3526}
 .fx-diff .ctx{color:var(--ink)}
-.fx-side{font-size:13px;line-height:1.7}
-.fx-side .sep{border-top:1px solid var(--line);margin:12px 0}
+/* 首页对话框：跟豆包一样一个输入框 + 快捷提示词，回复用气泡，不用弹窗 */
+.fx-msgs{padding:2px 0 10px;max-height:300px;overflow:auto}
+.fx-msg{margin:8px 0;display:flex}
+.fx-msg .b{max-width:78%;padding:9px 12px;border-radius:2px;font-size:13px;line-height:1.7;white-space:pre-wrap;border:1px solid var(--line)}
+.fx-msg.me{justify-content:flex-end}
+.fx-msg.me .b{background:var(--blue-soft);border-color:#C7D8FF;color:var(--ink)}
+.fx-msg.bot .b{background:var(--surface)}
+.fx-msg.bad .b{border-color:#E8CFC9;background:#FBF2F0}
+.fx-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.fx-chip{font-size:12.5px;padding:5px 10px;border:1px solid var(--line-strong);border-radius:2px;
+  background:var(--surface);color:var(--ink);cursor:pointer;white-space:nowrap}
+.fx-chip:hover{border-color:var(--blue);color:var(--blue-deep);background:var(--blue-soft)}
+.fx-chat-row{display:flex;gap:8px}
+.fx-chat-row input{flex:1;height:36px;font-size:13px;padding:0 11px;border:1px solid var(--line-strong);
+  border-radius:2px;background:#fff;color:var(--ink);font-family:inherit}
+.fx-chat-row input:focus{outline:none;border-color:var(--blue)}
+.fx-side{font-size:13px;line-height:1.7}.fx-side .sep{border-top:1px solid var(--line);margin:12px 0}
 .fx-acc{margin:0;padding:0;list-style:none}
 .fx-acc li{font-size:13px;padding:3px 0}
 .fx-acc li b{font-weight:400;color:var(--muted);margin-right:6px}
@@ -248,8 +263,8 @@ const ACTOR_KEY='fx_actor';
 const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detail:null,
   prechecks:[],actor:localStorage.getItem(ACTOR_KEY)||'local',users:[],q:'',filter:'all',
   timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
-  issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null};
-
+  issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null,
+  chat:[],chatChips:[],chatBusy:false};
 const LABEL={queued:'未开工',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',cancelled:'已终止',
   awaiting_gate:'待人工复核',
   failed:'中断',
@@ -326,7 +341,50 @@ function renderProjects(){
     <div>${T('可合并','Ready')}<b>${(p.tickets||[]).filter(t=>t.status==='ready_to_merge').length}</b></div>
     <div>${T('已合并','Merged')}<b>${(p.tickets||[]).filter(t=>t.status==='merged').length}</b></div></div></div>`).join('');
   $('view').innerHTML=`<div class="fx-title"><div><h1>${T('软件工厂','Software factory')}</h1></div></div>
+    ${chatCard()}
     <div class="fx-cards">${cards}<div class="fx-pcard new" onclick="openProjForm()">+ ${T('新建项目','New project')}</div></div>`;
+}
+
+/* ---------- 首页对话框：一句话操作 ---------- */
+function chatCard(){
+  const msgs=(S.chat||[]).map(m=>`<div class="fx-msg ${m.role==='me'?'me':(m.bad?'bot bad':'bot')}"><div class="b">${esc(m.text)}</div></div>`).join('');
+  const chips=(S.chatChips||[]).map(c=>`<button class="fx-chip" type="button" data-t="${esc(c.text)}" onclick="chatChip(this.dataset.t)">${esc(c.label)}</button>`).join('');
+  const intro=(S.chat||[]).length?'':`<div class="fx-msg bot"><div class="b">${T('直接说要干什么：建单、开工、停掉、通过或退回、合并、改预算、同步 issue。','Just say what to do: create, run, stop, approve or reject, merge, budget, sync issues.')}</div></div>`;
+  return `<div class="fx-card" style="margin-bottom:16px">
+    <div class="fx-ch"><h2>${T('对话操作','Ask to act')}</h2>
+      <span style="font-size:12px;color:var(--muted)">${T('一句话一次操作，回复里会说清动了哪条工单','One sentence, one action - the reply names the ticket')}</span></div>
+    <div class="fx-cb">
+      <div class="fx-msgs" id="chatMsgs">${intro}${msgs}</div>
+      <div class="fx-chips">${chips}</div>
+      <div class="fx-chat-row">
+        <input id="chatInput" placeholder="${T('比如：给导出功能建个工单，要求能选时间范围','e.g. create a ticket for exporting with a date range')}"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();chatSend();}">
+        <button class="btn primary" type="button" onclick="chatSend()" ${S.chatBusy?'disabled':''}>${S.chatBusy?T('执行中','Working'):T('发送','Send')}</button>
+      </div>
+    </div></div>`;
+}
+function chatChip(text){
+  const el=$('chatInput');if(el)el.value=text;
+  chatSend();
+}
+function chatSend(){
+  const el=$('chatInput');
+  const text=el?(el.value||'').trim():'';
+  if(!text||S.chatBusy)return;
+  if(el)el.value='';
+  S.chat.push({role:'me',text});
+  S.chatBusy=true;render();
+  api('/factory/api/assistant',{method:'POST',body:JSON.stringify({text,project:S.pid||'',actor:S.actor})})
+    .then(d=>{
+      S.chat.push({role:'bot',text:d.reply||'已处理'});
+      S.chatBusy=false;render();
+      if(d.refresh){return reloadProjects();}
+    })
+    .catch(e=>{
+      S.chat.push({role:'bot',bad:true,text:e.message+(e.hint?'\n'+e.hint:'')});
+      S.chatBusy=false;render();
+    })
+    .then(()=>{const box=$('chatMsgs');if(box)box.scrollTop=box.scrollHeight;});
 }
 
 /* ---------- 二级：项目仪表盘 ---------- */
@@ -978,6 +1036,9 @@ function boot(){
   api('/factory/api/users').then(d=>{
     S.users=d.users||[];S.actor=d.users.some(u=>u.id===S.actor)?S.actor:(d.users[0]||{}).id||'local';
   }).catch(()=>{S.users=[{id:'local',name:'本地',role:'owner'}];}).then(()=>{
+    /* 快捷提示词：后端给，保证每条都对应一个真能跑的动作 */
+    api('/factory/api/assistant/prompts').then(d=>{S.chatChips=d.prompts||[];if(S.view==='projects')render();})
+      .catch(()=>{S.chatChips=[];});
     return api('/factory/api/projects').then(d=>{S.projects=d.projects||[];
       const q=new URLSearchParams(location.search),pid=q.get('project'),tid=q.get('ticket');
       if(pid&&S.projects.some(p=>p.id===pid))S.pid=pid;
