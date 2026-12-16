@@ -11,7 +11,11 @@
 """
 from __future__ import annotations
 
+import json
 import re
+import tempfile
+import time
+from pathlib import Path
 from typing import Any
 
 from .service import RUNNING_STATUS, STAGE_LABEL, FactoryError, FactoryService
@@ -193,22 +197,71 @@ def _reply_status_any(svc: FactoryService) -> str:
     return "各项目状态：\n" + "\n".join(lines)
 
 
-def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") -> dict:
-    """执行一句话，返回 {reply, actions, ticket, refresh}。"""
+def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
+           use_agent: bool = False, ticket_id: str = "") -> dict:
+    """执行一句话，返回 {reply, actions, ticket, refresh}。
+
+    默认走 Agent：把这句话连同「页面上有什么、工单现在什么状态」一起交给配置的
+    Agent，由它吐出 {action, args, reply} 的计划，再由这里按白名单执行。
+    Agent 拿不到（没配置/超时/吐不出 JSON）才退回关键词识别，并在回复里说明。
+    """
     raw = _norm(text)
     if not raw:
         raise FactoryError("empty_command", "说一句话我再动手", "比如：" + _EXAMPLES[0])
-    # 预算已经取消：不再限制轮次，什么时候停由人按「强制终止」决定
-    if "预算" in raw:
-        return {"reply": "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
-                "actions": [], "refresh": False}
+    plan = None
+    via = ""
+    if use_agent:
+        try:
+            plan = ask_agent(svc, raw, pid, ticket_id, actor)
+        except Exception as exc:  # noqa: BLE001 - Agent 挂了不该让对话整条死掉
+            hint = str(getattr(exc, "hint", "") or "").strip()
+            via = f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）"
+    if plan:
+        act = str(plan.get("action") or "")
+        if act and act not in _PLAN_ACTIONS:
+            # Agent 自造动作名：给它一次纠正机会，再不行就按「没听懂」处理，绝不瞎执行
+            try:
+                plan = ask_agent(svc, raw, pid, ticket_id, actor,
+                                 correction=f"动作「{act}」不存在，action 只能是："
+                                            + "、".join(sorted(_PLAN_ACTIONS)))
+                act = str(plan.get("action") or "")
+            except Exception:  # noqa: BLE001
+                act = ""
+            if act not in _PLAN_ACTIONS:
+                raise FactoryError("agent_bad_action", f"Agent 给的动作「{act or '空'}」不在白名单里",
+                                   "只允许：" + "、".join(sorted(_PLAN_ACTIONS)))
+        if act == "none":
+            return {"reply": str(plan.get("reply") or "这句没对上任何动作，换个说法。"),
+                    "actions": [], "refresh": False, "_via": "agent"}
+        if act not in _PLAN_ACTIONS:
+            raise FactoryError("agent_bad_action", f"Agent 给的动作「{act}」不在白名单里",
+                               "只允许：" + "、".join(sorted(_PLAN_ACTIONS)))
+        res = _exec(svc, act, raw, plan, pid, actor, ticket_id)
+        res["_via"] = "agent"
+        if plan.get("reply") and plan.get("reply") not in res["reply"]:
+            res["reply"] = str(plan["reply"]).strip() + "\n" + res["reply"]
+        return res
     act = detect(raw)
     if not act:
+        if "预算" in raw:
+            return {"reply": "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
+                    "actions": [], "refresh": False}
         raise FactoryError("not_understood", "这句话我没认出要做什么",
-                           "能这么写：" + "；".join(_EXAMPLES[:4]))
+                           (via + "\n" if via else "") + "能这么写：" + "；".join(_EXAMPLES[:4]))
+    res = _exec(svc, act, raw, {}, pid, actor, ticket_id)
+    if via:
+        res["reply"] += f"\n（{via}，这句是按关键词认出来的）"
+    return res
 
+
+def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
+          actor: str, ticket_id: str = "") -> dict:
+    # 预算已经取消：不再限制轮次，什么时候停由人按「强制终止」决定
+    if "预算" in raw and not args:
+        return {"reply": "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
+                "actions": [], "refresh": False}
     if act in {"issues_pull", "issues_sync"}:
-        target = _find_project(svc, pid, raw)
+        target = _pick_project(svc, pid, args, raw)
         if act == "issues_pull":
             res = svc.gitee_issues(target, "open")
             nums = [f"#{x.get('number')} {x.get('title')}" for x in (res.get("issues") or [])][:8]
@@ -224,7 +277,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") 
 
     if act == "status":
         try:
-            project_pid = _find_project(svc, pid, raw)
+            project_pid = _pick_project(svc, pid, args, raw)
             reply = _reply_status(svc, project_pid)
         except FactoryError as exc:
             if exc.code != "project_ambiguous":
@@ -232,10 +285,14 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") 
             reply = _reply_status_any(svc)
         return {"reply": reply, "actions": [{"op": "status", "ok": True}], "refresh": False}
 
-    project_pid = _find_project(svc, pid, raw)
+    project_pid = _pick_project(svc, pid, args, raw)
 
     if act == "create":
-        title, brief, acceptance = _title_and_brief(raw)
+        title = str(args.get("title") or "").strip()
+        brief = str(args.get("brief") or "").strip()
+        acceptance = [str(x).strip() for x in (args.get("acceptance") or []) if str(x).strip()]
+        if not title:
+            title, brief, acceptance = _title_and_brief(raw)
         made = svc.create_ticket(project_pid, {"title": title, "brief": brief, "acceptance": acceptance},
                                  actor=actor)
         tid = made["id"]
@@ -247,7 +304,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") 
         return {"reply": reply, "actions": [{"op": "create", "ok": True, "ticket": tid}],
                 "ticket": tid, "refresh": True}
 
-    ticket = _find_ticket(svc, project_pid, raw)
+    ticket = _pick_ticket(svc, project_pid, args, ticket_id, raw)
     if not ticket:
         raise FactoryError("ticket_missing", "这个项目里没有工单", "先在首页建一条")
     tid = ticket["id"]
@@ -263,7 +320,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") 
         note = ""
         m = re.search(r"^(?:继续跑|接着跑)", raw)
         body = {"actor": actor}
-        if m:
+        if m or args.get("resume"):
             body["resume"] = True
         res = svc.start_attempt(project_pid, tid, body, actor=actor)
         return {"reply": f"{title} 已开工：第 {res['attempt']['attempt']} 轮，"
@@ -284,11 +341,13 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") 
         if ticket.get("status") != "awaiting_gate":
             raise FactoryError("gate_pending", f"{title} 现在不在复核闸门",
                                "只有「待复核」的工单能通过或退回")
-        stage = _stage_of(raw) or str((ticket.get("gate") or {}).get("stage") or "")
+        stage = str(args.get("stage") or "").strip() or _stage_of(raw) or str((ticket.get("gate") or {}).get("stage") or "")
         note = ""
         if act == "reject":
-            note = re.sub(r"^(退回|打回|重做)[：:，, ]*", "", raw)
-            note = re.sub(r".*(需求分析|方案设计|设计|分析).*?[：:，, ]", "", note) or note
+            note = str(args.get("note") or "").strip()
+            if not note:
+                note = re.sub(r"^(退回|打回|重做)[：:，, ]*", "", raw)
+                note = re.sub(r".*(需求分析|方案设计|设计|分析).*?[：:，, ]", "", note) or note
             if not note.strip():
                 raise FactoryError("note_empty", "退回得写清哪里不行", "比如「打回需求分析，理由：边界没写清」")
         svc.stage_gate(project_pid, tid, act, note=note, actor=actor)
@@ -300,7 +359,8 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") 
                 "ticket": tid, "refresh": True}
 
     if act == "note":
-        body_text = re.sub(r"^.*?(补充需求|补个需求|加个需求|需求补充|补充点)[：:，, ]*", "", raw).strip()
+        body_text = str(args.get("text") or "").strip() or re.sub(
+            r"^.*?(补充需求|补个需求|加个需求|需求补充|补充点)[：:，, ]*", "", raw).strip()
         if not body_text:
             raise FactoryError("note_empty", "补充点内容为空", "比如「给这单补充需求：还要支持批量导入」")
         svc.add_note(project_pid, tid, {"text": body_text, "rerun": True}, actor=actor)
@@ -308,8 +368,9 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") 
                 "actions": [{"op": "note", "ok": True}], "ticket": tid, "refresh": True}
 
     if act == "rewind":
-        stage = _stage_of(raw) or "analysis"
-        note = re.sub(r"^.*?(打回|重做|回到)[^：:，,]*[：:，, ]*", "", raw).strip() or raw
+        stage = str(args.get("stage") or "").strip() or _stage_of(raw) or "analysis"
+        note = str(args.get("note") or "").strip() or re.sub(
+            r"^.*?(打回|重做|回到)[^：:，,]*[：:，, ]*", "", raw).strip() or raw
         svc.rewind(project_pid, tid, stage, note, actor=actor)
         return {"reply": f"{title} 已打回「{STAGE_LABEL.get(stage)}」重做。",
                 "actions": [{"op": "rewind", "ok": True}], "ticket": tid, "refresh": True}
@@ -320,6 +381,144 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local") 
                 "ticket": tid, "refresh": True}
 
     raise FactoryError("not_understood", "这句话我没认出要做什么", "能这么写：" + "；".join(_EXAMPLES[:4]))
+
+
+_PLAN_ACTIONS = {
+    "status", "create", "run", "cancel", "pause", "resume",
+    "approve", "reject", "note", "rewind", "merge",
+    "issues_pull", "issues_sync", "none",
+}
+
+_ACTION_DOC = """- status：查状态/进度/有哪些在跑/卡在哪
+- create：建工单，args: {"project", "title", "brief", "acceptance": ["..."]}
+- run：真的跑一轮/开工/重跑（要花 Agent 成本），args: {"project", "ticket", "resume": true|false}
+- cancel：强制终止当前这一轮，args: {"project", "ticket"}
+- pause / resume：只是「自动推进」开关（暂停/恢复连锁），不跑新一轮；args: {"project", "ticket"}
+- approve：复核通过（分析/设计闸门），args: {"project", "ticket", "stage"}
+- reject：复核退回重做，args: {"project", "ticket", "stage", "note"（必须写清哪里不行）}
+- note：补充需求点并重跑，args: {"project", "ticket", "text"}
+- rewind：把工单打回前一段重做，args: {"project", "ticket", "stage", "note"}
+- merge：把 PR 合并进基线，args: {"project", "ticket"}
+- issues_pull：列出 Gitee 上未关闭 issue，args: {"project"}
+- issues_sync：同步 Gitee issue 到本地，args: {"project"}
+- none：这句话不对应任何动作，此时必须给 reply 说明为什么"""
+
+
+def _context(svc: FactoryService, pid: str, tid: str) -> str:
+    """给 Agent 的现场：有哪些项目、每条工单什么状态，别让它瞎猜 id。"""
+    lines = []
+    found = ""
+    for p in svc.store.list_projects():
+        lines.append(f"项目 {p.get('id')}「{p.get('name') or p.get('id')}」"
+                     f" 基线={p.get('baseBranch') or '-'} 仓库={p.get('repo') or '-'}"
+                     f" 需他人复核={'是' if p.get('requireHumanReview') else '否'}")
+        for t in svc.store.list_tickets(p.get("id") or "")[:15]:
+            ats = svc.store.list_attempts(p.get("id") or "", t.get("id") or "")
+            lines.append(f"  工单 {t.get('id')}「{t.get('title')}」 状态={t.get('status')}"
+                         f" 阶段={t.get('stage') or '-'} 轮次={len(ats)}")
+            if tid and t.get("id") == tid and not found:
+                found = f"用户当前打开的是项目「{p.get('id')}」里的工单「{tid}」"
+    if pid:
+        lines.append(f"用户当前在项目「{pid}」页面" + (f"，看的是工单「{tid}」" if tid else ""))
+    elif found:
+        lines.append(found + "，「这单」就是指它")
+    return "\n".join(lines) or "（还没有任何项目）"
+
+
+def _prompt(text: str, ctx: str) -> str:
+    return (
+        "用户刚刚在软件工厂页面说了一句：\n"
+        f"「{text}」\n\n"
+        "你要判断他想在工厂里做哪个动作。只输出一个 JSON 对象，不要解释、不要代码块、不要多余文字。\n"
+        "reply 字段必须写，是给用户看的一句中文确认或说明。\n\n"
+        "可用动作：\n" + _ACTION_DOC + "\n\n"
+        "输出格式：{\"action\":\"动作名\", \"project\":\"项目id\", \"ticket\":\"工单id\", "
+        "\"stage\":\"analysis|design|dev|test|merge\", \"title\":\"\", \"brief\":\"\", "
+        "\"acceptance\":[], \"note\":\"\", \"text\":\"\", \"resume\":false, \"reply\":\"一句中文\"}\n"
+        "只填这个动作需要的字段，其余省略；id 优先用下面现场里的真 id。\n"
+        "否定句按语义走：『不通过、别合并、先不暂停』不是要执行那个动作。\n"
+        "action 只能用上面列出的英文名（" + "、".join(sorted(_PLAN_ACTIONS)) + "），不许自造新词。\n"
+        "拿不准就用 none，并在 reply 里说清缺什么信息，不要瞎执行。\n\n"
+        "当前现场：\n" + ctx
+    )
+
+
+def _plan_from(output: str) -> dict | None:
+    """从 Agent 输出里抠出第一个能解析的 JSON 对象。"""
+    text = str(output or "")
+    text = re.sub(r"```(?:json)?", "", text)
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        depth = 0
+        for j in range(i, len(text)):
+            if text[j] == "{":
+                depth += 1
+            elif text[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        plan = json.loads(text[i:j + 1])
+                    except Exception:
+                        break
+                    if isinstance(plan, dict) and str(plan.get("action") or ""):
+                        return plan
+                    break
+    return None
+
+
+def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
+              actor: str = "local", timeout: int = 120, correction: str = "") -> dict:
+    """把这一句交给「对话用 Agent」，拿回 {action,...} 计划；Agent 不在就把异常抛出去。
+
+    Agent 只负责理解这句话，不许它直接动数据：执行一律回到本模块的白名单动作。
+    """
+    ctx = _context(svc, pid, ticket_id)
+    prompt = _prompt(text, ctx)
+    if correction:
+        prompt += "\n\n上一次的回复不合格：" + correction + "\n请只按上面的格式重发一次 JSON。"
+    # 聊天 Agent 在一个空目录里跑，别让它翻仓库、翻工单文件：这里只要一句判断
+    scratch = Path(tempfile.gettempdir()) / "autoloop-chat"
+    scratch.mkdir(parents=True, exist_ok=True)
+    cwd = str(scratch)
+    # 提示词是多行的，而命令行 Agent（尤其 .cmd 包装）会把换行吃掉，只收到第一行。
+    # 所以落成文件，只把一行「读这个文件并照做」交给它。
+    task = scratch / "prompt.txt"
+    task.write_text(prompt, encoding="utf-8")
+    shim = (f"读取 {task} 这个文件，严格按里面的全部指令执行，"
+            "判断用户那句话对应哪个动作，只输出要求的 JSON，不要任何解释。")
+    agent = "chat-agent" if "chat-agent" in svc.agents else ""
+    res = svc._agent(shim, cwd, f"chat-{int(time.time() * 1000)}", agent=agent, timeout=timeout)
+    if not res.get("ok"):
+        raise FactoryError("agent_failed", str(res.get("error") or "Agent 调用失败")[:200],
+                           "检查设置页里的 Agent 是否可用", 502)
+    plan = _plan_from(res.get("output") or "")
+    if not plan:
+        raise FactoryError("agent_no_json", "Agent 没给出可执行的 JSON 计划",
+                           "它回的是：" + (str(res.get("output") or "").strip()[:120]))
+    return plan
+
+
+def _pick_project(svc: FactoryService, pid: str, args: dict, raw: str) -> str:
+    want = str((args or {}).get("project") or "").strip()
+    if want and svc.store.load_project(want):
+        return want
+    try:
+        return _find_project(svc, pid, raw)
+    except FactoryError:
+        if pid and svc.store.load_project(pid):
+            return pid
+        raise
+
+
+def _pick_ticket(svc: FactoryService, pid: str, args: dict, ticket_id: str,
+                 raw: str) -> dict | None:
+    want = str((args or {}).get("ticket") or "").strip() or str(ticket_id or "").strip()
+    if want:
+        t = svc.store.load_ticket(pid, want)
+        if t:
+            return t
+    return _find_ticket(svc, pid, raw)
 
 
 def prompt_templates() -> list[dict]:

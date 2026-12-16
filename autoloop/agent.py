@@ -704,7 +704,8 @@ def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
             'agent 配置缺少 command（检查 config.json 的 agents.<名>.command 是否为数组；'
             '用华为 iCode 可以直接写 "use": "icode"；标准适配器写 "adapter": "claude-code"）')
     # 环境说明放最前面：模型每轮都会先读开头，才不会自己另建 venv 或写死系统 python 路径
-    note = _venv.prompt_note()
+    # plainPrompt 的 Agent（比如只管理解一句话的对话 Agent）不需要这段，否则它会把这句当任务
+    note = "" if agent_cfg.get("plainPrompt") else _venv.prompt_note()
     if note and note not in (prompt or ""):
         prompt = (note + "\n\n" + prompt) if prompt else note
     argv = resolve_argv(agent_cfg, prompt, agent_type=agent_type, cwd=cwd,

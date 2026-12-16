@@ -267,7 +267,8 @@ class FactoryService:
         return self.actor_info(actor)["role"] == "owner"
 
     # ---------------- Agent 调用 ----------------
-    def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "") -> dict:
+    def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "",
+               timeout: int = 0) -> dict:
         cancel = getattr(_TL, "cancel", None)
         if self._runner is not None:
             try:
@@ -277,7 +278,7 @@ class FactoryService:
             return dict(res or {})
         cfg = self.agents.get(agent) or self.agent_cfg
         from ..agent import run_agent  # 延迟导入，测试可以换成假 runner
-        receipt = run_agent(cfg, prompt, cwd=cwd, timeout=self.timeout,
+        receipt = run_agent(cfg, prompt, cwd=cwd, timeout=int(timeout or self.timeout),
                             job_id=job_id, agent_type="Code",
                             cancel=cancel,
                             capture_session=True, allow_repair=False)

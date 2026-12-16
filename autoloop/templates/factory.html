@@ -330,8 +330,8 @@ function render(){
 function renderCrumb(){
   const p=S.project;
   if(S.view==='projects'||!p){$('crumb').innerHTML='autoloop / <b>软件工厂</b>';return;}
-  if(S.view==='dash'){$('crumb').innerHTML='软件工厂 / <b>'+esc(p.name||p.id)+'</b>';return;}
-  $('crumb').innerHTML='软件工厂 / '+esc(p.name||p.id)+' / <b>'+esc(S.tid)+'</b>';
+  if(S.view==='dash'){$('crumb').innerHTML='<a href="#" onclick="go(\'projects\');return false;" style="color:inherit;text-decoration:none">软件工厂</a> / <b>'+esc(p.name||p.id)+'</b>';return;}
+  $('crumb').innerHTML='<a href="#" onclick="go(\'projects\');return false;" style="color:inherit;text-decoration:none">软件工厂</a> / <a href="#" onclick="backToProject();return false;" style="color:inherit;text-decoration:none">'+esc(p.name||p.id)+'</a> / <b>'+esc(S.tid)+'</b>';
 }
 
 /* ---------- 一级：项目卡片 ---------- */
@@ -362,7 +362,7 @@ function chatCard(){
       <div class="fx-chat-row">
         <input id="chatInput" placeholder="${T('比如：给导出功能建个工单，要求能选时间范围','e.g. create a ticket for exporting with a date range')}"
           onkeydown="if(event.key==='Enter'){event.preventDefault();chatSend();}">
-        <button class="btn primary" type="button" onclick="chatSend()" ${S.chatBusy?'disabled':''}>${S.chatBusy?T('执行中','Working'):T('发送','Send')}</button>
+        <button class="btn primary" type="button" onclick="chatSend()" ${S.chatBusy?'disabled':''}>${S.chatBusy?T('Agent 在理解…','Agent thinking…'):T('发送','Send')}</button>
       </div>
     </div></div>`;
 }
@@ -377,13 +377,16 @@ function chatSend(){
   if(el)el.value='';
   S.chat.push({role:'me',text});
   S.chatBusy=true;render();
-  api('/factory/api/assistant',{method:'POST',body:JSON.stringify({text,project:S.pid||'',actor:S.actor})})
+  S.chat.push({role:'bot',text:T('交给 Agent 理解，稍等…','Handing to the agent…')});render();
+  api('/factory/api/assistant',{method:'POST',body:JSON.stringify({text,project:S.pid||'',ticket:S.tid||'',actor:S.actor})})
     .then(d=>{
+      S.chat.pop();
       S.chat.push({role:'bot',text:d.reply||'已处理'});
       S.chatBusy=false;render();
       if(d.refresh){return reloadProjects();}
     })
     .catch(e=>{
+      S.chat.pop();
       S.chat.push({role:'bot',bad:true,text:e.message+(e.hint?'\n'+e.hint:'')});
       S.chatBusy=false;render();
     })
@@ -497,6 +500,7 @@ function nowLine(t,p){
   if(t.status==='queued')return{dot:'wait',txt:T('还没开工，这一单没人在跑', 'Not started, nothing is running'),k:T('点右上「跑一轮」从'+stg+'开始','Click Run to start '+stg)};
   return{dot:'wait',txt:L(t.status),k:''};
 }
+function backToProject(){ if(S.pid)openProject(S.pid); }
 function renderTicket(){
   const t=S.detail||{},p=S.project||{},ats=S.ats||[];
   // 有轮次还在跑就以它为准：工单状态可能是上一轮刚回写的旧值，页面不能同时显示「未开工」和「第 N 次进行中」
@@ -506,7 +510,8 @@ function renderTicket(){
   const running=['implementing','ci_running','reviewing'].includes(te.status);
   const last=ats.slice(-1)[0]||{};
   $('view').innerHTML=`<div class="fx-title">
-    <div><h1>${esc(t.title||'')}</h1>
+    <div><div style="margin-bottom:6px"><a href="#" onclick="backToProject();return false;" style="font-size:13px;color:var(--muted);text-decoration:none">← ${T('返回工单列表','Back to tickets')}</a></div>
+      <h1>${esc(t.title||'')}</h1>
       <div class="fx-net"><span>${esc(netLine({...t,attemptsDetail:ats}))}</span>
       ${issueLine(t)}
       ${last.commit?`<span>· ${T('第','round ')}${last.attempt}${T(' 次','')}</span>`:''}

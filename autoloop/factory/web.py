@@ -228,12 +228,17 @@ def api_assistant_prompts():
 
 @bp.post("/api/assistant")
 def api_assistant():
-    """一句话操作：建单、跑、停、复核、合并、改预算、同步 issue。"""
+    """一句话操作：交给 Agent 理解，再由后端按白名单执行。"""
+    import os
+
     from .assistant import handle
     payload = request.get_json(silent=True) or {}
+    # AUTOLOOP_ASSISTANT_RULES=1 时强制走关键词识别（排查用）
+    use_agent = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") not in {"1", "true", "yes"}
     try:
         result = handle(_svc(), payload.get("text") or "",
-                        payload.get("project") or "", actor=_actor())
+                        payload.get("project") or "", actor=_actor(),
+                        use_agent=use_agent, ticket_id=payload.get("ticket") or "")
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify({"ok": True, **result})

@@ -89,6 +89,52 @@ def test_create_does_not_autostart(tmp_path):
     assert "还没开工" in res["reply"]
 
 
+def test_agent_plan_drives_the_action(tmp_path):
+    """真正干活的是 Agent 给的计划：这句话里没有「通过」两个字，也照样能过闸门。"""
+    def runner(prompt, cwd, job_id, cancel=None):
+        import pathlib
+        real = pathlib.Path(cwd) / "prompt.txt"
+        assert real.exists(), "多行提示词应该落成文件再交给 Agent"
+        text = real.read_text(encoding="utf-8")
+        assert "用户刚刚" in text and "t_100" in text, "提示词里得带现场"
+        return {"ok": True, "output": '```json\n{"action":"approve","project":"p1",'
+                                      '"ticket":"t_100","stage":"analysis","reply":"过了需求分析"}\n```'}
+    svc = _svc(tmp_path, runner)
+    res = handle(svc, "嗯就这样吧，往下走", "p1", use_agent=True)
+    assert res["_via"] == "agent"
+    assert res["reply"].startswith("过了需求分析")
+    assert svc.store.load_ticket("p1", "t_100")["stage"] == "design"
+
+
+def test_agent_plan_none_does_not_touch_anything(tmp_path):
+    def runner(prompt, cwd, job_id, cancel=None):
+        return {"ok": True, "output": '{"action":"none","reply":"没说要动哪条工单"}'}
+    svc = _svc(tmp_path, runner)
+    res = handle(svc, "随便聊聊", "p1", use_agent=True)
+    assert res["_via"] == "agent"
+    assert res["reply"] == "没说要动哪条工单"
+    assert res["refresh"] is False
+    assert svc.store.load_ticket("p1", "t_100")["status"] == "awaiting_gate"
+
+
+def test_agent_broken_falls_back_to_keywords(tmp_path):
+    def runner(prompt, cwd, job_id, cancel=None):
+        return {"ok": False, "error": "timeout"}
+    svc = _svc(tmp_path, runner)
+    res = handle(svc, "通过这单的需求分析", "p1", use_agent=True)
+    assert res["ticket"] == "t_100"
+    assert "Agent 没接上" in res["reply"], "兜底了就得说清楚，别装成 Agent 干的"
+
+
+def test_agent_rejects_made_up_action(tmp_path):
+    def runner(prompt, cwd, job_id, cancel=None):
+        return {"ok": True, "output": '{"action":"drop_database","ticket":"t_100"}'}
+    svc = _svc(tmp_path, runner)
+    with pytest.raises(FactoryError) as e:
+        handle(svc, "全都删了", "p1", use_agent=True)
+    assert e.value.code == "agent_bad_action"
+
+
 def test_prompt_templates_are_actionable():
     chips = prompt_templates()
     assert len(chips) >= 6
