@@ -97,6 +97,11 @@
 .fx-doc-h{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 14px 9px;border-top:1px solid var(--line);font-size:13px;font-weight:500}
 .fx-doc-h span{font:11.5px "Fragment Mono",monospace;color:var(--muted);font-weight:400}
 .fx-doc{padding:0 14px 14px;font-size:13px;line-height:1.7;white-space:pre-wrap;max-height:340px;overflow:auto}
+
+@media(max-width:900px){
+  .fx-stg{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .fx-cols{grid-template-columns:minmax(0,1fr)}
+}
 .fx-cols{display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:14px;margin-top:14px;align-items:start}
 .fx-att{padding:14px 18px;border-top:1px solid var(--line)}
 .fx-att:first-child{border-top:0}
