@@ -252,11 +252,14 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
 
 const LABEL={queued:'未开工',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',
   awaiting_gate:'待人工复核',
+  failed:'中断',
   changes_requested:'待改',ready_to_merge:'可合并',merged:'已合并',blocked:'阻塞',held:'已暂停'};
 const TONE={queued:'',implementing:'blue',ci_running:'amber',reviewing:'amber',awaiting_gate:'amber',
+  failed:'red',
   changes_requested:'red',ready_to_merge:'green',merged:'green',blocked:'red',held:'amber'};
 const LABEL_EN={queued:'Not started',implementing:'Running',ci_running:'Testing',reviewing:'Code review',
   awaiting_gate:'Awaiting review',
+  failed:'Interrupted',
   changes_requested:'Changes requested',ready_to_merge:'Ready to merge',merged:'Merged',blocked:'Blocked',
   held:'Paused'};
 /* 流水线五段：前两段只出文档，必须人工复核才往下走 */

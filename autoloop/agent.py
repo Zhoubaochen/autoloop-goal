@@ -360,6 +360,94 @@ def _drain(proc) -> tuple[str, str]:
     return out or "", err or ""
 
 
+_WIN_JOB: object | None = None
+_WIN_JOB_LOCK = threading.Lock()
+
+
+def _win_job() -> object | None:
+    """Windows：拿一个「父进程句柄一关，子进程全杀」的 Job 对象。
+
+    以前只在取消时用 taskkill /T 收子进程；但服务被强杀（Stop-Process -Force、
+    进程崩溃）时没有任何人跑 taskkill，Agent 子进程会变成孤儿继续往共享工作
+    副本里写文件。这里给 Job 设 KILL_ON_JOB_CLOSE：父进程一消失，内核直接
+    把这批子进程一起收掉。
+    """
+    global _WIN_JOB
+    if os.name != "nt":
+        return None
+    if _WIN_JOB is not None:
+        return _WIN_JOB or None
+    with _WIN_JOB_LOCK:
+        if _WIN_JOB is not None:
+            return _WIN_JOB or None
+        try:
+            import ctypes
+
+            class _IO_COUNTERS(ctypes.Structure):
+                _fields_ = [("ReadOperationCount", ctypes.c_ulonglong),
+                            ("WriteOperationCount", ctypes.c_ulonglong),
+                            ("OtherOperationCount", ctypes.c_ulonglong),
+                            ("ReadTransferCount", ctypes.c_ulonglong),
+                            ("WriteTransferCount", ctypes.c_ulonglong),
+                            ("OtherTransferCount", ctypes.c_ulonglong)]
+
+            class _BASIC(ctypes.Structure):
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                            ("PerJobUserTimeLimit", ctypes.c_int64),
+                            ("LimitFlags", ctypes.c_ulong),
+                            ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t),
+                            ("ActiveProcessLimit", ctypes.c_ulong),
+                            ("Affinity", ctypes.c_size_t),
+                            ("PriorityClass", ctypes.c_ulong),
+                            ("SchedulingClass", ctypes.c_ulong)]
+
+            class _EXT(ctypes.Structure):
+                _fields_ = [("BasicLimitInformation", _BASIC),
+                            ("IoInfo", _IO_COUNTERS),
+                            ("ProcessMemoryLimit", ctypes.c_size_t),
+                            ("JobMemoryLimit", ctypes.c_size_t),
+                            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                            ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            job = k32.CreateJobObjectW(None, None)
+            if not job:
+                raise OSError("CreateJobObject 失败")
+            info_ext = _EXT()
+            info_ext.BasicLimitInformation.LimitFlags = 0x2000  # KILL_ON_JOB_CLOSE
+            if not k32.SetInformationJobObject(job, 9, ctypes.byref(info_ext),
+                                               ctypes.sizeof(info_ext)):
+                raise OSError("SetInformationJobObject 失败")
+            _WIN_JOB = job
+        except Exception as exc:  # noqa: BLE001 - 拿不到 Job 不算致命，退回普通跑法
+            debug("agent", "Job 对象不可用，子进程不做托管", error=str(exc)[:200])
+            _WIN_JOB = 0
+    return _WIN_JOB or None
+
+
+def _win_job_assign(pid: int) -> bool:
+    """把刚起的子进程挂进 Job；失败就返回 False（不影响这一轮怎么跑）。"""
+    if os.name != "nt" or not pid:
+        return False
+    job = _win_job()
+    if not job:
+        return False
+    try:
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        # PROCESS_SET_QUOTA(0x0100) | PROCESS_TERMINATE(0x0001)
+        handle = k32.OpenProcess(0x0100 | 0x0001, False, int(pid))
+        if not handle:
+            return False
+        try:
+            return bool(k32.AssignProcessToJobObject(job, handle))
+        finally:
+            k32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _popen_run(argv, cwd, env, limit: int, cancel: threading.Event | None = None,
                job_id: str = "", console: Path | None = None,
                display_command: str = "", on_process=None) -> subprocess.CompletedProcess:
@@ -378,6 +466,9 @@ def _popen_run(argv, cwd, env, limit: int, cancel: threading.Event | None = None
     t0 = time.time()
     deadline = t0 + limit
     pid = int(proc.pid or 0)
+    if os.name == "nt" and pid:
+        # 挂进「父死子亡」的 Job：服务被强杀时这条 Agent 不会留下来继续改仓库
+        _win_job_assign(pid)
     pgid = pid
     pid_started = int(pid_start(pid) or 0)
     if os.name == "posix":

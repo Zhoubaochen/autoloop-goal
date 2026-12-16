@@ -67,6 +67,18 @@ def _now() -> str:
     return clock.now_iso()
 
 
+def _age_sec(iso: str) -> float:
+    """从落盘的 ISO 时间算已经过了多少秒；算不出来就当 0。"""
+    text = str(iso or "").strip()
+    if not text:
+        return 0.0
+    try:
+        from datetime import datetime
+        return max(0.0, (datetime.now().astimezone() - datetime.fromisoformat(text)).total_seconds())
+    except Exception:  # noqa: BLE001 - 只是估算时长，解析不出来不算错
+        return 0.0
+
+
 def _parse_json_object(raw: str) -> dict:
     """从 Agent 回复里抠出第一个 JSON 对象；抠不出来抛 ValueError。"""
     text = str(raw or "")
@@ -111,6 +123,12 @@ def _err(code: str, message: str, hint: str = "", status: int = 400) -> FactoryE
     return FactoryError(code, message, hint, status)
 
 
+# 本进程里「正在跑」的轮次。键是 (root, 项目, 工单) → 线程。
+# 进程活着时线程也就活着；进程一死这张表跟着消失，正好用来判断盘上的
+# implementing / running 是「真在跑」还是「上一进程留下的尸体」。
+_LIVE_RUNS: dict[tuple[str, str, str], threading.Thread] = {}
+
+
 class FactoryService:
     def __init__(self, root: Path | str, agent_cfg: dict | None = None,
                  agent_name: str = "", timeout: int = 3600,
@@ -128,6 +146,79 @@ class FactoryService:
         self._runner = agent_runner
         self._lock = threading.RLock()
         self._threads: dict[tuple[str, str], threading.Thread] = {}
+        try:
+            self.recover_interrupted()
+        except Exception as exc:  # noqa: BLE001 - 收拾残局失败不能挡住服务起来
+            warn("factory", "重启巡检没跑完", error=f"{type(exc).__name__}: {exc}")
+
+    # ---------------- 重启巡检 ----------------
+    def _live(self, pid: str, tid: str) -> bool:
+        thread = _LIVE_RUNS.get((str(self.store.root), pid, tid))
+        return bool(thread and thread.is_alive())
+
+    def recover_interrupted(self) -> list[dict]:
+        """服务重启后收拾上一进程留下的「跑到一半」工单。
+
+        工单状态和 attempt 是落盘的，跑动本身只是内存里的线程；进程一死线程就没了，
+        但盘上还写着 implementing / running。以前这种工单会永远卡住：页面一直显示
+        「Agent 在改」，接口一律回 ticket_running，只能手改 JSON 才救得回来。
+        这里把没有活线程的跑动状态降级成 blocked，attempt 收尾成 failed，页面就能
+        直接点「再跑一轮」重来。
+        """
+        fixed: list[dict] = []
+        for project in self.store.list_projects():
+            pid = str(project.get("id") or "")
+            if not pid:
+                continue
+            for ticket in self.store.list_tickets(pid):
+                tid = str(ticket.get("id") or "")
+                if not tid or ticket.get("status") not in RUNNING_STATUS:
+                    continue
+                if self._live(pid, tid):
+                    continue  # 同进程里真在跑，别动它
+                try:
+                    n = int(ticket.get("attempt") or 0)
+                    if not n:
+                        # attempts 里可能是轮次号（int），也可能是完整的轮次对象
+                        nums: list[int] = []
+                        for a in ticket.get("attempts") or []:
+                            if isinstance(a, dict):
+                                nums.append(int(a.get("attempt") or 0))
+                            else:
+                                nums.append(int(a or 0))
+                        n = max(nums) if nums else 0
+                    attempt = self.store.read_attempt(pid, tid, n) if n else None
+                    where = STAGE_LABEL.get(str(ticket.get("stage") or ""), "当前阶段")
+                    reason = (f"服务重启，第 {n} 轮「{where}」被中断，这轮结果已丢失"
+                              if n else "服务重启，工单被中断")
+                except Exception as exc:  # noqa: BLE001 - 单条工单脏数据不能拖垮整轮巡检
+                    warn("factory", "重启巡检：这条工单读不出来", project=pid, ticket=tid,
+                         error=f"{type(exc).__name__}: {exc}")
+                    continue
+                try:
+                    with self._lock:
+                        ticket = self.store.load_ticket(pid, tid) or ticket
+                        if attempt:
+                            attempt["status"] = "failed"
+                            attempt["ended_at"] = _now()
+                            attempt["error"] = "服务重启时这轮还在跑，结果已丢失"
+                            attempt["error_code"] = "service_restart"
+                            attempt["error_hint"] = "服务重启时这轮还在跑；点「再跑一轮」重来"
+                            if not attempt.get("duration_sec"):
+                                attempt["duration_sec"] = round(_age_sec(attempt.get("started_at")), 1)
+                            self.store.save_attempt(pid, tid, n, attempt)
+                        ticket["status"] = "blocked"
+                        ticket["blocked"] = reason
+                        ticket["updated_at"] = _now()
+                        self.store.save_ticket(ticket)
+                except Exception as exc:  # noqa: BLE001 - 一条写不进去也要把剩下的收拾掉
+                    warn("factory", "重启巡检：这条工单没改成", project=pid, ticket=tid,
+                         error=f"{type(exc).__name__}: {exc}")
+                    continue
+                fixed.append({"project": pid, "ticket": tid, "attempt": n})
+                warn("factory", "重启巡检：标记中断", project=pid, ticket=tid,
+                     attempt=n, stage=str(ticket.get("stage") or ""))
+        return fixed
 
     # ---------------- 成员 ----------------
     def list_users(self) -> list[dict]:
@@ -724,6 +815,7 @@ class FactoryService:
                 target=self._attempt_job, args=(pid, tid, n, dict(project)),
                 daemon=True, name=f"factory-{tid}-{n}")
             self._threads[(pid, tid)] = thread
+            _LIVE_RUNS[(str(self.store.root), pid, tid)] = thread
             thread.start()
             info("factory", "开工", project=pid, ticket=tid, attempt=n)
             return {"ticket": ticket, "attempt": attempt}
