@@ -175,6 +175,24 @@ def api_ticket(pid: str, tid: str):
     return jsonify({"ok": True, **payload})
 
 
+@bp.get("/api/projects/<pid>/tickets/<tid>/prompts")
+def api_ticket_prompts(pid: str, tid: str):
+    """回看每轮实际发给 Agent 的提示词；?attempt=3 只看某一轮。"""
+    try:
+        payload = _svc().ticket_prompts(pid, tid, _attempt_arg())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **payload})
+
+
+def _attempt_arg() -> int:
+    raw = str(request.args.get("attempt") or "").strip()
+    try:
+        return max(0, int(raw)) if raw else 0
+    except ValueError:
+        return 0
+
+
 @bp.patch("/api/projects/<pid>/tickets/<tid>")
 @bp.put("/api/projects/<pid>/tickets/<tid>")
 def api_update_ticket(pid: str, tid: str):

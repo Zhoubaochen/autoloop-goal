@@ -118,6 +118,11 @@
 .fx-att-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
 .fx-att-h .l{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:500}
 .fx-att-h .r{font:12px "Fragment Mono",monospace;color:var(--muted);white-space:nowrap}
+.fx-plink{color:var(--blue,#2563eb);text-decoration:none;font-size:12px}
+.fx-plink:hover{text-decoration:underline}
+.fx-prompt{margin:10px 0 0;padding:12px 14px;max-height:56vh;overflow:auto;background:#fbfbfc;
+  border:1px solid var(--line);border-radius:2px;font:12px/1.55 "Fragment Mono",monospace;
+  white-space:pre-wrap;word-break:break-word;color:#1f2329}
 .fx-gt{width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:10px}
 .fx-gt th{text-align:left;padding:0 0 5px;border-bottom:1px solid var(--line);font:11.5px "Fragment Mono",monospace;color:var(--muted);text-transform:uppercase}
 .fx-gt td{padding:7px 0;border-bottom:1px solid var(--line);color:var(--ink)}
@@ -303,7 +308,8 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   prechecks:[],actor:localStorage.getItem(ACTOR_KEY)||'local',users:[],q:'',filter:'all',
   timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
   issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null,
-  chat:[],chatChips:[],chatBusy:false,chatPid:'',layout:'flow',metrics:null};
+  chat:[],chatChips:[],chatBusy:false,chatPid:'',layout:'flow',metrics:null,
+  promptOpen:false,promptRound:0,promptRounds:[],promptLabel:''};
 const LABEL={queued:'未开工',waiting:'排队中',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',cancelled:'已终止',
   awaiting_gate:'待人工复核',
   failed:'中断',
@@ -358,7 +364,7 @@ function render(){
   if(S.view==='projects'){renderProjects();}
   else if(S.view==='dash'){renderDash();}
   else {renderTicket();}
-  $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():S.sheet==='ticketEdit'?renderEditSheet():renderSheet()):'';
+  $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():S.sheet==='ticketEdit'?renderEditSheet():S.sheet==='prompts'?renderPromptsSheet():renderSheet()):'';
   renderCrumb();
   const sel=$('actorSelect');
   if(sel.options.length!==S.users.length){
@@ -829,8 +835,8 @@ function renderAttempt(a,t,p,ats){
   }
   const files=(a.changes||[]);
   let html=`<div class="fx-att" ${isLast?'id="diff"':''}>
-    <div class="fx-att-h"><div class="l">${T('第','Attempt ')}${a.attempt}${T(' 次','')} <span class="fx-tag ${tone}">${esc(tag)}</span></div>
-      <div class="r">${a.duration_sec||0}s · ${files.length} ${T('文件','files')} · ${esc((a.commit||'').slice(0,7))}</div></div>`;
+    <div class="fx-att-h"><div class="l">${T('第 '+a.attempt+' 次','Attempt '+a.attempt)} <span class="fx-tag ${tone}">${esc(tag)}</span></div>
+      <div class="r">${a.duration_sec||0}s · ${files.length} ${T('文件','files')} · ${esc((a.commit||'').slice(0,7))}${promptLink(a)}</div></div>`;
   if(a.error) html+=errorBlock(a.error_code||'blocked',a.error,a.error_hint||'');
   if((a.ci||{}).status&&a.ci.status!=='idle'){
     html+=`<table class="fx-gt"><tr><th style="width:60px">${T('门禁','Gate')}</th><th style="width:70px">${T('结果','Result')}</th><th>${T('观测','Observed')}</th></tr>
@@ -865,6 +871,74 @@ function renderAttempt(a,t,p,ats){
       <div class="fx-diff" id="d${a.attempt}">${diffBody(a)}</div></div>`;
   }
   return html+'</div>';
+}
+function promptLink(a){
+  return ` · <a href="#" class="fx-plink" onclick="openPrompts(${Number(a.attempt)||0});return false;">${T('看提示词','Prompt')}</a>`;
+}
+
+/* ---------- 发给 Agent 的提示词 ---------- */
+const PROMPT_LABEL={analysis:['需求分析','Analysis'],design:['方案设计','Design'],
+  dev:['开发','Build'],review:['Agent 复核','Agent review'],test:['测试','Test']};
+function promptLabelName(label){
+  const m=PROMPT_LABEL[label];
+  return m?T(m[0],m[1]):label;
+}
+function openPrompts(n){
+  S.sheet='prompts';S.promptOpen=true;S.promptRound=Number(n)||0;S.promptRounds=[];S.promptLabel='';
+  render();
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/prompts?attempt=${S.promptRound}`)
+    .then(d=>{
+      S.promptRounds=d.prompts||[];
+      const first=(S.promptRounds[0]||{}).items||[];
+      S.promptLabel=(first[0]||{}).label||'';
+      render();
+    })
+    .catch(e=>{S.promptOpen=true;S.promptRounds=[];S.promptLabel='';
+      $('sheet').innerHTML=`<div class="fx-sheet-wrap" onclick="if(event.target===this)closePrompts()"><div class="fx-sheet">
+        <div class="sh"><h2>${T('发给 Agent 的提示词','Prompt sent to the agent')}</h2></div>
+        ${errorBlock(e.code||'error',e.message,e.hint||'')}
+        <div class="sf"><button class="btn" type="button" onclick="closePrompts()">${T('关闭','Close')}</button></div></div></div>`;});
+}
+function closePrompts(){S.sheet=false;S.promptOpen=false;S.promptRounds=[];S.promptLabel='';render();}
+function pickPrompt(label){S.promptLabel=label;render();}
+function copyPromptText(){
+  const txt=(currentPrompt()||{}).text||'';
+  if(!txt){toast(T('这条提示词还没留下内容','No prompt kept for this run'));return;}
+  const done=()=>toast(T('已复制','Copied'));
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(done).catch(()=>fallbackCopy(txt,done));
+  }else{fallbackCopy(txt,done);}
+}
+function fallbackCopy(txt,done){
+  const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);
+  ta.select();try{document.execCommand('copy');done();}catch(e){toast(T('复制失败，请手动选中','Copy failed, select manually'));}
+  document.body.removeChild(ta);
+}
+function currentPrompt(){
+  const items=(S.promptRounds[0]||{}).items||[];
+  return items.find(x=>x.label===S.promptLabel)||items[0]||{};
+}
+function renderPromptsSheet(){
+  if(!S.promptOpen){return '';}
+  const round=S.promptRound;
+  const items=(S.promptRounds[0]||{}).items||[];
+  const cur=currentPrompt();
+  const meta=[cur.agent?('Agent '+cur.agent):'',cur.cwd?('cwd '+cur.cwd):'',
+    cur.chars?(''+cur.chars+' chars'):'',cur.at?fmt(cur.at):''].filter(Boolean).join(' · ');
+  const tabs=items.map(it=>`<button class="btn ${it.label===S.promptLabel?'primary':''}" type="button" onclick="pickPrompt('${esc(it.label)}')">${esc(promptLabelName(it.label))}</button>`).join('');
+  return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closePrompts()"><div class="fx-sheet" style="width:880px">
+    <div class="sh"><h2>${T('第 '+round+' 次发给 Agent 的提示词','Attempt '+round+' prompt sent to the agent')}</h2>
+      <div class="sub">${esc(meta||T('提示词还没落盘','Nothing saved yet'))}</div></div>
+    <div class="fx-pre" style="padding:12px 20px 0">
+      ${items.length?`<div style="display:flex;gap:8px;flex-wrap:wrap">${tabs}</div>
+      <pre class="fx-prompt">${esc(cur.text||'')}</pre>`
+      :`<p style="margin:8px 0;color:var(--muted);font-size:13px">${T('这一轮还没有提示词记录：升级后新跑的轮次才会留。','No prompt recorded for this run; only runs after the upgrade keep it.')}</p>`}
+    </div>
+    <div class="sf">
+      ${items.length?`<button class="btn" type="button" onclick="copyPromptText()">${T('复制全文','Copy')}</button>`:''}
+      <button class="btn" type="button" onclick="closePrompts()">${T('关闭','Close')}</button>
+    </div>
+  </div></div>`;
 }
 function diffBody(a){
   const raw=String(a.patch||'');
@@ -1253,6 +1327,7 @@ function boot(){
       if(tid&&pid){
         api('/factory/api/projects/'+encodeURIComponent(pid)).then(d=>{
           S.project=d.project;S.tickets=d.project.tickets||[];openTicket(tid);
+          const pr=q.get('prompt');if(pr!==null&&pr!=='')openPrompts(Number(pr)||0);
         }).catch(e=>sayErr(e));
         return;
       }

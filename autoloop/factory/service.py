@@ -382,6 +382,63 @@ class FactoryService:
         return self.actor_info(actor)["role"] == "owner"
 
     # ---------------- Agent 调用 ----------------
+    def _save_prompt(self, pid: str, tid: str, n: int, label: str, prompt: str,
+                     agent: str, cwd: str) -> None:
+        """把实际发给 Agent 的提示词原样落盘，方便事后排查；失败不影响执行。"""
+        try:
+            folder = self.store.attempt_dir(pid, tid, n) / "prompts"
+            folder.mkdir(parents=True, exist_ok=True)
+            name = "".join(ch for ch in str(label or "") if ch.isalnum() or ch in "_-") or "prompt"
+            self.store.write_text(folder / f"{name}.md", prompt)
+            index = folder / "index.json"
+            rows: list = []
+            if index.is_file():
+                try:
+                    rows = list(json.loads(index.read_text(encoding="utf-8")) or [])
+                except ValueError:
+                    rows = []
+            rows = [r for r in rows if str(r.get("label") or "") != name]
+            rows.append({"label": name, "at": clock.now_iso(), "agent": agent or "",
+                         "cwd": cwd or "", "chars": len(prompt),
+                         "bytes": len(prompt.encode("utf-8"))})
+            self.store.write_text(index, json.dumps(rows, ensure_ascii=False, indent=2))
+        except Exception as exc:  # noqa: BLE001 - 留证失败不能拖垮流水线
+            warn("factory", "提示词留证失败", ticket=tid, attempt=n, label=label,
+                 detail=str(exc)[:200])
+
+    def ticket_prompts(self, pid: str, tid: str, attempt: int = 0) -> dict:
+        """回读每轮发给 Agent 的提示词；attempt=0 表示全部轮次。"""
+        rounds = []
+        for row in self.store.list_attempts(pid, tid):
+            n = _int(row.get("attempt") or 0)
+            if attempt and n != attempt:
+                continue
+            folder = self.store.attempt_dir(pid, tid, n) / "prompts"
+            if not folder.is_dir():
+                continue
+            meta: dict = {}
+            index = folder / "index.json"
+            if index.is_file():
+                try:
+                    meta = {str(r.get("label") or ""): r
+                            for r in (json.loads(index.read_text(encoding="utf-8")) or [])}
+                except ValueError:
+                    meta = {}
+            items = []
+            for path in sorted(folder.glob("*.md")):
+                try:
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                info = dict(meta.get(path.stem) or {})
+                info.pop("label", None)
+                info.update({"label": path.stem, "text": text[:200000]})
+                items.append(info)
+            if items:
+                rounds.append({"attempt": n, "stage": str(row.get("stage") or ""),
+                               "status": str(row.get("status") or ""), "items": items})
+        return {"prompts": rounds}
+
     def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "",
                timeout: int = 0) -> dict:
         cancel = getattr(_TL, "cancel", None)
@@ -1054,8 +1111,11 @@ class FactoryService:
 
             if stage in DOC_STAGES:
                 # 文档阶段只读仓库：不开分支、不落提交，产物是一份给人复核的 Markdown
+                doc_prompt = self._doc_prompt(ticket, project, stage, n)
+                self._save_prompt(pid, tid, n, stage, doc_prompt,
+                                  project.get("agent") or "", repo)
                 result = self._agent(
-                    self._doc_prompt(ticket, project, stage, n), repo,
+                    doc_prompt, repo,
                     f"factory_{tid}_{stage}_{n}", agent=project.get("agent") or "")
                 attempt["agent_ok"] = bool(result.get("ok"))
                 attempt["agent_error"] = result.get("error") or ""
@@ -1257,8 +1317,10 @@ class FactoryService:
         attempt["start_sha"] = start_sha
         attempt["continued_from"] = start_sha if start_sha != base_sha else ""
 
+        dev_prompt = self._impl_prompt(ticket, project, n, attempt["continued_from"])
+        self._save_prompt(pid, tid, n, "dev", dev_prompt, project.get("agent") or "", repo)
         result = self._agent(
-            self._impl_prompt(ticket, project, n, attempt["continued_from"]), repo,
+            dev_prompt, repo,
             f"factory_{tid}_{n}", agent=project.get("agent") or "")
         attempt["agent_ok"] = bool(result.get("ok"))
         attempt["agent_error"] = result.get("error") or ""
@@ -1587,6 +1649,7 @@ class FactoryService:
     def _review(self, project: dict, ticket: dict, patch: str, repo: str,
                 pid: str, tid: str, n: int) -> dict:
         prompt = self._review_prompt(ticket, project, patch)
+        self._save_prompt(pid, tid, n, "review", prompt, project.get("agent") or "", repo)
         result = self._agent(prompt, repo, f"factory_review_{tid}_{n}",
                              agent=project.get("agent") or "")
         raw = str(result.get("output") or "")
