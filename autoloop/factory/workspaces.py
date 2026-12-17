@@ -1,0 +1,313 @@
+"""认出仓库里有哪些「工程」，并且给每个工程配好怎么跑、怎么验。
+
+一个 git 根下面可能并排好几个独立工程（`code/svc-user`、`code/common`…），
+也可能是一棵 aggregator 带一堆 module；工单要落到具体工程上，所以先得把这些
+工程、它们之间的依赖、构建顺序都摸清楚。
+
+只读文件、不执行任何命令——识别过程本身不能有副作用。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+SKIP_DIRS = {".git", ".idea", ".vscode", "node_modules", "target", "build",
+             "dist", "out", "__pycache__", ".gradle", ".mvn", "venv", ".venv"}
+
+MAX_DEPTH = 5
+MAX_POMS = 200
+
+
+def _text(node, tag: str) -> str:
+    """按本地名找子节点文本，忽略 maven 的 xmlns。"""
+    for child in node:
+        if child.tag.split("}")[-1] == tag:
+            return (child.text or "").strip()
+    return ""
+
+
+def _child(node, tag: str):
+    for child in node:
+        if child.tag.split("}")[-1] == tag:
+            return child
+    return None
+
+
+def _pom_info(path: Path) -> dict | None:
+    """解析一个 pom，拿 artifact/依赖/模块/插件这些够用的信息。"""
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError):
+        return None
+    packaging = _text(root, "packaging") or "jar"
+    parent = _child(root, "parent")
+    group = _text(root, "groupId") or (_text(parent, "groupId") if parent is not None else "")
+    artifact = _text(root, "artifactId")
+    modules = []
+    node = _child(root, "modules")
+    for m in (list(node) if node is not None else []):
+        if m.tag.split("}")[-1] == "module" and (m.text or "").strip():
+            modules.append(m.text.strip())
+    deps = []
+    deps_node = _child(root, "dependencies")
+    if deps_node is not None:
+        for dep in deps_node:
+            if dep.tag.split("}")[-1] != "dependency":
+                continue
+            g, a = _text(dep, "groupId"), _text(dep, "artifactId")
+            if g and a:
+                deps.append(f"{g}:{a}")
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    return {
+        "packaging": packaging,
+        "group": group,
+        "artifact": artifact,
+        "modules": modules,
+        "deps": deps,
+        "springBoot": "spring-boot-maven-plugin" in raw or "<artifactId>spring-boot" in raw,
+        "raw": raw,
+    }
+
+
+def _main_class(workdir: Path) -> str:
+    """在 src/main/java 里找带 main 的类，拼出全限定名。"""
+    root = workdir / "src" / "main" / "java"
+    if not root.is_dir():
+        return ""
+    for path in root.rglob("*.java"):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "static void main(" not in text:
+            continue
+        pkg = ""
+        for line in text.splitlines():
+            m = re.match(r"\s*package\s+([\w.]+)\s*;", line)
+            if m:
+                pkg = m.group(1)
+                break
+        stem = path.stem
+        return f"{pkg}.{stem}" if pkg else stem
+    return ""
+
+
+def _server_port(workdir: Path) -> int:
+    """application.properties / yml 里写死的端口；没有就 0（让用户填）。"""
+    for name in ("application.properties", "application.yml", "application.yaml"):
+        for base in ("src/main/resources", "src/test/resources"):
+            path = workdir / base / name
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            m = re.search(r"(?:server\.port|port)\s*[:=]\s*(\d+)", text)
+            if m:
+                return int(m.group(1))
+    return 0
+
+
+def _mvn(path: Path) -> str:
+    """统一用 -f 指到具体 pom，从仓库根执行，不 cd。"""
+    return f"mvn -f {path.as_posix()}"
+
+
+def _maven_workspace(repo: Path, pom: Path, info: dict) -> dict:
+    rel = pom.parent.relative_to(repo).as_posix()
+    workdir = pom.parent
+    kind = "lib"
+    run_cmd = ""
+    port = 0
+    main_class = _main_class(workdir)
+    if info["springBoot"]:
+        kind = "service"
+        run_cmd = f"{_mvn(pom.relative_to(repo))} spring-boot:run"
+        port = _server_port(workdir) or 8080
+    elif main_class:
+        kind = "service"
+        run_cmd = (f"{_mvn(pom.relative_to(repo))} compile exec:java "
+                   f"-Dexec.mainClass={main_class}")
+        port = _server_port(workdir) or 8080
+    elif info["packaging"] == "war":
+        kind = "web"
+    checks = [{"id": "C1", "type": "command",
+               "cmd": f"{_mvn(pom.relative_to(repo))} -q test", "target": "退出码 0"}]
+    if kind in {"service", "web"}:
+        checks.append({"id": "C2", "type": "command",
+                       "cmd": f"{_mvn(pom.relative_to(repo))} -q -DskipTests package",
+                       "target": "退出码 0"})
+    return {
+        "path": rel,
+        "name": info["artifact"] or workdir.name,
+        "kind": kind,
+        "stack": "maven",
+        "group": info["group"],
+        "artifact": info["artifact"],
+        "runCmd": run_cmd,
+        "port": port,
+        "checks": checks,
+        "dependsOn": [],
+        "source": "rule",
+    }
+
+
+def _node_workspace(repo: Path, pkg: Path) -> dict:
+    rel = pkg.parent.relative_to(repo).as_posix()
+    try:
+        data = json.loads(pkg.read_text(encoding="utf-8", errors="replace"))
+    except ValueError:
+        data = {}
+    scripts = data.get("scripts") or {}
+    script = next((s for s in ("dev", "start", "serve") if s in scripts), "")
+    return {
+        "path": rel or ".",
+        "name": str(data.get("name") or pkg.parent.name),
+        "kind": "service" if script else "lib",
+        "stack": "node",
+        "runCmd": f"npm --prefix {rel} run {script}" if script else "",
+        "port": 0,
+        "checks": ([{"id": "C1", "type": "command",
+                     "cmd": f"npm --prefix {rel} run build", "target": "退出码 0"}]
+                   if "build" in scripts else []),
+        "dependsOn": [],
+        "source": "rule",
+    }
+
+
+def _walk(repo: Path) -> list[Path]:
+    """找出所有工程清单文件，深度和数量都设上限，别把大仓扫穿。"""
+    found: list[Path] = []
+    base_depth = len(repo.parts)
+    for root, dirs, files in os.walk(repo):
+        root_path = Path(root)
+        depth = len(root_path.parts) - base_depth
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+        if depth >= MAX_DEPTH:
+            dirs[:] = []
+        for name in ("pom.xml", "package.json"):
+            if name in files:
+                found.append(root_path / name)
+                if len(found) >= MAX_POMS:
+                    return found
+    return found
+
+
+def _prune_aggregators(items: list[dict]) -> list[dict]:
+    """aggregator 的模块不再单独列成工程，否则一个仓能刷出几十个「工程」。"""
+    dirs = {it["path"] for it in items}
+    drop = set()
+    for it in items:
+        if it.get("packaging") != "pom" or not it.get("modules"):
+            continue
+        base = Path(it["path"]).as_posix()
+        base = "" if base in {".", ""} else base
+        for module in it["modules"]:
+            target = (Path(base) / module).as_posix() if base else module
+            if target in dirs:
+                drop.add(target)
+    return [it for it in items if it["path"] not in drop]
+
+
+def _link_deps(items: list[dict]) -> None:
+    """同仓内 group:artifact 对得上的，记一条依赖边，用来排构建顺序。"""
+    key = {}
+    for it in items:
+        if it.get("group") and it.get("artifact"):
+            key[f"{it['group']}:{it['artifact']}"] = it["path"]
+    for it in items:
+        for dep in it.get("_deps") or []:
+            target = key.get(dep)
+            if target and target != it["path"]:
+                it["dependsOn"].append(target)
+
+
+def build_order(items: list[dict]) -> list[str]:
+    """拓扑序：被依赖的先装。有环就按原顺序排，不报错。"""
+    paths = [it["path"] for it in items]
+    edges = {it["path"]: [d for d in it.get("dependsOn") or [] if d in paths] for it in items}
+    out: list[str] = []
+    seen: set[str] = set()
+    temp: set[str] = set()
+
+    def visit(node: str) -> None:
+        if node in seen:
+            return
+        if node in temp:
+            return
+        temp.add(node)
+        for dep in edges.get(node, []):
+            visit(dep)
+        temp.discard(node)
+        seen.add(node)
+        out.append(node)
+
+    for path in paths:
+        visit(path)
+    return out
+
+
+def detect(repo: str, limit: int = MAX_POMS) -> dict:
+    """扫一个仓库，返回工程清单 + 构建顺序 + 说明。"""
+    root = Path(repo).expanduser()
+    if not root.is_dir():
+        return {"workspaces": [], "order": [], "notes": ["仓库路径不存在或不是目录"]}
+    notes: list[str] = []
+    items: list[dict] = []
+    for path in _walk(root)[:limit]:
+        if path.name == "pom.xml":
+            info = _pom_info(path)
+            if not info:
+                notes.append(f"{path.relative_to(root).as_posix()} 解析失败，跳过")
+                continue
+            item = _maven_workspace(root, path, info)
+            item["packaging"] = info["packaging"]
+            item["modules"] = info["modules"]
+            item["_deps"] = info["deps"]
+            items.append(item)
+        else:
+            pkg = path.parent
+            if any(part in SKIP_DIRS for part in pkg.relative_to(root).parts):
+                continue
+            item = _node_workspace(root, path)
+            if item["path"] == ".":
+                item["path"] = "."
+            items.append(item)
+
+    items = _prune_aggregators(items)
+    _link_deps(items)
+    for it in items:
+        it.pop("_deps", None)
+        it.pop("modules", None)
+    order = build_order(items)
+    if not items:
+        notes.append("没找到工程（pom.xml / package.json 都没有）")
+    return {"workspaces": items, "order": order, "notes": notes}
+
+
+def checks_for(items: list[dict]) -> list[dict]:
+    """把各工程的检查合并成一组门禁检查，id 不重复。
+
+    先按构建顺序把「被依赖的库」装一遍：独立工程之间靠 ~/.m2 的 SNAPSHOT 互相
+    找对象，不先装，服务工程的门禁必然报「Could not find artifact」。
+    """
+    out: list[dict] = []
+    depended = {dep for it in items for dep in it.get("dependsOn") or []}
+    for path in build_order(items):
+        it = next((x for x in items if x["path"] == path), None)
+        if not it or it.get("stack") != "maven" or path not in depended:
+            continue
+        out.append({"id": f"{path}::install".replace("/", "-"), "type": "command",
+                    "cmd": f"mvn -f {path}/pom.xml -q -DskipTests install",
+                    "target": "退出码 0"})
+    for it in items:
+        for check in it.get("checks") or []:
+            cid = f"{it['path']}::{check.get('id') or 'C1'}".replace("/", "-")
+            out.append({"id": cid, "type": check.get("type") or "command",
+                        "cmd": check.get("cmd") or "", "target": check.get("target") or "退出码 0"})
+    return out

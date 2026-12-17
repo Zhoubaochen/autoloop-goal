@@ -155,6 +155,110 @@ def _int(value, default: int = 0) -> int:
         return default
 
 
+
+def _split_patch(patch: str) -> list[str]:
+    """按 git diff 的文件边界切段。"""
+    if not patch.strip():
+        return []
+    out: list[str] = []
+    chunk: list[str] = []
+    for line in patch.splitlines(keepends=True):
+        if line.startswith("diff --git ") and chunk:
+            out.append("".join(chunk))
+            chunk = []
+        chunk.append(line)
+    if chunk:
+        out.append("".join(chunk))
+    return out
+
+
+def _patch_file(section: str) -> dict | None:
+    """从一段补丁里取路径与增删行数。"""
+    head = section.splitlines()[:1]
+    if not head:
+        return None
+    match = re.match(r"diff --git a/(.+?) b/(.+)$", head[0])
+    if not match:
+        return None
+    path = match.group(2).strip()
+    add = sum(1 for line in section.splitlines()
+              if line.startswith("+") and not line.startswith("+++"))
+    dele = sum(1 for line in section.splitlines()
+               if line.startswith("-") and not line.startswith("---"))
+    if "new file mode" in section:
+        status = "added"
+    elif "deleted file mode" in section:
+        status = "deleted"
+    else:
+        status = "modified"
+    return {"path": path, "add": add, "del": dele, "status": status}
+
+
+def _normalise_refs(raw) -> list[str]:
+    """参考材料：仓库内的相对目录/文件。给了就默认不全量扫仓库，让 Agent 只读这些。"""
+    out: list[str] = []
+    if isinstance(raw, str):
+        raw = [x for x in raw.replace("，", ",").split(",")]
+    if not isinstance(raw, list):
+        return out
+    for item in raw:
+        raw_path = str(item or "").strip().replace("\\", "/")
+        # 绝对路径必须在这一步拦掉：先 strip("/") 会把 /etc/passwd 变成 etc/passwd
+        if raw_path.startswith("/") or ":" in raw_path[:3]:
+            continue
+        path = raw_path.strip("/")
+        if not path or len(path) > 200:
+            continue
+        if any(part in {"..", ""} for part in path.split("/")):
+            continue
+        if path not in out:
+            out.append(path)
+    return out[:20]
+
+
+def _normalise_workspaces(raw) -> list[dict]:
+    """项目里的工程清单：脏数据一律丢掉，不让它进到页面上。"""
+    out: list[dict] = []
+    if not isinstance(raw, list):
+        return out
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        raw_path = str(item.get("path") or "").strip().replace("\\", "/")
+        if raw_path.startswith("/") or ":" in raw_path[:3]:
+            continue
+        path = raw_path.strip("/")
+        if not path or path.startswith("..") or "/../" in path or ":" in path[:3]:
+            continue
+        if any(part in {"..", ""} for part in path.split("/")):
+            continue
+        checks = []
+        for i, check in enumerate(item.get("checks") or [], 1):
+            if not isinstance(check, dict):
+                continue
+            cmd = str(check.get("cmd") or "").strip()
+            if not cmd:
+                continue
+            checks.append({"id": str(check.get("id") or f"C{i}"),
+                           "type": str(check.get("type") or "command"),
+                           "cmd": cmd,
+                           "target": str(check.get("target") or "退出码 0")})
+        out.append({
+            "path": path,
+            "name": str(item.get("name") or path.split("/")[-1])[:80],
+            "kind": str(item.get("kind") or "unknown")[:20],
+            "stack": str(item.get("stack") or "")[:20],
+            "group": str(item.get("group") or "")[:120],
+            "artifact": str(item.get("artifact") or "")[:120],
+            "runCmd": str(item.get("runCmd") or "")[:500],
+            "port": _int(item.get("port") or 0),
+            "checks": checks,
+            "dependsOn": [str(d) for d in (item.get("dependsOn") or []) if isinstance(d, str)],
+            "source": str(item.get("source") or "user")[:10],
+        })
+    return out
+
+
 # 本进程里「正在跑」的轮次。键是 (root, 项目, 工单) → 线程。
 # 进程活着时线程也就活着；进程一死这张表跟着消失，正好用来判断盘上的
 # implementing / running 是「真在跑」还是「上一进程留下的尸体」。
@@ -602,6 +706,189 @@ class FactoryService:
                                "items": files})
         return {"outputs": rounds}
 
+    # ---------------- 代码视图：不打开 IDE 也能看完改动 ----------------
+    _CODE_MAX = 512 * 1024
+    _SECRET_NAMES = {".env", ".env.local", ".npmrc", ".netrc", ".git-credentials"}
+
+    def detect_workspaces(self, repo: str) -> dict:
+        """读仓库认出工程清单。只读文件，不执行命令，不写盘。"""
+        from . import workspaces as ws
+
+        path = str(repo or "").strip()
+        if not path:
+            raise _err("repo_empty", "仓库路径不能为空", "先填仓库路径再识别")
+        root = Path(path).expanduser()
+        if not root.is_dir():
+            raise _err("repo_missing", f"「{path}」不存在或不是目录",
+                       "确认路径（要绝对路径）再试", 404)
+        data = ws.detect(str(root))
+        data["checks"] = ws.checks_for(data["workspaces"])
+        return data
+
+    def _pick_attempt_row(self, pid: str, tid: str, attempt: int) -> dict:
+        rows = self.store.list_attempts(pid, tid)
+        if not rows:
+            raise _err("no_attempt", "这张工单还没跑过，没有代码可看", "先开工再来看", 404)
+        if attempt:
+            rows = [r for r in rows if _int(r.get("attempt")) == attempt]
+            if not rows:
+                raise _err("attempt_missing", f"没有第 {attempt} 轮", "刷新之后再试", 404)
+        return rows[-1]
+
+    def _view_repo(self, project: dict, ticket: dict) -> str:
+        """看代码用的仓库：优先工单自己的副本，没有就退回基线仓。"""
+        work = self._work_path(project, ticket)
+        if gitops.is_repo(work):
+            return work
+        repo = str(project.get("repo") or "")
+        if gitops.is_repo(repo):
+            return repo
+        raise _err("repo_missing", "仓库不可用，看不了代码",
+                   "先在详情页点「复制」把工作副本建出来", 404)
+
+    @staticmethod
+    def _safe_path(raw: str) -> str:
+        """只接受仓库内的相对路径：绝对路径、..、盘符、反斜杠一律拒。"""
+        path = str(raw or "").strip().replace("\\", "/")
+        if not path or path.startswith("/") or ":" in path[:3]:
+            raise _err("path_invalid", "文件路径不合法", "传仓库内的相对路径", 400)
+        parts = [p for p in path.split("/") if p not in {"", "."}]
+        if any(p == ".." for p in parts) or not parts:
+            raise _err("path_invalid", "文件路径不合法", "不能包含 ..", 400)
+        return "/".join(parts)
+
+    def ticket_tree(self, pid: str, tid: str, attempt: int = 0) -> dict:
+        """这一轮改了哪些文件、每个文件增删多少行。数据来自落盘的 diff.patch。"""
+        project = self.store.load_project(pid)
+        ticket = self.store.load_ticket(pid, tid)
+        if not project or not ticket:
+            raise _err("ticket_missing", "工单不存在", "刷新列表", 404)
+        row = self._pick_attempt_row(pid, tid, attempt)
+        n = _int(row.get("attempt"))
+        folder = self.store.attempt_dir(pid, tid, n)
+        patch = ""
+        try:
+            patch = (folder / "diff.patch").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            patch = ""
+        files = []
+        for section in _split_patch(patch):
+            info = _patch_file(section)
+            if info:
+                files.append(info)
+        if not files:
+            # 没有补丁（分析/设计段）就退回 attempt 里记的改动清单
+            for path in row.get("changes") or []:
+                if isinstance(path, str):
+                    files.append({"path": path, "add": 0, "del": 0, "status": "modified"})
+        return {"attempt": n, "stage": str(row.get("stage") or ""),
+                "commit": str(row.get("commit") or ""),
+                "stat": str(row.get("diffstat") or ""),
+                "files": files}
+
+    def ticket_diff(self, pid: str, tid: str, path: str, attempt: int = 0) -> dict:
+        """单个文件的补丁片段。"""
+        row = self._pick_attempt_row(pid, tid, attempt)
+        n = _int(row.get("attempt"))
+        clean = self._safe_path(path) if path else ""
+        folder = self.store.attempt_dir(pid, tid, n)
+        try:
+            patch = (folder / "diff.patch").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            patch = ""
+        if not patch:
+            raise _err("no_patch", f"第 {n} 轮没有补丁（{row.get('stage')} 段）",
+                       "文档段本来就不改代码", 404)
+        if not clean:
+            return {"attempt": n, "path": "", "text": patch[:200000],
+                    "truncated": len(patch) > 200000}
+        for section in _split_patch(patch):
+            info = _patch_file(section)
+            if info and info["path"] == clean:
+                return {"attempt": n, "path": clean, "text": section,
+                        "truncated": False, **info}
+        raise _err("file_not_in_diff", f"这一轮没改过 {clean}", "看看左边的文件列表", 404)
+
+    def ticket_file(self, pid: str, tid: str, path: str, attempt: int = 0) -> dict:
+        """某个文件在该轮提交时的完整内容：diff 看不过瘾时能上下翻全文。"""
+        project = self.store.load_project(pid)
+        ticket = self.store.load_ticket(pid, tid)
+        if not project or not ticket:
+            raise _err("ticket_missing", "工单不存在", "刷新列表", 404)
+        row = self._pick_attempt_row(pid, tid, attempt)
+        n = _int(row.get("attempt"))
+        clean = self._safe_path(path)
+        commit = str(row.get("commit") or "")
+        repo = self._view_repo(project, ticket)
+        text = ""
+        marker = "commit"
+        if commit and gitops.commit_exists(repo, commit):
+            proc = subprocess.run(["git", "-C", repo, "show", f"{commit}:{clean}"],
+                                  capture_output=True, text=True, timeout=60,
+                                  encoding="utf-8", errors="replace")
+            if proc.returncode != 0:
+                raise _err("file_missing", f"这次提交里没有 {clean}",
+                           "文件可能被删了，或路径写错", 404)
+            text = proc.stdout
+        else:
+            base = str(row.get("base_sha") or "")
+            marker = "base"
+            if not base:
+                raise _err("no_commit", f"第 {n} 轮还没有提交", "等这一轮跑完再看", 404)
+            proc = subprocess.run(["git", "-C", repo, "show", f"{base}:{clean}"],
+                                  capture_output=True, text=True, timeout=60,
+                                  encoding="utf-8", errors="replace")
+            if proc.returncode != 0:
+                raise _err("file_missing", f"基线里没有 {clean}", "路径写错了吧", 404)
+            text = proc.stdout
+        if "\x00" in text[:4096]:
+            raise _err("binary_file", f"{clean} 是二进制文件", "二进制不预览", 415)
+        if clean.split("/")[-1] in self._SECRET_NAMES:
+            text = "\n".join(
+                line.split("=")[0] + "=******" if "=" in line else line
+                for line in text.splitlines())
+        truncated = len(text) > self._CODE_MAX
+        return {"attempt": n, "path": clean, "commit": commit, "ref": marker,
+                "text": text[:self._CODE_MAX], "truncated": truncated,
+                "lines": text[:self._CODE_MAX].count("\n") + 1}
+
+    def ticket_gate_log(self, pid: str, tid: str, attempt: int = 0,
+                        check: str = "") -> dict:
+        """门禁的完整输出：卡片上只放一行观测，真要排查得能翻全文。"""
+        row = self._pick_attempt_row(pid, tid, attempt)
+        n = _int(row.get("attempt"))
+        folder = self.store.attempt_dir(pid, tid, n)
+        text, source = "", ""
+        for name in ("checks.log", "verify.log"):
+            try:
+                text = (folder / name).read_text(encoding="utf-8", errors="replace")
+                source = name
+                break
+            except OSError:
+                continue
+        if not text:
+            raise _err("no_gate_log", f"第 {n} 轮没有门禁日志",
+                       "这一轮没跑门禁，或门禁还没结束", 404)
+        sections = []
+        cur = None
+        for line in text.splitlines(True):
+            if line.startswith("===== "):
+                head = line[6:].strip().split()
+                cid = head[0] if head else "?"
+                status = head[1] if len(head) > 1 else ""
+                cur = {"id": cid, "status": status, "body": ""}
+                sections.append(cur)
+            if cur is not None:
+                cur["body"] += line
+            elif not sections:
+                sections.append({"id": "", "status": "", "body": line})
+        picked = [s for s in sections if s["id"] == check] if check else sections
+        body = "".join(s["body"] for s in picked) if check else text
+        limit = 400_000
+        return {"attempt": n, "check": check, "source": source,
+                "sections": [{"id": s["id"], "status": s["status"]} for s in sections if s["id"]],
+                "text": body[:limit], "truncated": len(body) > limit}
+
     def ticket_prompts(self, pid: str, tid: str, attempt: int = 0) -> dict:
         """回读每轮发给 Agent 的提示词；attempt=0 表示全部轮次。"""
         rounds = []
@@ -689,6 +976,9 @@ class FactoryService:
         repo_abs = str(Path(repo).expanduser().resolve())
         base = str(body.get("baseBranch") or "").strip() or gitops.current_branch(repo_abs)
         checks = GoalStore.normalise_checks(body.get("checks")) if body.get("checks") else []
+        workspaces = _normalise_workspaces(body.get("workspaces"))
+        refs = _normalise_refs(body.get("refPaths"))
+        ref_note = str(body.get("refNote") or "").strip()[:4000]
         agent = str(body.get("agent") or "").strip()
         if agent and agent not in self.agents and agent != self.agent_name:
             raise _err("agent_unknown", f"没有这个 Agent：{agent}",
@@ -701,6 +991,8 @@ class FactoryService:
         project = {
             "id": pid, "name": name, "repo": repo_abs, "baseBranch": base,
             "checks": checks,
+            "workspaces": workspaces,
+            "refPaths": refs, "refNote": ref_note,
             # requireReview 是「Agent 复核」（机器复核），requireHumanReview 是「他人复核」（第二个人）
             "requireReview": bool(body.get("requireReview", True)),
             "requireHumanReview": bool(body.get("requireHumanReview", False)),
@@ -768,6 +1060,12 @@ class FactoryService:
         if "checks" in body:
             raw = body.get("checks") or []
             patch["checks"] = GoalStore.normalise_checks(raw) if raw else []
+        if "workspaces" in body:
+            patch["workspaces"] = _normalise_workspaces(body.get("workspaces"))
+        if "refPaths" in body:
+            patch["refPaths"] = _normalise_refs(body.get("refPaths"))
+        if "refNote" in body:
+            patch["refNote"] = str(body.get("refNote") or "").strip()[:4000]
         project.update(patch)
         project["updated_at"] = _now()
         info("factory", "项目已更新", project=pid, fields=",".join(sorted(patch)))
@@ -2053,6 +2351,19 @@ class FactoryService:
         return ("\n人工补充的需求点（后补的，优先于上面原文，必须处理）：\n"
                 + "\n".join(lines) + "\n")
 
+    @staticmethod
+    def _ref_block(project: dict) -> str:
+        """把项目的参考材料和提示词拼成一段，三处 prompt 共用。"""
+        paths = [p for p in (project.get("refPaths") or []) if p]
+        note = str(project.get("refNote") or "").strip()
+        if not paths and not note:
+            return ""
+        lines = ["\n参考材料（先读这些，不要全仓扫）："]
+        lines += [f"- {p}" for p in paths]
+        if note:
+            lines += ["这样用它们：" + note]
+        return "\n".join(lines) + "\n"
+
     def _doc_prompt(self, ticket: dict, project: dict, stage: str, n: int) -> str:
         ac = "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) or "- （无显式验收条件）"
         gate = ticket.get("gate") or {}
@@ -2071,7 +2382,7 @@ class FactoryService:
             f"（工单累计第 {n} 次）。\n"
             f"仓库：{project.get('repo')}（基线分支 {project.get('baseBranch')}）。\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
-            f"验收条件：\n{ac}\n{self._addendum_block(ticket)}{prev_note}{rw_note}\n"
+            f"验收条件：\n{ac}\n{self._ref_block(project)}{self._addendum_block(ticket)}{prev_note}{rw_note}\n"
         )
         tail = ("\n只输出这份文档本身（Markdown），不要寒暄、不要复述任务、不要改代码、"
                 "不要执行 git 命令。文档会被人工复核，写不实的内容会被退回。")
@@ -2114,7 +2425,10 @@ class FactoryService:
                 timeout=self.check_timeout + 30, encoding="utf-8", errors="replace",
             )
             code = proc.returncode
-            tail = ((proc.stdout or "") + (proc.stderr or ""))[-1500:]
+            full = (proc.stdout or "") + (proc.stderr or "")
+            # 完整输出落盘：卡片里只放尾巴，真要排查得能翻全文
+            self.store.write_text(folder / "verify.log", full[-4_000_000:])
+            tail = full[-1500:]
         except subprocess.TimeoutExpired:
             return {"status": "fail", "verdict": f"门禁超时（>{self.check_timeout}s）",
                     "checks": [], "duration_sec": round(time.monotonic() - started, 1)}
@@ -2472,7 +2786,7 @@ class FactoryService:
             f"{where}{cont}\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
             f"验收条件（由独立脚本判定，不要自己宣称通过）：\n{ac}\n"
-            f"{self._addendum_block(ticket)}{design_block}{prev}\n"
+            f"{self._ref_block(project)}{self._addendum_block(ticket)}{design_block}{prev}\n"
             "只改仓库里的代码来满足工单，不要执行 git 命令（提交和开分支由工厂负责），"
             "不要改门禁脚本，不要伪造日志或结果。完成后用三句话说明改了哪些文件、"
             "如何对应验收条件、还有什么风险。"

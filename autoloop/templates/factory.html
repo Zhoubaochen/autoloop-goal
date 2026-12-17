@@ -104,6 +104,10 @@
 .fx-now .dot.bad{background:#B9614F}
 .fx-now .k{color:var(--muted)}
 .fx-now .run-btn{margin-left:auto;flex:none}
+.fx-gt tr.gl{cursor:pointer}
+.fx-gt tr.gl:hover td{background:#F7F8FA}
+.fx-gt tr.gl:hover .lk{color:var(--blue)}
+.fx-gt .lk{color:var(--muted);font-size:12px;text-align:right;white-space:nowrap}
 .fx-gate{display:flex;gap:10px;align-items:center;padding:12px 14px;border-top:1px solid var(--line);background:#FCF6EC;flex-wrap:wrap}
 .fx-gate .lbl{font-size:13px;font-weight:500;flex:none}
 .fx-gate input{flex:1 1 240px;height:32px;font-size:13px;padding:0 10px;border:1px solid var(--line-strong);border-radius:2px;background:#fff;color:var(--ink);font-family:inherit}
@@ -272,6 +276,44 @@
 .fx-sheet:focus-within{outline:none}
 .fx-sheet-wrap:focus-within .fx-sheet{box-shadow:0 0 0 2px rgba(51,112,255,.12)}
 .fx-pill b{font:11.5px 'Fragment Mono',monospace;opacity:.65;margin-left:4px}
+
+/* ---------- 代码视图：左边文件、右边 diff / 全文 ---------- */
+.fx-code{display:grid;grid-template-columns:240px minmax(0,1fr);border-top:1px solid var(--line)}
+.fx-code.solo{grid-template-columns:1fr}
+.fx-fl{max-height:540px;overflow:auto;border-right:1px solid var(--line)}
+.fx-fl .it{display:flex;gap:8px;align-items:center;padding:7px 12px;font:12px "Fragment Mono",monospace;cursor:pointer;border-bottom:1px solid var(--line)}
+.fx-fl .it:hover{background:#FAFBFC}
+.fx-fl .it.on{background:var(--blue-soft)}
+.fx-fl .it .p{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-fl .it .a{color:#12805C;flex:none}
+.fx-fl .it .d{color:#C0392B;flex:none}
+.fx-fl .it .st{flex:none;font-size:10.5px;color:var(--muted);font-family:"Fragment Mono",monospace}
+.fx-diff{max-height:540px;overflow:auto;font:12px/1.6 "Fragment Mono",monospace;background:#fff}
+.fx-diff .ln{display:flex;gap:12px;padding:0 14px;white-space:pre}
+.fx-diff .ln .g{flex:none;width:38px;text-align:right;color:#B0B7C3;user-select:none;font-size:11px}
+.fx-diff .ln .t{white-space:pre}
+.fx-diff .ln.add{background:#EDF8F1}
+.fx-diff .ln.del{background:#FDEEEE}
+.fx-diff .ln.hunk{color:#5A6B85;background:#F5F8FC}
+.fx-diff .ln.head{color:#8A94A6}
+.fx-diff .ln.code{background:#fff}
+.fx-code-tools{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.fx-code-tools .seg{display:flex;border:1px solid var(--line-strong);border-radius:2px;overflow:hidden}
+.fx-code-tools .seg button{border:0;background:#fff;padding:4px 10px;font-size:12px;cursor:pointer;color:var(--ink)}
+.fx-code-tools .seg button.on{background:var(--blue-soft);color:var(--blue-deep)}
+/* ---------- 工程清单 ---------- */
+.fx-ws{margin-top:10px;border:1px solid var(--line);border-radius:2px}
+.fx-ws .hd{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.fx-ws table{width:100%;border-collapse:collapse}
+.fx-ws th{font:11px "Fragment Mono",monospace;letter-spacing:.5px;text-transform:uppercase;color:var(--muted);text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.fx-ws td{padding:4px 10px;border-bottom:1px solid var(--line);font-size:12px;vertical-align:middle}
+.fx-ws tr:last-child td{border-bottom:0}
+.fx-ws .p{font:12px "Fragment Mono",monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fx-ws input{width:100%;font:12px "Fragment Mono",monospace;border:1px solid transparent;background:transparent;padding:3px 5px;border-radius:2px;color:var(--ink)}
+.fx-ws input:hover{border-color:var(--line)}
+.fx-ws input:focus{border-color:var(--line-strong);outline:none;background:#fff}
+.fx-ws .k{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.fx-ws .k.svc{color:var(--blue-deep)}
 </style>
 </head>
 <body>
@@ -310,6 +352,20 @@
         <label>他人复核</label>
         <select id="pHumanReview"><option value="0">不要求（作者可自行合并）</option><option value="1">要求（合并前需他人批准）</option></select>
         <label>门禁检查</label><input id="pChecks" placeholder="python -m pytest -q|退出码 0">
+        <label style="grid-column:1/-1;margin-top:6px">${T('参考材料（可选）','Reference material (optional)')}</label>
+        <div style="grid-column:1/-1">
+          <input id="pRefPaths" placeholder="${T('仓内目录或文件，逗号分隔，如 docs/design, api/spec','paths inside the repo, comma separated, e.g. docs/design, api/spec')}">
+          <textarea id="pRefNote" rows="3" style="margin-top:8px;width:100%" placeholder="${T('给 Agent 的提示：这些材料怎么用、重点看哪部分','Tell the agent how to use them')}"></textarea>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px">${T('给了就只读这些，不全仓扫；留空由 Agent 自己判断','If set, the agent reads only these instead of scanning the repo')}</div>
+        </div>
+        <label style="grid-column:1/-1;margin-top:6px">${T('工程','Workspaces')}</label>
+        <div style="grid-column:1/-1">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+            <span style="font-size:12px;color:var(--muted)">一个仓里多个工程时，每个工程有自己的启动命令、端口和检查；工单按工程跑</span>
+            <button class="btn" type="button" id="pWsScan" onclick="scanWorkspaces(this)">识别工程</button>
+          </div>
+          <div id="pWsBox"></div>
+        </div>
       </div>
       <div style="margin-top:14px;display:flex;gap:8px">
         <button class="btn primary" type="button" onclick="saveProject()">保存</button>
@@ -351,6 +407,7 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   promptOpen:false,promptRound:0,promptRounds:[],promptLabel:'',
   /* 通知 / 撤销 / 焦点归还：都不进 URL，纯前端状态 */
   seen:{},badge:0,undo:null,sheetReturn:null,outOpen:false,outRound:0,outRounds:[],outName:'',
+  ws:[], tree:null, treeAt:0, pick:'', codeMode:'diff', codeText:'', codeNote:'',
   loading:{projects:true,tickets:false,issues:false}};
 const LABEL={queued:'未开工',waiting:'排队中',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',cancelled:'已终止',
   awaiting_gate:'待人工复核',
@@ -456,17 +513,21 @@ function sheetSig(){
     (S.promptRounds||[]).length,(S.outRounds||[]).length,
     (S.issues||[]).map(x=>(x.id||'')+':'+(x.status||'')).join(','),
     (S.prechecks||[]).map(r=>r.ok?'1':'0').join(''),
+    S.gateAttempt||0,S.gateCheck||'',
+    S.gateLog?('log'+String((S.gateLog||{}).text||'').length):'',
+    S.gateErr?('err'+(S.gateErr.code||S.gateErr.message||'')):'',
     (S.detail||{}).updated_at||'',(S.attach||[]).length].join('|');
 }
 function render(){
   const st=grabState();
+  const codeScroll=$('codePane')?$('codePane').scrollTop:0;
   if(S.view==='projects'){renderProjects();}
   else if(S.view==='dash'){renderDash();}
   else {renderTicket();}
   const ssig=sheetSig();
   if(ssig!==S._sheetSig){
     S._sheetSig=ssig;
-    $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():S.sheet==='ticketEdit'?renderEditSheet():S.sheet==='prompts'?renderPromptsSheet():S.sheet==='outputs'?renderOutputsSheet():renderSheet()):'';
+    $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():S.sheet==='ticketEdit'?renderEditSheet():S.sheet==='prompts'?renderPromptsSheet():S.sheet==='outputs'?renderOutputsSheet():S.sheet==='gatelog'?renderGateLogSheet():renderSheet()):'';
   }
   renderCrumb();
   const sel=$('actorSelect');
@@ -475,6 +536,7 @@ function render(){
   }
   sel.value=S.actor;
   putState(st);
+  const cp=$('codePane'); if(cp&&codeScroll)cp.scrollTop=codeScroll;
   $('actorAvatar').textContent=who(S.actor).slice(0,1);
 }
 function renderCrumb(){
@@ -871,6 +933,7 @@ function renderTicket(){
       <button class="btn primary" type="button" onclick="openSheet()" ${(te.status==='merged'||te.status==='awaiting_gate'||running||te.status!=='ready_to_merge')?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
     </div></div>
   ${renderFlow(te,p)}
+  ${codeBlock(te,ats,scope)}
   <div class="fx-cols">
     <div class="fx-card" id="rounds"><div class="fx-ch"><h2>${T('轮次','Attempts')}${scope==='*'?'':` · ${esc(stageName(scope))}`}</h2>
       <span style="font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:center">
@@ -889,8 +952,173 @@ function renderTicket(){
         ${attachBlock()}
       </div></div>
   </div>`;
+  setTimeout(()=>ensureTree(codeAttempt(ats,scope)),0);
 }
 /* 工单附件：资料落在工单目录、不进仓库；开工前会随提示词一起交给 Agent */
+
+/* ---------- 工程清单（建项目时识别） ---------- */
+function wsSet(i,k,v){ if(!S.ws[i])return; S.ws[i][k]=v; }
+function wsToggle(i,on){ if(!S.ws[i])return; S.ws[i].useChecks=!!on; }
+function wsKind(k){
+  return k==='service'?T('服务','Service'):k==='lib'?T('库','Lib'):k==='web'?T('Web','Web'):T('未知','Unknown');
+}
+function renderWsBox(){
+  const box=$('pWsBox'); if(!box)return;
+  if(!(S.ws||[]).length){
+    box.innerHTML='<div style="padding:10px 0;font-size:12.5px;color:var(--muted)">'
+      +T('还没识别到工程。填好仓库路径点「识别工程」，或者直接在上面手写门禁检查。','No workspace yet. Fill the repo path and hit Scan, or just write checks above.')+'</div>';
+    return;
+  }
+  const rows=S.ws.map((w,i)=>`<tr>
+    <td class="p" title="${esc(w.path)}">${esc(w.path)}${(w.dependsOn||[]).length?`<div class="k">← ${esc((w.dependsOn||[]).join(', '))}</div>`:''}</td>
+    <td class="k ${w.kind==='service'?'svc':''}">${esc(wsKind(w.kind))}</td>
+    <td><input value="${esc(w.runCmd||'')}" placeholder="${w.kind==='lib'?T('库不用起服务','library, nothing to run'):T('填启动命令','run command')}" oninput="wsSet(${i},'runCmd',this.value)"></td>
+    <td style="width:78px"><input value="${w.port||''}" placeholder="-" oninput="wsSet(${i},'port',this.value)"></td>
+    <td style="width:56px;text-align:center"><input type="checkbox" ${w.useChecks===false?'':'checked'} onchange="wsToggle(${i},this.checked)" title="${T('把这个工程的检查并进门禁','include its checks')}"></td>
+  </tr>`).join('');
+  box.innerHTML=`<div class="fx-ws"><div class="hd"><span>${S.ws.length} ${T('个工程','workspaces')}</span>
+    <span>${T('启动命令和端口按工程走，勾选的检查会并进门禁','run cmd & port per workspace; checked checks join the gate')}</span></div>
+    <table><thead><tr><th>${T('工程','Path')}</th><th>${T('类型','Kind')}</th><th>${T('启动命令','Run')}</th><th>${T('端口','Port')}</th><th>${T('门禁','Gate')}</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+function scanWorkspaces(btn){
+  const repo=$('pRepo').value.trim();
+  if(!repo){toast(T('先填仓库路径','Fill the repo path first'));return;}
+  const done=pend(btn,T('读仓库…','Scanning…'));
+  api('/factory/api/detect-workspaces',{method:'POST',body:JSON.stringify({repo})})
+    .then(d=>{
+      S.ws=(d.workspaces||[]).map(w=>({...w,useChecks:true}));
+      renderWsBox();
+      const box=$('pChecks');
+      if(box&&!box.value.trim()&&(d.checks||[]).length){
+        box.value=d.checks.map(c=>`${c.cmd}|${c.target}`).join('\n');
+      }
+      toast((d.workspaces||[]).length
+        ?T('识别到 '+d.workspaces.length+' 个工程','Found '+d.workspaces.length+' workspace(s)')
+        :T('没识别到工程，手写检查也行','No workspace found, write checks manually'));
+      done();
+    })
+    .catch(e=>{done();sayErr(e);});
+}
+
+/* ---------- 代码视图：不打开 IDE 也能看完改动 ---------- */
+function codeAttempt(ats,scope){
+  /* 当前段没有提交（比如站在「合并」）就看最近一次真改过代码的轮次，别显示成空 */
+  const hasCh=a=>(a.changes||[]).length;
+  const last=rows=>rows.length?(Number(rows[rows.length-1].attempt)||0):0;
+  const rows=(scope&&scope!=='*')?ats.filter(a=>a.stage===scope):ats;
+  /* 只有「这一轮真的改了文件」才算有代码：测试段会复用开发段的 commit，
+     单看 commit 会把没补丁的测试轮当成代码轮，页面就显示成空。 */
+  const inRows=rows.filter(hasCh); if(inRows.length)return last(inRows);
+  const anyCh=ats.filter(hasCh); if(anyCh.length)return last(anyCh);
+  const anyCommit=ats.filter(a=>a.commit); if(anyCommit.length)return last(anyCommit);
+  return last(rows);
+}
+function codeBlock(t,ats,scope){
+  const n=codeAttempt(ats,scope);
+  const files=(S.tree&&S.treeAt===n&&S.tree.files)||[];
+  const count=files.length;
+  return `<div class="fx-card" id="code" style="margin-top:14px">
+    <div class="fx-ch"><h2>${T('代码','Code')}
+      ${n?`<span id="codeMeta" style="font-size:12px;color:var(--muted);font-weight:400;margin-left:6px">${codeMeta(n)}</span>`:''}
+    </h2>
+    <div class="fx-code-tools">
+      ${count?`<span class="seg"><button type="button" class="${S.codeMode==='diff'?'on':''}" onclick="setCodeMode('diff')">diff</button>
+      <button type="button" class="${S.codeMode==='file'?'on':''}" onclick="setCodeMode('file')">${T('全文','Full file')}</button></span>`:''}
+      ${S.tree&&S.treeAt===n&&S.tree.stat?`<span style="font-size:11.5px">${esc(String(S.tree.stat).split('\n')[0])}</span>`:''}
+    </div></div>
+    <div class="fx-code ${count?'':'solo'}" id="codeBody">${codeInner(t,ats,n)}</div>
+  </div>`;
+}
+function codeMeta(n){
+  const tree=(S.tree&&S.treeAt===n)?S.tree:null;
+  const files=(tree&&tree.files)||[];
+  const stage=(tree&&tree.stage)?stageName(tree.stage,false)+T(' · ',' · '):'';
+  const commit=(tree&&tree.commit)?' · '+esc(String(tree.commit).slice(0,7)):'';
+  return `${stage}${T('第','round ')}${n}${T(' 轮','')}${commit}${files.length?' · '+files.length+' '+T('个文件','files'):''}`;
+}
+function codeInner(t,ats,n){
+  if(!n)return `<div class="fx-empty">${T('还没跑过，没有代码可看。','Nothing to show yet.')}</div>`;
+  if(!S.tree||S.treeAt!==n)return `<div class="fx-empty">${T('正在读改动…','Loading changes…')}</div>`;
+  const files=S.tree.files||[];
+  if(!files.length){
+    const stage=stageName(S.tree.stage||'');
+    return `<div class="fx-empty">${T('这一轮（'+stage+'）没有改代码，只有文档。','No code changed in '+stage+'.')}</div>`;
+  }
+  const list=files.map(f=>`<div class="it ${S.pick===f.path?'on':''}" onclick="pickFile('${esc(f.path)}')" title="${esc(f.path)}">
+      <span class="p">${esc(f.path)}</span>
+      ${f.add?`<span class="a">+${f.add}</span>`:''}${f.del?`<span class="d">-${f.del}</span>`:''}
+      ${f.status==='added'?`<span class="st">${T('新','new')}</span>`:f.status==='deleted'?`<span class="st">${T('删','del')}</span>`:''}
+    </div>`).join('');
+  return `<div class="fx-fl">${list}</div><div class="fx-diff" id="codePane">${codePane()}</div>`;
+}
+function codePane(){
+  if(!S.pick)return `<div class="fx-empty">${T('左边挑一个文件看改动。','Pick a file to see changes.')}</div>`;
+  if(S.codeNote)return `<div class="fx-empty">${esc(S.codeNote)}</div>`;
+  const text=S.codeText||'';
+  if(!text)return `<div class="fx-empty">${T('正在读…','Loading…')}</div>`;
+  if(S.codeMode==='file'){
+    return text.split('\n').map((l,i)=>`<div class="ln code"><span class="g">${i+1}</span><span class="t">${esc(l)}</span></div>`).join('');
+  }
+  let ln=0;
+  return text.split('\n').map(l=>{
+    let cls='head',g='';
+    if(l.startsWith('@@')){cls='hunk';}
+    else if(l.startsWith('+')&&!l.startsWith('+++')){cls='add';ln++;}
+    else if(l.startsWith('-')&&!l.startsWith('---')){cls='del';ln++;}
+    else if(l.startsWith(' ')){cls='code';ln++;}
+    if(cls==='add'||cls==='del'||cls==='code')g=ln;
+    return `<div class="ln ${cls}"><span class="g">${g}</span><span class="t">${esc(l)||' '}</span></div>`;
+  }).join('');
+}
+function repaintCode(){
+  const box=$('codeBody');
+  if(!box)return;
+  const n=(S.tree&&S.treeAt)||0;
+  const files0=(S.tree&&S.tree.files)||[];
+  box.className='fx-code'+(files0.length?'':' solo');
+  box.innerHTML=codeInner(S.detail||{},S.ats||[],n);
+  const meta=$('codeMeta');
+  if(meta)meta.innerHTML=codeMeta(n);
+  const fin=$('code');
+  if(fin){const h=fin.querySelector('.fx-code-tools');if(h){/* 工具条按钮态跟着重画 */
+    const files=(S.tree&&S.tree.files)||[];
+    h.innerHTML=`${files.length?`<span class="seg"><button type="button" class="${S.codeMode==='diff'?'on':''}" onclick="setCodeMode('diff')">diff</button><button type="button" class="${S.codeMode==='file'?'on':''}" onclick="setCodeMode('file')">${T('全文','Full file')}</button></span>`:''}`;
+  }}
+}
+function ensureTree(n){
+  if(!n||!S.pid||!S.tid)return;
+  if(S.tree&&S.treeAt===n)return;
+  if(S._treeReq===n)return;
+  S._treeReq=n;
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/tree?attempt=${n}`)
+    .then(d=>{
+      S._treeReq=0;
+      S.tree=d; S.treeAt=n;
+      if(!d.files.some(f=>f.path===S.pick)){S.pick=d.files.length?d.files[0].path:'';S.codeText='';}
+      repaintCode();
+      if(S.pick&&!S.codeText)loadCode(S.pick);
+    })
+    .catch(e=>{S._treeReq=0;S.tree={files:[],error:e.message};S.treeAt=n;repaintCode();});
+}
+function loadCode(path){
+  const n=(S.tree&&S.treeAt)||0;
+  if(!n||!path)return;
+  S.codeText=''; S.codeNote='';
+  const mode=S.codeMode==='file'?'file':'diff';
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/${mode}?attempt=${n}&path=${encodeURIComponent(path)}`)
+    .then(d=>{S.codeText=d.text||'';S.codeNote='';repaintCode();})
+    .catch(e=>{S.codeText='';S.codeNote=e.message||'读不到';repaintCode();});
+}
+function pickFile(path){
+  S.pick=path; S.codeText='';
+  repaintCode(); loadCode(path);
+}
+function setCodeMode(mode){
+  S.codeMode=mode; S.codeText='';
+  repaintCode(); loadCode(S.pick);
+}
+
 function fs_(n){
   n=Number(n)||0;
   if(n<1024)return n+' B';
@@ -1078,8 +1306,8 @@ function renderAttempt(a,t,p,ats){
       <div class="r">${a.duration_sec||0}s · ${files.length} ${T('文件','files')} · ${esc((a.commit||'').slice(0,7))}${promptLink(a)}</div></div>`;
   if(a.error) html+=errorBlock(a.error_code||'blocked',a.error,a.error_hint||'');
   if((a.ci||{}).status&&a.ci.status!=='idle'){
-    html+=`<table class="fx-gt"><tr><th style="width:60px">${T('门禁','Gate')}</th><th style="width:70px">${T('结果','Result')}</th><th>${T('观测','Observed')}</th></tr>
-      ${((a.ci.checks||[]).length?a.ci.checks:[{id:'—',status:gateOk?'pass':'fail',observed:obs}]).map(c=>`<tr><td style="font-family:'Fragment Mono',monospace">${esc(c.id)}</td><td>${esc(c.status)}</td><td style="color:var(--muted);font-family:'Fragment Mono',monospace">${esc(c.observed)}</td></tr>`).join('')}
+    html+=`<table class="fx-gt"><tr><th style="width:60px">${T('门禁','Gate')}</th><th style="width:70px">${T('结果','Result')}</th><th>${T('观测','Observed')}</th><th style="width:86px"></th></tr>
+      ${((a.ci.checks||[]).length?a.ci.checks:[{id:'—',status:gateOk?'pass':'fail',observed:obs}]).map(c=>`<tr class="gl" onclick="openGateLog(${Number(a.attempt)||0},'${esc(c.id)}')"><td style="font-family:'Fragment Mono',monospace">${esc(c.id)}</td><td style="color:${c.status==='pass'?'var(--ink)':'#B4453C'}">${esc(c.status)}</td><td style="color:var(--muted);font-family:'Fragment Mono',monospace">${esc(c.observed)}</td><td class="lk">${T('看日志','log')} →</td></tr>`).join('')}
     </table>`;
   }
   const rv=a.review||{};
@@ -1253,6 +1481,41 @@ function renderPromptsSheet(){
     <div class="sf">
       ${items.length?`<button class="btn" type="button" onclick="copyPromptText()">${T('复制全文','Copy')}</button>`:''}
       <button class="btn" type="button" onclick="closePrompts()">${T('关闭','Close')}</button>
+    </div>
+  </div></div>`;
+}
+function openGateLog(n,check){
+  rememberFocus();
+  S.sheet='gatelog';S.gateOpen=true;S.gateAttempt=Number(n)||0;S.gateCheck=check||'';S.gateLog=null;S.gateErr=null;
+  render();
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/gate-log?attempt=${S.gateAttempt}&check=${encodeURIComponent(S.gateCheck)}`)
+    .then(d=>{S.gateLog=d;render();})
+    .catch(e=>{S.gateErr=e||{};render();});
+}
+function closeGateLog(){S.sheet=false;S.gateOpen=false;S.gateLog=null;S.gateErr=null;render();}
+function pickGateCheck(id){openGateLog(S.gateAttempt,id);}
+function copyGateLog(){
+  const txt=(S.gateLog||{}).text||'';
+  if(!txt){toast(T('这条没有输出','No output'));return;}
+  const done=()=>toast(T('已复制','Copied'));
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done).catch(()=>fallbackCopy(txt,done));}
+  else{fallbackCopy(txt,done);}
+}
+function renderGateLogSheet(){
+  if(!S.gateOpen){return '';}
+  const d=S.gateLog||{},err=S.gateErr;
+  const secs=(d.sections||[]);
+  const tabs=secs.map(x=>`<button class="btn ${x.id===S.gateCheck?'primary':''}" type="button" onclick="pickGateCheck('${esc(x.id)}')">${esc(x.id)} <span style="opacity:.6">${esc(x.status)}</span></button>`).join('');
+  return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeGateLog()"><div class="fx-sheet" style="width:960px">
+    <div class="sh"><h2>${esc(roundTitle(S.gateAttempt,'「{s}」第 {r} 轮 · 门禁完整输出','[{s}] round {r} · full gate log'))}</h2>
+      <div class="sub">${err?esc(err.message||''):`${esc(d.source||'')}${d.check?(' · '+esc(d.check)):''}${d.truncated?' · '+T('已截断','truncated'):''}`}</div></div>
+    <div class="fx-pre" style="padding:12px 20px 0">
+      ${err?errorBlock(err.code||'error',err.message,err.hint||''):`${secs.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${tabs}</div>`:''}
+      <pre class="fx-prompt">${esc(d.text||'')}</pre>`}
+    </div>
+    <div class="sf">
+      ${(!err&&d.text)?`<button class="btn" type="button" onclick="copyGateLog()">${T('复制全文','Copy')}</button>`:''}
+      <button class="btn" type="button" onclick="closeGateLog()">${T('关闭','Close')}</button>
     </div>
   </div></div>`;
 }
@@ -1672,18 +1935,27 @@ function openProjForm(){
   if(p){$('pId').value=p.id;$('pId').disabled=true;$('pName').value=p.name||'';$('pRepo').value=p.repo||'';
     $('pBase').value=p.baseBranch||'';$('pAgent').value=p.agent||'';
     $('pReview').value=p.requireReview===false?'0':'1';$('pHumanReview').value=p.requireHumanReview?'1':'0';
-    $('pChecks').value=(p.checks||[]).map(c=>`${c.cmd||''}|${c.target||'退出码 0'}`).join('\n');}
+    $('pChecks').value=(p.checks||[]).map(c=>`${c.cmd||''}|${c.target||'退出码 0'}`).join('\n');
+    $('pRefPaths').value=(p.refPaths||[]).join(', ');$('pRefNote').value=p.refNote||'';
+    S.ws=(p.workspaces||[]).map(w=>({...w,useChecks:(w.checks||[]).length>0}));}
   else {$('pId').value='';$('pId').disabled=false;$('pName').value='';$('pRepo').value='';$('pBase').value='';
-    $('pAgent').value='';$('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';}
+    $('pAgent').value='';$('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';
+    $('pRefPaths').value='';$('pRefNote').value='';
+    S.ws=[];}
+  renderWsBox();
 }
 function closeProjForm(){$('projForm').hidden=true;}
 function saveProject(){
   const checks=$('pChecks').value.split('\n').map(s=>s.trim()).filter(Boolean).map((line,i)=>{
     const [cmd,target]=line.split('|');
     return{id:'C'+(i+1),type:'command',cmd:(cmd||'').trim(),target:(target||'退出码 0').trim()};});
+  const workspaces=(S.ws||[]).map(w=>({path:w.path,name:w.name,kind:w.kind,stack:w.stack,
+    group:w.group,artifact:w.artifact,runCmd:w.runCmd||'',port:Number(w.port)||0,
+    dependsOn:w.dependsOn||[],checks:w.useChecks===false?[]:(w.checks||[]),source:w.source||'user'}));
   const body={name:$('pName').value.trim(),repo:$('pRepo').value.trim(),baseBranch:$('pBase').value.trim(),
     agent:$('pAgent').value.trim(),
-    requireReview:$('pReview').value==='1',requireHumanReview:$('pHumanReview').value==='1',checks,
+    requireReview:$('pReview').value==='1',requireHumanReview:$('pHumanReview').value==='1',checks,workspaces,
+    refPaths:$('pRefPaths').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean),refNote:$('pRefNote').value.trim(),
     actor:S.actor};
   const editing=!!S.project;
   if(!editing)body.id=$('pId').value.trim();

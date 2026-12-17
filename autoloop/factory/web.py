@@ -225,6 +225,60 @@ def api_ticket_outputs(pid: str, tid: str):
     return jsonify(_tr_payload({"ok": True, **payload}))
 
 
+@bp.get("/api/projects/<pid>/tickets/<tid>/tree")
+def api_ticket_tree(pid: str, tid: str):
+    """这一轮改了哪些文件、增删多少行。"""
+    try:
+        payload = _svc().ticket_tree(pid, tid, _attempt_arg())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **_tr_payload(payload)})
+
+
+@bp.get("/api/projects/<pid>/tickets/<tid>/diff")
+def api_ticket_diff(pid: str, tid: str):
+    """单个文件的补丁；不传 path 给整份。"""
+    try:
+        payload = _svc().ticket_diff(pid, tid, str(request.args.get("path") or ""),
+                                     _attempt_arg())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **payload})
+
+
+@bp.get("/api/projects/<pid>/tickets/<tid>/file")
+def api_ticket_file(pid: str, tid: str):
+    """某个文件在该轮提交时的完整内容。"""
+    try:
+        payload = _svc().ticket_file(pid, tid, str(request.args.get("path") or ""),
+                                     _attempt_arg())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **payload})
+
+
+@bp.get("/api/projects/<pid>/tickets/<tid>/gate-log")
+def api_ticket_gate_log(pid: str, tid: str):
+    """门禁某条检查的完整输出。"""
+    try:
+        payload = _svc().ticket_gate_log(pid, tid, _attempt_arg(),
+                                         str(request.args.get("check") or ""))
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **_tr_payload(payload)})
+
+
+@bp.post("/api/detect-workspaces")
+def api_detect_workspaces():
+    """读仓库认出工程清单，建项目时先看一眼再保存。"""
+    body = request.get_json(silent=True) or {}
+    try:
+        payload = _svc().detect_workspaces(str(body.get("repo") or ""))
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **payload})
+
+
 def _attempt_arg() -> int:
     raw = str(request.args.get("attempt") or "").strip()
     try:

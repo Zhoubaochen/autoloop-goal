@@ -204,8 +204,23 @@ def _compare(value: float, target: str) -> tuple[bool, str]:
     return value == expected, op
 
 
+def _write_full_log(results: list, raws: dict) -> None:
+    """把每条检查的完整输出写到 evidence 旁边的 checks.log。"""
+    try:
+        path = OUT.parent / "checks.log"
+        with path.open("w", encoding="utf-8") as fh:
+            for row in results:
+                fh.write(f"===== {row['id']} {row['status']} · {row.get('observed','')}\n")
+                body = raws.get(row["id"], "")
+                fh.write(body if body else "(无输出)\n")
+                fh.write("\n")
+    except OSError:
+        pass
+
+
 def main() -> int:
     results = []
+    raws = {}
     for check in CHECKS:
         cid = check["id"]
         failed_deps = [
@@ -225,6 +240,7 @@ def main() -> int:
                 passed, observed, detail = _path_check(paths[0], check["target"])
             else:
                 passed, observed, detail = _path_check_many(check["cmd"], check["target"])
+            raws[cid] = detail or ""
             results.append({
                 "id": cid, "type": "file",
                 "status": "pass" if passed else "fail",
@@ -233,6 +249,7 @@ def main() -> int:
             })
             continue
         rc, stdout, stderr, took = _run(check["cmd"])
+        raws[cid] = (stdout or "") + (stderr or "")
         observed = ""
         status = "fail"
         if check["type"] == "command":
@@ -267,6 +284,7 @@ def main() -> int:
         "verdict": verdict,
         "reason": "检查全部通过。" if verdict == "met" else "至少一项检查未通过。",
     }
+    _write_full_log(results, raws)
     OUT.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(evidence, ensure_ascii=False))
     return 0
