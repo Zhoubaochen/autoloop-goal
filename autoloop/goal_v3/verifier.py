@@ -67,6 +67,25 @@ CWD = __CWD_REPR__
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("evidence.json")
 TIMEOUT = __TIMEOUT__
 
+# 通过条件的值层只认 code；历史数据里的中文文案在这里兼容。
+_TARGET_ALIAS = {
+    "exit0": "exit0", "exit 0": "exit0", "退出码 0": "exit0",
+    "nonempty": "nonempty", "non-empty": "nonempty", "非空": "nonempty", "不为空": "nonempty",
+    "exists": "exists", "存在即可": "exists",
+}
+
+
+def _target_code(target: str) -> str:
+    text = str(target or "").strip()
+    return _TARGET_ALIAS.get(text.lower(), text)
+
+
+def _needs_nonempty(target: str) -> bool:
+    # 旧数据/Agent 写的自然语言条件里也常带这几个词，一并认
+    text = str(target or "")
+    return (_target_code(text) == "nonempty"
+            or "非空" in text or "不为空" in text or ">0" in text or "> 0" in text)
+
 
 def _run(cmd: str) -> tuple[int, str, str, int]:
     started = time.monotonic()
@@ -106,7 +125,7 @@ def _path_check(cmd: str, target: str) -> tuple[bool, str, str]:
         size = candidate.stat().st_size
     except OSError as exc:
         return False, "读取失败: " + str(exc), ""
-    need_nonempty = any(word in target for word in ("非空", "不为空", ">0", "> 0"))
+    need_nonempty = _needs_nonempty(target)
     if need_nonempty and size <= 0:
         return False, "文件为空", str(candidate)
     return True, "存在", f"{candidate} · {size} bytes"
@@ -125,7 +144,7 @@ def _is_path_spec(cmd: str) -> bool:
 
 def _path_check_many(cmd: str, target: str) -> tuple[bool, str, str]:
     paths = _split_file_paths(cmd)
-    need_nonempty = any(word in target for word in ("非空", "不为空", ">0", "> 0"))
+    need_nonempty = _needs_nonempty(target)
     rows = []
     missing = []
     empty = []

@@ -761,13 +761,14 @@ function syncGoalPreview(){
   const id=($('#f-id')?.value||'').trim() || 'G-NEW';
   const title=($('#f-title')?.value||'').trim() || '还没有目标名称';
   const outcome=($('#f-outcome')?.value||'').trim() || '等待填写可核对的结果';
-  const cwd=($('#f-cwd')?.value||'').trim() || '未选择工作目录';
+  const cwdRaw=($('#f-cwd')?.value||'').trim();
+  const cwd=cwdRaw || okrT('未选择工作目录','No working directory');
   let checks=[];
   try{ checks=collectChecks(); }catch(e){}
   const checkCount=checks.length;
   const hasCheck=checks.some(c=>c.cmd);
   const hasTarget=checkCount>0 && checks.every(c=>c.target);
-  const pass={1:outcome.length>=8,2:!!cwd && cwd!=='未选择工作目录',3:hasCheck,4:hasTarget};
+  const pass={1:outcome.length>=8,2:!!cwdRaw,3:hasCheck,4:hasTarget};
   const score=Object.keys(pass).filter(k=>pass[k]).length;
   $('#gcId').textContent=id;
   $('#gcTitle').textContent=title;
@@ -806,11 +807,15 @@ function applyTemplate(id){
   if($('#templateHint')) $('#templateHint').textContent=okrT('已填入「'+tname+'」；选择工作目录后可直接保存。','Filled from “'+tname+'”; pick a working directory, then save.');
 }
 const CMP_OPS=['>','>=','<','<=','=='];
-function condPresets(type){return type==='metric'?CMP_OPS.slice():(type==='file'?['非空','存在即可']:['退出码 0']);}
+// 通过条件的值层只存 code，展示文案走 condLabel；历史中文值读时兼容
+const COND_ALIAS={'退出码 0':'exit0','exit 0':'exit0','exit0':'exit0','非空':'nonempty','不为空':'nonempty','nonempty':'nonempty','non-empty':'nonempty','存在即可':'exists','exists':'exists'};
+function condCode(v){const t=String(v||'').trim();return COND_ALIAS[t.toLowerCase()]||t;}
+function condPresets(type){return type==='metric'?CMP_OPS.slice():(type==='file'?['nonempty','exists']:['exit0']);}
 function condLabel(v){
-  if(v==='退出码 0') return okrT('退出码 0','exit 0');
-  if(v==='非空') return okrT('非空','non-empty');
-  if(v==='存在即可') return okrT('存在即可','exists');
+  const c=condCode(v);
+  if(c==='exit0') return okrT('退出码 0','exit 0');
+  if(c==='nonempty') return okrT('非空','non-empty');
+  if(c==='exists') return okrT('存在即可','exists');
   return v;
 }
 function syncCond(el){
@@ -839,8 +844,8 @@ function setCond(row,target){
   if(type==='metric'){
     op.value=m?m[1]:CMP_OPS[0]; val.value=m?m[2]:''; val.hidden=false; val.disabled=false;
   }else{
-    const presets=condPresets(type);
-    op.value=presets.includes(target)?target:presets[0];
+    const presets=condPresets(type), tc=condCode(target);
+    op.value=presets.includes(tc)?tc:presets[0];
     val.value=''; val.hidden=true; val.disabled=true;
   }
 }
@@ -1072,7 +1077,7 @@ function renderDefinition(p){
     <div class="v3-card-h"><h2>目标定义</h2><span class="v3-tag ${editable?'blue':'green'}">${tagText}</span>${revs?'<span class="v3-tag gray">'+okrT('已调整 '+revs+' 次','Adjusted '+revs+'x')+'</span>':''}</div>
     <p class="v3-sub">${esc(g.outcome)}</p>
     <table class="v3-table"><thead><tr><th>编号</th><th>类型</th><th>检查</th><th>通过条件</th><th>护栏条件</th><th>规则含义</th><th>依赖</th></tr></thead><tbody>
-      ${g.checks.map(c=>`<tr><td class="v3-mono">${esc(c.id)}</td><td class="v3-kind">${esc({command:'命令',metric:'指标',file:'文件'}[c.type]||c.type)}</td><td class="v3-cmd">${esc(c.cmd)}${c.cmd?` <button class="v3-link" type="button" onclick="openSrcView('${esc(c.id)}')">查看</button>`:''}</td><td>${esc(c.target)}${esc(c.unit||'')}</td><td class="rule"><span class="one" title="${esc(c.guardrail||'')}">${esc(c.guardrail||'—')}</span></td><td class="v3-desc">${esc(c.description||'—')}</td><td>${esc((c.dependsOn||[]).join(' / ')||'—')}</td></tr>`).join('')}
+      ${g.checks.map(c=>`<tr><td class="v3-mono">${esc(c.id)}</td><td class="v3-kind">${esc({command:'命令',metric:'指标',file:'文件'}[c.type]||c.type)}</td><td class="v3-cmd">${esc(c.cmd)}${c.cmd?` <button class="v3-link" type="button" onclick="openSrcView('${esc(c.id)}')">查看</button>`:''}</td><td>${esc(condLabel(c.target))}${esc(c.unit||'')}</td><td class="rule"><span class="one" title="${esc(c.guardrail||'')}">${esc(c.guardrail||'—')}</span></td><td class="v3-desc">${esc(c.description||'—')}</td><td>${esc((c.dependsOn||[]).join(' / ')||'—')}</td></tr>`).join('')}
     </tbody></table>
     <div class="v3-meta" style="margin-top:12px"><span class="v3-mono">${esc(g.cwd)}</span><span class="v3-mono" title="契约指纹：只对检查本身做哈希，同一条检查表在任何目标里指纹相同，可直接对比">契约 ${esc(g.contract||'—')}</span><span class="v3-mono">snapshot ${esc(g.snapshot)}</span>${g.autoArchive?'<span class="v3-tag green">自动归档</span>':'<span class="v3-tag gray">人工拍板</span>'}</div>
     ${g.autoArchive?'<div class="hint" style="margin-top:8px">'+okrT('自动归档只代表这张契约的机械检查过了，不代表契约选对了。中途要放宽或收紧检查，点上方「调整定义」，会记一条修订。','Auto-archive only means this contract passed its mechanical checks, not that the contract is right. To loosen or tighten checks mid-flight, use "Adjust definition"; each change is recorded as a revision.')+'</div>':''}
@@ -1205,7 +1210,7 @@ function render(){
   if(!state.goal){renderList();return;}
   renderGoal();
 }
-function setBusy(){const b=$('#actions .primary');if(b){b.disabled=true;b.textContent=b.textContent.includes('验收')?'验收中':'执行中';}}
+function setBusy(kind){const b=$('#actions .primary');if(b){b.disabled=true;b.textContent=kind==='verify'?okrT('验收中','Verifying'):okrT('执行中','Running');}}
 async function postRun(note){
   if(!CAN_EDIT){toast('当前角色不能执行目标',true);return;}
   if(!state.goal)return;setBusy();
@@ -1221,7 +1226,7 @@ async function startRunWithNote(){
 }
 async function startVerify(){
   if(!CAN_EDIT){toast('当前角色不能运行验收',true);return;}
-  if(!state.goal)return;setBusy();
+  if(!state.goal)return;setBusy('verify');
   try{const r=await api('/v3/api/goals/'+encodeURIComponent(state.goal.goal.id)+'/verify',{method:'POST',body:'{}'});setGoal(r);toast('已开始验收');}catch(e){toast(e.message,true);render();}
 }
 async function startReview(){
@@ -1288,9 +1293,8 @@ function okrIsEn(){
   return !!(window.AutoLoopI18n&&window.AutoLoopI18n.lang==='en');
 }
 function okrGapText(r){
-  let t=r.gap_text||'—';
-  if(okrIsEn()&&t==='已达成')return 'Met';
-  return t;
+  if(r.gap_state==='met'||(r.gap_state==null&&r.gap_text==='已达成')) return okrT('已达成','Met');
+  return r.gap_text||'—';
 }
 function okrTraceText(r){
   let t=r.trace||'';
@@ -1575,7 +1579,7 @@ function ledUseSug(i){
   const a=ledDraftState.actions[i]; if(!a)return;
   if(a.action&&$('#ledAction'))$('#ledAction').value=a.action;
   if(a.hypothesis&&$('#ledHypo'))$('#ledHypo').value=a.hypothesis;
-  if(a.owner&&a.owner!=='待指派'&&$('#ledOwner'))$('#ledOwner').value=a.owner;
+  if(a.owner&&$('#ledOwner'))$('#ledOwner').value=a.owner;
   if(a.kr&&$('#ledKr')){$('#ledKr').value=a.kr;}
   if($('#ledEvidence'))$('#ledEvidence').value='';
   if($('#ledMetric'))$('#ledMetric').value='';
@@ -1707,7 +1711,7 @@ function ledRow(e){
     +'<td class="did"><b>'+esc(e.action||'')+'</b>'
       +(e.hypothesis?'<div class="hypo">'+esc(ledgerT('假设','if'))+'：'+esc(e.hypothesis)+'</div>':'')+'</td>'
     +'<td>'+esc(e.kr||'—')+'</td>'
-    +'<td>'+src+'<div class="owner">'+esc(e.owner||'')+'</div></td>'
+    +'<td>'+src+'<div class="owner">'+esc(e.owner||ledgerT('待指派','Unassigned'))+'</div></td>'
     +'<td>'+(e.evidence?esc(e.evidence):'<span class="led-quiet">'+esc(ledgerT('没交','none'))+'</span>')+'</td>'
     +'<td>'+(e.metric?esc(e.metric):'<span class="led-quiet">—</span>')+'</td>'
     +'<td>'+statusCell+'</td>'
@@ -1786,7 +1790,7 @@ function renderSrcView(){
   const r=SRC.data;if(!r)return;
   const s=r.source||{},c=r.check||{};
   let h='';
-  h+='<div class="v3-src-kv"><span>类型 '+esc(s.kind==='file'?'脚本文件':'命令')+'</span><span>通过条件 '+esc(c.target||'—')+'</span>';
+  h+='<div class="v3-src-kv"><span>类型 '+esc(s.kind==='file'?'脚本文件':'命令')+'</span><span>通过条件 '+esc(condLabel(c.target||'—'))+'</span>';
   if(s.kind==='file'){
     h+='<span>路径 <code>'+esc(s.rel||s.path)+'</code></span><span>'+esc(String(s.lines||0))+' 行 · '+esc(String(s.size||0))+' bytes</span><span>更新 '+esc(s.mtime||'—')+'</span><span>sha '+esc(s.sha256||'—')+'</span>';
   }

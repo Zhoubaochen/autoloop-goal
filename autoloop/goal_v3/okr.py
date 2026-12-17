@@ -116,6 +116,13 @@ def _gap_text(current: float | None, target: tuple, unit: str) -> str:
     return f"{sign}{_fmt(abs(diff), unit)}"
 
 
+def _gap_state(current: float | None, target: tuple) -> str:
+    """距目标的状态码：met=已达线 / gap=还有差 / none=没数据或不带目标。"""
+    if current is None or not target[0]:
+        return "none"
+    return "met" if OP_CMP[target[0]](current, target[1]) else "gap"
+
+
 def _progress(base: float | None, current: float | None, target: tuple, passed: bool | None) -> int | None:
     """进度：从起点往目标走了多少。没有起点或起点已在线内时不给百分比，避免编数。"""
     if passed:
@@ -258,6 +265,7 @@ def build(store, goal: dict, now_iso: str) -> dict:
                 for p in points:
                     row["months"][_month_of(p["at"])] = p["value"]
                 row["gap_text"] = _gap_text(last, target, unit)
+                row["gap_state"] = _gap_state(last, target)
                 row["progress"] = _progress(first, last, target, passed)
                 row["eta"], row["eta_hint"] = _eta(points, target, points[-1]["at"])
                 row["status_text"] = _status_text(row["status"], streak)
@@ -273,7 +281,8 @@ def build(store, goal: dict, now_iso: str) -> dict:
                     ),
                     "status": "nodata", "streak": 0, "last_at": "",
                     "trace": "—", "months": OrderedDict(), "follow": None,
-                    "gap_text": "—", "progress": None, "eta": "—", "eta_hint": "",
+                    "gap_text": "—", "gap_state": "none",
+                    "progress": None, "eta": "—", "eta_hint": "",
                     "status_text": "待接入采集",
                 })
                 krs.append(row)

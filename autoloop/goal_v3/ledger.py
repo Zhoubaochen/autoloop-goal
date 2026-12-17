@@ -80,7 +80,7 @@ def _clean(entry: dict, seq: int, now_iso: str, source: str) -> dict:
         "action": action,
         "kr": str(entry.get("kr") or "").strip()[:16],
         "hypothesis": str(entry.get("hypothesis") or "").strip()[:300],
-        "owner": str(entry.get("owner") or entry.get("actor") or ("Agent" if source == "agent" else "待指派")).strip()[:40],
+        "owner": _owner(entry, source),
         "evidence": evidence,
         "metric": str(entry.get("metric") or entry.get("delta") or "").strip()[:200],
         "status": status,
@@ -88,6 +88,12 @@ def _clean(entry: dict, seq: int, now_iso: str, source: str) -> dict:
         "blocker": str(entry.get("blocker") or entry.get("next") or "").strip()[:300],
         "at": str(entry.get("at") or "").strip()[:16],
     }
+
+
+def _owner(entry: dict, source: str) -> str:
+    """负责人：没指派就是空串（"待指派"只做展示，不存成数据）。"""
+    raw = str(entry.get("owner") or entry.get("actor") or ("Agent" if source == "agent" else "")).strip()
+    return ("" if raw == "待指派" else raw)[:40]
 
 
 def _load_manual(path: Path) -> dict:

@@ -22,6 +22,7 @@ from autoloop.log import error, info, warn
 
 from . import ledger as ledger_mod
 from . import okr
+from . import cond
 from . import scripts
 from .autoarchive import can_auto_archive
 from .store import GoalStore
@@ -896,7 +897,7 @@ class GoalV3Service:
             parts = [part.strip() for part in re.split(r"[,，;；\n]+", cmd) if part.strip()]
             if not parts:
                 raise ValueError("文件路径不能为空")
-            need_nonempty = any(word in target for word in ("非空", "不为空", ">0", "> 0"))
+            need_nonempty = cond.is_nonempty(target)
             rows, missing, empty = [], [], []
             for part in parts:
                 path = Path(part).expanduser()
