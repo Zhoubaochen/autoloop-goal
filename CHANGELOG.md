@@ -1,3 +1,57 @@
+## 0.22.20 — 每轮发给 Agent 的提示词能查了
+版本号沿用 0.3.23 → 0.22.20 的线。
+
+- prompt 以前是现拼现发，只把 Agent 输出前 2000 字回写进 attempt，**原文从未落盘**，出问题只能靠猜。
+  现在三个调用点（文档段 analysis/design、开发段 dev、复核段 review）在实际调 Agent 之前，
+  把 prompt 原样写进本轮目录 `attempts/<n>/prompts/<label>.md`，同目录 `index.json` 记
+  `{label, at, agent, cwd, chars, bytes}`；写盘包在 try/except 里，失败只 warn「提示词留证失败」，
+  绝不影响流水线。
+- 回读：`GET /factory/api/projects/<pid>/tickets/<tid>/prompts?attempt=N`（N=0 或不传＝全部轮次），
+  返回 `{ok, prompts:[{attempt, stage, status, items:[…]}]}`，正文截到 200000 字；只读接口，不挂角色限制。
+- 页面：工单详情每轮头部加「看提示词」，880px 弹层，按 label 分「需求分析 / 方案设计 / 开发 /
+  Agent 复核」切换，等宽正文 `pre-wrap` + 最大 56vh 可滚，底部「复制全文」。
+  深链 `/factory/?project=<pid>&ticket=<tid>&prompt=<n>` 直接打开对应轮。
+- 老轮次没有 prompt 文件时不报错也不白屏，明说「这一轮还没有提示词记录：升级后新跑的轮次才会留」。
+- 测试：新增 `tests/test_factory_prompts.py`（2 条：落盘内容必须等于实际发出去的那一份 + 按轮次过滤；
+  老轮次无记录返回空列表）。顺带修正轮次头部中英混排（`Attempt 3 次` 这种拼装）。
+
+## 0.22.19 — 目标页不再拿中文当数据，/v3 也纳入英文界面
+版本号沿用 0.3.23 → 0.22.19 的线。
+
+- 病根：`goal_v3.html` 里有 4 处把中文文案当逻辑/数据用（`'未达成'`、`'待指派'` 这类比较），
+  一翻译就改坏逻辑，所以这页之前一直没敢翻。
+- 落地：新增 `autoloop/goal_v3/cond.py`（`EXIT0/NONEMPTY/EXISTS` + `code()` + `is_nonempty()`，
+  `is_nonempty` 兼容「非空/不为空/>0」这类自然语言）；`okr.py` 给每行写 `gap_state`（`met/gap/none`）；
+  `ledger.py` 的负责人抽 `_owner()`，空值统一存空串（历史 `待指派` 归一为空）；
+  前端条件下拉存 code 值、展示走 `condLabel`，达线文案走 `gap_state`，`setBusy(kind)` 区分启动类型。
+- `/v3` 一并纳入服务端替换表（`ui_text_en.py` 新增 36 条），英文界面静态中文残留清零。
+- 测试：新增 `tests/test_goal_cond.py`（code 归一 / metric 原样 / 自然语言兼容 + gap_state 三态）。
+
+## 0.22.18 — 英文界面不再漏中文
+版本号沿用 0.3.23 → 0.22.18 的线。
+
+- 做法换了一层：页面渲染完在服务端整段替换（`autoloop/ui_i18n.py` 的 419 条表 + `webapp.py` 的
+  `after_request`），不再依赖前端逐句查表；`static/js/ui-i18n.js` 补齐动态文案与错误码英文，
+  右上角 ZH/EN 切换、`?lang=en/zh` 都认。
+- 校验脚本改用 `missing()`，并新增「替换后仍未翻译干净」的检查；空白处理改成「词内不留空格」，
+  模板里的换行缩进不会让匹配错位。
+- 实测 `/`、`/admin`、`/factory/`、`/v3` 渲染后静态中文残留均为 0。
+
+## 0.22.17 — 软件工厂：从「能跑」到「能看、能删、能排队」
+这批提交在仓库里跑的时候版本号一直写着 0.22.16，**0.22.17 的包是这批改动第一次对外发的版本**，记在这里。
+
+- 工单列表改成车间流水线视图：五个工位（需求分析 / 方案设计 / 开发 / 测试 / 合并），工位头带在跑数（WIP），
+  排队单直接排在自己所属工位下面并带位次；像素风人机头像，执行中的机器人带动效；可切回列表视图。
+- 全局并发上限 + FIFO 排队：`config.json` 的 `factoryMaxRuns`（系统参数页「并发数」，默认 5，范围 1–16），
+  槽位满了排 `waiting` 带 `queue_pos`，槽位一空自动补位；重启后接着派发；顺手修了同秒建多张单 id 撞车。
+- 项目下拉框（对话区先选项目，不让 Agent 猜）；项目/工单都能删，在跑的拦住；工单详情加返回列表与面包屑。
+- 首页对话框：一句话操作交给 Agent 理解，后端按白名单执行（status/create/run/cancel/pause/resume/
+  delete/approve/reject/note/rewind/merge/issues_*），`delete` 两步确认；配套快捷提示词
+  `GET /factory/api/assistant/prompts`；同一人一次只理解一句（并发守卫）。
+- 去掉「轮次预算」：项目上的 `budget` 只留字段、不再拦截，什么时候停由人决定；空转轮次回落到本单累计改动；
+  补需求点（analysis/design 闸门处）会并入下一轮 prompt，补完自动重跑这一段。
+- 修 `_python()`：`pythonVenv` 传目录时解析成 `Scripts/python.exe`，不再把目录当解释器。
+
 ## 0.22.16 — 检查点命令可以看，脚本内容只能让 Agent 改
 版本号沿用 0.3.23 → 0.22.16 的线。
 

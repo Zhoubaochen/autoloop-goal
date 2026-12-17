@@ -334,43 +334,99 @@ curl -s -X POST http://127.0.0.1:4198/api/requests/<id>/respond \
 
 # 三、软件工厂（/factory）
 
-目标管「做到没做到」，工厂管「把工单做成一次可合并的改动」。两边共用 Agent 协议、门禁脚本生成（verify.py）、evidence.json 和角色权限，但工厂有自己的状态机与存储。
+目标管「做到没做到」，工厂管「把工单做成一次可合并的改动」。两边共用 Agent 协议、门禁脚本（verify.py）、evidence.json 和角色权限，工厂有自己的状态机与存储。
 
-## 3.1 状态机
+## 3.1 五段流水线与状态
 
-`queued → implementing → ci_running → reviewing → ready_to_merge → merged`，任何一步失败落 `changes_requested`（可再跑一轮）或 `blocked`（环境/预算问题，要先修再跑）。预算按「尝试次数」算，超预算直接 blocked。
+`analysis → design → dev → test → merge`，前两段是文档、第三段才动代码，`merge` 由人拍板。
+
+- `analysis` / `design`：Agent 只读仓库，产出一份 Markdown（`attempts/<n>/analysis.md`、`design.md`），跑完停在 `awaiting_gate` 等人放行。
+- `dev`：开分支 `factory/<tid>-<n>`、让 Agent 改代码、`add_all_commit`、跑门禁、再让 Agent 复核一次。
+- `test`：不调 Agent，直接拿当前提交重跑项目门禁；过了进 `ready_to_merge`，没过打回 `dev`。
+- `merge`：`git merge --no-ff`；冲突就 `merge --abort` 报错，不改工作区。
+
+工单状态：
+
+| 状态 | 含义 | 下一步由谁 |
+| --- | --- | --- |
+| `waiting` | 已提交要跑，但全局并发槽位满了，在队列里等（`queue_pos` 是第几位） | 服务自动派发 |
+| `queued` | 已开起来，这一轮在跑 | — |
+| `held` | 人按了「暂停自动推进」，一段跑完停在下一段门口 | 人点「继续」 |
+| `implementing` / `ci_running` / `reviewing` | 跑在这一轮的开发、门禁、Agent 复核里 | — |
+| `awaiting_gate` | 分析/设计段跑完，等人 approve / reject / 补需求 | 人 |
+| `changes_requested` | 复核被打回或测试没过，等再跑一轮 | 人点「再跑一轮」 |
+| `ready_to_merge` | 门禁 + 复核都过，等人合并 | 人 |
+| `blocked` | 环境或前置条件不满足（仓库脏、Agent 没产出、被强制终止） | 先修再跑 |
+| `merged` | 已合进基线 | 完结 |
+
+**没有轮次预算这回事**：项目上的 `budget` 只是历史字段，不再拦截，跑多少轮由人决定什么时候停。
+
+**并发有上限**：`config.json` 的 `factoryMaxRuns`（系统参数页「并发数」也能改），默认 5，范围 1–16，管的是「全局同时在跑几轮」；超了不是报错，是排 `waiting`。
 
 ## 3.2 接口
 
 ```bash
-# 建项目（repo 必须是 git 仓库；checks 与目标检查点同构，走 normalise_checks）
-POST /factory/api/projects
-{"id":"demo","name":"demo","repo":"C:/path/repo","baseBranch":"main","budget":3,
+# 项目（repo 必须是 git 仓库；checks 与目标检查点同构，走 normalise_checks）
+POST   /factory/api/projects
+{"id":"demo","name":"demo","repo":"C:/path/repo","baseBranch":"main",
  "requireReview":true,"checks":[{"id":"C1","type":"command","cmd":"python -m pytest -q","target":"退出码 0"}]}
+GET    /factory/api/projects                 # 列表
+GET    /factory/api/projects/<pid>           # 项目 + 指标（tickets/merged/attempts/firstPassRate/ciFails/reviewRejects）
+POST   /factory/api/projects/<pid>           # 改项目设置
+DELETE /factory/api/projects/<pid>           # 删项目（连同工单和目录）
 
-GET  /factory/api/projects            # 列表
-GET  /factory/api/projects/<pid>      # 项目 + 指标（tickets/merged/attempts/firstPassRate/ciFails/reviewRejects）
+# 工单
+POST   /factory/api/projects/<pid>/tickets            {"title":"...","brief":"...","acceptance":["..."]}
+GET    /factory/api/projects/<pid>/tickets/<tid>      # 工单 + 每轮 attempt（ci / review / diffstat）
+POST   /factory/api/projects/<pid>/tickets/<tid>      # 改标题/说明/验收
+DELETE /factory/api/projects/<pid>/tickets/<tid>
 
-POST /factory/api/projects/<pid>/tickets
-{"title":"...","brief":"...","acceptance":["..."]}
-
-POST /factory/api/projects/<pid>/tickets/<tid>/attempts   # 起一轮（后台线程）
-GET  /factory/api/projects/<pid>/tickets/<tid>            # 工单 + 每轮 attempt（ci / review / diffstat）
+# 推进
+POST /factory/api/projects/<pid>/tickets/<tid>/attempts   # 起一轮（没槽位就进 waiting 排队）
+GET  /factory/api/projects/<pid>/tickets/<tid>/precheck   # 开工前预检：仓库脏不脏、基线对不对
+POST /factory/api/projects/<pid>/tickets/<tid>/stage      {"action":"approve|reject","note":"..."}
+POST /factory/api/projects/<pid>/tickets/<tid>/review     {"decision":"...","note":"..."}
+POST /factory/api/projects/<pid>/tickets/<tid>/notes      # 补一条需求点；awaiting_gate 时补完自动重跑这一段
+POST /factory/api/projects/<pid>/tickets/<tid>/rewind     {"stage":"analysis|design","note":"..."}
+POST /factory/api/projects/<pid>/tickets/<tid>/cancel     # 强制终止这一轮（Agent 进程被收掉，这轮作废）
+POST /factory/api/projects/<pid>/tickets/<tid>/hold       {"hold":true|false}   # 暂停/恢复自动推进
 POST /factory/api/projects/<pid>/tickets/<tid>/merge      # 只接受 ready_to_merge
+
+# 查「这一轮到底给 Agent 发了什么」
+GET  /factory/api/projects/<pid>/tickets/<tid>/prompts?attempt=N
 ```
+
+`prompts` 接口返回 `{ok, prompts:[{attempt, stage, status, items:[{label, at, agent, cwd, chars, bytes, text}]}]}`：
+`attempt=0` 或不传＝全部轮次，`label` 取 `analysis` / `design` / `dev` / `review`（`test` 段不调 Agent，没有这一项）。
+正文来自轮次目录里真实落盘的原文 `attempts/<n>/prompts/<label>.md`，同目录 `index.json` 记元信息；
+升级前的老轮次没有这些文件，返回空列表而不是报错。
+页面等价入口：工单详情每一轮右侧「看提示词」，也可以用深链
+`/factory/?project=<pid>&ticket=<tid>&prompt=<n>` 直接打开。
+
+# 一句话操作（首页对话框）
+GET  /factory/api/assistant/prompts    # 快捷提示词（每条都对应一个真能执行的动作）
+POST /factory/api/assistant            {"text":"...","project":"...","ticket":"..."}
+
+话由 Agent 理解，再由后端按白名单执行：`status` / `create` / `run` / `cancel` / `pause` / `resume` /
+`delete` / `approve` / `reject` / `note` / `rewind` / `merge` / `issues_pull` / `issues_sync` / `none`。
+`delete` 这种不可逆动作执行前会回一句等你确认。**别指望关键词硬解析**：排查时才用
+`AUTOLOOP_ASSISTANT_RULES=1` 强制退回规则匹配。
 
 ## 3.3 一轮里工厂替你做了什么
 
-1. 仓库必须干净，否则直接 blocked（不覆盖工作区）；
-2. `git checkout -b factory/<tid>-<n>`，基线 sha 记进 attempt；
-3. 调 Agent（实现提示词里明确禁止它执行 git、改门禁、伪造结果）；
-4. 没改动就 blocked；有改动则 `add_all_commit` + 存 `diff.patch`；
+1. 仓库必须干净，否则直接 `blocked`（不覆盖工作区）；
+2. 文档段只读仓库；开发段 `git checkout -b factory/<tid>-<n>`，基线 sha 记进 attempt；
+3. 调 Agent 前把 prompt 原样落盘到本轮 `prompts/` 目录（留证，排查就看这里）；
+4. 实现提示词里明确禁止 Agent 执行 git、改门禁、伪造结果；没改动就 `blocked`；
 5. 生成 verify.py 在仓库里跑门禁，**判定看 evidence.json 里每条检查，不看脚本退出码**（本地回显：verify.py 永远 exit 0）；
 6. requireReview 时再调一次 Agent 出 `{"verdict":"approve|request_changes","comments":[...]}`，解析不出 JSON 一律 request_changes；
-7. 门禁 + 复核都过才 `ready_to_merge`，合并用 `git merge --no-ff`，冲突 `merge --abort` 后报错。
+7. 门禁 + 复核都过才 `ready_to_merge`，合并 `git merge --no-ff`，冲突 `merge --abort` 后报错；
+8. 服务重启会把上一进程留下的「跑一半」轮次标成 `service_restart` 失败，人点「再跑一轮」即可；排队里的 `waiting` 会在启动后继续派发。
 
 ## 3.4 别做的事
 
 - 别以为 mock-agent 的 `mutations` 会写文件：它只是账本，工厂要的是 `git status` 里真出现改动，没有就 blocked。
 - 别把 `pythonVenv` 里的目录直接当解释器传：0.22.17 起 `_python()` 会把目录解析成 `Scripts/python.exe`。
 - 别在页面里改门禁命令：工厂只从项目定义读，改定义走 API。
+- 别手写/手改 `attempts/<n>/prompts/*.md`：那是证据，不是配置；要看直接查接口。
+- 别按「轮次预算」跟用户解释停机原因：没有这条拦截，`blocked` 只会是环境或 Agent 输出的问题。
