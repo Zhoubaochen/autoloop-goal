@@ -305,9 +305,30 @@ def _guard_single_instance(config: Config, home: Path):
         raise SystemExit(3)
 
 
+def _apply_pending_restore(home: Path):
+    """Web 上登记的恢复，在起服务前（还没开库、没读配置）落地。
+
+    顺序很关键：一旦 Store 打开了库或 Config 读了 config.json，再换文件就是换了个
+    「运行中的人」，页面和实际数据会对不上，所以只在这里做。
+    """
+    from . import backup as backup_store
+    if not backup_store.read_pending(home):
+        return
+    try:
+        res = backup_store.apply_pending(home)
+    except Exception as e:  # noqa: BLE001 - 恢复失败必须让服务照常起来
+        error("hub", "待恢复的备份没应用成功，已保留登记信息", error=str(e))
+        return
+    if res:
+        info("hub", "已应用待恢复的备份", backup=res.get("backup", ""),
+             files=res.get("restored", 0), version=res.get("version", ""),
+             leftovers=len(res.get("leftovers") or []))
+
+
 def main_serve():
     home = home_dir()
     home.mkdir(parents=True, exist_ok=True)
+    _apply_pending_restore(home)
     cfg_path = home / "config.json"
     i18n.configure()
     try:

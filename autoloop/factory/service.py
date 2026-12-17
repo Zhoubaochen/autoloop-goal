@@ -765,11 +765,16 @@ class FactoryService:
                 raise _err("project_running", "还有工单在跑，不能删项目",
                            f"先在这些工单上点「强制终止」：{', '.join(running)}")
             tickets = [t["id"] for t in self.store.list_tickets(pid)]
-            ok = self.store.delete_project(pid)
+            try:
+                token = self.store.move_to_trash("project", pid)
+                ok = True
+            except OSError:
+                ok = False
+                token = ""
             if not ok:
                 raise _err("delete_failed", "项目目录没删掉", "可能是文件被占用，重试一次")
-        info("factory", "项目已删除", project=pid, tickets=len(tickets), actor=actor)
-        return {"project": pid, "tickets": len(tickets)}
+        info("factory", "项目已删除", project=pid, tickets=len(tickets), trash=token, actor=actor)
+        return {"project": pid, "tickets": len(tickets), "trash": token}
 
     def delete_ticket(self, pid: str, tid: str, actor: str = "local") -> dict:
         """删工单：json 和轮次记录一起删；在跑就先让人终止，别留孤儿进程。"""
@@ -780,11 +785,32 @@ class FactoryService:
             if self._live(pid, tid):
                 raise _err("ticket_running", "这单还在跑，不能删",
                            "先在页面上点「强制终止」，等它停下来再删")
-            ok = self.store.delete_ticket(pid, tid)
+            try:
+                token = self.store.move_to_trash("ticket", pid, tid)
+                ok = True
+            except OSError:
+                ok = False
+                token = ""
             if not ok:
                 raise _err("delete_failed", "工单文件没删掉", "可能是文件被占用，重试一次")
-        info("factory", "工单已删除", project=pid, ticket=tid, actor=actor)
-        return {"project": pid, "ticket": tid}
+        info("factory", "工单已删除", project=pid, ticket=tid, trash=token, actor=actor)
+        return {"project": pid, "ticket": tid, "trash": token}
+
+    def restore_trash(self, token: str, actor: str = "local") -> dict:
+        """撤销删除：把回收站里的项目/工单挪回原处。"""
+        with self._lock:
+            meta = self.store.read_trash(token)
+            if not meta:
+                raise _err("trash_missing", "回收站里没有这一项", "可能已经恢复过，刷新列表看看", 404)
+            try:
+                out = self.store.restore_trash(token)
+            except FileExistsError as exc:
+                raise _err("trash_conflict", str(exc), "同名的已经在了，不会覆盖", 409) from exc
+            except OSError as exc:
+                raise _err("restore_failed", "恢复失败：文件被占用", str(exc)) from exc
+        info("factory", "已撤销删除", kind=out.get("kind"), pid=out.get("pid"),
+             tid=out.get("tid"), actor=actor)
+        return out
 
     def list_projects(self) -> list[dict]:
         """列表页要显示每条工单数，所以顺带带上工单摘要，别让前端数 0。"""
@@ -792,10 +818,12 @@ class FactoryService:
         out = []
         for project in self.store.list_projects():
             item = dict(project)
+            tickets = self.store.list_tickets(item["id"])
+            avg = self._avg_attempt_sec(tickets, item["id"])
             item["tickets"] = [
                 self._queue_pos(self._ticket_summary(t, self.store.list_attempts(item["id"], t["id"])),
-                                item["id"], pos)
-                for t in self.store.list_tickets(item["id"])
+                                item["id"], pos, avg)
+                for t in tickets
             ]
             out.append(item)
         return out
@@ -803,18 +831,37 @@ class FactoryService:
     def get_project(self, pid: str) -> dict:
         project = self.store.load_project(pid)
         if not project:
-            raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
+            raise _err("project_missing", f"项目「{pid}」不存在", "刷新后再选", 404)
         pos = self.queue_positions()
+        tickets = self.store.list_tickets(pid)
+        avg = self._avg_attempt_sec(tickets, pid)
         project["tickets"] = [
-            self._queue_pos(self._ticket_summary(t, self.store.list_attempts(pid, t["id"])), pid, pos)
-            for t in self.store.list_tickets(pid)
+            self._queue_pos(self._ticket_summary(t, self.store.list_attempts(pid, t["id"])), pid, pos, avg)
+            for t in tickets
         ]
         return project
 
+    def _avg_attempt_sec(self, tickets: list[dict], pid: str) -> int:
+        """排队预估用：本项目最近跑完的轮次平均耗时，没数据就按 4 分钟算。"""
+        spans = []
+        for t in tickets:
+            for a in self.store.list_attempts(pid, t.get("id") or ""):
+                sec = _num(a.get("duration_sec"))
+                if sec and sec > 5:
+                    spans.append(sec)
+        spans = spans[-12:]
+        if not spans:
+            return 240
+        return int(sum(spans) / len(spans))
+
     @staticmethod
-    def _queue_pos(summary: dict, pid: str, positions: dict) -> dict:
+    def _queue_pos(summary: dict, pid: str, positions: dict, avg_sec: int = 0) -> dict:
         if summary.get("status") == WAITING_STATUS:
-            summary["queue_pos"] = positions.get((pid, summary.get("id") or ""), 0)
+            pos = positions.get((pid, summary.get("id") or ""), 0)
+            summary["queue_pos"] = pos
+            # 前面还有几个人 × 平均一轮多久；只给量级，不承诺精确时刻
+            if pos > 0:
+                summary["queue_eta_sec"] = int(pos * (avg_sec or 240))
         return summary
 
     # ---------------- 工单 ----------------

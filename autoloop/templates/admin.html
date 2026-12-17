@@ -28,6 +28,12 @@
 .admin-list li{display:flex;justify-content:space-between;gap:12px;padding:9px 11px;background:#f8fafc;border:1px solid #eef2f7;border-radius:8px;font-size:13px}
 .admin-list small{color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .admin-list .empty{justify-content:flex-start;color:#94a3b8;background:#fff;border-style:dashed}
+/* 备份行：名字固定宽、元信息占满剩余、两个动作贴右 */
+#backups li>span:first-child{flex:0 0 auto;font-family:'Fragment Mono',monospace;font-size:12px}
+#backups li>small{flex:1 1 auto;min-width:0}
+#backups li .acts{display:flex;gap:6px;flex:0 0 auto;align-items:center}
+#backups li .btn{padding:3px 10px;font-size:12px;flex:0 0 auto;white-space:nowrap}
+#backups li a.btn{text-decoration:none;display:inline-flex;align-items:center;line-height:1.4}
 .ok{color:#15803d}.warn{color:#b45309}
 .admin-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .admin-hint{margin:10px 0 0;color:#94a3b8;font-size:12px;line-height:1.6}
@@ -242,11 +248,14 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
     <h2>备份与日志</h2>
     <div class="admin-actions">
       <button class="btn primary" id="btnBackup">创建备份并下载</button>
+      <button class="btn" id="btnRestoreUpload">从文件恢复</button>
+      <input id="restoreFile" type="file" accept=".zip" hidden>
       <button class="btn" id="btnLogs">导出日志</button>
       <button class="btn" id="btnRefresh">刷新</button>
     </div>
+    <div id="restoreBanner" class="admin-hint" hidden></div>
     <ul class="admin-list" id="backups"><li class="empty">正在读取…</li></ul>
-    <p class="admin-hint">备份包含 config、rules、数据库、令牌表与日志；不含运行中的 .venv。</p>
+    <p class="admin-hint">备份含 config、rules、数据库（含 WAL 里的最新数据）、令牌表、目标与软件工厂数据；不含 .venv 和工厂工作副本。恢复会先自动备份当前状态，重启服务后生效。</p>
   </section>
 </main>
 </div>
@@ -612,20 +621,114 @@ async function loadOverview() {
     const ov = await api('/api/admin/overview');
     $('version').textContent = ov.version || '—';
     $('roleText').textContent = ov.role === 'admin' ? '管理员' : (ov.role || '—');
-    $('backupCount').textContent = String((ov.backups || []).length);
     $('agentCount').textContent = String((ov.agents || []).length);
+    $('backupCount').textContent = String((ov.backups || []).length);
     $('templateCount').textContent = String((ov.goalTemplates || []).length);
-    $('backups').innerHTML = (ov.backups || []).length
-      ? ov.backups.map(b => '<li><span>' + esc(b.name || b.path || '备份') + '</span><small>' + esc(b.size ? (b.size/1024).toFixed(1)+' KB' : '') + '</small></li>').join('')
-      : '<li class="empty">还没有备份</li>';
+    loadBackups();
+  } catch (e) {
+    $('backupCount').textContent = '—';
+  }
+}
+
+function renderBackups(list, pending) {
+  const box = $('backups');
+  const banner = $('restoreBanner');
+  if (pending && pending.path) {
+    const info = pending.info || {};
+    const name = (pending.path || '').split(/[\\/]/).pop();
+    banner.hidden = false;
+    banner.innerHTML = '已登记恢复：<b>' + esc(name) + '</b>（版本 ' + esc(info.version || '未知')
+      + '，' + esc(String(info.files || 0)) + ' 个文件）。重启服务后生效，重启前不动现有数据。'
+      + ' <button class="btn" id="btnCancelRestore" style="margin-left:8px">取消恢复</button>';
+    const c = $('btnCancelRestore');
+    if (c) c.onclick = async () => {
+      if (!confirm('取消这次待恢复？')) return;
+      await fetch('/api/admin/restore', { method: 'DELETE' });
+      loadBackups();
+    };
+  } else {
+    banner.hidden = true;
+    banner.innerHTML = '';
+  }
+
+  if (!list.length) {
+    box.innerHTML = '<li class="empty">还没有备份，点「创建备份并下载」生成一份</li>';
+    return;
+  }
+  box.innerHTML = list.map((b) => {
+    const bits = [];
+    if (b.version) bits.push('版本 ' + b.version);
+    if (b.created_at) bits.push(String(b.created_at).replace('T', ' '));
+    if (b.size) bits.push((b.size / 1024).toFixed(0) + ' KB');
+    if (b.files) bits.push(b.files + ' 个文件');
+    if (b.has_db) bits.push('含数据库');
+    if (b.has_factory) bits.push('含工厂数据');
+    if (b.error) bits.push('读不出清单：' + b.error);
+    return '<li><span>' + esc(b.name) + '</span><small>' + esc(bits.join(' · '))
+      + '</small><span class="acts"><button class="btn" data-restore="' + esc(b.name) + '">恢复</button>'
+      + '<a class="btn" href="/api/admin/backups/' + encodeURIComponent(b.name) + '">下载</a></span></li>';
+  }).join('');
+  box.querySelectorAll('[data-restore]').forEach((btn) => {
+    btn.onclick = () => restoreFrom(btn.getAttribute('data-restore'), btn);
+  });
+}
+
+async function loadBackups() {
+  try {
+    const r = await fetch('/api/admin/backups');
+    const d = await r.json();
+    renderBackups(d.backups || [], d.pending);
   } catch (e) {
     $('backups').innerHTML = '<li class="empty">读取失败：' + esc(e.message) + '</li>';
   }
 }
 
+async function restoreFrom(name, btn) {
+  if (!confirm('用「' + name + '」覆盖当前数据？\n\n恢复不会立即执行：会登记下来，重启服务后才落地，'
+    + '落地前会自动备份当前状态。')) return;
+  const old = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '登记中…'; }
+  try {
+    const fd = new FormData();
+    fd.append('name', name);
+    const r = await fetch('/api/admin/restore', { method: 'POST', body: fd });
+    const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
+    alert(d.message || '已登记恢复，重启服务后生效。');
+    loadBackups();
+  } catch (e) {
+    alert('恢复登记失败：' + e.message);
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+  }
+}
+
+$('btnRestoreUpload').onclick = () => $('restoreFile').click();
+$('restoreFile').onchange = async (ev) => {
+  const f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  if (!confirm('用「' + f.name + '」覆盖当前数据？\n\n会先校验包，登记后重启服务生效。')) {
+    ev.target.value = '';
+    return;
+  }
+  const fd = new FormData();
+  fd.append('file', f);
+  try {
+    const r = await fetch('/api/admin/restore', { method: 'POST', body: fd });
+    const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
+    alert(d.message || '已登记恢复，重启服务后生效。');
+  } catch (e) {
+    alert('这个包不能用：' + e.message);
+  }
+  ev.target.value = '';
+  loadBackups();
+};
+
 $('btnBackup').onclick = () => { window.location.href = '/api/admin/backup'; };
 $('btnLogs').onclick = () => { window.location.href = '/api/admin/logs'; };
-$('btnRefresh').onclick = () => { loadOverview(); loadAgents(); loadNotify(); loadTokens(); loadConfig(); };
+$('btnRefresh').onclick = () => { loadOverview(); loadAgents(); loadNotify(); loadTokens(); loadConfig(); loadBackups(); };
+
+loadBackups();
 
 resetAgentForm();
 loadOverview();

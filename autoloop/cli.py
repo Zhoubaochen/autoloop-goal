@@ -458,6 +458,20 @@ def cmd_backup(home: Path, action: str, file_path: str = "", force: bool = False
         p = backup_store.export_logs(home)
         print(f"已导出日志：{p}")
         return 0
+    if action == "inspect":
+        if not file_path:
+            print("用法: agent-autoloop backup inspect <zip>")
+            return 1
+        try:
+            info = backup_store.inspect(file_path)
+        except (ValueError, OSError) as e:
+            print(f"读不了这个包：{e}")
+            return 1
+        print(f"包：{info['name']}")
+        print(f"版本：{info['version'] or '未知'}   时间：{info['created_at'] or '未知'}")
+        print(f"文件：{info['files']} 个  大小：{info['size'] / 1024:.0f} KB")
+        print(f"含数据库：{'是' if info['has_db'] else '否'}   含工厂数据：{'是' if info['has_factory'] else '否'}")
+        return 0
     if action == "restore":
         if not file_path:
             print("用法: agent-autoloop backup restore <zip> [--force]")
@@ -470,9 +484,18 @@ def cmd_backup(home: Path, action: str, file_path: str = "", force: bool = False
             print(f"恢复失败：{e}")
             return 1
         print(f"已恢复 {res['restored']} 个文件（版本 {res['version']}）")
+        if res.get("pre_restore_backup"):
+            print(f"恢复前的状态已自动备份：{res['pre_restore_backup']}")
+        if res.get("version_warning"):
+            print(f"注意：{res['version_warning']}，启动后先看一眼日志里有没有数据结构告警。")
+        left = res.get("leftovers") or []
+        if left:
+            print(f"注意：备份之后新增的 {len(left)} 个文件还在（恢复只覆盖不删），例如：")
+            for x in left[:5]:
+                print(f"  - {x}")
         print("请重新启动：agent-autoloop up")
         return 0
-    print("用法: agent-autoloop backup create|list|logs|restore")
+    print("用法: agent-autoloop backup create|list|inspect|logs|restore")
     return 1
 
 
@@ -582,7 +605,7 @@ def build_parser() -> argparse.ArgumentParser:
     k = sub.add_parser("key", help="管理 HTTP 密钥与访问口令")
     k.add_argument("action", choices=["new", "token"])
     bk = sub.add_parser("backup", help="备份、恢复、导出日志")
-    bk.add_argument("action", choices=["create", "list", "logs", "restore"])
+    bk.add_argument("action", choices=["create", "list", "inspect", "logs", "restore"])
     bk.add_argument("file", nargs="?", default="")
     bk.add_argument("--force", action="store_true")
     ag = sub.add_parser("agent", help="标准 Agent 适配器")

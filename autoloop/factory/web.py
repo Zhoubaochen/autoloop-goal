@@ -233,6 +233,25 @@ def _attempt_arg() -> int:
         return 0
 
 
+@bp.get("/api/trash")
+def api_trash_list():
+    """回收站列表：删错了从这儿看还有没有救。"""
+    try:
+        items = _svc().store.list_trash()
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "items": items}))
+
+
+@bp.post("/api/trash/<token>/restore")
+def api_trash_restore(token: str):
+    try:
+        meta = _svc().restore_trash(token, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "restored": meta}))
+
+
 @bp.patch("/api/projects/<pid>/tickets/<tid>")
 @bp.put("/api/projects/<pid>/tickets/<tid>")
 def api_update_ticket(pid: str, tid: str):

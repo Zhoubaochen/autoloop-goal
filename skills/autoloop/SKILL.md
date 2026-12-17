@@ -446,6 +446,21 @@ GET  /factory/api/projects/<pid>/tickets/<tid>/attachments/<fname>  # 预览/下
 页面等价入口：工单详情每一轮右侧「看提示词」，也可以用深链
 `/factory/?project=<pid>&ticket=<tid>&prompt=<n>` 直接打开。
 
+# 备份与恢复（管理端「备份与日志」）
+GET  /api/admin/backup                        # 现场打一个 zip 并下载
+GET  /api/admin/backups                       # 列出 backups/*.zip（版本/时间/大小/是否含库与工厂数据）+ 待恢复登记
+GET  /api/admin/backups/<name>                # 下载某一份
+POST /api/admin/restore                       # multipart：file=<zip> 或 name=<已有备份>；只登记，不立即恢复
+DELETE /api/admin/restore                     # 取消待恢复登记
+GET  /api/admin/logs                          # 只打包日志与执行响应
+
+口径：备份含 config/rules/autoloop.db（SQLite 在线快照，含 WAL 里未合并的事务）/tokens.json/
+goal_v3/state/logs/plugins/skills/factory（不含 factory/<pid>/work 工作副本）；不含 cli.key、pid 等运行态凭据。
+恢复不边跑边换库：`POST /api/admin/restore` 只写 `state/restore.pending.json`（记 sha256），
+下次启动在 `main_serve()` 最前面应用，应用前自动打一份 pre-restore 备份，并清掉旧的
+`autoloop.db-wal/-shm/-journal`。恢复只覆盖不删，备份之后新增的文件会在返回体 `leftovers` 里列出。
+CLI 等价入口：`backup create|list|inspect|logs|restore`，`inspect` 只看包不改数据。
+
 # 一句话操作（首页对话框）
 GET  /factory/api/assistant/prompts    # 快捷提示词（每条都对应一个真能执行的动作）
 POST /factory/api/assistant            {"text":"...","project":"...","ticket":"..."}

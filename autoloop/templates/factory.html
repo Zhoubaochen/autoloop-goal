@@ -247,6 +247,25 @@
 .fxb-sw{display:flex;border:1px solid var(--line);border-radius:2px;background:var(--surface);margin-left:auto}
 .fxb-sw span{padding:6px 12px;font-size:12.5px;color:var(--muted);cursor:pointer}
 .fxb-sw span.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--blue)}
+/* ---------- 加载骨架 ---------- */
+.fx-skel{background:linear-gradient(90deg,#F2F3F5 25%,#E9EBEE 37%,#F2F3F5 63%);background-size:400% 100%;
+  animation:fxSkel 1.3s ease-in-out infinite;border-radius:2px}
+@keyframes fxSkel{0%{background-position:100% 50%}100%{background-position:0 50%}}
+.fx-skel-row{height:12px;margin:10px 0}
+/* ---------- 撤销条 ---------- */
+.fx-undo{position:fixed;left:50%;transform:translateX(-50%);bottom:28px;display:flex;align-items:center;gap:14px;
+  background:#1F2329;color:#fff;font-size:13px;padding:8px 10px 8px 14px;border-radius:2px;z-index:60;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+.fx-undo button{background:none;border:1px solid rgba(255,255,255,.35);color:#fff;font-size:12.5px;padding:4px 10px;border-radius:2px;cursor:pointer}
+.fx-undo button:hover{border-color:#fff}
+.fx-undo .t{opacity:.6;font:11.5px 'Fragment Mono',monospace}
+/* ---------- 错误块里的可点动作 ---------- */
+.fx-err .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.fx-err .acts button{font-size:12.5px;padding:5px 10px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);border-radius:2px;cursor:pointer}
+.fx-err .acts button:hover{border-color:var(--blue);color:var(--blue)}
+/* 弹层里 Tab 不要跑丢：焦点框给个明确样式 */
+.fx-sheet:focus-within{outline:none}
+.fx-sheet-wrap:focus-within .fx-sheet{box-shadow:0 0 0 2px rgba(51,112,255,.12)}
+.fx-pill b{font:11.5px 'Fragment Mono',monospace;opacity:.65;margin-left:4px}
 </style>
 </head>
 <body>
@@ -302,7 +321,7 @@
         <label>验收条件</label><textarea id="tAc" placeholder="一行一条，由门禁脚本判定"></textarea>
       </div>
       <div style="margin-top:14px;display:flex;gap:8px">
-        <button class="btn primary" type="button" onclick="createTicket()">登记</button>
+        <button class="btn primary" type="button" data-act="create" onclick="createTicket(this)">登记</button>
         <button class="btn" type="button" onclick="closeTicketForm()">取消</button>
       </div>
     </div>
@@ -318,7 +337,10 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
   issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null,
   chat:[],chatChips:[],chatBusy:false,chatPid:'',layout:'flow',metrics:null,
-  promptOpen:false,promptRound:0,promptRounds:[],promptLabel:''};
+  promptOpen:false,promptRound:0,promptRounds:[],promptLabel:'',
+  /* 通知 / 撤销 / 焦点归还：都不进 URL，纯前端状态 */
+  seen:{},badge:0,undo:null,sheetReturn:null,outOpen:false,outRound:0,outRounds:[],outName:'',
+  loading:{projects:true,tickets:false,issues:false}};
 const LABEL={queued:'未开工',waiting:'排队中',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',cancelled:'已终止',
   awaiting_gate:'待人工复核',
   failed:'中断',
@@ -372,7 +394,7 @@ function go(view){
   S.view=view;S.errcode='';
   if(view!=='ticket')stopPoll();   // 离开工单页就不必按 2 秒刷详情，交给看板轮询
   startBoardPoll();
-  render();
+  render();syncHash();
 }
 /* 整页重绘会连输入框一起换掉：正在写的补充说明、退回理由、滚动位置全丢。
    轮询每 2~3 秒来一次，人根本没法打字。所以重绘前把控件值和焦点/光标记下来，
@@ -461,9 +483,13 @@ function renderProjects(){
     <div class="k"><div>${T('工单','Tickets')}<b>${(p.tickets||[]).length}</b></div>
     <div>${T('可合并','Ready')}<b>${(p.tickets||[]).filter(t=>t.status==='ready_to_merge').length}</b></div>
     <div>${T('已合并','Merged')}<b>${(p.tickets||[]).filter(t=>t.status==='merged').length}</b></div></div></div>`).join('');
+  /* 第一次加载还没有数据时先铺骨架，别显示「一个项目都没有」的假空态 */
+  const skel=[0,1,2].map(()=>`<div class="fx-pcard"><div class="fx-skel" style="height:14px;width:46%"></div>
+    <div class="fx-skel fx-skel-row" style="width:70%"></div>
+    <div class="fx-skel fx-skel-row" style="width:88%"></div></div>`).join('');
   $('view').innerHTML=`<div class="fx-title"><div><h1>${T('软件工厂','Software factory')}</h1></div></div>
     ${chatCard()}
-    <div class="fx-cards">${cards}<div class="fx-pcard new" onclick="openProjForm()">+ ${T('新建项目','New project')}</div></div>`;
+    <div class="fx-cards">${S.projects.length?cards:(S.loading.projects?skel:`<div class="fx-empty">${T('还没有项目，先建一个','No projects yet')}</div>`)}<div class="fx-pcard new" onclick="openProjForm()">+ ${T('新建项目','New project')}</div></div>`;
 }
 
 /* ---------- 首页对话框：一句话操作 ---------- */
@@ -653,9 +679,12 @@ function renderDash(){
     <div class="fx-kpi"><label>${T('已合并','Merged')}</label><div class="v">${merged}</div></div>`}
   </div>
   <div class="fx-pills">
-    <span class="fx-pill ${S.filter==='all'?'on':''}" onclick="setFilter('all')">${T('全部','All')}</span>
-    <span class="fx-pill ${S.filter==='mine'?'on':''}" onclick="setFilter('mine')">${T('我提的','Mine')}</span>
-    <span class="fx-pill ${S.filter==='review'?'on':''}" onclick="setFilter('review')">${T('待我复核','To review')}</span>
+    <span class="fx-pill ${S.filter==='all'?'on':''}" onclick="setFilter('all')">${T('全部','All')}<b>${ts.length}</b></span>
+    <span class="fx-pill ${S.filter==='mine'?'on':''}" onclick="setFilter('mine')">${T('我提的','Mine')}<b>${ts.filter(t=>t.author===S.actor).length}</b></span>
+    <span class="fx-pill ${S.filter==='review'?'on':''}" onclick="setFilter('review')">${T('待我复核','To review')}<b>${inReview}</b></span>
+    <span class="fx-pill ${S.filter==='queue'?'on':''}" onclick="setFilter('queue')">${T('排队中','Queued')}<b>${ts.filter(t=>t.status==='waiting').length}</b></span>
+    <span class="fx-pill ${S.filter==='failed'?'on':''}" onclick="setFilter('failed')">${T('失败/待改','Failed')}<b>${ts.filter(t=>['failed','changes_requested','blocked'].includes(t.status)).length}</b></span>
+    <span class="fx-pill ${S.filter==='merge'?'on':''}" onclick="setFilter('merge')">${T('可合并','Mergeable')}<b>${ready}</b></span>
     <div class="fxb-sw">
       <span class="${flow?'on':''}" onclick="setLayout('flow')">${T('流水线','Pipeline')}</span>
       <span class="${flow?'':'on'}" onclick="setLayout('list')">${T('列表','List')}</span>
@@ -670,16 +699,26 @@ function renderDash(){
       <td><span class="fx-tag ${statusOf(t,p).c}">${statusOf(t,p).t}</span></td>
       <td style="font-family:'Fragment Mono',monospace;color:var(--muted)">${t.pr&&t.pr.files?t.pr.files+' '+T('文件','files'):'—'}</td>
       <td>${t.attempts?t.attempts+' '+T('次','x'):'—'}</td>
-      <td>${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="event.stopPropagation();runAttempt('${esc(t.id)}')">${T('跑一轮','Run')}</button>`
+      <td>${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="event.stopPropagation();runAttempt('${esc(t.id)}',this)">${T('跑一轮','Run')}</button>`
         :(t.status==='awaiting_gate'?`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('去复核','Review')}</button>`
         :`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('查看','Open')}</button>`)}</td></tr>`).join('')}
-  </table>`:`<div class="fx-empty">${S.filter==='review'?T('没有待你复核的工单','Nothing to review'):T('没有匹配的工单','No tickets')}</div>`}</div>`}`;
+  </table>`:`<div class="fx-empty">${emptyForFilter()}</div>`}</div>`}`;
+}
+function emptyForFilter(){
+  if(S.filter==='review')return T('没有待你复核的工单','Nothing to review');
+  if(S.filter==='queue')return T('没有在排队的工单','Nothing queued');
+  if(S.filter==='failed')return T('没有失败或待改的工单','Nothing failed');
+  if(S.filter==='merge')return T('没有可合并的工单','Nothing ready to merge');
+  return T('没有匹配的工单','No tickets');
 }
 function setLayout(l){S.layout=l;render();}
 function filtered(){
   const ts=S.tickets||[];
   if(S.filter==='mine')return ts.filter(t=>t.author===S.actor);
   if(S.filter==='review')return ts.filter(t=>t.author!==S.actor&&t.status==='ready_to_merge');
+  if(S.filter==='queue')return ts.filter(t=>t.status==='waiting');
+  if(S.filter==='failed')return ts.filter(t=>['failed','changes_requested','blocked'].includes(t.status));
+  if(S.filter==='merge')return ts.filter(t=>t.status==='ready_to_merge');
   const q=S.q;
   return ts.filter(t=>!q||((t.title||'')+' '+t.id).toLowerCase().includes(q));
 }
@@ -720,6 +759,14 @@ function elapsedText(start){
   const m=Math.floor(sec/60),s=sec%60;
   return (m>=60?(Math.floor(m/60)+'h'+(m%60)+'m'):(m+'m'+String(s).padStart(2,'0')+'s'));
 }
+/* 排队等多久：按本项目最近几轮的平均耗时估，只报量级不装精确 */
+function etaText(sec){
+  const s=Number(sec||0);
+  if(!(s>0))return '';
+  const m=Math.max(1,Math.round(s/60));
+  const human=m>=60?(Math.round(m/60)+T(' 小时','h')):(m+T(' 分钟',' min'));
+  return T('预计还要约 '+human,'~'+human+' to go');
+}
 function nowLine(t,p){
   const ats=S.ats||[],last=ats.slice(-1)[0]||{},stg=stageName(t.stage,en())||'';
   const n=last.attempt||0;
@@ -739,8 +786,9 @@ function nowLine(t,p){
   if(run)return{dot:'run',txt:T('第 '+n+' 轮 · '+(t.status==='ci_running'?'门禁检查':t.status==='reviewing'?'Agent 复核':'Agent 在改「'+stg+'」'), 'Round '+n+' · '+(t.status==='ci_running'?'gate checks':t.status==='reviewing'?'agent review':'agent on "'+stg+'"')),k:el?T('已跑 '+el,'running '+el):''};
   if(t.status==='waiting'){
     const wk=(t.waiting&&t.waiting.kind)||'cap',pos=t.queue_pos?'第 '+t.queue_pos+' 位':'',enpos=t.queue_pos?' #'+t.queue_pos:'';
-    if(wk==='project')return{dot:'warn',txt:T('排队中'+(pos?'，'+pos:'')+'：同一项目上一单还在跑', 'Queued'+enpos+': same project still busy'),k:T('一个项目只有一份工作区，上一单跑完自动开工','One workspace per project; starts when the previous ticket finishes')};
-    return{dot:'warn',txt:T('排队中'+(pos?'，'+pos:'')+'：同时能跑的名额满了', 'Queued'+enpos+': no free slot'),k:T('前面的跑完会自动开工；不想等点「撤出排队」','Starts automatically when a slot frees')};}
+    const eta=etaText(t.queue_eta_sec);
+    if(wk==='project')return{dot:'warn',txt:T('排队中'+(pos?'，'+pos:'')+'：同一项目上一单还在跑', 'Queued'+enpos+': same project still busy'),k:eta||T('一个项目只有一份工作区，上一单跑完自动开工','One workspace per project; starts when the previous ticket finishes')};
+    return{dot:'warn',txt:T('排队中'+(pos?'，'+pos:'')+'：同时能跑的名额满了', 'Queued'+enpos+': no free slot'),k:eta||T('前面的跑完会自动开工；不想等点「撤出排队」','Starts automatically when a slot frees')};}
   if(t.status==='queued')return{dot:'wait',txt:T('还没开工，这一单没人在跑', 'Not started, nothing is running'),k:T('点右上「跑一轮」从'+stg+'开始','Click Run to start '+stg)};
   return{dot:'wait',txt:L(t.status),k:''};
 }
@@ -768,7 +816,7 @@ function renderTicket(){
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
       <button class="btn danger" type="button" onclick="delTicket('${esc(t.id)}')" ${running?'disabled':''}>${T('删除工单','Delete')}</button>
       ${srcOf(t)&&te.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()" ${running?'disabled':''}>${T('同步','Sync')}</button>`:''}
-      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}')" ${(te.status==='merged'||te.status==='awaiting_gate'||running||waiting)?'disabled':''}>${T('再跑一轮','Run again')}</button>
+      <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}',this)" ${(te.status==='merged'||te.status==='awaiting_gate'||running||waiting)?'disabled':''}>${T('再跑一轮','Run again')}</button>
       ${running?`<button class="btn danger" type="button" onclick="cancelRun()">${T('强制终止','Stop now')}</button>`:''}
       ${waiting?`<button class="btn danger" type="button" onclick="cancelRun()">${T('撤出排队','Leave queue')}</button>`:''}
       <button class="btn primary" type="button" onclick="openSheet()" ${(te.status==='merged'||te.status==='awaiting_gate'||running||te.status!=='ready_to_merge')?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
@@ -777,7 +825,7 @@ function renderTicket(){
   <div class="fx-cols">
     <div class="fx-card" id="rounds"><div class="fx-ch"><h2>${T('轮次','Attempts')}</h2><span style="font-size:12px;color:var(--muted)">${ats.length} ${T('次','')}</span></div>
       ${ats.length?ats.slice().reverse().map(a=>renderAttempt(a,t,p,ats)).join(''):`<div class="fx-empty">${T('还没跑过。','Not run yet.')}
-        ${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="runAttempt('${esc(t.id)}')">${T('从'+stageName(t.stage||'analysis',false)+'开始跑','Start '+stageName(t.stage||'analysis',true))}</button>`:''}</div>`}
+        ${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="runAttempt('${esc(t.id)}',this)">${T('从'+stageName(t.stage||'analysis',false)+'开始跑','Start '+stageName(t.stage||'analysis',true))}</button>`:''}</div>`}
     </div>
     <div class="fx-card"><div class="fx-ch"><h2>${T('说明','Brief')}</h2><span style="font-size:12px;color:var(--muted)">${(t.acceptance||[]).length} ${T('条验收','checks')}</span></div>
       <div class="fx-cb fx-side">${t.brief?`<p style="margin:0">${esc(t.brief)}</p>${(t.acceptance||[]).length?'<div class="sep"></div>':''}`:''}
@@ -883,7 +931,7 @@ function renderFlow(t,p){
   const nw=nowLine(t,p);
   const nowBar=`<div class="fx-now"><span class="dot ${nw.dot}"></span><span>${esc(nw.txt)}</span>
     ${nw.k?`<span class="k">· ${esc(nw.k)}</span>`:''}
-    ${CANRUN.includes(t.status)?`<button class="fx-run run-btn" type="button" onclick="runAttempt('${esc(t.id)}')">${T('跑一轮','Run')}</button>`:''}</div>`;
+    ${CANRUN.includes(t.status)?`<button class="fx-run run-btn" type="button" onclick="runAttempt('${esc(t.id)}',this)">${T('跑一轮','Run')}</button>`:''}</div>`;
 
   let gateBar='';
   if(t.status==='awaiting_gate'){
@@ -1012,6 +1060,7 @@ function promptLabelName(label){
   return m?T(m[0],m[1]):label;
 }
 function openPrompts(n){
+  rememberFocus();
   S.sheet='prompts';S.promptOpen=true;S.promptRound=Number(n)||0;S.promptRounds=[];S.promptLabel='';
   render();
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/prompts?attempt=${S.promptRound}`)
@@ -1039,6 +1088,7 @@ function outputLabelName(name){
   return m?T(m[0],m[1]):name;
 }
 function openOutputs(n){
+  rememberFocus();
   S.sheet='outputs';S.outOpen=true;S.outRound=Number(n)||0;S.outRounds=[];S.outName='';
   render();
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/outputs?attempt=${S.outRound}`)
@@ -1147,6 +1197,19 @@ function diffBody(a){
   const more=a.patch_truncated?`<div class="hunk">${T('补丁还有更多行，这里只展开前 160 行','more lines')}</div>`:'';
   return rows+more;
 }
+/* 报错要给出下一步能点的东西，而不是只丢一个码让人自己猜 */
+const ERR_ACT={
+  repo_dirty:[['看一眼预检','Run precheck','openSheet()']],
+  agent_unreachable:[['去 Agent 设置','Agent settings','openProjForm()']],
+  agent_error:[['看这一轮的提示词','See this prompt','openPrompts(lastAttempt())']],
+  artifact_empty:[['看这一轮的产出物','See outputs','openOutputs(lastAttempt())'],['补一条需求点','Add a note','jumpNote()']],
+  checks_failed:[['看失败的检查','See failing checks','jumpDiff()']],
+  trash_conflict:[['刷新列表','Refresh','reloadProjects()']],
+  project_missing:[['刷新列表','Refresh','reloadProjects()']],
+  ticket_missing:[['回工单列表','Back to tickets','backToProject()']],
+};
+function lastAttempt(){const a=(S.ats||[]).slice(-1)[0]||{};return Number(a.attempt)||0;}
+function jumpNote(){const el=$('addNote');if(el){el.scrollIntoView({block:'center'});el.focus();}}
 function errorBlock(code,msg,hint){
   /* 英文部署按错误码换成英文，接口回的是中文 message/hint */
   const t=(window.AutoLoopI18n&&window.AutoLoopI18n.errText)?window.AutoLoopI18n.errText(code,msg,hint):{title:msg,hint:hint};
@@ -1154,8 +1217,10 @@ function errorBlock(code,msg,hint){
   /* 短消息本身就是标题，再铺一行一样的正文就是纯噪音 */
   const body=String(t.title||msg||'').startsWith(text)?'':`<p>${esc(t.title||msg)}</p>`;
   const next=t.hint||hint;
+  const acts=(ERR_ACT[code]||[]).map(a=>`<button type="button" onclick="${a[2]}">${T(a[0],a[1])}</button>`).join('');
   return `<div class="fx-err" style="margin:0 0 10px"><h3>${esc(text)}<span>${esc(code)}</span></h3>
-    ${body}${next?`<p class="nx">${T('下一步：','Next: ')}${esc(next)}</p>`:''}</div>`;
+    ${body}${next?`<p class="nx">${T('下一步：','Next: ')}${esc(next)}</p>`:''}
+    ${acts?`<div class="acts">${acts}</div>`:''}</div>`;
 }
 function jumpDiff(){const el=$('diff');if(el)el.scrollIntoView({block:'center',behavior:'smooth'});}
 
@@ -1182,6 +1247,7 @@ function issueLine(t){
   return `<span>· Gitee ${link}${st?' · '+st:''}${at}</span>`;
 }
 function openIssueSheet(){
+  rememberFocus();
   S.sheet='issue';S.issues=null;S.issuePick=[];S.issueErr=null;render();loadIssues();
 }
 function loadIssues(){
@@ -1258,19 +1324,22 @@ function renderSheet(){
     <div class="fx-pre">${rows.length?rows.map(r=>`<div class="row ${r.ok?'':(r.skip?'skip':'bad')}"><div class="k">${esc(r.label)}</div><div class="v">${esc(r.value)}</div></div>`).join(''):`<div class="row"><div class="k">预检</div><div class="v">读取中</div></div>`}</div>
     ${S.errcode?errorBlock(S.errcode,S.errmsg||S.errcode,S.errhint||''):''}
     <div class="sf"><button class="btn" type="button" onclick="closeSheet()">${T('取消','Cancel')}</button>
-      <button class="btn primary" type="button" onclick="doMerge()">${T('以','as ')}${esc(who(S.actor))}${T('身份合并',' merge')}</button></div>
+      <button class="btn primary" type="button" data-act="merge" onclick="doMerge(this)">${T('以','as ')}${esc(who(S.actor))}${T('身份合并',' merge')}</button></div>
   </div></div>`;
 }
 function openSheet(){
+  rememberFocus();
   S.sheet=true;S.errcode='';S.prechecks=[];render();
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/precheck`)
     .then(d=>{S.prechecks=d.prechecks||[];render();}).catch(e=>sayErr(e));
 }
 function closeSheet(){S.sheet=false;S.errcode='';render();}
-function doMerge(){
+function doMerge(btn){
+  const done=pend(btn||document.querySelector('[data-act=merge]'),T('合并中…','Merging…'));
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/merge`,{method:'POST',body:JSON.stringify({actor:S.actor})})
     .then(d=>{S.sheet=false;S.errcode='';toast(T('已合并 ','Merged ')+String(d.sha||'').slice(0,7));loadTicket();loadProject();})
     .catch(e=>{
+      done();
       S.errcode=e.code||'merge_failed';S.errmsg=e.message;S.errhint=e.hint;
       if(S.sheet){render();}else{sayErr(e);}
     });
@@ -1280,24 +1349,39 @@ function sayErr(e){
   const box=$('view');const d=document.createElement('div');d.innerHTML=errorBlock(S.errcode||'error',e.message,e.hint||'');
   box.insertBefore(d.firstChild,box.firstChild);
 }
+/* ---------- 按钮 pending：点了立刻变灰 + 文案，防连点也让人知道在提交 ---------- */
+function pend(el,txt){
+  if(!el)return ()=>{};
+  const old=el.innerHTML,was=el.disabled;
+  el.disabled=true;el.setAttribute('aria-busy','true');el.textContent=txt;
+  return ()=>{el.disabled=was;el.removeAttribute('aria-busy');el.innerHTML=old;};
+}
+
 /* ---------- 删除 ---------- */
+function restoreTrash(token,msg){
+  api('/factory/api/trash/'+encodeURIComponent(token)+'/restore',{method:'POST'})
+    .then(()=>{toast(msg||T('已撤销','Restored'));return reloadProjects();})
+    .catch(e=>sayErr(e));
+}
 function delProject(pid){
   // 只传来 id，名字在函数里查：标题里带引号/反斜杠会打断内联 onclick，也不该拼进 JS
   const p=(S.projects||[]).find(x=>x.id===pid)||{};
   const name=p.name||pid;
-  if(!confirm(T('删掉项目「'+name+'」？\n它会连这个项目的所有工单和轮次记录一起删掉，删了找不回来。\n仓库和已经建好的分支不会动。','Delete project "'+name+'"?\nAll its tickets and attempts go away too.\nThe repo and its branches stay untouched.')))return;
-  api('/factory/api/projects/'+encodeURIComponent(pid),{method:'DELETE'}).then(()=>{
+  if(!confirm(T('把项目「'+name+'」移到回收站？\n工单和轮次记录一起进去，10 秒内可以撤销。','Move project "'+name+'" to trash?\nTickets and attempts go with it, undoable for 10s.')))return;
+  api('/factory/api/projects/'+encodeURIComponent(pid),{method:'DELETE'}).then(d=>{
     if(S.chatPid===pid)S.chatPid='';
-    if(S.pid===pid){S.pid='';S.tid='';S.project=null;S.tickets=[];S.view='projects';}
+    if(S.pid===pid){S.pid='';S.tid='';S.project=null;S.tickets=[];S.view='projects';syncHash();}
     reloadProjects();
+    if(d&&d.trash)offerUndo(T('项目已移入回收站：','Project moved to trash: ')+name,()=>restoreTrash(d.trash,T('项目已恢复','Project restored')));
   }).catch(e=>sayErr(e));
 }
 function delTicket(tid){
   const t=S.detail&&S.detail.id===tid?S.detail:((S.tickets||[]).find(x=>x.id===tid)||{});
   const title=t.title||tid;
-  if(!confirm(T('删掉工单「'+title+'」？\n它的轮次记录也一起删，删了找不回来；分支和提交不动。','Delete ticket "'+title+'"?\nIts attempts go too; branches and commits stay.')))return;
-  api('/factory/api/projects/'+encodeURIComponent(S.pid)+'/tickets/'+encodeURIComponent(tid),{method:'DELETE'}).then(()=>{
-    S.tid='';S.detail=null;S.view='dash';loadProject();
+  api('/factory/api/projects/'+encodeURIComponent(S.pid)+'/tickets/'+encodeURIComponent(tid),{method:'DELETE'}).then(d=>{
+    S.tid='';S.detail=null;S.view='dash';syncHash();loadProject();
+    if(d&&d.trash)offerUndo(T('已删除：','Deleted: ')+title,()=>restoreTrash(d.trash,T('工单已恢复','Ticket restored')));
+    else toast(T('已删除','Deleted'));
   }).catch(e=>sayErr(e));
 }
 
@@ -1321,6 +1405,7 @@ function renderEditSheet(){
   </div></div>`;
 }
 function openTicketEdit(){
+  rememberFocus();
   const st=(S.detail||{}).status||'';
   if(['implementing','ci_running','reviewing','merged'].includes(st)){
     toast(T('跑动中或已合并的工单不能改','Cannot edit now'));return;
@@ -1348,13 +1433,19 @@ function saveTicketEdit(){
 }
 
 /* ---------- 动作 ---------- */
-function openProject(pid){S.pid=pid;S.chatPid=pid;S.tid='';S.detail=null;S.filter='all';S.view='dash';
-  api('/factory/api/projects/'+encodeURIComponent(pid)).then(d=>{S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;render();})
-    .catch(e=>sayErr(e));}
+function openProject(pid,then){
+  S.pid=pid;S.chatPid=pid;S.tid='';S.detail=null;S.filter='all';S.view='dash';
+  api('/factory/api/projects/'+encodeURIComponent(pid)).then(d=>{
+    S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;S.loading.projects=false;
+    syncHash();render();
+    trackStatus(S.tickets);
+    if(typeof then==='function')then();
+  }).catch(e=>sayErr(e));}
 function loadProject(){
   if(!S.pid)return Promise.resolve();
   return api('/factory/api/projects/'+encodeURIComponent(S.pid)).then(d=>{
-    S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;
+    S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;S.loading.projects=false;
+    trackStatus(S.tickets);
     // 看板每 3 秒拉一次，数据没变就不重绘：重绘会打断选中/滚动，也白费 CPU
     const sig=dashSig();
     if(S.view==='dash'&&sig===S._sig)return;
@@ -1368,9 +1459,11 @@ function dashSig(){
 }
 function openTicket(tid){
   S.tid=tid;S.view='ticket';S.attach=[];S._tsig='';
+  syncHash();
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}`)
     .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];S._tsig=JSON.stringify([d.ticket,d.attempts||[]]);
       render();faLoad();
+      trackStatus([d.ticket]);
       if(['implementing','ci_running','reviewing','waiting','queued'].includes(d.ticket.status))startPoll();else stopPoll();})
     .catch(e=>sayErr(e));
 }
@@ -1380,6 +1473,7 @@ function loadTicket(){
     .then(d=>{
       const sig=JSON.stringify([d.ticket,d.attempts||[]]);
       S.detail=d.ticket;S.ats=d.attempts||[];
+      trackStatus([d.ticket]);
       if(S.view==='ticket'&&sig!==S._tsig){S._tsig=sig;render();}
       if(['implementing','ci_running','reviewing','waiting','queued'].includes(d.ticket.status))startPoll();else stopPoll();})
     .catch(e=>sayErr(e));
@@ -1393,10 +1487,12 @@ function cancelRun(){
       loadTicket();})
     .catch(e=>sayErr(e));
 }
-function runAttempt(tid){
+function runAttempt(tid,btn){
+  const done=pend(btn||document.querySelector('[data-run="'+tid+'"]'),
+                  T('提交中…','Starting…'));
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}/attempts`,{method:'POST',body:JSON.stringify({actor:S.actor})})
     .then(()=>{toast(T('已开工，页面会自动刷新','Started'));loadTicket();startPoll();})
-    .catch(e=>sayErr(e));
+    .catch(e=>{done();sayErr(e);});
 }
 function addNote(rerun){
   const el=$('addNote');
@@ -1518,7 +1614,8 @@ function saveProject(){
 }
 function openTicketForm(){$('ticketForm').hidden=false;}
 function closeTicketForm(){$('ticketForm').hidden=true;}
-function createTicket(){
+function createTicket(btn){
+  const done=pend(btn,T('登记中…','Creating…'));
   const ac=$('tAc').value.split('\n').map(s=>s.trim()).filter(Boolean);
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets`,{method:'POST',body:JSON.stringify({
     title:$('tTitle').value.trim(),brief:$('tBrief').value.trim(),acceptance:ac,actor:S.actor})})
@@ -1529,8 +1626,145 @@ function createTicket(){
         .then(()=>{toast(T('已开工：需求分析','Started: analysis'));return loadProject();})
         .catch(e=>{toast(T('工单已登记，点「跑一轮」开工','Ticket created, click Run'));sayErr(e);return loadProject();})
         .then(()=>openTicket(d.ticket.id));})
-    .catch(e=>sayErr(e));
+    .catch(e=>{done();sayErr(e);});
 }
+
+/* ---------- 路由：当前在哪写进 hash ----------
+   以前 view/pid/tid 只在内存里，刷新回到项目列表，也没法把某个工单发给别人看。 */
+function hashFor(){
+  if(S.view==='ticket'&&S.pid&&S.tid)return '#/p/'+encodeURIComponent(S.pid)+'/t/'+encodeURIComponent(S.tid);
+  if(S.pid)return '#/p/'+encodeURIComponent(S.pid);
+  return '#/';
+}
+function syncHash(){
+  const h=hashFor();
+  if(location.hash===h)return;
+  S._nav=1;                                  // 自己改的 hash 不要再触发一次导航
+  try{history.replaceState(null,'',h);}catch(_){location.hash=h;}
+  setTimeout(()=>{S._nav=0;},0);
+}
+function routeFromHash(){
+  const h=decodeURIComponent(location.hash||'');
+  let m=h.match(/^#\/p\/([^/]+)\/t\/([^/]+)/);
+  if(m){openProject(m[1],()=>openTicket(m[2]));return;}
+  m=h.match(/^#\/p\/([^/]+)/);
+  if(m){openProject(m[1]);return;}
+  S.view='projects';S.pid='';S.tid='';S.detail=null;render();
+}
+
+/* ---------- 跑完要提醒我 ----------
+   一轮 3 到 8 分钟，人不该一直盯着。只有页面不在前台时才打扰，且标题带角标。 */
+const DONE_STATUS={merged:1,ready_to_merge:1,awaiting_gate:1,changes_requested:1,failed:1,blocked:1};
+function titleBase(){return 'autoloop · '+T('软件工厂','Software factory');}
+function paintTitle(){document.title=(S.badge?('('+S.badge+') '):'')+titleBase();}
+function clearBadge(){if(S.badge){S.badge=0;paintTitle();}}
+function trackStatus(rows){
+  const prev=S.seen||{};S.seen=prev;
+  if(rows==null)return;
+  const fresh=[];
+  rows.forEach(t=>{
+    const id=t.id||'';
+    if(!id)return;
+    const was=prev[id],now=t.status||'';
+    if(was&&was!==now&&DONE_STATUS[now])fresh.push(t);
+    prev[id]=now;
+  });
+  if(!fresh.length)return;
+  if(!document.hidden&&document.hasFocus()){paintTitle();return;}
+  S.badge=(S.badge||0)+fresh.length;paintTitle();
+  osNotify(fresh);
+}
+function osNotify(rows){
+  try{
+    if(!('Notification'in window)||Notification.permission!=='granted')return;
+    rows.slice(0,3).forEach(t=>{
+      const st=statusOf(t,S.project||{});
+      new Notification(T('工单'+st.t,'Ticket '+st.t),{body:t.title||t.id,tag:'fx-'+t.id,silent:false});
+    });
+  }catch(_){}
+}
+function askNotifyOnce(){
+  try{
+    if(!('Notification'in window))return;
+    if(Notification.permission!=='default')return;
+    if(localStorage.getItem('fx_notify_asked'))return;
+    localStorage.setItem('fx_notify_asked','1');
+    Notification.requestPermission();
+  }catch(_){}
+}
+
+/* ---------- 弹层：Esc 关、焦点锁在里面、关完还回去 ---------- */
+const SHEET_CLOSE={prompts:()=>closePrompts(),outputs:()=>closeOutputs(),
+  ticketEdit:()=>closeEditSheet()};
+function focusables(root){
+  return [...root.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')]
+    .filter(el=>el.offsetParent!==null||el.getClientRects().length);
+}
+function trapTab(e){
+  const wrap=document.querySelector('.fx-sheet-wrap');if(!wrap)return;
+  const list=focusables(wrap);if(!list.length)return;
+  const first=list[0],last=list[list.length-1],cur=document.activeElement;
+  if(!wrap.contains(cur)){e.preventDefault();first.focus();return;}
+  if(e.shiftKey&&cur===first){e.preventDefault();last.focus();}
+  else if(!e.shiftKey&&cur===last){e.preventDefault();first.focus();}
+}
+function rememberFocus(){S.sheetReturn=document.activeElement;}
+function restoreFocus(){
+  const el=S.sheetReturn;S.sheetReturn=null;
+  if(el&&el.isConnected&&el.focus){try{el.focus({preventScroll:true});}catch(_){}}
+}
+function closeTopSheet(){
+  const f=SHEET_CLOSE[S.sheet];
+  if(f){f();}else{S.sheet=false;S.errcode='';render();}
+  restoreFocus();
+}
+
+/* ---------- 撤销条：删错了能拉回来 ---------- */
+function offerUndo(text,fn,sec){
+  const old=document.querySelector('.fx-undo');if(old)old.remove();
+  const el=document.createElement('div');el.className='fx-undo';
+  const label=document.createElement('span');label.textContent=text;
+  const btn=document.createElement('button');btn.type='button';btn.textContent=T('撤销','Undo');
+  const left=document.createElement('span');left.className='t';
+  let n=sec||10;left.textContent=n+'s';
+  const timer=setInterval(()=>{n-=1;left.textContent=n+'s';if(n<=0)done();},1000);
+  function done(){clearInterval(timer);el.remove();}
+  btn.onclick=()=>{done();fn();};
+  el.appendChild(label);el.appendChild(btn);el.appendChild(left);
+  document.body.appendChild(el);
+  setTimeout(done,(sec||10)*1000+50);
+}
+
+/* ---------- 键盘：Esc 关弹层、Tab 不出弹层、几个常用快捷键 ---------- */
+function focusSearch(){const el=$('factorySearch');if(el){el.focus();el.select&&el.select();}}
+function inField(el){
+  const tag=(el&&el.tagName||'').toLowerCase();
+  return tag==='input'||tag==='textarea'||tag==='select'||(el&&el.isContentEditable);
+}
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){
+    if(S.sheet){e.preventDefault();closeTopSheet();return;}
+  }
+  if(e.key==='Tab'&&S.sheet){trapTab(e);return;}
+  const mod=e.metaKey||e.ctrlKey;
+  if(mod&&(e.key==='k'||e.key==='K')){e.preventDefault();focusSearch();return;}
+  if(mod||e.altKey||inField(e.target))return;
+  if(e.key==='/'){e.preventDefault();focusSearch();}
+  else if(e.key==='r'||e.key==='R'){e.preventDefault();refreshNow();}
+  else if((e.key==='n'||e.key==='N')&&S.view==='dash'){e.preventDefault();openTicketForm();}
+  else if(e.key==='?'){
+    toast(T('快捷键：/ 搜索 · n 新建工单 · r 刷新 · Esc 关弹层','Shortcuts: / search · n new ticket · r refresh · Esc close'));
+  }
+});
+function refreshNow(){
+  if(S.view==='ticket'){loadTicket();toast(T('已刷新','Refreshed'));}
+  else if(S.pid){loadProject();toast(T('已刷新','Refreshed'));}
+  else{reloadProjects();toast(T('已刷新','Refreshed'));}
+}
+window.addEventListener('visibilitychange',()=>{if(!document.hidden)clearBadge();});
+window.addEventListener('focus',clearBadge);
+window.addEventListener('hashchange',()=>{if(S._nav)return;routeFromHash();});
+window.addEventListener('beforeunload',()=>{S._nav=1;});
 
 /* ---------- 启动 ---------- */
 function reloadProjects(){
@@ -1539,6 +1773,7 @@ function reloadProjects(){
     render();startBoardPoll();}).catch(e=>sayErr(e));
 }
 function boot(){
+  paintTitle();
   api('/factory/api/users').then(d=>{
     S.users=d.users||[];S.actor=d.users.some(u=>u.id===S.actor)?S.actor:(d.users[0]||{}).id||'local';
   }).catch(()=>{S.users=[{id:'local',name:T('本地','Local'),role:'owner'}];}).then(()=>{
@@ -1546,7 +1781,9 @@ function boot(){
     api('/factory/api/assistant/prompts').then(d=>{S.chatChips=d.prompts||[];if(S.view==='projects')render();})
       .catch(()=>{S.chatChips=[];});
     return api('/factory/api/projects').then(d=>{S.projects=d.projects||[];S._psig=JSON.stringify(S.projects);
+      S.loading.projects=false;
       const q=new URLSearchParams(location.search),pid=q.get('project'),tid=q.get('ticket');
+      /* 老链接 ?project=&ticket= 继续能用；没参数就按 hash 复原现场 */
       if(pid&&S.projects.some(p=>p.id===pid))S.pid=pid;
       render();
       if(tid&&pid){
@@ -1557,6 +1794,8 @@ function boot(){
         return;
       }
       if(pid){openProject(pid);return;}
+      routeFromHash();
+      document.addEventListener('pointerdown',askNotifyOnce,{once:true});
     });
   }).catch(e=>sayErr(e));
 }

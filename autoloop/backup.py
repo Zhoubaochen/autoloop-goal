@@ -2,8 +2,15 @@
 
 备份是 zip，里面带 `manifest.json`（版本、时间、每个文件的 sha256），恢复前先校验，
 避免把半个包恢复进去。范围刻意排除短生命周期凭据（`state/cli.key`、`state/pid`），
-默认不打包历史自动备份（`state/backups`）和交付物大文件，避免包越滚越大；
-需要时可 `include_artifacts=True`。
+默认不打包历史自动备份（`state/backups`）、工厂工作副本（可从仓库重建）和交付物大文件，
+避免包越滚越大；需要时可 `include_artifacts=True`。
+
+两个容易踩的坑，这里都按硬约束处理：
+1. SQLite 跑在 WAL 模式，直接拷 `autoloop.db` 会漏掉还在 `-wal` 里的事务，拷出来甚至是空库。
+   所以一律走 SQLite 在线备份接口拿一致快照，并在恢复时清掉旧的 `-wal/-shm`，
+   否则旧 WAL 会被套用到新库上，直接把库搞坏。
+2. 恢复只覆盖包里有的文件。备份之后新增的东西（新项目、新工单）不会被删，
+   `restore()` 会把它们作为 `leftovers` 返回，让人知道「恢复完还多出来这些」。
 """
 
 from __future__ import annotations
@@ -12,6 +19,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 import zipfile
 from datetime import datetime
@@ -21,14 +29,18 @@ from . import __version__
 from .config import home_dir
 
 BACKUP_DIR = "backups"
+SCHEMA = 2
 EXCLUDE_NAMES = {
     "cli.key", "pid", "hub.pid", "access.key", "sessions.json",
     "__pycache__", ".git", ".venv", "node_modules",
 }
 EXCLUDE_DIRS = {"backups", "__pycache__", ".git", ".venv", "node_modules"}
-DEFAULT_DIRS = ("goal_v3", "state", "logs", "plugins", "skills", "templates")
+DEFAULT_DIRS = ("goal_v3", "state", "logs", "plugins", "skills", "templates",
+                "factory")
 DEFAULT_FILES = ("config.json", "rules.json", "autoloop.db", "tokens.json",
                  "hub.log", "hub.err.log")
+# 这三个文件是 SQLite 的运行态副产物，进包会让恢复端把旧日志套到新库上
+DB_SIDE = ("autoloop.db-wal", "autoloop.db-shm", "autoloop.db-journal")
 
 
 def backups_dir(home) -> Path:
@@ -41,6 +53,11 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _is_work_copy(parts: tuple) -> bool:
+    """工厂的工作副本（factory/<pid>/work）是 git clone，能从仓库重建，不进包。"""
+    return len(parts) >= 3 and parts[0] == "factory" and parts[2] == "work"
 
 
 def _iter_files(home: Path, include_artifacts: bool = False):
@@ -60,7 +77,11 @@ def _iter_files(home: Path, include_artifacts: bool = False):
         for child in p.rglob("*"):
             if not child.is_file():
                 continue
-            if any(part in EXCLUDE_DIRS for part in child.relative_to(home).parts):
+            rel = child.relative_to(home)
+            parts = rel.parts
+            if any(part in EXCLUDE_DIRS for part in parts):
+                continue
+            if _is_work_copy(parts):
                 continue
             if child.name in EXCLUDE_NAMES:
                 continue
@@ -68,6 +89,36 @@ def _iter_files(home: Path, include_artifacts: bool = False):
                     ".mp4", ".mov", ".avi", ".mkv", ".zip", ".7z", ".rar"}:
                 continue
             yield child
+
+
+def _db_snapshot(home: Path, workdir: Path) -> Path | None:
+    """用 SQLite 在线备份接口拿一份包含 WAL 的一致快照。失败就当没有库。"""
+    db = home / "autoloop.db"
+    if not db.is_file():
+        return None
+    dst = workdir / "autoloop.db"
+    try:
+        src = sqlite3.connect(str(db), timeout=10)
+    except sqlite3.Error:
+        return None
+    try:
+        src.execute("PRAGMA busy_timeout=5000")
+        out = sqlite3.connect(str(dst))
+        try:
+            src.backup(out)
+        finally:
+            out.close()
+    except sqlite3.Error:
+        try:
+            shutil.copy2(db, dst)
+        except OSError:
+            return None
+    finally:
+        try:
+            src.close()
+        except sqlite3.Error:
+            pass
+    return dst if dst.is_file() and dst.stat().st_size > 0 else None
 
 
 def create(home=None, dest=None, include_artifacts: bool = False) -> Path:
@@ -78,21 +129,38 @@ def create(home=None, dest=None, include_artifacts: bool = False) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     dest = Path(dest) if dest else bdir / f"autoloop-backup-{stamp}.zip"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    files = list(_iter_files(home, include_artifacts=include_artifacts))
-    manifest = {
-        "version": __version__,
-        "created_at": datetime.now().isoformat(timespec="seconds"),
-        "home": str(home),
-        "include_artifacts": bool(include_artifacts),
-        "files": [{"path": str(p.relative_to(home)).replace(os.sep, "/"),
-                   "size": p.stat().st_size, "sha256": _sha256(p)} for p in files],
-    }
-    tmp = dest.with_suffix(dest.suffix + ".tmp")
-    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-        for p in files:
-            zf.write(p, str(p.relative_to(home)).replace(os.sep, "/"))
-    os.replace(tmp, dest)
+    work = Path(tempfile.mkdtemp(prefix="autoloop-bk-"))
+    try:
+        snap = _db_snapshot(home, work)
+        entries: list[tuple[Path, str]] = []
+        for p in _iter_files(home, include_artifacts=include_artifacts):
+            rel = str(p.relative_to(home)).replace(os.sep, "/")
+            if p.name in DB_SIDE:
+                continue
+            entries.append((p, rel))
+        # 快照替掉原始 db 文件：保证包里是含 WAL 的一致状态
+        if snap is not None:
+            entries = [(p, rel) for p, rel in entries if rel != "autoloop.db"]
+            entries.append((snap, "autoloop.db"))
+            entries.sort(key=lambda x: x[1])
+        manifest = {
+            "schema": SCHEMA,
+            "version": __version__,
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+            "home": str(home),
+            "include_artifacts": bool(include_artifacts),
+            "db_snapshot": snap is not None,
+            "files": [{"path": rel, "size": p.stat().st_size, "sha256": _sha256(p)}
+                      for p, rel in entries],
+        }
+        tmp = dest.with_suffix(dest.suffix + ".tmp")
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+            for p, rel in entries:
+                zf.write(p, rel)
+        os.replace(tmp, dest)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     return dest
 
 
@@ -104,8 +172,9 @@ def list_backups(home=None) -> list[dict]:
     out = []
     for p in sorted(bdir.glob("*.zip"), key=lambda x: x.stat().st_mtime, reverse=True):
         try:
-            out.append({"name": p.name, "size": p.stat().st_size,
-                        "created_at": datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds")})
+            info = {"name": p.name, "size": p.stat().st_size,
+                    "created_at": datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds")}
+            out.append(info)
         except OSError:
             continue
     return out
@@ -122,12 +191,59 @@ def _read_manifest(zf: zipfile.ZipFile) -> dict:
     return data
 
 
-def restore(home=None, backup_path=None, *, force: bool = False) -> dict:
-    """校验 manifest 后恢复。调用方应先停掉 hub，避免 SQLite 正在写。"""
+def inspect(backup_path) -> dict:
+    """只看不改：返回包的元信息和文件数，用于界面上「恢复前先看一眼」。"""
+    src = Path(backup_path or "")
+    if not src.is_file():
+        raise ValueError(f"备份包不存在：{src}")
+    with zipfile.ZipFile(src) as zf:
+        manifest = _read_manifest(zf)
+    files = [str(x.get("path") or "") for x in manifest["files"]]
+    return {"name": src.name, "version": manifest.get("version", ""),
+            "created_at": manifest.get("created_at", ""),
+            "schema": manifest.get("schema", 1),
+            "files": len(files),
+            "has_db": "autoloop.db" in files,
+            "has_factory": any(f.startswith("factory/") for f in files),
+            "size": src.stat().st_size}
+
+
+def _version_drift(version: str) -> str:
+    """主次版本不同就提示一句：数据结构可能有变，恢复后先看日志。"""
+    def major_minor(v: str) -> str:
+        parts = str(v or "").split(".")
+        return ".".join(parts[:2]) if len(parts) >= 2 else str(v or "")
+    old, now = major_minor(version), major_minor(__version__)
+    if old and now and old != now:
+        return f"备份来自 {version}，当前是 {__version__}"
+    return ""
+
+
+def _leftovers(home: Path, kept: set[str]) -> list[str]:
+    """备份之后新产生的文件：恢复不会删它们，列出来别让人以为恢复失败。"""
+    out = []
+    for p in _iter_files(home):
+        rel = str(p.relative_to(home)).replace(os.sep, "/")
+        if rel in kept or p.name in DB_SIDE:
+            continue
+        out.append(rel)
+        if len(out) >= 200:
+            break
+    return out
+
+
+def restore(home=None, backup_path=None, *, force: bool = False,
+            expect_sha256: str = "") -> dict:
+    """校验 manifest 后恢复。调用方应先停掉 hub，避免 SQLite 正在写。
+
+    `force=True` 时不做「恢复前的自动备份」，用于刚从备份包重建机器的场景。
+    """
     home = Path(home or home_dir())
     src = Path(backup_path or "")
     if not src.is_file():
         raise ValueError(f"备份包不存在：{src}")
+    if expect_sha256 and _sha256(src) != expect_sha256:
+        raise ValueError("备份包内容和登记时不一致（文件被改过）")
     with zipfile.ZipFile(src) as zf:
         manifest = _read_manifest(zf)
         bad = []
@@ -145,11 +261,14 @@ def restore(home=None, backup_path=None, *, force: bool = False) -> dict:
                 bad.append(f"{rel}: 校验和不符")
         if bad:
             raise ValueError("备份包校验失败：" + "；".join(bad[:5]))
+        kept = {str(x.get("path") or "") for x in manifest["files"]}
+        leftover = _leftovers(home, kept)
         if not force:
             pre = create(home, include_artifacts=False)
             manifest["pre_restore_backup"] = str(pre)
         tmp = Path(tempfile.mkdtemp(prefix="autoloop-restore-"))
         try:
+            # 先整包解到临时目录，全部落好再动正式目录，避免解到一半留下半套数据
             for item in manifest["files"]:
                 rel = str(item.get("path") or "")
                 if not rel or rel.startswith(("/", "\\")) or ".." in Path(rel).parts:
@@ -158,6 +277,12 @@ def restore(home=None, backup_path=None, *, force: bool = False) -> dict:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(rel) as fsrc, dest.open("wb") as fdst:
                     shutil.copyfileobj(fsrc, fdst)
+            # 旧的 WAL/SHM 先删：否则新库会套用旧日志，直接读不出来
+            for name in DB_SIDE:
+                try:
+                    (home / name).unlink()
+                except OSError:
+                    pass
             for item in manifest["files"]:
                 rel = str(item.get("path") or "")
                 target = home / rel
@@ -167,7 +292,64 @@ def restore(home=None, backup_path=None, *, force: bool = False) -> dict:
             shutil.rmtree(tmp, ignore_errors=True)
     return {"restored": len(manifest["files"]),
             "backup": str(src),
-            "version": manifest.get("version", "")}
+            "version": manifest.get("version", ""),
+            "db_snapshot": bool(manifest.get("db_snapshot", False)),
+            "leftovers": leftover,
+            "version_warning": _version_drift(manifest.get("version", "")),
+            "pre_restore_backup": manifest.get("pre_restore_backup", "")}
+
+
+# ---------------- 待恢复登记：Web 上点了恢复，重启时自动应用 ----------------
+
+def pending_path(home) -> Path:
+    return Path(home) / "state" / "restore.pending.json"
+
+
+def stage(home, src, actor: str = "local") -> dict:
+    """校验并登记一个待恢复包；真正的落地在下次启动时做，避免边跑边换库。"""
+    home = Path(home or home_dir())
+    info = inspect(src)
+    token = _sha256(Path(src))
+    path = pending_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"path": str(Path(src).resolve()), "sha256": token,
+               "actor": actor, "at": datetime.now().isoformat(timespec="seconds"),
+               "info": info}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+    return payload
+
+
+def read_pending(home) -> dict | None:
+    try:
+        data = json.loads(pending_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("path") else None
+
+
+def drop_pending(home) -> None:
+    try:
+        pending_path(home).unlink()
+    except OSError:
+        pass
+
+
+def apply_pending(home=None) -> dict | None:
+    """服务启动时调用：有登记的恢复就先落地，再继续启动。"""
+    home = Path(home or home_dir())
+    pending = read_pending(home)
+    if not pending:
+        return None
+    src = Path(str(pending.get("path") or ""))
+    if not src.is_file():
+        drop_pending(home)
+        raise ValueError(f"待恢复的包不见了：{src}")
+    res = restore(home, src, expect_sha256=str(pending.get("sha256") or ""))
+    drop_pending(home)
+    res["actor"] = pending.get("actor", "")
+    return res
 
 
 def export_logs(home=None, dest=None) -> Path:

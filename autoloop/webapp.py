@@ -41,6 +41,7 @@ import socket
 import threading
 import urllib.error
 import urllib.request
+import zipfile
 from datetime import timedelta
 from urllib.parse import quote, urlsplit, urlunsplit
 from . import clock
@@ -1333,6 +1334,81 @@ def create_app(source) -> Flask:
     def api_admin_backup():
         path = backup_store.create(home_dir())
         return send_file(str(path), as_attachment=True, download_name=path.name)
+
+    def _backup_file(name: str) -> Path:
+        """只认 backups 目录下的 .zip，别让人用 ../ 读到别处。"""
+        base = backup_store.backups_dir(home_dir())
+        safe = Path(str(name or "")).name
+        if not safe.lower().endswith(".zip"):
+            raise ValueError("只支持 .zip 备份包")
+        path = base / safe
+        if not path.is_file():
+            raise ValueError(f"没有这个备份：{safe}")
+        return path
+
+    @app.get("/api/admin/backups")
+    def api_admin_backups():
+        items = []
+        for it in backup_store.list_backups(home_dir()):
+            row = dict(it)
+            try:
+                row.update(backup_store.inspect(backup_store.backups_dir(home_dir()) / it["name"]))
+            except (ValueError, OSError, zipfile.BadZipFile) as e:
+                row["error"] = str(e)
+            items.append(row)
+        return jsonify({"ok": True, "backups": items,
+                        "pending": backup_store.read_pending(home_dir())})
+
+    @app.get("/api/admin/backups/<name>")
+    def api_admin_backup_download(name):
+        try:
+            path = _backup_file(name)
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 404
+        return send_file(str(path), as_attachment=True, download_name=path.name)
+
+    @app.post("/api/admin/restore")
+    def api_admin_restore():
+        """登记一次恢复：校验包、存盘、写 pending。真正落地在下次启动前做。
+
+        边跑边换库换配置一定会出问题（SQLite 有连接、Flask 已加载模板），
+        所以这里不立即恢复，而是重启时统一应用，并明确告诉人下一步。
+        """
+        request.max_content_length = 2 << 30
+        home = home_dir()
+        incoming = backup_store.backups_dir(home) / "incoming"
+        incoming.mkdir(parents=True, exist_ok=True)
+
+        selected = str(request.form.get("name") or "").strip()
+        upload = request.files.get("file")
+        if upload is not None and upload.filename:
+            safe = Path(upload.filename).name
+            if not safe.lower().endswith(".zip"):
+                return jsonify({"ok": False, "error": "只支持 .zip 备份包"}), 400
+            target = incoming / safe
+            upload.save(str(target))
+            src = target
+        elif selected:
+            try:
+                src = _backup_file(selected)
+            except ValueError as e:
+                return jsonify({"ok": False, "error": str(e)}), 404
+        else:
+            return jsonify({"ok": False, "error": "选一个已有备份，或上传一个 .zip"}), 400
+
+        try:
+            info = backup_store.inspect(src)
+            # 一定要能读出库和工厂数据，否则恢复了也是空壳
+            pending = backup_store.stage(home, src, actor=str(request.headers.get("X-Factory-Actor") or "admin"))
+        except (ValueError, OSError, zipfile.BadZipFile) as e:
+            return jsonify({"ok": False, "error": f"这个包不能用：{e}"}), 400
+        return jsonify({"ok": True, "pending": pending, "info": info,
+                        "message": "已登记。执行「重启服务」后生效，重启前不会动现有数据。"})
+
+    @app.delete("/api/admin/restore")
+    def api_admin_restore_cancel():
+        backup_store.drop_pending(home_dir())
+        return jsonify({"ok": True})
 
     @app.get("/api/admin/logs")
     def api_admin_logs():

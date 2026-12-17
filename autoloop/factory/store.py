@@ -205,6 +205,105 @@ class FactoryStore:
         shutil.rmtree(folder, ignore_errors=True)
         return not folder.exists()
 
+    # ---------- 回收站 ----------
+    # 删错了能拉回来：整块挪进 trash/，manifest 记清原位置，恢复就是挪回去。
+    def trash_root(self) -> Path:
+        path = self.root / "trash"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def move_to_trash(self, kind: str, pid: str, tid: str = "") -> str:
+        """把项目或工单整块挪进回收站，返回 token（目录名）。"""
+        import shutil
+
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        base = f"{stamp}-{kind}-{pid}" + (f"-{tid}" if tid else "")
+        token, n = base, 1
+        while (self.trash_root() / token).exists():
+            n += 1
+            token = f"{base}-{n}"
+        target = self.trash_root() / token
+        target.mkdir(parents=True)
+        item = {"kind": kind, "pid": pid, "tid": tid, "at": clock.now_iso()}
+        if kind == "project":
+            src = self.project_dir(pid)
+            if not src.is_dir():
+                raise FileNotFoundError(f"项目目录不存在：{src}")
+            shutil.move(str(src), str(target / "project"))
+            item["name"] = pid
+        elif kind == "ticket":
+            src_file = self.ticket_path(pid, tid)
+            src_dir = self.project_dir(pid) / "tickets" / tid
+            if not src_file.exists() and not src_dir.is_dir():
+                raise FileNotFoundError(f"工单不存在：{pid}/{tid}")
+            box = target / "ticket"
+            box.mkdir()
+            if src_file.exists():
+                shutil.move(str(src_file), str(box / src_file.name))
+            if src_dir.is_dir():
+                shutil.move(str(src_dir), str(box / tid))
+            item["name"] = tid
+        else:
+            raise ValueError("未知的回收站类型")
+        (target / "manifest.json").write_text(
+            json.dumps(item, ensure_ascii=False, indent=2), encoding="utf-8")
+        return token
+
+    def read_trash(self, token: str) -> dict | None:
+        if not re.match(r"^[A-Za-z0-9_.-]{1,120}$", str(token or "")):
+            return None
+        path = self.trash_root() / token / "manifest.json"
+        if not path.is_file():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            return None
+
+    def restore_trash(self, token: str) -> dict:
+        """把回收站里的东西挪回原处；目标已存在就不覆盖。"""
+        import shutil
+
+        meta = self.read_trash(token)
+        if not meta:
+            raise FileNotFoundError("回收站里没有这一项（可能已经恢复或已过期清理）")
+        box = self.trash_root() / token
+        kind, pid, tid = meta.get("kind"), str(meta.get("pid") or ""), str(meta.get("tid") or "")
+        if kind == "project":
+            dest = self.project_dir(pid)
+            if dest.exists():
+                raise FileExistsError(f"项目「{pid}」已经存在，不覆盖")
+            shutil.move(str(box / "project"), str(dest))
+        elif kind == "ticket":
+            pdir = self.project_dir(pid)
+            dest_file = self.ticket_path(pid, tid)
+            dest_dir = pdir / "tickets" / tid
+            if dest_file.exists() or dest_dir.is_dir():
+                raise FileExistsError(f"工单「{tid}」已经存在，不覆盖")
+            pdir.joinpath("tickets").mkdir(parents=True, exist_ok=True)
+            src_file = box / "ticket" / dest_file.name
+            if src_file.exists():
+                shutil.move(str(src_file), str(dest_file))
+            src_dir = box / "ticket" / tid
+            if src_dir.is_dir():
+                shutil.move(str(src_dir), str(dest_dir))
+        else:
+            raise ValueError("回收站条目类型不对")
+        shutil.rmtree(box, ignore_errors=True)
+        return meta
+
+    def list_trash(self, limit: int = 20) -> list[dict]:
+        out = []
+        for folder in sorted(self.trash_root().iterdir(), reverse=True):
+            if not folder.is_dir():
+                continue
+            meta = self.read_trash(folder.name)
+            if meta:
+                out.append({**meta, "token": folder.name})
+            if len(out) >= limit:
+                break
+        return out
+
     # ---------- 尝试 ----------
     def save_attempt(self, pid: str, tid: str, n: int, attempt: dict) -> dict:
         self._atomic_write(self.attempt_dir(pid, tid, n) / "attempt.json", attempt)
