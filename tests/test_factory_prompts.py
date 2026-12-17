@@ -62,7 +62,8 @@ def test_prompt_is_saved_and_readable(tmp_path: Path, repo: Path):
     seen: dict = {}
     svc = FactoryService(tmp_path / "factory", python_venv=sys.executable,
                          agent_runner=_runner(seen))
-    svc.create_project({"id": "p1", "name": "demo", "repo": str(repo), "checks": [CHECK]})
+    svc.create_project({"id": "p1", "name": "demo", "repo": str(repo), "checks": [CHECK],
+                        "workCopy": False})
     svc.create_ticket("p1", {"id": "t1", "title": "写文档", "brief": "随便写点",
                              "acceptance": ["notes.md 存在"]})
     svc.start_attempt("p1", "t1")
@@ -90,7 +91,8 @@ def test_old_rounds_without_prompt_do_not_break(tmp_path: Path, repo: Path):
     seen: dict = {}
     svc = FactoryService(tmp_path / "factory", python_venv=sys.executable,
                          agent_runner=_runner(seen))
-    svc.create_project({"id": "p1", "name": "demo", "repo": str(repo), "checks": [CHECK]})
+    svc.create_project({"id": "p1", "name": "demo", "repo": str(repo), "checks": [CHECK],
+                        "workCopy": False})
     svc.create_ticket("p1", {"id": "t1", "title": "写文档", "brief": "随便写点",
                              "acceptance": ["notes.md 存在"]})
     # 老轮次：没有 prompts 目录，接口要返回空列表而不是报错

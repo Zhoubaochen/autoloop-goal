@@ -46,8 +46,8 @@ def save(store, pid: str, tid: str, uploads: list) -> dict:
             continue
         target = target_dir / name
         tmp = target.with_name(target.name + ".part")
+        size = 0
         try:
-            size = 0
             with open(tmp, "wb") as out:
                 while True:
                     chunk = item.stream.read(1 << 20)
@@ -56,12 +56,14 @@ def save(store, pid: str, tid: str, uploads: list) -> dict:
                     size += len(chunk)
                     if size > MAX_FILE_BYTES:
                         raise ValueError(f"单个文件超过 {MAX_FILE_BYTES // (1 << 20)} MB")
-                    total += len(chunk)
-                    if total > MAX_TOTAL_BYTES:
+                    if total + size > MAX_TOTAL_BYTES:
                         raise ValueError(f"这条工单的附件总量超过 "
                                          f"{MAX_TOTAL_BYTES // (1 << 20)} MB")
                     out.write(chunk)
             tmp.replace(target)
+            # 落盘成功才记进总量：失败的文件在 size 里累过，不能留在 total 上，
+            # 否则一个超限文件会把后面所有正常文件一起判超限。
+            total += size
             saved.append(name)
         except ValueError as exc:
             tmp.unlink(missing_ok=True)
@@ -74,8 +76,9 @@ def save(store, pid: str, tid: str, uploads: list) -> dict:
 
 
 def remove(store, pid: str, tid: str, name: str) -> Path:
-    target = folder(store, pid, tid) / _att.safe_file_name(name)
-    if not _att.safe_file_name(name) or not target.is_file():
+    safe = _att.safe_file_name(name)
+    target = folder(store, pid, tid) / safe
+    if not safe or _att.is_partial(safe) or not target.is_file():
         raise FileNotFoundError(name)
     target.unlink()
     return target

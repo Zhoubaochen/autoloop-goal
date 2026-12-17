@@ -215,6 +215,16 @@ def api_ticket_prompts(pid: str, tid: str):
     return jsonify(_tr_payload({"ok": True, **payload}))
 
 
+@bp.get("/api/projects/<pid>/tickets/<tid>/outputs")
+def api_ticket_outputs(pid: str, tid: str):
+    """回看每轮各阶段的产出物（分析/方案/补丁/测试脚本/证据/复核）；?attempt=3 只看某一轮。"""
+    try:
+        payload = _svc().ticket_outputs(pid, tid, _attempt_arg())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, **payload}))
+
+
 def _attempt_arg() -> int:
     raw = str(request.args.get("attempt") or "").strip()
     try:
@@ -287,10 +297,10 @@ def api_ticket_attachment_file(pid: str, tid: str, fname: str):
         folder = svc.store.attach_dir(pid, tid)
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    from ..attachments import safe_file_name
+    from ..attachments import is_partial, safe_file_name
     name = safe_file_name(fname)
     path = folder / name if name else None
-    if not path or not path.is_file():
+    if not path or is_partial(name) or not path.is_file():
         return jsonify({"ok": False, "code": "attach_missing",
                         "error": "附件不在了", "hint": "刷新列表后再看"}), 404
     return send_file(path, as_attachment=False, download_name=name)

@@ -359,7 +359,7 @@ curl -s -X POST http://127.0.0.1:4198/api/requests/<id>/respond \
 
 | 状态 | 含义 | 下一步由谁 |
 | --- | --- | --- |
-| `waiting` | 已提交要跑，但全局并发槽位满了，在队列里等（`queue_pos` 是第几位） | 服务自动派发 |
+| `waiting` | 排着队等开工（`queue_pos` 是第几位，`waiting.kind` 说明为什么排：`cap` 全局槽位满了 / `project` 同项目还有单在跑） | 服务自动派发 |
 | `queued` | 已开起来，这一轮在跑 | — |
 | `held` | 人按了「暂停自动推进」，一段跑完停在下一段门口 | 人点「继续」 |
 | `implementing` / `ci_running` / `reviewing` | 跑在这一轮的开发、门禁、Agent 复核里 | — |
@@ -373,13 +373,29 @@ curl -s -X POST http://127.0.0.1:4198/api/requests/<id>/respond \
 
 **并发有上限**：`config.json` 的 `factoryMaxRuns`（系统参数页「并发数」也能改），默认 5，范围 1–16，管的是「全局同时在跑几轮」；超了不是报错，是排 `waiting`。
 
+**项目内串行**：一个项目只有一份工作区（用户仓库原地，或唯一一份工作副本），两轮并行会互相
+checkout 掉对方的分支、把对方的改动 commit 走。所以同一个项目里已经有单在跑时，第二单也排
+`waiting`，`waiting.kind = "project"`、note 里点名是哪条单占着。判活会连同心跳一起看：盘上
+写着 `implementing` 但心跳超过 60 秒没更新的，是上一进程的尸体，不占项目。
+
+**工作副本默认开**：新项目 `workCopy` 默认 `true`，老项目没有这个字段也按开处理——工厂在
+`<factory home>/<项目>/work` 用 `git clone --shared` 建一份副本（对象库共用，建一次几秒），
+checkout/commit/丢弃脏改动都在副本里做，不碰用户仓库；合并后把基线 `push_back` 回主仓库。
+显式传 `"workCopy": false` 才原地在用户仓库里干活（脏工作区会被拒）。
+
+**心跳与跨进程终止**：每轮每 10 秒写 `attempts/<n>/heartbeat.json`（pid/阶段/时间戳）。
+重启巡检遇到心跳新鲜的轮次会跳过，不把别的进程正干的活判死；心跳早断的照旧标
+`service_restart`。终止时若本进程没有这一轮的取消事件但心跳新鲜，会写
+`attempts/<n>/cancel.request` 让对方自己收手，接口返回 `{"canceled": false, "pending": true}`。
+
 ## 3.2 接口
 
 ```bash
 # 项目（repo 必须是 git 仓库；checks 与目标检查点同构，走 normalise_checks）
 POST   /factory/api/projects
 {"id":"demo","name":"demo","repo":"C:/path/repo","baseBranch":"main",
- "requireReview":true,"checks":[{"id":"C1","type":"command","cmd":"python -m pytest -q","target":"退出码 0"}]}
+ "requireReview":true,"reviewAgent":"reviewer-1","workCopy":true,
+ "checks":[{"id":"C1","type":"command","cmd":"python -m pytest -q","target":"退出码 0"}]}
 GET    /factory/api/projects                 # 列表
 GET    /factory/api/projects/<pid>           # 项目 + 指标（tickets/merged/attempts/firstPassRate/ciFails/reviewRejects）
 POST   /factory/api/projects/<pid>           # 改项目设置
@@ -404,6 +420,10 @@ POST /factory/api/projects/<pid>/tickets/<tid>/merge      # 只接受 ready_to_m
 
 # 查「这一轮到底给 Agent 发了什么」
 GET  /factory/api/projects/<pid>/tickets/<tid>/prompts?attempt=N
+
+# 查「这一轮各阶段产出了什么」（analysis.md / design.md / diff.patch / test.md / verify.py / evidence.json / review.json）
+# 只列文本产物；运行态的 heartbeat.json、cancel.request、attempt.json 不算；单文件超过 400KB 截断
+GET  /factory/api/projects/<pid>/tickets/<tid>/outputs?attempt=N
 
 # 工单附件（资料，不是指令）
 GET  /factory/api/projects/<pid>/tickets/<tid>/attachments
@@ -437,12 +457,13 @@ POST /factory/api/assistant            {"text":"...","project":"...","ticket":".
 
 ## 3.3 一轮里工厂替你做了什么
 
-1. 仓库必须干净，否则直接 `blocked`（不覆盖工作区）；
+1. 工作目录是项目的「干活目录」：默认是工作副本 `<factory home>/<项目>/work`，`workCopy=false` 时才是用户仓库；
+2. 仓库必须干净，否则直接 `blocked`（不覆盖工作区）；
 2. 文档段只读仓库；开发段 `git checkout -b factory/<tid>-<n>`，基线 sha 记进 attempt；
 3. 调 Agent 前把 prompt 原样落盘到本轮 `prompts/` 目录（留证，排查就看这里）；
 4. 实现提示词里明确禁止 Agent 执行 git、改门禁、伪造结果；没改动就 `blocked`；
 5. 生成 verify.py 在仓库里跑门禁，**判定看 evidence.json 里每条检查，不看脚本退出码**（本地回显：verify.py 永远 exit 0）；
-6. requireReview 时再调一次 Agent 出 `{"verdict":"approve|request_changes","comments":[...]}`，解析不出 JSON 一律 request_changes；
+6. requireReview 时再调一次 Agent 出 `{"verdict":"approve|request_changes","comments":[...]}`，解析不出 JSON 一律 request_changes；复核用的是 `reviewAgent`，没配才沿用 `agent`（同一个 Agent 给自己打分天然偏通过）；
 7. 门禁 + 复核都过才 `ready_to_merge`，合并 `git merge --no-ff`，冲突 `merge --abort` 后报错；
 8. 服务重启会把上一进程留下的「跑一半」轮次标成 `service_restart` 失败，人点「再跑一轮」即可；排队里的 `waiting` 会在启动后继续派发。
 

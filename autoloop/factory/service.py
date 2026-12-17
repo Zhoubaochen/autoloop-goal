@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import threading
@@ -31,6 +32,9 @@ WAITING_STATUS = "waiting"
 # 同时跑几轮默认 5，可在「系统」页的系统参数里调；上限 16 防止把机器拖死（每个轮次是一个命令行 Agent 进程）。
 DEFAULT_MAX_RUNS = 5
 MAX_RUNS_LIMIT = 16
+# 心跳每隔多久写一次；超过这个秒数的轮次算「没人管了」，可以被巡检收掉
+HEARTBEAT_SEC = 10
+HEARTBEAT_FRESH_SEC = 60
 
 
 MAX_PROMPT_DIFF = 20000
@@ -189,12 +193,70 @@ class FactoryService:
         thread = _LIVE_RUNS.get((str(self.store.root), pid, tid))
         return bool(thread and thread.is_alive())
 
+    # ---------------- 心跳与跨进程取消 ----------------
+    def _hb_path(self, pid: str, tid: str, n: int) -> Path:
+        return self.store.attempt_dir(pid, tid, n) / "heartbeat.json"
+
+    def _cancel_flag_path(self, pid: str, tid: str, n: int) -> Path:
+        return self.store.attempt_dir(pid, tid, n) / "cancel.request"
+
+    def _heartbeat(self, pid: str, tid: str, n: int, stage: str = "") -> None:
+        """写一次心跳：别的进程/重启后的巡检靠它区分「真在跑」和「上一进程的尸检」。"""
+        try:
+            self.store.write_text(self._hb_path(pid, tid, n), json.dumps(
+                {"at": _now(), "ts": time.time(), "pid": os.getpid(),
+                 "stage": stage, "ticket": tid}, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001 - 心跳写失败不能影响这一轮
+            warn("factory", "心跳写失败", ticket=tid, attempt=n,
+                 detail=f"{type(exc).__name__}: {exc}")
+
+    def heartbeat_age(self, pid: str, tid: str, n: int) -> float:
+        """上次心跳距今多少秒；读不出来就是无穷大。"""
+        try:
+            data = json.loads(self._hb_path(pid, tid, n).read_text(encoding="utf-8"))
+            return max(0.0, time.time() - float(data.get("ts") or 0))
+        except (OSError, ValueError, TypeError):
+            return float("inf")
+
+    def _alive(self, pid: str, tid: str, n: int = 0, fresh: float = HEARTBEAT_FRESH_SEC) -> bool:
+        """这一轮是不是还有活的执行者：本进程线程活着，或心跳还没过期。"""
+        if self._live(pid, tid):
+            return True
+        return n > 0 and self.heartbeat_age(pid, tid, n) <= fresh
+
+    def _cancel_requested(self, pid: str, tid: str, n: int) -> bool:
+        try:
+            return self._cancel_flag_path(pid, tid, n).is_file()
+        except OSError:
+            return False
+
     # ---------------- 并发槽位与排队 ----------------
     def _active_runs(self) -> int:
         """本服务里真在跑的轮次数（线程活着才算，不算盘上的状态）。"""
         root = str(self.store.root)
         return sum(1 for (r, _p, _t), th in list(_LIVE_RUNS.items())
                    if r == root and th.is_alive())
+
+    def _project_busy(self, pid: str, tid: str = "") -> str:
+        """这个项目里还有没有别的工单在跑（返回那条工单 id）。
+
+        一个项目只有一份工作区：用户仓库原地，或唯一一份工作副本。两轮并行会互相
+        把对方的分支 checkout 掉、把对方的改动 commit 走，所以项目维度必须串行。
+        判活要连同心跳一起看——盘上写着 implementing 但心跳早断的，是上一进程的
+        尸体，不能一直占着项目。
+        """
+        for ticket in self.store.list_tickets(pid):
+            other = str(ticket.get("id") or "")
+            if not other or other == tid:
+                continue
+            if str(ticket.get("status") or "") not in RUNNING_STATUS:
+                continue
+            n = _int(ticket.get("attempt") or 0)
+            if self._alive(pid, other, n):
+                return other
+            # 活着这件事说不清时宁可放行：真卡住的是死轮次，巡检会收掉
+        return ""
+
 
     def queue_rows(self) -> list[dict]:
         """排队队列：所有 waiting 的工单，按排进来的时间先来先跑。"""
@@ -216,56 +278,73 @@ class FactoryService:
     def queue_positions(self) -> dict[tuple[str, str], int]:
         return {(r["project"], r["ticket"]): i + 1 for i, r in enumerate(self.queue_rows())}
 
-    def _queue_ticket(self, pid: str, ticket: dict, actor: str, note: str) -> dict:
-        """没空槽位：把工单挂到队尾，盘上落 waiting，页面就能看到「排队中 第 N 位」。"""
+    def _queue_ticket(self, pid: str, ticket: dict, actor: str, note: str,
+                      kind: str = "cap") -> dict:
+        """没空槽位：工单挂到队尾，盘上落 waiting，页面显示「排队中 第 N 位」。
+
+        kind 说明为什么排：`cap` 是全局名额满了，`project` 是同一个项目还有单在跑
+        （一个项目只有一份工作区）。页面按它换说法，不靠猜 note 里写了什么。
+        """
         ticket["status"] = WAITING_STATUS
-        ticket["waiting"] = {"at": _now(), "actor": actor, "note": note}
+        ticket["waiting"] = {"at": _now(), "actor": actor, "note": note, "kind": kind}
         ticket["updated_at"] = _now()
         self.store.save_ticket(ticket)
         pos = self.queue_positions().get((pid, ticket.get("id") or ""), 0)
         active = self._active_runs()
         info("factory", "排队等槽位", project=pid, ticket=ticket.get("id"), position=pos,
-             active=active, cap=self.max_runs)
+             active=active, cap=self.max_runs, kind=kind)
         return {"ticket": ticket, "attempt": {}, "queued": True, "queue_pos": pos,
-                "running": active, "cap": self.max_runs}
+                "running": active, "cap": self.max_runs, "reason": note, "kind": kind}
 
-    def _pop_queue(self) -> dict | None:
+    def _pop_queue(self, row: dict | None = None) -> dict | None:
         """取队头，并把它从队列里摘掉（状态先改成 queued，交给 start_attempt 正常开工）。"""
-        rows = self.queue_rows()
-        for row in rows:
-            ticket = self.store.load_ticket(row["project"], row["ticket"])
+        rows = [row] if row else self.queue_rows()
+        for item in rows:
+            ticket = self.store.load_ticket(item["project"], item["ticket"])
             if not ticket or ticket.get("status") != WAITING_STATUS:
                 continue
             ticket["status"] = "queued"
             ticket.pop("waiting", None)
             ticket["updated_at"] = _now()
             self.store.save_ticket(ticket)
-            return row
+            return item
         return None
 
     def dispatch_queue(self, actor: str = "factory") -> list[dict]:
-        """有空槽位就把队头放出来跑；一轮跑完、被终止、或服务刚起来时都调一次。"""
+        """有空槽位就把队头放出来跑；一轮跑完、被终止、或服务刚起来时都调一次。
+
+        排队有两个维度，都得遵守：全局槽位（机器资源）、项目串行（每个项目只有
+        一份工作区）。同项目后面排着的单不能插队，但也不能因为项目忙就把整个队列
+        停住——所以这里逐条看，跳过项目忙的，接着看下一条。
+        """
         started: list[dict] = []
         with self._lock:
-            while self._active_runs() < self.max_runs:
-                row = self._pop_queue()
-                if not row:
+            for row in self.queue_rows():
+                if self._active_runs() >= self.max_runs:
                     break
+                if self._project_busy(row["project"], row["ticket"]):
+                    continue
+                picked = self._pop_queue(row)
+                if not picked:
+                    continue
                 try:
-                    res = self.start_attempt(row["project"], row["ticket"],
-                                             {"note": row.get("note") or "排队轮到，自动开工"},
+                    res = self.start_attempt(picked["project"], picked["ticket"],
+                                             {"note": picked.get("note") or "排队轮到，自动开工"},
                                              actor=actor)
                 except FactoryError as exc:
-                    warn("factory", "排队的工单没开起来", project=row["project"],
-                         ticket=row["ticket"], error=exc.message)
-                    ticket = self.store.load_ticket(row["project"], row["ticket"])
+                    warn("factory", "排队的工单没开起来", project=picked["project"],
+                         ticket=picked["ticket"], error=exc.message)
+                    ticket = self.store.load_ticket(picked["project"], picked["ticket"])
                     if ticket:
                         ticket["status"] = "blocked"
                         ticket["blocked"] = f"排队轮到但没开起来：{exc.message}"
                         ticket["updated_at"] = _now()
                         self.store.save_ticket(ticket)
                     continue
-                started.append({"project": row["project"], "ticket": row["ticket"],
+                if res.get("queued"):
+                    # 并发口径刚被别的线程用掉了：这一条重新挂回队里，别丢掉
+                    continue
+                started.append({"project": picked["project"], "ticket": picked["ticket"],
                                 "attempt": (res.get("attempt") or {}).get("attempt")})
         return started
 
@@ -290,6 +369,13 @@ class FactoryService:
                     continue
                 if self._live(pid, tid):
                     continue  # 同进程里真在跑，别动它
+                # 心跳还新鲜：多半是另一个进程（多 worker / 另一个服务实例）在跑，
+                # 收掉它等于把人家正干的活判死。宁可不动，等它自己收尾。
+                hb_n = _int(ticket.get("attempt") or 0)
+                if hb_n and self.heartbeat_age(pid, tid, hb_n) <= HEARTBEAT_FRESH_SEC:
+                    info("factory", "巡检跳过：有别的进程在跑", project=pid, ticket=tid,
+                         attempt=hb_n)
+                    continue
                 try:
                     n = _int(ticket.get("attempt") or 0)
                     if not n:
@@ -457,6 +543,44 @@ class FactoryService:
             return ""
         return ("\n\n" + text) if text else ""
 
+    # 轮次目录里这些是运行态东西，不算「产物」，不给看
+    _OUTPUT_SKIP = {"heartbeat.json", "cancel.request", "attempt.json"}
+    _OUTPUT_MAX = 400_000
+
+    def ticket_outputs(self, pid: str, tid: str, attempt: int = 0) -> dict:
+        """回读每轮各阶段的产出物：分析/方案 Markdown、diff、测试脚本、证据、复核意见。
+
+        以前这些只落在 attempts/<n>/ 里，页面上只有「看提示词」，跑完等于什么都看不见。
+        """
+        rounds = []
+        for row in self.store.list_attempts(pid, tid):
+            n = _int(row.get("attempt") or 0)
+            if attempt and n != attempt:
+                continue
+            folder = self.store.attempt_dir(pid, tid, n)
+            if not folder.is_dir():
+                continue
+            files = []
+            for path in sorted(folder.iterdir()):
+                if (not path.is_file() or path.name in self._OUTPUT_SKIP
+                        or path.name.startswith(".")):
+                    continue
+                try:
+                    raw = path.read_bytes()
+                except OSError:
+                    continue
+                if b"\x00" in raw[:4096]:      # 二进制的不往页面上塞
+                    continue
+                text = raw.decode("utf-8", errors="replace")
+                files.append({"name": path.name, "size": len(raw),
+                              "text": text[:self._OUTPUT_MAX],
+                              "truncated": len(text) > self._OUTPUT_MAX})
+            if files:
+                rounds.append({"attempt": n, "stage": str(row.get("stage") or ""),
+                               "status": str(row.get("status") or ""),
+                               "items": files})
+        return {"outputs": rounds}
+
     def ticket_prompts(self, pid: str, tid: str, attempt: int = 0) -> dict:
         """回读每轮发给 Agent 的提示词；attempt=0 表示全部轮次。"""
         rounds = []
@@ -548,6 +672,10 @@ class FactoryService:
         if agent and agent not in self.agents and agent != self.agent_name:
             raise _err("agent_unknown", f"没有这个 Agent：{agent}",
                        f"可用的是：{', '.join(sorted(self.agents)) or self.agent_name}")
+        review_agent = str(body.get("reviewAgent") or "").strip()
+        if review_agent and review_agent not in self.agents and review_agent != self.agent_name:
+            raise _err("agent_unknown", f"没有这个复核 Agent：{review_agent}",
+                       "复核 Agent 要在系统里配过；留空表示跟实现用同一个")
         now = _now()
         project = {
             "id": pid, "name": name, "repo": repo_abs, "baseBranch": base,
@@ -557,6 +685,10 @@ class FactoryService:
             "requireHumanReview": bool(body.get("requireHumanReview", False)),
             "owner": actor,
             "agent": agent,
+            "reviewAgent": review_agent,
+            # 默认在工作副本里干活：直接动用户仓库的话，任何未提交改动都会把工单卡死在
+            # repo_dirty，而且工厂的 checkout/commit 会跟用户自己的操作打架。
+            "workCopy": bool(body.get("workCopy", True)),
             "issueRepo": str(body.get("issueRepo") or "").strip(),
             "created_at": now, "updated_at": now,
         }
@@ -599,6 +731,12 @@ class FactoryService:
             patch["requireHumanReview"] = bool(body.get("requireHumanReview"))
         if "agent" in body:
             patch["agent"] = agent
+        if "reviewAgent" in body:
+            review_agent = str(body.get("reviewAgent") or "").strip()
+            if review_agent and review_agent not in self.agents and review_agent != self.agent_name:
+                raise _err("agent_unknown", f"没有这个复核 Agent：{review_agent}",
+                           "复核 Agent 要在系统里配过；留空表示跟实现用同一个")
+            patch["reviewAgent"] = review_agent
         if "issueRepo" in body:
             patch["issueRepo"] = str(body.get("issueRepo") or "").strip()
         if "workCopy" in body:
@@ -701,6 +839,8 @@ class FactoryService:
             "human_review": ticket.get("human_review") or {},
             "merge": ticket.get("merge") or {},
             "blocked": ticket.get("blocked") or "",
+            # 排队原因要带出去：以前只给位次，用户看不出是等槽位还是等同一个项目的上一单
+            "waiting": ticket.get("waiting") or {},
             "source": FactoryService._source_summary(ticket),
             "updated_at": ticket.get("updated_at") or "",
             "duration_sec": sum(_num(a.get("duration_sec")) for a in attempts),
@@ -1054,15 +1194,28 @@ class FactoryService:
                 "failed": sum(1 for r in rows if r.get("error"))}
 
     # ---------------- 尝试 ----------------
+    @staticmethod
+    def _workcopy(project: dict) -> bool:
+        """工作副本开关。老项目没有这个字段时按「开」处理，跟新建时的默认值一致；
+        否则 _repo_for 用副本、merge 却不推回主仓库，合并结果就只躺在副本里了。"""
+        raw = project.get("workCopy", True)
+        if isinstance(raw, str):
+            return raw.strip().lower() not in ("0", "false", "no", "")
+        return bool(raw)
+
     def _repo_for(self, project: dict) -> str:
         """这条项目干活用的仓库目录。
 
-        默认就用用户自己的仓库原地切分支（不复制、不联网）；项目开了「工作副本」时，
-        在工厂目录里建一个 `git clone --shared` 的副本，对象库和主仓库共用，
-        历史不复制、建一次几秒，之后所有工单都在副本里折腾，不碰用户的仓库。
+        默认在工厂目录里用 `git clone --shared` 建一份工作副本（对象库和主仓库共用，
+        历史不复制、建一次几秒）：工厂要 checkout / commit / 丢脏改动，这些动作放在
+        用户仓库里会跟人自己的操作打架，一个未提交改动就能把工单卡死在 repo_dirty。
+        项目显式关掉 workCopy 才原地在用户仓库里干活。
         """
         main = str(project["repo"])
-        if not project.get("workCopy"):
+        if not main:
+            # 老数据里可能有没填仓库的项目（只跑文档段的也有）：没什么可复制的
+            return main
+        if not self._workcopy(project):
             return main
         base = str(project.get("baseBranch") or "") or gitops.current_branch(main)
         work = str(self.store.project_dir(project["id"]) / "work")
@@ -1106,7 +1259,15 @@ class FactoryService:
                     ticket["hold_at"] = ""
             # 槽位满了就排队，不再硬起新线程：三个命令行 Agent 一起跑会把机器拖死。
             if self._active_runs() >= self.max_runs:
-                return self._queue_ticket(pid, ticket, actor, note)
+                return self._queue_ticket(pid, ticket, actor, note, kind="cap")
+            # 项目维度串行：一个项目只有一份工作区（用户仓库原地或唯一一份工作副本），
+            # 两轮并行会互相把对方的分支 checkout 掉、把对方的改动 commit 走。宁可排。
+            busy = self._project_busy(pid, tid)
+            if busy:
+                return self._queue_ticket(
+                    pid, ticket, actor,
+                    note or f"同项目还有工单「{busy}」在跑，等它跑完再进来（项目只有一份工作区）",
+                    kind="project")
             n = len(ticket.get("attempts") or []) + 1
             attempt = {
                 "attempt": n, "status": "running", "started_at": _now(),
@@ -1120,6 +1281,11 @@ class FactoryService:
                 "review": {"status": "not_run", "verdict": "", "comments": []},
             }
             self.store.save_attempt(pid, tid, n, attempt)
+            # 上一轮的取消请求不能带进新一轮
+            try:
+                self._cancel_flag_path(pid, tid, n).unlink(missing_ok=True)
+            except OSError:
+                pass
             ticket["attempts"] = [a.get("attempt") for a in self.store.list_attempts(pid, tid)]
             if not ticket.get("author"):
                 ticket["author"] = actor
@@ -1148,6 +1314,21 @@ class FactoryService:
         stage = str(attempt.get("stage") or "analysis")
         ticket_stage = stage  # 本轮结束后工单该停在哪个阶段（可能因测试失败回退）
         auto_next = ""
+        # 心跳：让别的进程（以及重启后的巡检）看得出这一轮是真在跑还是尸体；
+        # 顺带把「跨进程终止」的请求文件翻译成本进程的取消开关。
+        hb_stop = threading.Event()
+        self._heartbeat(pid, tid, n, stage)
+
+        def _beat() -> None:
+            while not hb_stop.is_set():
+                if self._cancel_requested(pid, tid, n):
+                    cancel.set()
+                self._heartbeat(pid, tid, n, stage)
+                if hb_stop.wait(HEARTBEAT_SEC):
+                    break
+
+        hb = threading.Thread(target=_beat, daemon=True, name=f"factory-hb-{tid}-{n}")
+        hb.start()
         try:
             project = self.store.load_project(pid) or project
             ticket = self.store.load_ticket(pid, tid) or {}
@@ -1212,6 +1393,11 @@ class FactoryService:
             attempt["error"] = "被人工强制终止，这一轮作废"
             attempt["error_code"] = "cancelled"
             attempt["error_hint"] = "要接着做就点「再跑一轮」；这轮已产出的东西不算数"
+        hb_stop.set()
+        try:
+            self._cancel_flag_path(pid, tid, n).unlink(missing_ok=True)
+        except OSError:
+            pass
         attempt.update({
             "status": status, "ended_at": _now(),
             "duration_sec": round(time.monotonic() - started, 1),
@@ -1309,12 +1495,25 @@ class FactoryService:
                 raise _err("not_running", "这条工单现在没在跑，不需要终止",
                            "要看当前状态就刷新页面", 409)
             ev = _CANCEL.get(key)
-            if ev is None:
-                # 上一进程留下的残局（盘上 implementing、进程里没线程）：走重启巡检那套
-                raise _err("not_running", "这条工单没有在本服务进程里跑",
-                           "它可能是上次服务被杀留下的，点「再跑一轮」会重新开工", 409)
             n = _int(ticket.get("attempt") or 0) or len(ticket.get("attempts") or [])
             stage = str(ticket.get("stage") or "")
+            if ev is None:
+                # 不是本进程起的轮次：可能是另一个进程（多 worker）在跑，也可能是上一进程
+                # 被杀留下的残局。心跳还新鲜就是前者——写个取消请求文件，让对方自己收手。
+                if n > 0 and self.heartbeat_age(pid, tid, n) <= HEARTBEAT_FRESH_SEC:
+                    try:
+                        self.store.write_text(self._cancel_flag_path(pid, tid, n),
+                                              json.dumps({"at": _now(), "by": actor}))
+                    except OSError as exc:
+                        raise _err("cancel_failed", f"终止请求没写进去：{exc}",
+                                   "过一会儿再点一次", 500) from exc
+                    info("factory", "跨进程终止：已写取消请求", project=pid, ticket=tid,
+                         attempt=n, actor=actor)
+                    return {"ticket": ticket, "canceled": False, "pending": True,
+                            "attempt": {"attempt": n},
+                            "hint": "那一轮跑在别的进程里，已经通知它收手；几秒后刷新看状态"}
+                raise _err("not_running", "这条工单没有在本服务进程里跑",
+                           "它可能是上次服务被杀留下的，点「再跑一轮」会重新开工", 409)
             ev.set()
             thread = _LIVE_RUNS.get(key)
         info("factory", "人工强制终止", project=pid, ticket=tid, attempt=n, stage=stage,
@@ -1369,7 +1568,7 @@ class FactoryService:
         attempt["start_sha"] = start_sha
         attempt["continued_from"] = start_sha if start_sha != base_sha else ""
 
-        dev_prompt = (self._impl_prompt(ticket, project, n, attempt["continued_from"])
+        dev_prompt = (self._impl_prompt(ticket, project, n, attempt["continued_from"], repo)
                       + self._attach_note(pid, tid))
         self._save_prompt(pid, tid, n, "dev", dev_prompt, project.get("agent") or "", repo)
         result = self._agent(
@@ -1702,9 +1901,11 @@ class FactoryService:
     def _review(self, project: dict, ticket: dict, patch: str, repo: str,
                 pid: str, tid: str, n: int) -> dict:
         prompt = self._review_prompt(ticket, project, patch) + self._attach_note(pid, tid)
-        self._save_prompt(pid, tid, n, "review", prompt, project.get("agent") or "", repo)
-        result = self._agent(prompt, repo, f"factory_review_{tid}_{n}",
-                             agent=project.get("agent") or "")
+        # 复核用自己的 Agent（项目里配了 reviewAgent 就用它）：同一个 Agent 给自己打分
+        # 天然偏通过，换一个能真的拦东西；没配就沿用实现 Agent。
+        reviewer = str(project.get("reviewAgent") or project.get("agent") or "")
+        self._save_prompt(pid, tid, n, "review", prompt, reviewer, repo)
+        result = self._agent(prompt, repo, f"factory_review_{tid}_{n}", agent=reviewer)
         raw = str(result.get("output") or "")
         try:
             data = _parse_json_object(raw)
@@ -1940,7 +2141,7 @@ class FactoryService:
             merged = {"sha": sha, "at": _now(), "branch": pr["branch"],
                       "base": pr["base"], "head_sha": pr.get("head_sha") or "",
                       "by": actor}
-            if project.get("workCopy"):
+            if self._workcopy(project):
                 # 合并发生在工作副本里，把基线推回主仓库，主仓库那边才算真的落地
                 try:
                     gitops.push_back(repo, pr["base"])
@@ -1983,7 +2184,7 @@ class FactoryService:
 
     # ---------------- 提示词 ----------------
     def _impl_prompt(self, ticket: dict, project: dict, n: int,
-                     continued_from: str = "") -> str:
+                     continued_from: str = "", repo_dir: str = "") -> str:
         ac = "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) or "- （无显式验收条件）"
         prev = ""
         for a in reversed(self.store.list_attempts(ticket["project"], ticket["id"])):
@@ -2007,9 +2208,16 @@ class FactoryService:
                 f"\n已通过人工复核的方案设计（照着做）：\n{design[:4000]}\n"
                 "实现必须与这份设计对得上；确实要偏离时，在最后的说明里讲清为什么。\n"
             )
+        # 实际干活的目录：开了工作副本时是副本，跟 project['repo'] 不是同一个路径。
+        # 提示词里必须写真实目录，否则 Agent 会跑去改用户的主仓库。
+        work_dir = repo_dir or project["repo"]
+        where = f"仓库：{work_dir}（基线分支 {project.get('baseBranch')}）。\n"
+        if os.path.abspath(work_dir) != os.path.abspath(str(project["repo"])):
+            where += (f"这是工厂的工作副本（主仓库 {project['repo']} 的一份克隆，"
+                      "改动合并时会推回主仓库）；只在这个目录里改。\n")
         return (
             f"你在一个软件工厂里执行工单，这是第 {n} 次尝试，当前是「开发」段。\n"
-            f"仓库：{project['repo']}（基线分支 {project.get('baseBranch')}）。\n{cont}\n"
+            f"{where}{cont}\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
             f"验收条件（由独立脚本判定，不要自己宣称通过）：\n{ac}\n"
             f"{self._addendum_block(ticket)}{design_block}{prev}\n"

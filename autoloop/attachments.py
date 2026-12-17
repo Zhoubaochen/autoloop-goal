@@ -53,6 +53,11 @@ def resolve_dir(rule: dict | None, rule_name: str, cwd_override: str = "") -> Pa
     return default_dir(rule_name)
 
 
+def is_partial(name: str) -> bool:
+    """上传中途的临时文件（`xxx.part`）：正在写、还没写完，不能当附件露出。"""
+    return str(name or "").lower().endswith(".part")
+
+
 def listing(folder: Path) -> list[dict]:
     """磁盘是唯一事实：每次都按目录实况列，不做可能过期的索引。"""
     rows = []
@@ -60,7 +65,7 @@ def listing(folder: Path) -> list[dict]:
         if not folder.is_dir():
             return rows
         for p in sorted(folder.iterdir(), key=lambda x: x.name.lower()):
-            if not p.is_file() or p.name.startswith("."):
+            if not p.is_file() or p.name.startswith(".") or is_partial(p.name):
                 continue
             try:
                 st = p.stat()

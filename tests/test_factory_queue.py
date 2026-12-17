@@ -66,30 +66,32 @@ def _wait_until(fn, timeout=3.0):
 
 
 def test_cap_queues_extra_start_calls(tmp_path):
-    """上限 2，一次点 4 单：只有 2 个真在跑，另 2 个排队并给出位次。"""
+    """上限 2，一次点 4 单（分属 4 个项目）：只有 2 个真在跑，另 2 个排队并给出位次。
+
+    注意分项目：现在同一个项目还有单在跑时，第二单也会排队（项目级串行），
+    那是另一条规则，这里要单独验全局名额。
+    """
     rig = Rig()
     svc = _svc(tmp_path, rig, max_runs=2)
-    _project(svc)
     for i in range(4):
-        _ticket(svc, f"t_{i}")
+        _project(svc, f"p{i}")
+        _ticket(svc, f"t_{i}", pid=f"p{i}")
 
-    first = svc.start_attempt("p1", "t_0", {}, actor="local")
+    first = svc.start_attempt("p0", "t_0", {}, actor="local")
     second = svc.start_attempt("p1", "t_1", {}, actor="local")
-    third = svc.start_attempt("p1", "t_2", {}, actor="local")
-    fourth = svc.start_attempt("p1", "t_3", {}, actor="local")
+    third = svc.start_attempt("p2", "t_2", {}, actor="local")
+    fourth = svc.start_attempt("p3", "t_3", {}, actor="local")
 
     assert first.get("attempt") and not first.get("queued")
     assert second.get("attempt") and not second.get("queued")
     assert third.get("queued") and third["queue_pos"] == 1
     assert fourth.get("queued") and fourth["queue_pos"] == 2
     assert third["running"] == 2 and third["cap"] == 2
+    assert third.get("kind") == "cap"
 
-    proj = svc.get_project("p1")
-    by_id = {t["id"]: t for t in proj["tickets"]}
-    assert by_id["t_2"]["status"] == "waiting" and by_id["t_2"]["queue_pos"] == 1
-    assert by_id["t_3"]["status"] == "waiting" and by_id["t_3"]["queue_pos"] == 2
-    assert by_id["t_0"]["status"] in {"implementing", "awaiting_gate"}
-    assert svc.metrics("p1")["queued"] == 2
+    assert len(svc.queue_rows()) == 2
+    assert svc.store.load_ticket("p2", "t_2")["status"] == "waiting"
+    assert svc.store.load_ticket("p2", "t_2")["waiting"]["kind"] == "cap"
     rig.release_all()
     _wait_until(lambda: svc._active_runs() == 0)
 
@@ -98,21 +100,21 @@ def test_slot_free_pulls_next_from_queue(tmp_path):
     """一轮跑完腾出名额：队头自动开工，不是等人再点一次。"""
     rig = Rig()
     svc = _svc(tmp_path, rig, max_runs=1)
-    _project(svc)
     for i in range(3):
-        _ticket(svc, f"t_{i}")
+        _project(svc, f"p{i}")
+        _ticket(svc, f"t_{i}", pid=f"p{i}")
 
-    svc.start_attempt("p1", "t_0", {}, actor="local")
+    svc.start_attempt("p0", "t_0", {}, actor="local")
     svc.start_attempt("p1", "t_1", {}, actor="local")
-    svc.start_attempt("p1", "t_2", {}, actor="local")
+    svc.start_attempt("p2", "t_2", {}, actor="local")
     assert svc.store.load_ticket("p1", "t_1")["status"] == "waiting"
-    assert svc.queue_positions()[("p1", "t_2")] == 2
+    assert svc.queue_positions()[("p2", "t_2")] == 2
 
     rig.release(0)  # 放第 1 单跑完（分析产出后停在待复核，线程结束）
     assert _wait_until(lambda: svc.store.load_ticket("p1", "t_1")["status"] != "waiting"), \
         "名额空出来后队头应当自动开工"
-    assert _wait_until(lambda: svc.queue_positions().get(("p1", "t_2")) == 1)
-    assert svc.store.load_ticket("p1", "t_2")["status"] == "waiting"
+    assert _wait_until(lambda: svc.queue_positions().get(("p2", "t_2")) == 1)
+    assert svc.store.load_ticket("p2", "t_2")["status"] == "waiting"
     rig.release_all()
     _wait_until(lambda: svc._active_runs() == 0)
 
@@ -121,19 +123,20 @@ def test_cancel_while_queued_just_leaves_queue(tmp_path):
     """排队的单说「终止」：直接从队里撤下来，不算一轮，不回 blocked。"""
     rig = Rig()
     svc = _svc(tmp_path, rig, max_runs=1)
-    _project(svc)
-    _ticket(svc, "t_0")
-    _ticket(svc, "t_1")
+    _project(svc, "p1")
+    _project(svc, "p2")
+    _ticket(svc, "t_0", pid="p1")
+    _ticket(svc, "t_1", pid="p2")
     svc.start_attempt("p1", "t_0", {}, actor="local")
-    svc.start_attempt("p1", "t_1", {}, actor="local")
+    svc.start_attempt("p2", "t_1", {}, actor="local")
 
-    res = svc.cancel_attempt("p1", "t_1", actor="local")
+    res = svc.cancel_attempt("p2", "t_1", actor="local")
     assert res.get("from_queue") is True
-    t = svc.store.load_ticket("p1", "t_1")
+    t = svc.store.load_ticket("p2", "t_1")
     assert t["status"] == "queued" and "waiting" not in t
     assert svc.queue_positions() == {}
     with pytest.raises(FactoryError) as e:
-        svc.cancel_attempt("p1", "t_1", actor="local")
+        svc.cancel_attempt("p2", "t_1", actor="local")
     assert e.value.code == "not_running"
     rig.release_all()
     _wait_until(lambda: svc._active_runs() == 0)
@@ -143,12 +146,13 @@ def test_chat_run_says_queued_not_started(tmp_path):
     """对话里点开工但名额满了：回「排第几位」，不能假装已开工。"""
     rig = Rig()
     svc = _svc(tmp_path, rig, max_runs=1)
-    _project(svc)
-    _ticket(svc, "t_0")
-    _ticket(svc, "t_1")
+    _project(svc, "p1")
+    _project(svc, "p2")
+    _ticket(svc, "t_0", pid="p1")
+    _ticket(svc, "t_1", pid="p2")
     svc.start_attempt("p1", "t_0", {}, actor="local")
 
-    out = handle(svc, {"text": "跑一下 t_1", "project": "p1", "actor": "local"})
+    out = handle(svc, {"text": "跑一下 t_1", "project": "p2", "actor": "local"})
     assert "队列" in out["reply"] and "第 1 位" in out["reply"]
     assert out["_status"] == "waiting"
     rig.release_all()

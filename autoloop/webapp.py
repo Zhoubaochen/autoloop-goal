@@ -2559,8 +2559,8 @@ def create_app(source) -> Flask:
                 continue
             target = folder / fname
             tmp = target.with_name(target.name + ".part")
+            size = 0
             try:
-                size = 0
                 with open(tmp, "wb") as out:
                     while True:
                         chunk = item.stream.read(1 << 20)
@@ -2569,12 +2569,13 @@ def create_app(source) -> Flask:
                         size += len(chunk)
                         if size > attachments.MAX_FILE_BYTES:
                             raise ValueError(f"单个文件超过 {attachments.MAX_FILE_BYTES // (1 << 20)} MB")
-                        total += len(chunk)
-                        if total > attachments.MAX_TOTAL_BYTES:
+                        if total + size > attachments.MAX_TOTAL_BYTES:
                             raise ValueError(f"这条规则的附件总量超过 "
                                              f"{attachments.MAX_TOTAL_BYTES // (1 << 20)} MB")
                         out.write(chunk)
                 tmp.replace(target)
+                # 只有真的落盘才计入总量：失败的文件不能留在 total 里把后面拖死
+                total += size
                 saved.append(fname)
             except ValueError as exc:
                 tmp.unlink(missing_ok=True)
@@ -2621,7 +2622,7 @@ def create_app(source) -> Flask:
         folder = _attach_folder(name, request.args.get("cwd") or "")
         safe = attachments.safe_file_name(fname)
         path = folder / safe
-        if not safe or not path.is_file():
+        if not safe or attachments.is_partial(safe) or not path.is_file():
             return jsonify({"ok": False, "error": "附件不在了"}), 404
         return send_file(path, as_attachment=False, download_name=safe)
 

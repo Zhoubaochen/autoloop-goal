@@ -110,7 +110,7 @@ def test_ticket_runs_through_five_stages_and_merges(tmp_path: Path, repo: Path):
     svc = FactoryService(tmp_path / "factory", python_venv=sys.executable,
                          agent_runner=_runner(seen))
     svc.create_project({"id": "p1", "name": "demo", "repo": str(repo), "checks": [CHECK],
-                        "budget": 10})
+                        "budget": 10, "workCopy": False})
     svc.create_ticket("p1", {"id": "t1", "title": "产出 answer.txt",
                              "brief": "写一个内容为 42 的文件", "acceptance": ["answer.txt 内容为 42"]})
 
@@ -291,9 +291,11 @@ def test_no_budget_limit_any_more(tmp_path: Path, repo: Path):
 
 
 def test_dirty_worktree_is_refused_instead_of_overwritten(tmp_path: Path, repo: Path):
+    # 关掉工作副本（原地在用户仓库里干活）时，脏工作区必须拒绝而不是覆盖
     svc = FactoryService(tmp_path / "factory", python_venv=sys.executable,
                          agent_runner=_runner())
-    svc.create_project({"id": "p1", "repo": str(repo), "checks": [CHECK], "budget": 5})
+    svc.create_project({"id": "p1", "repo": str(repo), "checks": [CHECK], "budget": 5,
+                        "workCopy": False})
     svc.create_ticket("p1", {"id": "t1", "title": "产出 answer.txt"})
     # 直接把工单放到开发段，模拟「到开发时仓库是脏的」
     ticket = svc.store.load_ticket("p1", "t1")

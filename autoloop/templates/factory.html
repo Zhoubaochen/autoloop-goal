@@ -368,18 +368,80 @@ function netLine(t){
 }
 
 /* ---------- 视图切换 ---------- */
-function go(view){S.view=view;S.errcode='';render();}
+function go(view){
+  S.view=view;S.errcode='';
+  if(view!=='ticket')stopPoll();   // 离开工单页就不必按 2 秒刷详情，交给看板轮询
+  startBoardPoll();
+  render();
+}
+/* 整页重绘会连输入框一起换掉：正在写的补充说明、退回理由、滚动位置全丢。
+   轮询每 2~3 秒来一次，人根本没法打字。所以重绘前把控件值和焦点/光标记下来，
+   画完原位放回去（同一屏才恢复，防止把上一屏的文本灌进新页面）。 */
+const FIELD_SEL='#view input,#view textarea,#view select,#sheet input,#sheet textarea,#sheet select';
+/* 页面里会自己滚的区域：提示词正文、diff、文档、消息列表、合并预检表 */
+const SCROLL_SEL='#view .fx-doc,#view .fx-diff,#sheet .fx-prompt,#sheet .fx-doc,#sheet .fx-diff,#sheet .fx-msgs,#sheet .fx-iss';
+function screenSig(){return [S.view,S.sheet||'',S.pid||'',S.tid||''].join('|');}
+function grabState(){
+  const st={sig:screenSig(),y:window.scrollY,n:0,vals:[],sc:[]};
+  const els=document.querySelectorAll(FIELD_SEL);st.n=els.length;
+  els.forEach((el,i)=>{
+    if(!el.dataset.k)el.dataset.k='k'+i;
+    if(el.type==='file'||el.type==='checkbox'||el.type==='radio')return;
+    const rec={k:el.dataset.k,v:el.value};
+    if(el===document.activeElement){rec.f=1;
+      try{rec.s=el.selectionStart;rec.e=el.selectionEnd;}catch(_){}}
+    st.vals.push(rec);
+  });
+  // 弹层里的提示词正文、diff、文档都是独立滚动容器，重建一次 scrollTop 就归零。
+  // 只记「真能滚」的那几个，位置按同选择器里的序号对应。
+  document.querySelectorAll(SCROLL_SEL).forEach((el,i)=>{
+    if(el.scrollTop>0)st.sc.push({i:i,t:el.scrollTop});
+  });
+  return st;
+}
+function putState(st){
+  if(!st||st.sig!==screenSig())return;
+  if(document.querySelectorAll(FIELD_SEL).length!==st.n)return;  // 结构变了就别硬塞
+  st.vals.forEach(r=>{
+    const el=document.querySelector('[data-k="'+r.k+'"]');
+    if(!el)return;
+    if(el.value!==r.v)el.value=r.v;
+    if(r.f){el.focus({preventScroll:true});
+      try{if(r.s!=null)el.setSelectionRange(r.s,r.e);}catch(_){}}
+  });
+  if(Math.abs(window.scrollY-st.y)>4)window.scrollTo(0,st.y);
+  const all=document.querySelectorAll(SCROLL_SEL);
+  (st.sc||[]).forEach(r=>{const el=all[r.i];if(el&&!el.scrollTop)el.scrollTop=r.t;});
+}
+/* 弹层什么时候该重建：只有弹层类型/对象/选中项变了才重建。
+   以前每次 render 都把 #sheet 整个换掉，2 秒一次轮询正好赶上你在看提示词，
+   滚动条一滚就被拉回顶部——因为那个 <pre> 是新建的，scrollTop 天然是 0。 */
+function sheetSig(){
+  if(!S.sheet)return '';
+  return [S.sheet,S.pid||'',S.tid||'',S.promptRound||0,S.promptLabel||'',
+    S.outRound||0,S.outName||'',
+    (S.promptRounds||[]).length,(S.outRounds||[]).length,
+    (S.issues||[]).map(x=>(x.id||'')+':'+(x.status||'')).join(','),
+    (S.prechecks||[]).map(r=>r.ok?'1':'0').join(''),
+    (S.detail||{}).updated_at||'',(S.attach||[]).length].join('|');
+}
 function render(){
+  const st=grabState();
   if(S.view==='projects'){renderProjects();}
   else if(S.view==='dash'){renderDash();}
   else {renderTicket();}
-  $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():S.sheet==='ticketEdit'?renderEditSheet():S.sheet==='prompts'?renderPromptsSheet():renderSheet()):'';
+  const ssig=sheetSig();
+  if(ssig!==S._sheetSig){
+    S._sheetSig=ssig;
+    $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():S.sheet==='ticketEdit'?renderEditSheet():S.sheet==='prompts'?renderPromptsSheet():S.sheet==='outputs'?renderOutputsSheet():renderSheet()):'';
+  }
   renderCrumb();
   const sel=$('actorSelect');
   if(sel.options.length!==S.users.length){
     sel.innerHTML=S.users.map(u=>`<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('');
   }
   sel.value=S.actor;
+  putState(st);
   $('actorAvatar').textContent=who(S.actor).slice(0,1);
 }
 function renderCrumb(){
@@ -675,7 +737,10 @@ function nowLine(t,p){
   if(t.status==='blocked')return{dot:'bad',txt:T('阻塞：'+(t.blocked||'本轮失败'), 'Blocked: '+(t.blocked||'failed')),k:''};
   if(t.status==='changes_requested')return{dot:'bad',txt:T('上一轮没通过'+(t.blocked?'：'+t.blocked:''), 'Last round failed'+(t.blocked?': '+t.blocked:'')),k:T('点「跑一轮」重做'+stg,'Run again → '+stg)};
   if(run)return{dot:'run',txt:T('第 '+n+' 轮 · '+(t.status==='ci_running'?'门禁检查':t.status==='reviewing'?'Agent 复核':'Agent 在改「'+stg+'」'), 'Round '+n+' · '+(t.status==='ci_running'?'gate checks':t.status==='reviewing'?'agent review':'agent on "'+stg+'"')),k:el?T('已跑 '+el,'running '+el):''};
-  if(t.status==='waiting')return{dot:'warn',txt:T('排队中'+(t.queue_pos?'，第 '+t.queue_pos+' 位':'')+'：同时能跑的名额满了', 'Queued'+(t.queue_pos?' #'+t.queue_pos:'')+': no free slot'),k:T('前面的跑完会自动开工；不想等点「撤出排队」','Starts automatically when a slot frees')};
+  if(t.status==='waiting'){
+    const wk=(t.waiting&&t.waiting.kind)||'cap',pos=t.queue_pos?'第 '+t.queue_pos+' 位':'',enpos=t.queue_pos?' #'+t.queue_pos:'';
+    if(wk==='project')return{dot:'warn',txt:T('排队中'+(pos?'，'+pos:'')+'：同一项目上一单还在跑', 'Queued'+enpos+': same project still busy'),k:T('一个项目只有一份工作区，上一单跑完自动开工','One workspace per project; starts when the previous ticket finishes')};
+    return{dot:'warn',txt:T('排队中'+(pos?'，'+pos:'')+'：同时能跑的名额满了', 'Queued'+enpos+': no free slot'),k:T('前面的跑完会自动开工；不想等点「撤出排队」','Starts automatically when a slot frees')};}
   if(t.status==='queued')return{dot:'wait',txt:T('还没开工，这一单没人在跑', 'Not started, nothing is running'),k:T('点右上「跑一轮」从'+stg+'开始','Click Run to start '+stg)};
   return{dot:'wait',txt:L(t.status),k:''};
 }
@@ -935,7 +1000,8 @@ function renderAttempt(a,t,p,ats){
   return html+'</div>';
 }
 function promptLink(a){
-  return ` · <a href="#" class="fx-plink" onclick="openPrompts(${Number(a.attempt)||0});return false;">${T('看提示词','Prompt')}</a>`;
+  return ` · <a href="#" class="fx-plink" onclick="openPrompts(${Number(a.attempt)||0});return false;">${T('看提示词','Prompt')}</a>`
+    +` · <a href="#" class="fx-plink" onclick="openOutputs(${Number(a.attempt)||0});return false;">${T('看产出物','Outputs')}</a>`;
 }
 
 /* ---------- 发给 Agent 的提示词 ---------- */
@@ -962,6 +1028,71 @@ function openPrompts(n){
         <div class="sf"><button class="btn" type="button" onclick="closePrompts()">${T('关闭','Close')}</button></div></div></div>`;});
 }
 function closePrompts(){S.sheet=false;S.promptOpen=false;S.promptRounds=[];S.promptLabel='';render();}
+
+/* ---------- 各阶段产出物 ---------- */
+const OUTPUT_LABEL={'analysis.md':['需求分析','Analysis'],'design.md':['方案设计','Design'],
+  'diff.patch':['代码改动','Patch'],'test.md':['测试记录','Test log'],
+  'verify.py':['验收脚本','Verify script'],'evidence.json':['验收证据','Evidence'],
+  'review.json':['复核结果','Review result'],'review.md':['复核意见','Review notes']};
+function outputLabelName(name){
+  const m=OUTPUT_LABEL[name];
+  return m?T(m[0],m[1]):name;
+}
+function openOutputs(n){
+  S.sheet='outputs';S.outOpen=true;S.outRound=Number(n)||0;S.outRounds=[];S.outName='';
+  render();
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/outputs?attempt=${S.outRound}`)
+    .then(d=>{
+      S.outRounds=d.outputs||[];
+      const first=(S.outRounds[0]||{}).items||[];
+      S.outName=(first[0]||{}).name||'';
+      render();
+    })
+    .catch(e=>{S.outOpen=true;S.outRounds=[];S.outName='';
+      $('sheet').innerHTML=`<div class="fx-sheet-wrap" onclick="if(event.target===this)closeOutputs()"><div class="fx-sheet">
+        <div class="sh"><h2>${T('第 '+S.outRound+' 轮产出物','Outputs of attempt '+S.outRound)}</h2></div>
+        ${errorBlock(e.code||'error',e.message,e.hint||'')}
+        <div class="sf"><button class="btn" type="button" onclick="closeOutputs()">${T('关闭','Close')}</button></div></div></div>`;
+      S._sheetSig=sheetSig();});
+}
+function closeOutputs(){S.sheet=false;S.outOpen=false;S.outRounds=[];S.outName='';render();}
+function pickOutput(name){S.outName=name;render();}
+function currentOutput(){
+  const items=(S.outRounds[0]||{}).items||[];
+  return items.find(x=>x.name===S.outName)||items[0]||{};
+}
+function copyOutputText(){
+  const txt=(currentOutput()||{}).text||'';
+  if(!txt){toast(T('这个文件是空的','This file is empty'));return;}
+  const done=()=>toast(T('已复制','Copied'));
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(done).catch(()=>fallbackCopy(txt,done));
+  }else{fallbackCopy(txt,done);}
+}
+function sizeText(n){
+  const v=Number(n)||0;
+  return v>1024?((v/1024).toFixed(1)+' KB'):(v+' B');
+}
+function renderOutputsSheet(){
+  if(!S.outOpen){return '';}
+  const round=S.outRound;
+  const items=(S.outRounds[0]||{}).items||[];
+  const cur=currentOutput();
+  const tabs=items.map(it=>`<button class="btn ${it.name===S.outName?'primary':''}" type="button" onclick="pickOutput('${esc(it.name)}')">${esc(outputLabelName(it.name))}</button>`).join('');
+  return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeOutputs()"><div class="fx-sheet" style="width:880px">
+    <div class="sh"><h2>${T('第 '+round+' 轮的产出物','Outputs of attempt '+round)}</h2>
+      <div class="sub">${esc(cur.name||'')}${cur.name?(' · '+sizeText(cur.size)+(cur.truncated?' · '+T('已截断','truncated'):'')):''}</div></div>
+    <div class="fx-pre" style="padding:12px 20px 0">
+      ${items.length?`<div style="display:flex;gap:8px;flex-wrap:wrap">${tabs}</div>
+      <pre class="fx-prompt">${esc(cur.text||'')}</pre>`
+      :`<p style="margin:8px 0;color:var(--muted);font-size:13px">${T('这一轮没有留下产出物：文档阶段会落分析/方案 Markdown，开发阶段落补丁，测试阶段落脚本和证据。','Nothing stored for this run. Doc stages keep an analysis/design Markdown, the build stage keeps a patch, the test stage keeps its script and evidence.')}</p>`}
+    </div>
+    <div class="sf">
+      ${items.length?`<button class="btn" type="button" onclick="copyOutputText()">${T('复制全文','Copy')}</button>`:''}
+      <button class="btn" type="button" onclick="closeOutputs()">${T('关闭','Close')}</button>
+    </div>
+  </div></div>`;
+}
 function pickPrompt(label){S.promptLabel=label;render();}
 function copyPromptText(){
   const txt=(currentPrompt()||{}).text||'';
@@ -1224,22 +1355,33 @@ function loadProject(){
   if(!S.pid)return Promise.resolve();
   return api('/factory/api/projects/'+encodeURIComponent(S.pid)).then(d=>{
     S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;
+    // 看板每 3 秒拉一次，数据没变就不重绘：重绘会打断选中/滚动，也白费 CPU
+    const sig=dashSig();
+    if(S.view==='dash'&&sig===S._sig)return;
+    S._sig=sig;
     if(S.view!=='ticket')go(S.view);else render();
   }).catch(e=>sayErr(e));
 }
+/* 看板签名：只看会影响画面的字段，不拿整包 JSON 比（里面有时间戳之类每次都变的） */
+function dashSig(){
+  return (S.tickets||[]).map(t=>[t.id,t.status,t.stage,t.attempt,t.status_note||'',t.updated_at||''].join(':')).join('|');
+}
 function openTicket(tid){
-  S.tid=tid;S.view='ticket';S.attach=[];
+  S.tid=tid;S.view='ticket';S.attach=[];S._tsig='';
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}`)
-    .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];render();faLoad();
-      if(['implementing','ci_running','reviewing','waiting'].includes(d.ticket.status))startPoll();else stopPoll();})
+    .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];S._tsig=JSON.stringify([d.ticket,d.attempts||[]]);
+      render();faLoad();
+      if(['implementing','ci_running','reviewing','waiting','queued'].includes(d.ticket.status))startPoll();else stopPoll();})
     .catch(e=>sayErr(e));
 }
 function loadTicket(){
   if(!S.tid)return Promise.resolve();
   return api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}`)
-    .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];
-      if(S.view==='ticket')render();
-      if(['implementing','ci_running','reviewing','waiting'].includes(d.ticket.status))startPoll();else stopPoll();})
+    .then(d=>{
+      const sig=JSON.stringify([d.ticket,d.attempts||[]]);
+      S.detail=d.ticket;S.ats=d.attempts||[];
+      if(S.view==='ticket'&&sig!==S._tsig){S._tsig=sig;render();}
+      if(['implementing','ci_running','reviewing','waiting','queued'].includes(d.ticket.status))startPoll();else stopPoll();})
     .catch(e=>sayErr(e));
 }
 function cancelRun(){
@@ -1317,8 +1459,29 @@ function toggleHumanReview(){
 function setActor(id){S.actor=id;localStorage.setItem(ACTOR_KEY,id);render();}
 
 /* ---------- 轮询 ---------- */
-function startPoll(){if(S.timer)return;S.timer=setInterval(()=>loadTicket(),2000);}
+/* 工单页 2 秒、看板/项目页 3 秒。以前只有工单详情会自己刷，看板上谁跑完了、
+   队列里排到第几个全靠手动 F5，人一离开页面就不知道进展。 */
+function pollOnce(){
+  // 弹层开着就别刷了：人正在看提示词/填退回理由，后台 2 秒一次重绘只会打断阅读。
+  // 关掉弹层后下一次 tick 会自己把数据补上。
+  if(S.sheet)return;
+  if(S.view==='ticket'){loadTicket();return;}
+  if(S.view==='projects'){refreshProjectsQuiet();return;}
+  if(S.pid)loadProject();
+}
+function startPoll(){if(S.timer)return;S.timer=setInterval(pollOnce,S.view==='ticket'?2000:3000);}
 function stopPoll(){if(S.timer){clearInterval(S.timer);S.timer=null;}}
+let boardTimer;
+function startBoardPoll(){if(boardTimer)return;
+  boardTimer=setInterval(()=>{if(S.view!=='ticket')pollOnce();},3000);}
+function refreshProjectsQuiet(){
+  api('/factory/api/projects').then(d=>{
+    const sig=JSON.stringify(d.projects||[]);
+    if(sig===S._psig)return;
+    S._psig=sig;S.projects=d.projects||[];
+    if(S.view==='projects')render();
+  }).catch(()=>{});
+}
 let toastTimer;function toast(m){clearTimeout(toastTimer);const el=document.createElement('div');
   el.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:28px;background:#1F2329;color:#fff;font-size:13px;padding:9px 14px;border-radius:2px;z-index:50';
   el.textContent=m;document.body.appendChild(el);toastTimer=setTimeout(()=>el.remove(),1800);}
@@ -1371,9 +1534,9 @@ function createTicket(){
 
 /* ---------- 启动 ---------- */
 function reloadProjects(){
-  return api('/factory/api/projects').then(d=>{S.projects=d.projects||[];
+  return api('/factory/api/projects').then(d=>{S.projects=d.projects||[];S._psig=JSON.stringify(S.projects);
     if(!S.projects.some(p=>p.id===S.pid))S.pid=S.projects.length?S.projects[0].id:'';
-    render();}).catch(e=>sayErr(e));
+    render();startBoardPoll();}).catch(e=>sayErr(e));
 }
 function boot(){
   api('/factory/api/users').then(d=>{
@@ -1382,7 +1545,7 @@ function boot(){
     /* 快捷提示词：后端给，保证每条都对应一个真能跑的动作 */
     api('/factory/api/assistant/prompts').then(d=>{S.chatChips=d.prompts||[];if(S.view==='projects')render();})
       .catch(()=>{S.chatChips=[];});
-    return api('/factory/api/projects').then(d=>{S.projects=d.projects||[];
+    return api('/factory/api/projects').then(d=>{S.projects=d.projects||[];S._psig=JSON.stringify(S.projects);
       const q=new URLSearchParams(location.search),pid=q.get('project'),tid=q.get('ticket');
       if(pid&&S.projects.some(p=>p.id===pid))S.pid=pid;
       render();

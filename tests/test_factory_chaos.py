@@ -62,7 +62,9 @@ def _setup(tmp_path: Path, runner=None, checks=None):
     return svc, repo
 
 
-def _wait(svc: FactoryService, pid: str, tid: str, timeout: float = 30.0) -> dict:
+def _wait(svc: FactoryService, pid: str, tid: str, timeout: float = 60.0) -> dict:
+    # 60 秒而不是 30：默认开了工作副本，第一次用到仓库时要 clone 一份（Windows 上
+    # 几秒），再加上 dev/test 两段真跑，30 秒会误报超时。
     deadline = time.time() + timeout
     while time.time() < deadline:
         t = svc.get_ticket(pid, tid)["ticket"]
