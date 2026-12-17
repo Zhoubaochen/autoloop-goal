@@ -881,11 +881,14 @@ function diffBody(a){
   return rows+more;
 }
 function errorBlock(code,msg,hint){
-  const title=String(msg||'').split(/[：:]/)[0].slice(0,60)||String(code);
+  /* 英文部署按错误码换成英文，接口回的是中文 message/hint */
+  const t=(window.AutoLoopI18n&&window.AutoLoopI18n.errText)?window.AutoLoopI18n.errText(code,msg,hint):{title:msg,hint:hint};
+  const text=String(t.title||msg||'').split(/[：:]/)[0].slice(0,60)||String(code);
   /* 短消息本身就是标题，再铺一行一样的正文就是纯噪音 */
-  const body=String(msg||'').startsWith(title)?'':`<p>${esc(msg)}</p>`;
-  return `<div class="fx-err" style="margin:0 0 10px"><h3>${esc(title)}<span>${esc(code)}</span></h3>
-    ${body}${hint?`<p class="nx">${T('下一步：','Next: ')}${esc(hint)}</p>`:''}</div>`;
+  const body=String(t.title||msg||'').startsWith(text)?'':`<p>${esc(t.title||msg)}</p>`;
+  const next=t.hint||hint;
+  return `<div class="fx-err" style="margin:0 0 10px"><h3>${esc(text)}<span>${esc(code)}</span></h3>
+    ${body}${next?`<p class="nx">${T('下一步：','Next: ')}${esc(next)}</p>`:''}</div>`;
 }
 function jumpDiff(){const el=$('diff');if(el)el.scrollIntoView({block:'center',behavior:'smooth'});}
 

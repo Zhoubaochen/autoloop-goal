@@ -56,6 +56,7 @@ except ImportError as e:  # pragma: no cover - 由调用方降级
 from . import __version__
 from . import authkey
 from . import i18n
+from . import ui_i18n
 from .agent import (CommandAgentError, console_path, draft_prompt, merge_prompt,
                     response_path)
 from .prompts import (DEFAULT_PROMPT_TEMPLATES, DEFAULT_SYSTEM_PROMPT,
@@ -855,6 +856,20 @@ def create_app(source) -> Flask:
                                     "error": "当前角色没有这个操作权限"}), 403
                 return Response(_deny_page(), 403, mimetype="text/html")
         return None
+
+    @app.after_request
+    def _localize_html(resp):
+        """英文界面：把模板里写死的中文文案换成英文（只动文本节点和展示属性）。"""
+        try:
+            if resp.mimetype == "text/html" and i18n.is_en():
+                body = resp.get_data()
+                text = body.decode("utf-8", "replace")
+                new = ui_i18n.apply(text)
+                if new != text:
+                    resp.set_data(new.encode("utf-8"))
+        except Exception:                     # 兜底：翻译出问题也不能弄坏页面
+            app.logger.exception("英文界面文案替换失败")
+        return resp
 
     @app.after_request
     def _security_headers(resp):

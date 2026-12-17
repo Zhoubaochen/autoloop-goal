@@ -776,6 +776,229 @@
     [/^只读 · 只读$/, function () { return 'Viewer'; }]
   ];
 
+
+  /* 工厂首页快速提示词与看板碎片：英文部署里这些是动态拼出来的，补在这张表里
+   */
+  Object.assign(EN, {
+    '建工单并开工': 'New ticket and start',
+    '看看现在卡在哪': 'What is stuck',
+    '重跑卡住的单': 'Re-run stuck tickets',
+    '停掉正在跑的': 'Stop running tickets',
+    '通过需求分析': 'Approve analysis',
+    '打回需求分析': 'Reject analysis',
+    '同步 issue': 'Sync issues',
+    '需求分析': 'Analysis',
+    '设计': 'Design',
+    '实现': 'Implement',
+    '测试': 'Test',
+    '复核': 'Review',
+    '门禁': 'Gate',
+    '合并': 'Merge',
+    '排队 · 第': 'Queued · #',
+    '位': '',
+    '在跑': 'running',
+    '已保存': 'Saved',
+    '已开工，页面会自动刷新': 'Started; the page refreshes automatically',
+    '已终止，可以点「再跑一轮」接着来': 'Stopped; use Run another round to continue',
+    '本轮预算': 'Round budget',
+    '轮次预算': 'Round budget',
+    '还没有工单': 'No tickets yet',
+    '没有待你复核的工单': 'Nothing to review',
+    '没有匹配的工单': 'No matching tickets',
+    '全部': 'All',
+    '我提的': 'Mine',
+    '待我复核': 'To review',
+    '去复核': 'Review',
+    '可合并': 'Ready',
+    '已合并': 'Merged',
+    '已暂停': 'Paused',
+    '进行中': 'Running',
+    '测试中': 'Testing',
+    '复核中': 'Reviewing',
+    '待人工复核': 'Awaiting review',
+    '未开工': 'Not started',
+    '新建工单': 'New ticket',
+    '新建项目': 'New project',
+    '项目 id': 'Project id',
+    '仓库路径': 'Repository path',
+    '基线分支': 'Base branch',
+    '验收条件': 'Acceptance criteria',
+    '门禁检查': 'Gate checks',
+    '执行 Agent': 'Agent',
+    'Agent 复核': 'Agent review',
+    '他人复核': 'Peer review',
+    '不要求（作者可自行合并）': 'Not required (author may merge)',
+    '关闭（门禁通过即可合并）': 'Off (merge once the gate passes)',
+    '要求（合并前需他人批准）': 'Required (peer approval before merge)',
+    '需要（Agent 复核通过才可合并）': 'Required (agent review must pass)',
+    '一行一条，由门禁脚本判定': 'One per line, judged by the gate script',
+    '这个改动要解决什么，边界在哪': 'What this change fixes, and where its edges are',
+    '留空取当前分支': 'Empty uses the current branch',
+    '留空用系统默认 Agent': 'Empty uses the system default agent',
+    '搜索工单': 'Search tickets'
+  });
+
+
+  /* 后台错误码 -> 英文。接口回的是中文 message/hint（里面还带 id），英文部署按
+   * 错误码给一句等价的英文，避免错误卡片里冒出中文
+   */
+  var ERR_EN = {
+    project_missing: ['Project not found', 'Refresh the list and pick again'],
+    project_exists: ['Project id already exists', 'Pick another id'],
+    project_running: ['Tickets are still running', 'Wait for them to finish'],
+    project_id_unknown: ['Unknown project id', 'Refresh the list and pick again'],
+    project_ambiguous: ['Which project?', 'Name the project'],
+    ticket_missing: ['Ticket not found', 'Refresh the list'],
+    ticket_exists: ['Ticket already exists', 'Pick another title'],
+    ticket_running: ['This ticket is running', 'Stop or wait for the round to finish'],
+    ticket_merged: ['Already merged', 'Nothing left to do'],
+    ticket_no_round: ['No round yet', 'Run a round first'],
+    ticket_title_empty: ['Title is empty', 'Say what the change is'],
+    title_empty: ['Say what to change', 'One sentence is enough'],
+    empty_command: ['Type something first', 'One sentence is enough'],
+    not_understood: ['Did not catch that', 'Try naming the action and the ticket'],
+    chat_busy: ['The previous line is still being read', 'Wait a moment'],
+    agent_unknown: ['Unknown agent', 'Configure it under System › Agents'],
+    agent_failed: ['The agent call failed', 'Check the agent, then run again'],
+    agent_no_json: ['The agent returned no usable plan', 'Try rephrasing the request'],
+    agent_bad_action: ['The agent picked an action outside the allowlist', 'Say the action in plain words'],
+    repo_empty: ['Repository path is empty', 'Fill in an absolute path'],
+    repo_invalid: ['Not a git repository', 'git init and commit once first'],
+    repo_missing: ['Repository path does not exist', 'Check the path'],
+    repo_dirty: ['Working tree has uncommitted changes', 'Commit or stash them first'],
+    agent_noop: ['The agent changed nothing', 'Say more precisely what to change'],
+    no_dev_commit: ['No commit produced', 'Check the agent output'],
+    gate_pending: ['Not at the review gate', 'Refresh the ticket'],
+    gate_not_pending: ['Not at the review gate', 'Refresh the ticket'],
+    gate_note_empty: ['A rejection needs a reason', 'Say why it fails'],
+    note_empty: ['The note is empty', 'Say what to add'],
+    rewind_stage_invalid: ['Cannot rewind to that stage', 'Pick an earlier stage'],
+    rewind_note_empty: ['A rewind needs a reason', 'Say why'],
+    user_empty: ['Keep at least one member', 'Keep an owner, or nobody can merge'],
+    user_duplicated: ['Duplicate member id', 'One line per person'],
+    user_invalid: ['Member is invalid', 'Each line: id / name / email / role'],
+    issue_number_invalid: ['Issue number is invalid', 'Check the number'],
+    issue_numbers_empty: ['No issue number given', 'List the issue numbers'],
+    ticket_not_issue: ['This ticket did not come from an issue', 'Import it from an issue first'],
+    artifact_empty: ['No artifact yet', 'Run a round first'],
+    acceptance_invalid: ['Acceptance checks are invalid', 'One per line'],
+    already: ['Already in that state', 'Nothing to do'],
+    delete_failed: ['Delete failed', 'Try again'],
+    invalid: ['Invalid request', 'Check the fields'],
+    error: ['Request failed', 'Try again'],
+    missing: ['Something is missing', 'Check the fields']
+  };
+
+  function errText(code, msg, hint) {
+    if (lang !== 'en') return { title: msg, hint: hint };
+    var hit = ERR_EN[String(code || '')];
+    if (!hit) return { title: msg, hint: hint };
+    return { title: hit[0], hint: hit[1] || hint };
+  }
+
+
+
+  /* 工厂看板里没走 T() 的整句（状态、toast、确认框），以及按数字拼出来的句子 */
+  Object.assign(EN, {
+    '排队中': 'Queued',
+    '中断': 'Interrupted',
+    '净改动 0 文件': '0 files changed',
+    '没有文件变动': 'No file changes',
+    '已处理': 'Done',
+    '请求失败': 'Request failed',
+    '已终止': 'Stopped',
+    '已合并进基线': 'Merged into base',
+    '还没有可合并的提交': 'Nothing to merge yet',
+    '开始跑': 'Start',
+    '开发': 'Build',
+    '代码复核中': 'Reviewing code',
+    '方案设计': 'Design',
+    '本轮失败': 'Round failed',
+    '已打回，重跑': 'Rejected; re-run',
+    '上一轮没通过': 'Last round failed',
+    '已暂停：本轮跑完不再往下走': 'Paused: stops after this round',
+    '排队 · 第': 'Queued · #',
+    '待复核 ·': 'In review ·',
+    '预检': 'Precheck',
+    '确认删除': 'Delete',
+    '算了': 'Cancel',
+    '删掉工单「': 'Delete ticket “',
+    '删掉项目「': 'Delete project “',
+    'Agent 在改「': 'Agent editing “',
+    '」，等你复核': '”, awaiting your review',
+    '的产物等你复核': ' output awaits your review',
+    '点右上「跑一轮」从': 'Hit Run a round to start ',
+    '从': 'from',
+    '通过后自动进入': 'passes → moves to',
+    '通过，进入': 'passed → moved to',
+    '阻塞：': 'Blocked: ',
+    '测试通过，等你合并': 'Tests passed; merge when ready',
+    '测试通过，等你复核批准': 'Tests passed; awaiting your approval',
+    '还没开工，这一单没人在跑': 'Not started; nothing is running',
+    '强制终止这一轮？Agent 进程会被杀掉，这轮产出不算数；之后可以点「再跑一轮」接着来':
+      'Force stop this round? The agent process is killed and this round does not count; you can Run again afterwards.',
+    '位': '',
+    '轮': 'rounds'
+  });
+
+  PATTERNS.push(
+    [/^排队 · 第 (\d+) 位$/, function (m) { return 'Queued · #' + m[1]; }],
+    [/^已跑 (.+)$/, function (m) { return 'running ' + m[1]; }],
+    [/^第 (\d+) 轮$/, function (m) { return 'Round ' + m[1]; }],
+    [/^(\d+) 轮$/, function (m) { return m[1] + ' rounds'; }],
+    [/^净改动 (\d+) 文件$/, function (m) { return m[1] + ' files changed'; }],
+    [/^本单累计改动 (\d+) 文件$/, function (m) { return m[1] + ' files changed on this ticket'; }],
+    [/^并发数要在 (\d+) 到 (\d+) 之间$/, function (m) { return 'Concurrency must be between ' + m[1] + ' and ' + m[2]; }],
+    [/^工厂轮次上限要在 (\d+) 到 (\d+) 之间$/, function (m) { return 'Factory concurrent runs must be between ' + m[1] + ' and ' + m[2]; }],
+    [/^保留天数要在 (\d+) 到 (\d+) 之间$/, function (m) { return 'Retention must be between ' + m[1] + ' and ' + m[2]; }],
+    [/^删除 Agent (.+)$/, function (m) { return 'Delete agent ' + m[1]; }],
+    [/^编辑 Agent · (.+)$/, function (m) { return 'Edit agent · ' + m[1]; }],
+    [/^适配器 · (.+)$/, function (m) { return 'Adapter · ' + m[1]; }],
+    [/^默认 (.+)$/, function (m) { return 'default ' + m[1]; }]
+  );
+
+  /* 系统页的提示、校验与通道名（都在 JS 里拼，按整句补） */
+  Object.assign(EN, {
+    '保存中…': 'Saving…',
+    '保存失败：': 'Save failed: ',
+    '保留天数要在 0 到 3650 之间': 'Retention must be between 0 and 3650',
+    '先填名称': 'Fill in the name first',
+    '先填持有人 / 用途': 'Fill in holder / purpose first',
+    '单任务超时要大于 10 秒': 'Task timeout must be over 10 s',
+    '备份保留份数至少为 1': 'Keep at least one backup',
+    '复制失败，请手动选中': 'Copy failed; select the text manually',
+    '已保存，下一条通知立即生效': 'Saved; the next notification uses it',
+    '已复制': 'Copied',
+    '已新增，新任务立即生效': 'Added; new tasks use it',
+    '已更新，新任务立即生效': 'Updated; new tasks use it',
+    '已生成主口令：': 'Master password: ',
+    '已生成，请把明文发给对方': 'Created; send the string to them',
+    '并发数要在 1 到': 'Concurrency must be between 1 and',
+    '工厂轮次上限要在': 'Factory concurrent runs must be between',
+    '撤销这个令牌？对方的会话和邀请链接会立即失效。': 'Revoke this token? Their session and invite links die immediately.',
+    '没有配置 Agent': 'No agents configured',
+    '生成中…': 'Creating…',
+    '生成失败：': 'Creating failed: ',
+    '读取失败：': 'Failed to load: ',
+    '编辑 Agent · ': 'Edit agent · ',
+    '适配器 · ': 'Adapter · ',
+    '删除 Agent ': 'Delete agent ',
+    '默认 ': 'default ',
+    '（明文只显示这一次，换设备时用它登录）': '(shown once; use it to sign in elsewhere)',
+    '企业微信': 'WeCom',
+    '钉钉': 'DingTalk',
+    '飞书机器人': 'Feishu bot',
+    '桌面': 'Desktop',
+    '没有改动': 'No changes',
+    '读取中': 'Loading',
+    '读取中…': 'Loading…',
+    '还没有备份': 'No backups yet',
+    '复杂通道 · 原样保留': 'Complex channel · kept as-is',
+    '默认': 'Default',
+    '有效': 'Valid',
+    '生成': 'Create'
+  });
+
   /* 旧自动化/系统页的标签、占位符与提示文案：按英文部署截图逐个补，不留中文。
    * 被 <code>/<b> 切开的句子按碎片翻，拼起来仍读得通。
    */
@@ -1219,6 +1442,7 @@
   };
   window.AutoLoopI18n = {
     get lang() { return lang; },
+    errText: errText,
     setLang: setLang,
     translate: function () { if (lang === 'en') translate(document.body); },
     relocalize: function () { if (lang === 'en') translate(document.body); }
