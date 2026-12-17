@@ -1360,7 +1360,11 @@ function pend(el,txt){
 /* ---------- 删除 ---------- */
 function restoreTrash(token,msg){
   api('/factory/api/trash/'+encodeURIComponent(token)+'/restore',{method:'POST'})
-    .then(()=>{toast(msg||T('已撤销','Restored'));return reloadProjects();})
+    .then(()=>{
+      toast(msg||T('已撤销','Restored'));
+      // 列表要跟着回来：只刷项目列表不够，当前项目的工单还在旧的 S.tickets 里
+      return reloadProjects().then(()=>S.pid?loadProject():null);
+    })
     .catch(e=>sayErr(e));
 }
 function delProject(pid){
