@@ -195,7 +195,7 @@ def test_max_runs_floor_is_one(tmp_path):
     """上限传负数不会把工厂锁死，最少留一个槽位；不传就用默认值。"""
     svc = FactoryService(tmp_path / "f", agent_runner=Rig().runner, max_runs=-3)
     assert svc.max_runs == 1
-    assert FactoryService(tmp_path / "g", agent_runner=Rig().runner, max_runs=0).max_runs == 2
+    assert FactoryService(tmp_path / "g", agent_runner=Rig().runner, max_runs=0).max_runs == 5
 
 
 def test_auto_ticket_ids_do_not_collide_in_same_second(tmp_path):

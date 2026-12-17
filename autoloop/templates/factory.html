@@ -198,6 +198,41 @@
 .fx-actor i{width:20px;height:20px;border-radius:2px;background:var(--blue);color:#fff;font-style:normal;font-size:11.5px;display:grid;place-items:center}
 .fx-actor select{border:0;background:transparent;font-size:13px;color:var(--ink);outline:none;padding:3px 0}
 @media (max-width:1180px){.fx-cols{grid-template-columns:minmax(0,1fr)} .fx-cards{grid-template-columns:repeat(2,minmax(0,1fr))} .fx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ---------- 流水线看板 ---------- */
+.fxb{display:flex;gap:10px;align-items:stretch}
+.fxb-col{flex:1;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:2px;display:flex;flex-direction:column}
+.fxb-ch{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.fxb-no{font:11.5px/1 'Fragment Mono',monospace;color:var(--muted)}
+.fxb-nm{font-size:13.5px;font-weight:600}
+.fxb-wip{margin-left:auto;font:11.5px/1 'Fragment Mono',monospace;padding:3px 7px;border-radius:2px;background:var(--paper);color:var(--muted)}
+.fxb-wip.over{background:#FAF0EE;color:#9C3A2B}
+.fxb-body{padding:12px;display:flex;flex-direction:column;gap:8px;flex:1}
+.fxb-tk{border:1px solid var(--line);border-radius:2px;padding:10px 11px;border-left-width:2px;display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.fxb-tk.run{border-left-color:var(--blue)}
+.fxb-tk.gate{border-left-color:#9C6B1F}
+.fxb-tk.bad{border-left-color:#9C3A2B}
+.fxb-tk.ok{border-left-color:#3E6B33}
+.fxb-tk.wait{border-style:dashed;border-left-color:var(--muted);background:var(--paper)}
+.fxb-av{width:30px;height:30px;flex:0 0 auto;shape-rendering:crispEdges;margin-top:1px}
+.fxb-av.idle{opacity:.32}
+.fxb-av.work{animation:fxbBob 1.4s ease-in-out infinite}
+@keyframes fxbBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
+.fxb-tt{font-size:13.5px;font-weight:500;line-height:1.4;margin-bottom:7px}
+.fxb-tags{display:flex;align-items:center;gap:8px;margin-bottom:7px;flex-wrap:wrap}
+.fxb-tag{font-size:11.5px;padding:2px 8px;border-radius:2px;background:var(--paper);color:var(--muted)}
+.fxb-tag.run{background:#E1EAFF;color:#3370FF}
+.fxb-tag.gate{background:#FAF3E4;color:#9C6B1F}
+.fxb-tag.bad{background:#FAF0EE;color:#9C3A2B}
+.fxb-tag.ok{background:#EDF4EA;color:#3E6B33}
+.fxb-id{font:12px/1 'Fragment Mono',monospace;color:var(--muted)}
+.fxb-aux{font:12px/1 'Fragment Mono',monospace;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
+.fxb-none{flex:1;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted);min-height:60px}
+.fxb-sep{display:flex;align-items:center;gap:8px;font:11.5px/1 'Fragment Mono',monospace;color:var(--muted);margin-top:2px}
+.fxb-sep:after{content:'';flex:1;height:1px;background:var(--line);margin-left:4px}
+.fxb-sw{display:flex;border:1px solid var(--line);border-radius:2px;background:var(--surface);margin-left:auto}
+.fxb-sw span{padding:6px 12px;font-size:12.5px;color:var(--muted);cursor:pointer}
+.fxb-sw span.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--blue)}
 </style>
 </head>
 <body>
@@ -268,7 +303,7 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   prechecks:[],actor:localStorage.getItem(ACTOR_KEY)||'local',users:[],q:'',filter:'all',
   timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
   issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null,
-  chat:[],chatChips:[],chatBusy:false,chatPid:''};
+  chat:[],chatChips:[],chatBusy:false,chatPid:'',layout:'flow',metrics:null};
 const LABEL={queued:'未开工',waiting:'排队中',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',cancelled:'已终止',
   awaiting_gate:'待人工复核',
   failed:'中断',
@@ -407,13 +442,114 @@ function chatSend(){
     .then(()=>{const box=$('chatMsgs');if(box)box.scrollTop=box.scrollHeight;});
 }
 
+
+/* ---------- 流水线看板 ---------- */
+function fxbDefs(){
+  return `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="fxb-bot" viewBox="0 0 16 16">
+    <rect x="7" y="0" width="1" height="2" fill="#3370FF"/>
+    <rect x="1" y="4" width="2" height="3" fill="#3370FF"/><rect x="13" y="4" width="2" height="3" fill="#3370FF"/>
+    <rect x="3" y="2" width="10" height="6" fill="#3370FF"/>
+    <rect x="4" y="3" width="8" height="4" fill="#E1EAFF"/>
+    <rect x="5" y="3" width="1" height="2" fill="#1F2329"/><rect x="10" y="3" width="1" height="2" fill="#1F2329"/>
+    <rect x="7" y="8" width="2" height="1" fill="#3370FF"/>
+    <rect x="2" y="9" width="12" height="5" fill="#3370FF"/>
+    <rect x="4" y="10" width="8" height="3" fill="#FFFFFF"/>
+    <rect x="5" y="11" width="6" height="1" fill="#E1EAFF"/>
+    <rect x="4" y="14" width="3" height="2" fill="#1F2329"/><rect x="9" y="14" width="3" height="2" fill="#1F2329"/>
+  </symbol>
+  <symbol id="fxb-human" viewBox="0 0 16 16">
+    <rect x="3" y="1" width="10" height="2" fill="#9C6B1F"/>
+    <rect x="4" y="3" width="8" height="4" fill="#FAF3E4"/>
+    <rect x="5" y="4" width="1" height="2" fill="#1F2329"/><rect x="10" y="4" width="1" height="2" fill="#1F2329"/>
+    <rect x="7" y="7" width="2" height="1" fill="#FAF3E4"/>
+    <rect x="3" y="8" width="10" height="6" fill="#9C6B1F"/>
+    <rect x="6" y="8" width="4" height="3" fill="#FAF3E4"/>
+    <rect x="1" y="8" width="2" height="5" fill="#9C6B1F"/><rect x="13" y="8" width="2" height="5" fill="#9C6B1F"/>
+  </symbol>
+  <symbol id="fxb-human2" viewBox="0 0 16 16">
+    <rect x="3" y="1" width="10" height="2" fill="#3E6B33"/>
+    <rect x="4" y="3" width="8" height="4" fill="#EDF4EA"/>
+    <rect x="5" y="4" width="1" height="2" fill="#1F2329"/><rect x="10" y="4" width="1" height="2" fill="#1F2329"/>
+    <rect x="7" y="7" width="2" height="1" fill="#EDF4EA"/>
+    <rect x="3" y="8" width="10" height="6" fill="#3E6B33"/>
+    <rect x="6" y="8" width="4" height="3" fill="#EDF4EA"/>
+    <rect x="1" y="8" width="2" height="5" fill="#3E6B33"/><rect x="13" y="8" width="2" height="5" fill="#3E6B33"/>
+  </symbol></defs></svg>`;
+}
+/* 卡片的口径：谁在动、谁卡在人上，用左侧色条 + 标签一起说，不写解释句 */
+function fxbLook(t,p){
+  if(t.status==='waiting')return{ico:'bot',tone:'wait',idle:true};
+  if(t.status==='queued')return{ico:'bot',tone:'wait',idle:true};
+  if(['implementing','ci_running','reviewing'].includes(t.status))return{ico:'bot',tone:'run',work:true};
+  if(t.status==='ready_to_merge')return{ico:'human2',tone:'ok'};
+  if(t.status==='awaiting_gate'||t.status==='held'||needHumanReview(t,p))return{ico:'human',tone:'gate'};
+  if(['blocked','changes_requested','failed'].includes(t.status))return{ico:'human',tone:'bad'};
+  if(t.status==='cancelled')return{ico:'human',tone:'bad'};
+  return{ico:'bot',tone:'',idle:true};
+}
+function fxbTag(t,p){
+  if(t.status==='waiting')return{txt:T('排队 · 第 '+(t.queue_pos||1)+' 位','Queued · #'+(t.queue_pos||1))};
+  if(t.status==='queued')return{txt:T('未开工','Not started')};
+  if(t.status==='implementing')return{txt:T('进行中','Running')};
+  if(t.status==='ci_running')return{txt:T('测试中','Testing')};
+  if(t.status==='reviewing')return{txt:T('复核中','Reviewing')};
+  if(t.status==='awaiting_gate')return{txt:T('待人工复核','Awaiting review')};
+  if(needHumanReview(t,p))return{txt:T('待你批准','Awaiting approval')};
+  if(t.status==='ready_to_merge')return{txt:T('可合并','Ready')};
+  if(t.status==='held')return{txt:T('已暂停','Paused')};
+  return{txt:L(t.status)};
+}
+function fxbCard(t,p){
+  const look=fxbLook(t,p), tag=fxbTag(t,p);
+  const cls='fxb-av'+(look.work?' work':'')+(look.idle?' idle':'');
+  // 排队的位次已经写在标签里，右下角再放「前面几个」就是同一件事说两遍
+  const right=t.status==='waiting'?'':(t.attempts?t.attempts+' '+T('轮','x'):'');
+  return `<div class="fxb-tk ${look.tone}" onclick="openTicket('${esc(t.id)}')">
+    <svg class="${cls}" viewBox="0 0 16 16"><use href="#fxb-${look.ico}"/></svg>
+    <div style="min-width:0;flex:1">
+      <div class="fxb-tt">${esc(t.title)}</div>
+      <div class="fxb-tags"><span class="fxb-tag ${look.tone==='run'||look.tone==='gate'||look.tone==='bad'||look.tone==='ok'?look.tone:''}">${esc(tag.txt)}</span><span class="fxb-id">${esc(t.id)}</span></div>
+      <div class="fxb-aux"><span>${esc(who(t.author))}</span><span>${esc(right)}</span></div>
+    </div></div>`;
+}
+function renderBoard(rows,p,m){
+  const cap=Number((m||{}).cap||0);
+  const live=rows.filter(t=>['implementing','ci_running','reviewing'].includes(t.status)).length;
+  const cols=STAGES.map((st,i)=>{
+    const all=rows.filter(t=>t.stage===st.k&&t.status!=='merged');
+    const cards=all.filter(t=>!['waiting','queued'].includes(t.status));
+    const queued=all.filter(t=>['waiting','queued'].includes(t.status)).sort((a,b)=>(a.queue_pos||99)-(b.queue_pos||99));
+    const busy=cards.filter(t=>['implementing','ci_running','reviewing'].includes(t.status)).length;
+    // 上限是全局的，工位头只报「这个工位有几个在跑」，别拿全局名额冒充工位容量
+    const wipTxt=(T('在跑','running')+' ')+busy;
+    const over=cap>0&&live>=cap&&busy>0;
+    const empty=!(cards.length||queued.length);
+    return `<div class="fxb-col">
+      <div class="fxb-ch"><span class="fxb-no">0${i+1}</span><span class="fxb-nm">${esc(en()?st.en:st.zh)}</span>
+        <span class="fxb-wip ${over?'over':''}">${wipTxt}</span></div>
+      <div class="fxb-body">
+        ${cards.map(t=>fxbCard(t,p)).join('')}
+        ${queued.length?`<div class="fxb-sep">${T('排队','Queue')} ${queued.length}</div>`+queued.map(t=>fxbCard(t,p)).join(''):''}
+        ${empty?`<div class="fxb-none">${i===STAGES.length-1?T('没有待合并的单','Nothing to merge'):T('空位','Empty')}</div>`:''}
+      </div></div>`;
+  });
+  return `<div class="fxb">${cols.join('')}</div>`;
+}
+
 /* ---------- 二级：项目仪表盘 ---------- */
 function renderDash(){
-  const p=S.project||{}, ts=S.tickets||[];
+  const p=S.project||{}, ts=S.tickets||[], m=S.metrics||{};
   const ready=ts.filter(t=>t.status==='ready_to_merge').length;
   const inReview=ts.filter(t=>t.status==='ready_to_merge'&&p.requireHumanReview&&!(t.human_review&&t.human_review.decision==='approve'&&t.human_review.head_sha===((t.pr||{}).head_sha)&&t.human_review.reviewer!==t.author)).length;
   const merged=ts.filter(t=>t.status==='merged').length;
+  const today=new Date().toLocaleDateString('sv');
+  const mergedToday=ts.filter(t=>t.status==='merged'&&String(t.merged_at||t.updated_at||'').slice(0,10)===today).length;
+  const run=Number(m.running==null?ts.filter(t=>['implementing','ci_running','reviewing'].includes(t.status)).length:m.running);
+  const cap=Number(m.cap||0);
+  const wait=Number(m.queued==null?ts.filter(t=>t.status==='waiting').length:m.queued);
   const rows=filtered();
+  const flow=S.layout!=='list';
   $('view').innerHTML=`<div class="fx-title">
     <div><h1>${esc(p.name||p.id||'')}</h1>
       <div class="fx-meta"><span title="${esc(p.repo||'')}">${T('仓库','Repo')} <b>${esc(p.repo||'')}</b></span>
@@ -428,18 +564,27 @@ function renderDash(){
       <button class="btn danger" type="button" onclick="delProject('${esc(p.id)}')">${T('删除项目','Delete')}</button>
       <button class="btn primary" type="button" onclick="openTicketForm()">${T('新建工单','New ticket')}</button>
     </div></div>
-  <div class="fx-kpis">
+  <div class="fx-kpis">${flow?`
+    <div class="fx-kpi"><label>${T('在跑 / 上限','Running / cap')}</label><div class="v" style="color:#3370FF">${run}${cap?`<span style="font-size:15px;font-weight:500;color:var(--muted)"> / ${cap}</span>`:''}</div></div>
+    <div class="fx-kpi"><label>${T('排队','Queued')}</label><div class="v" style="color:#9C6B1F">${wait}</div></div>
+    <div class="fx-kpi"><label>${T('待复核','In review')}</label><div class="v">${inReview}</div></div>
+    <div class="fx-kpi"><label>${T('今日合并','Merged today')}</label><div class="v">${mergedToday}</div></div>`
+  :`
     <div class="fx-kpi"><label>${T('工单','Tickets')}</label><div class="v">${ts.length}</div></div>
     <div class="fx-kpi"><label>${T('可合并','Ready')}</label><div class="v">${ready}</div></div>
     <div class="fx-kpi"><label>${T('待复核','In review')}</label><div class="v">${inReview}</div></div>
-    <div class="fx-kpi"><label>${T('已合并','Merged')}</label><div class="v">${merged}</div></div>
+    <div class="fx-kpi"><label>${T('已合并','Merged')}</label><div class="v">${merged}</div></div>`}
   </div>
   <div class="fx-pills">
     <span class="fx-pill ${S.filter==='all'?'on':''}" onclick="setFilter('all')">${T('全部','All')}</span>
     <span class="fx-pill ${S.filter==='mine'?'on':''}" onclick="setFilter('mine')">${T('我提的','Mine')}</span>
     <span class="fx-pill ${S.filter==='review'?'on':''}" onclick="setFilter('review')">${T('待我复核','To review')}</span>
+    <div class="fxb-sw">
+      <span class="${flow?'on':''}" onclick="setLayout('flow')">${T('流水线','Pipeline')}</span>
+      <span class="${flow?'':'on'}" onclick="setLayout('list')">${T('列表','List')}</span>
+    </div>
   </div>
-  <div class="fx-card">${rows.length?`<table class="fx-table">
+  ${flow?fxbDefs()+renderBoard(rows,p,S.metrics):`<div class="fx-card">${rows.length?`<table class="fx-table">
     <tr><th style="width:34%">${T('工单','Ticket')}</th><th>${T('作者','Author')}</th><th>${T('状态','Status')}</th>
       <th>${T('改动','Changes')}</th><th>${T('尝试','Attempts')}</th><th style="width:88px">${T('操作','Action')}</th></tr>
     ${rows.map(t=>`<tr class="click" onclick="openTicket('${esc(t.id)}')">
@@ -451,8 +596,9 @@ function renderDash(){
       <td>${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="event.stopPropagation();runAttempt('${esc(t.id)}')">${T('跑一轮','Run')}</button>`
         :(t.status==='awaiting_gate'?`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('去复核','Review')}</button>`
         :`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('查看','Open')}</button>`)}</td></tr>`).join('')}
-  </table>`:`<div class="fx-empty">${S.filter==='review'?T('没有待你复核的工单','Nothing to review'):T('没有匹配的工单','No tickets')}</div>`}</div>`;
+  </table>`:`<div class="fx-empty">${S.filter==='review'?T('没有待你复核的工单','Nothing to review'):T('没有匹配的工单','No tickets')}</div>`}</div>`}`;
 }
+function setLayout(l){S.layout=l;render();}
 function filtered(){
   const ts=S.tickets||[];
   if(S.filter==='mine')return ts.filter(t=>t.author===S.actor);
@@ -933,12 +1079,12 @@ function saveTicketEdit(){
 
 /* ---------- 动作 ---------- */
 function openProject(pid){S.pid=pid;S.chatPid=pid;S.tid='';S.detail=null;S.filter='all';S.view='dash';
-  api('/factory/api/projects/'+encodeURIComponent(pid)).then(d=>{S.project=d.project;S.tickets=d.project.tickets||[];render();})
+  api('/factory/api/projects/'+encodeURIComponent(pid)).then(d=>{S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;render();})
     .catch(e=>sayErr(e));}
 function loadProject(){
   if(!S.pid)return Promise.resolve();
   return api('/factory/api/projects/'+encodeURIComponent(S.pid)).then(d=>{
-    S.project=d.project;S.tickets=d.project.tickets||[];
+    S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;
     if(S.view!=='ticket')go(S.view);else render();
   }).catch(e=>sayErr(e));
 }

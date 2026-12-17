@@ -31,6 +31,9 @@ def _svc() -> FactoryService:
         max_runs = int(os.environ.get("AUTOLOOP_FACTORY_MAX_RUNS") or 0)
     except ValueError:
         max_runs = 0
+    if max_runs <= 0:
+        # 系统参数里的「工厂在跑轮次上限」，改完不用重启，下一次请求就生效
+        max_runs = int(getattr(cfg, "factory_max_runs", 0) or 0)
     root = Path(current_app.config.get("FACTORY_HOME") or (home_dir() / "factory"))
     svc = FactoryService(
         root, agent_cfg=agent_cfg, agent_name=agent_name, timeout=timeout,

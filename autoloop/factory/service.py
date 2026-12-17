@@ -28,8 +28,9 @@ from .store import FactoryStore
 RUNNING_STATUS = {"implementing", "ci_running", "reviewing"}
 # 排队等空闲槽位：已经点了开工，但机器同时在跑的轮次已经到了上限。
 WAITING_STATUS = "waiting"
-# 同时跑几轮默认 2：一台笔记本起两个命令行 Agent 就已经很吃机器了，第三个开始互相拖。
-DEFAULT_MAX_RUNS = 2
+# 同时跑几轮默认 5，可在「系统」页的系统参数里调；上限 16 防止把机器拖死（每个轮次是一个命令行 Agent 进程）。
+DEFAULT_MAX_RUNS = 5
+MAX_RUNS_LIMIT = 16
 
 
 MAX_PROMPT_DIFF = 20000
@@ -167,7 +168,7 @@ class FactoryService:
                  agent_runner: Callable[..., Any] | None = None,
                  agents: dict | None = None, max_runs: int = 0):
         self.store = FactoryStore(root)
-        self.max_runs = max(1, _int(max_runs)) if max_runs else _int(DEFAULT_MAX_RUNS)
+        self.max_runs = min(MAX_RUNS_LIMIT, max(1, _int(max_runs)) if max_runs else _int(DEFAULT_MAX_RUNS))
         self.agent_cfg = dict(agent_cfg or {})
         self.agent_name = agent_name or "mockagent"
         # 整张 Agent 表：项目可以指定用哪个 Agent（工厂默认取 home 的默认 Agent）

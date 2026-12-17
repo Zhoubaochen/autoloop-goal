@@ -69,6 +69,7 @@ from .errors import actionable as _actionable
 from .cron_suggest import inspect_cron, suggest_cron
 from .config import (AGENT_TIMEOUT_MAX, BACKUP_KEEP, BACKUP_KEEP_LIMIT, save_filewatch,
                      CHECK_TIMEOUT_MAX, CHECK_TIMEOUT_MIN,
+                     FACTORY_MAX_RUNS_DEFAULT, FACTORY_MAX_RUNS_MAX, FACTORY_MAX_RUNS_MIN,
                      DEFAULT_RETRY_DELAY, FAIL_LIMIT_MAX, RETRY_DELAY_LIMIT,
                      RETRY_LIMIT,
                      DEFAULT_AGENT_TIMEOUT, ICODE_AGENTS, LOG_LEVELS,
@@ -1477,6 +1478,10 @@ def create_app(source) -> Flask:
             "backupKeepLimit": BACKUP_KEEP_LIMIT,
             "pythonVenv": str(getattr(cfg, "python_venv", "") or ""),
             "checkTimeout": int(getattr(cfg, "check_timeout", 300) or 300),
+            "factoryMaxRuns": int(getattr(cfg, "factory_max_runs", FACTORY_MAX_RUNS_DEFAULT)
+                                  or FACTORY_MAX_RUNS_DEFAULT),
+            "factoryMaxRunsMin": FACTORY_MAX_RUNS_MIN,
+            "factoryMaxRunsMax": FACTORY_MAX_RUNS_MAX,
             "logLevel": str(getattr(cfg, "log_level", "") or ""),
             "logLevels": list(LOG_LEVELS),
             "requireAuth": bool(guard.require_auth),
@@ -1496,7 +1501,8 @@ def create_app(source) -> Flask:
         cfg = source.kernel.config
         supported = ("maxConcurrent", "retentionDays", "agentTimeout",
                      "negativeOptions", "backupKeep", "logLevel", "requireAuth",
-                     "systemPrompt", "promptTemplates", "pythonVenv", "checkTimeout")
+                     "systemPrompt", "promptTemplates", "pythonVenv", "checkTimeout",
+                     "factoryMaxRuns")
         if not any(k in body for k in supported):
             return jsonify({"ok": False,
                             "error": "没有可改的配置项（支持 " + " / ".join(supported) + "）"}), 400
@@ -1651,6 +1657,26 @@ def create_app(source) -> Flask:
                 svc.set_check_timeout(n)
             changed["checkTimeout"] = n
             msgs.append(f"检查点超时 {n} 秒，下一次试跑/验收立即生效")
+        if "factoryMaxRuns" in body:
+            raw = body.get("factoryMaxRuns")
+            try:
+                n = int(raw)
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "error": "工厂在跑轮次上限要传整数"}), 400
+            if n < FACTORY_MAX_RUNS_MIN or n > FACTORY_MAX_RUNS_MAX:
+                return jsonify({"ok": False,
+                                "error": f"工厂在跑轮次上限要在 {FACTORY_MAX_RUNS_MIN}～{FACTORY_MAX_RUNS_MAX} 之间"}), 400
+            save_config_value(home_dir(), "factoryMaxRuns", n)
+            cfg.factory_max_runs = n
+            svc = app.extensions.get("factory_service")
+            if svc is not None:
+                svc.max_runs = n
+                try:
+                    svc.dispatch_queue(actor="config")
+                except Exception:  # 补位失败不影响保存本身
+                    app.logger.exception("保存轮次上限后补位失败")
+            changed["factoryMaxRuns"] = n
+            msgs.append(f"工厂同时在跑 {n} 个轮次，正在跑的排队单会立刻补位")
         if "logLevel" in body:
             lv = str(body.get("logLevel") or "").strip().lower()
             if lv not in LOG_LEVELS:

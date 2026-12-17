@@ -110,6 +110,11 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
         <small>超时判失败，默认 600 秒。</small>
       </div>
       <div class="cfg-item">
+        <label for="factoryMaxRuns">工厂在跑轮次上限</label>
+        <input id="factoryMaxRuns" type="number" min="1" max="16" step="1" value="5">
+        <small>软件工厂同时跑几个轮次，默认 5；超出的单排在该工位下面，腾出空位自动开工。</small>
+      </div>
+      <div class="cfg-item">
         <label for="retentionDays">执行记录保留天数</label>
         <input id="retentionDays" type="number" min="0" max="3650" step="1" value="30">
         <small>0 = 永不清理；下次启动时清理。</small>
@@ -289,6 +294,11 @@ async function loadConfig() {
     setVal('cfgAuth', d.requireAuth ? 'on' : 'off');
     setVal('maxConc', d.maxConcurrent || 2);
     setVal('agentTimeout', d.agentTimeout || 600);
+    setVal('factoryMaxRuns', d.factoryMaxRuns == null ? 5 : d.factoryMaxRuns);
+    if ($('factoryMaxRuns')) {
+      if (d.factoryMaxRunsMin) $('factoryMaxRuns').min = d.factoryMaxRunsMin;
+      if (d.factoryMaxRunsMax) $('factoryMaxRuns').max = d.factoryMaxRunsMax;
+    }
     setVal('retentionDays', d.retentionDays == null ? 30 : d.retentionDays);
     setVal('backupKeep', d.backupKeep || 30);
     setVal('logLevel', d.logLevel || 'info');
@@ -307,6 +317,12 @@ $('cfgSave').onclick = async () => {
   const days = parseInt($('retentionDays').value, 10);
   const timeout = parseInt($('agentTimeout').value, 10);
   const keep = parseInt($('backupKeep').value, 10);
+  const fruns = parseInt($('factoryMaxRuns').value, 10);
+  const fmin = parseInt($('factoryMaxRuns').min || 1, 10);
+  const fmax = parseInt($('factoryMaxRuns').max || 16, 10);
+  if (isNaN(fruns) || fruns < fmin || fruns > fmax) {
+    $('cfgHint').textContent = '工厂轮次上限要在 ' + fmin + ' 到 ' + fmax + ' 之间'; return;
+  }
   if (!(n >= 1) || n > max) { $('cfgHint').textContent = '并发数要在 1 到 ' + max + ' 之间'; return; }
   if (isNaN(days) || days < 0 || days > 3650) { $('cfgHint').textContent = '保留天数要在 0 到 3650 之间'; return; }
   if (isNaN(timeout) || timeout < 10) { $('cfgHint').textContent = '单任务超时要大于 10 秒'; return; }
@@ -316,6 +332,7 @@ $('cfgSave').onclick = async () => {
   const body = {
     maxConcurrent: n,
     agentTimeout: timeout,
+    factoryMaxRuns: fruns,
     retentionDays: days,
     backupKeep: keep,
     logLevel: $('logLevel').value,

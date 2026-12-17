@@ -758,6 +758,22 @@ def _check_timeout(value) -> int:
     return max(CHECK_TIMEOUT_MIN, min(CHECK_TIMEOUT_MAX, n))
 
 
+FACTORY_MAX_RUNS_DEFAULT = 5
+FACTORY_MAX_RUNS_MIN = 1
+FACTORY_MAX_RUNS_MAX = 16
+
+
+def _factory_max_runs(value) -> int:
+    """软件工厂同时在跑的轮次上限：默认 5，超出范围就夹住，别让一个手抖的数字把工厂锁死。"""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return FACTORY_MAX_RUNS_DEFAULT
+    if n <= 0:
+        return FACTORY_MAX_RUNS_DEFAULT
+    return max(FACTORY_MAX_RUNS_MIN, min(FACTORY_MAX_RUNS_MAX, n))
+
+
 def _python_venv(value) -> str:
     """检查点虚拟环境目录：只做形状校验，存在性在保存时和启动时验。"""
     text = str(value or "").strip()
@@ -791,6 +807,7 @@ class Config:
     auto_archive_dirs: list = field(default_factory=list)  # 允许自动归档的工作目录白名单
     python_venv: str = ""  # 检查点（verify.py 里的命令）默认使用的虚拟环境目录
     check_timeout: int = CHECK_TIMEOUT_DEFAULT  # 单条检查命令的超时秒数（试跑与正式验收共用）
+    factory_max_runs: int = FACTORY_MAX_RUNS_DEFAULT  # 软件工厂同时在跑的轮次上限
     system_prompt: str = DEFAULT_SYSTEM_PROMPT  # 全局系统提示词，放在所有任务最前面
     prompt_templates: dict = field(default_factory=default_prompt_templates)  # 四段可维护任务模板
     language: str = "zh"  # 管理端与运行日志默认语言：zh / en（启动时读取）
@@ -872,6 +889,7 @@ class Config:
             auto_archive_dirs=normalize_archive_dirs(data.get("autoArchiveDirs")),
             python_venv=_python_venv(data.get("pythonVenv")),
             check_timeout=_check_timeout(data.get("checkTimeout")),
+            factory_max_runs=_factory_max_runs(data.get("factoryMaxRuns")),
             system_prompt=system_prompt,
             prompt_templates=prompt_templates,
             language=language,
