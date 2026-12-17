@@ -334,7 +334,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,m=>({'&':'&amp;',
 function en(){return !!(window.AutoLoopI18n&&window.AutoLoopI18n.lang==='en');}
 function T(zh,x){return window.t?window.t(zh,x):zh;}
 function L(s){return en()?(LABEL_EN[s]||LABEL[s]||s):(LABEL[s]||s);}
-function who(id){const u=(S.users||[]).find(x=>x.id===id);return u?u.name:(id||'本地');}
+function who(id){const u=(S.users||[]).find(x=>x.id===id);return u?u.name:(id||T('本地','Local'));}
 function api(path,opt){
   const o=Object.assign({headers:{'Content-Type':'application/json','X-Factory-Actor':S.actor}},opt||{});
   return fetch(path,o).then(async r=>{
@@ -1316,7 +1316,7 @@ function reloadProjects(){
 function boot(){
   api('/factory/api/users').then(d=>{
     S.users=d.users||[];S.actor=d.users.some(u=>u.id===S.actor)?S.actor:(d.users[0]||{}).id||'local';
-  }).catch(()=>{S.users=[{id:'local',name:'本地',role:'owner'}];}).then(()=>{
+  }).catch(()=>{S.users=[{id:'local',name:T('本地','Local'),role:'owner'}];}).then(()=>{
     /* 快捷提示词：后端给，保证每条都对应一个真能跑的动作 */
     api('/factory/api/assistant/prompts').then(d=>{S.chatChips=d.prompts||[];if(S.view==='projects')render();})
       .catch(()=>{S.chatChips=[];});
