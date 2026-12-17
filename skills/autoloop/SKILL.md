@@ -149,6 +149,16 @@ curl -s "http://127.0.0.1:4177/api/rules"
 | 立即跑一次 | `POST /api/rules/<name>/try`（仅当规则带 `"manual": true`，否则 400） |
 | 看执行记录 | `GET /api/jobs`（可加 `?status=failed`、`?rule=<名>`） |
 | 看某个任务事实链 | `GET /api/jobs/<job_id>` |
+| 列附件 | `GET /api/rules/<name>/attachments`（可带 `?cwd=`，给还没保存的新任务用） |
+| 传附件 | `POST /api/rules/<name>/attachments`，multipart：`files` 可多个 + 可选 `cwd` |
+| 删附件 | `POST /api/rules/<name>/attachments/delete`，body `{"name": "x.csv"}` |
+| 看/下载附件 | `GET /api/rules/<name>/attachments/<fname>` |
+
+附件落盘口径（只有这一套，别自己拼目录）：规则有 `cwd` 就落到 `<cwd>/attachments/`；
+没有 `cwd` 就落到 `<home>/rule-files/<安全化规则名>-<hash>/`。第一次上传成功后目录写进
+规则的 `attachDir`，之后再改 `cwd` 也不会让老附件失联。执行时这些文件的信息会拼进提示词
+（几个、在哪、不许改删），**不需要**你在 prompt 里再手写文件路径。
+单文件 100 MB、单规则 1 GB；文件名里带路径会被剥成纯文件名。
 
 CLI 等价（用户环境里 `agent-autoloop` 在 PATH 时可用）：
 

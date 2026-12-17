@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .msg_en import STAGE_EN as EN_STAGE
 from .service import RUNNING_STATUS, STAGE_LABEL, FactoryError, FactoryService
 
 # 认动作：先认动词，动作之间互不吞并（顺序就是优先级）
@@ -206,20 +207,31 @@ def _start_delete(svc: FactoryService, pid: str, args: dict, raw: str,
                                "带上工单 id 或标题，比如「删掉 t_123 这单」")
         _PENDING[actor or "local"] = {"kind": "ticket", "pid": project_pid,
                                       "tid": ticket["id"], "at": time.time()}
-        return {"reply": f"要删的是 {project_pid} 里的 {ticket['id']}「{ticket.get('title')}」，"
-                         f"它的轮次记录和产物一起没，删了没法恢复。\n回一句「确认删除」我就删；"
-                         f"不想删就说「算了」。",
+        return {"reply": _l(
+            f"要删的是 {project_pid} 里的 {ticket['id']}「{ticket.get('title')}」，"
+            f"它的轮次记录和产物一起没，删了没法恢复。\n回一句「确认删除」我就删；"
+            f"不想删就说「算了」。",
+            f'About to delete {ticket["id"]} "{ticket.get("title")}" in {project_pid}; '
+            f"its runs and artifacts go with it and this cannot be undone.\n"
+            f'Say "confirm delete" and I will do it; say "never mind" to skip.'),
                 "actions": [], "refresh": False, "_confirm": "delete"}
     project_pid = _pick_project(svc, pid, args, raw)
     project = svc.get_project(project_pid) or {}
     tickets = project.get("tickets") or []
     running = [t["id"] for t in tickets if t.get("status") in RUNNING_STATUS]
     _PENDING[actor or "local"] = {"kind": "project", "pid": project_pid, "at": time.time()}
-    reply = (f"要删的是项目「{project.get('name') or project_pid}」（{project_pid}），"
-             f"连它下面 {len(tickets)} 张工单的记录一起删，仓库和分支不动。")
+    reply = _l(
+        f"要删的是项目「{project.get('name') or project_pid}」（{project_pid}），"
+        f"连它下面 {len(tickets)} 张工单的记录一起删，仓库和分支不动。",
+        f'About to delete project "{project.get("name") or project_pid}" ({project_pid}); '
+        f"all {len(tickets)} tickets under it go too. The repo and branches stay untouched.")
     if running:
-        reply += f"\n现在还有 {len(running)} 单在跑（{', '.join(running)}），删之前会先拦住，你要先「强制终止」。"
-    reply += "\n回一句「确认删除」我就删；不想删就说「算了」。"
+        reply += _l(
+            f"\n现在还有 {len(running)} 单在跑（{', '.join(running)}），删之前会先拦住，你要先「强制终止」。",
+            f"\n{len(running)} tickets are still running ({', '.join(running)}); "
+            f"that blocks the delete, so stop them first.")
+    reply += _l("\n回一句「确认删除」我就删；不想删就说「算了」。",
+                '\nSay "confirm delete" and I will do it; say "never mind" to skip.')
     return {"reply": reply, "actions": [], "refresh": False, "_confirm": "delete"}
 
 
@@ -231,13 +243,17 @@ def _run_delete(svc: FactoryService, item: dict, actor: str) -> dict:
         if not ticket:
             raise FactoryError("ticket_missing", f"工单 {tid} 已经不在了", "刷新列表看看")
         svc.delete_ticket(pid, tid, actor=actor)
-        return {"reply": f"已删掉工单 {tid}「{ticket.get('title')}」。", "actions": [{"op": "delete", "ok": True}],
+        return {"reply": _l(f"已删掉工单 {tid}「{ticket.get('title')}」。",
+                            f'Deleted ticket {tid} "{ticket.get("title")}".'),
+                "actions": [{"op": "delete", "ok": True}],
                 "ticket": tid, "refresh": True}
     project = svc.store.load_project(pid)
     if not project:
         raise FactoryError("project_missing", f"项目 {pid} 已经不在了", "刷新列表看看")
     res = svc.delete_project(pid, actor=actor)
-    return {"reply": f"已删掉项目 {pid}「{project.get('name') or pid}」，连同 {res.get('tickets', 0)} 张工单记录。",
+    return {"reply": _l(f"已删掉项目 {pid}「{project.get('name') or pid}」，连同 {res.get('tickets', 0)} 张工单记录。",
+                        f'Deleted project {pid} "{project.get("name") or pid}" '
+                        f'together with {res.get("tickets", 0)} tickets.'),
             "actions": [{"op": "delete", "ok": True}], "refresh": True}
 
 
@@ -257,28 +273,50 @@ def _strip_chatter(reply: str) -> str:
     return "\n".join(lines)
 
 
+def _l(zh: str, en: str) -> str:
+    """回复文案按界面语言给一份：英文界面别把中文句子甩给人看。"""
+    try:
+        from autoloop import i18n
+        return en if i18n.is_en() else zh
+    except Exception:  # noqa: BLE001
+        return zh
+
+
 def _reply_status(svc: FactoryService, pid: str) -> str:
     project = svc.get_project(pid)
     tickets = project.get("tickets") or []
+    name = project.get("name") or pid
     if not tickets:
-        return f"「{project.get('name') or pid}」还没有工单。"
+        return _l(f"「{name}」还没有工单。", f'"{name}" has no tickets yet.')
     running = [t for t in tickets if t.get("status") in RUNNING_STATUS]
     waiting = [t for t in tickets if t.get("status") == "waiting"]
     gates = [t for t in tickets if t.get("status") == "awaiting_gate"]
     blocked = [t for t in tickets if t.get("status") == "blocked"]
     ready = [t for t in tickets if t.get("status") == "ready_to_merge"]
     merged = [t for t in tickets if t.get("status") == "merged"]
-    lines = [f"「{project.get('name') or pid}」共 {len(tickets)} 单，"
-             f"在跑 {len(running)}、排队 {len(waiting)}、待你复核 {len(gates)}、"
-             f"阻塞 {len(blocked)}、可合并 {len(ready)}、已合并 {len(merged)}。"]
+    lines = [_l(
+        f"「{name}」共 {len(tickets)} 单，"
+        f"在跑 {len(running)}、排队 {len(waiting)}、待你复核 {len(gates)}、"
+        f"阻塞 {len(blocked)}、可合并 {len(ready)}、已合并 {len(merged)}。",
+        f'"{name}": {len(tickets)} tickets — running {len(running)}, queued {len(waiting)}, '
+        f'awaiting review {len(gates)}, blocked {len(blocked)}, mergeable {len(ready)}, '
+        f'merged {len(merged)}.')]
     if waiting and running:
-        lines.append(f"（同时在跑的上限是 {svc.max_runs} 个，排队的会等前面的跑完自动开工）")
-    for group, label in ((running, "在跑"), (waiting, "排队"), (gates, "待复核"),
-                         (blocked, "阻塞"), (ready, "可合并")):
+        lines.append(_l(
+            f"（同时在跑的上限是 {svc.max_runs} 个，排队的会等前面的跑完自动开工）",
+            f"(concurrency limit is {svc.max_runs}; queued ones start as earlier runs finish)"))
+    groups = ((running, _l("在跑", "running")), (waiting, _l("排队", "queued")),
+              (gates, _l("待复核", "awaiting review")), (blocked, _l("阻塞", "blocked")),
+              (ready, _l("可合并", "mergeable")))
+    for group, label in groups:
         for t in group[:3]:
-            pos = f" 第 {t.get('queue_pos')} 位" if label == "排队" else ""
-            lines.append(f"· {label}：{t['id']}「{t.get('title')}」"
-                         f"（{STAGE_LABEL.get(t.get('stage') or '', '') or t.get('stage')}{pos}）")
+            stage = _l(STAGE_LABEL.get(t.get('stage') or '', '') or str(t.get('stage') or ''),
+                       EN_STAGE.get(t.get('stage') or '', ''))
+            if group is waiting:
+                pos = _l(f" 第 {t.get('queue_pos')} 位", f", queue #{t.get('queue_pos')}")
+            else:
+                pos = ""
+            lines.append(f"· {label}: {t['id']} \"{t.get('title')}\" ({stage}{pos})")
     return "\n".join(lines)
 
 
@@ -292,11 +330,15 @@ def _reply_status_any(svc: FactoryService) -> str:
         gates = sum(1 for t in tickets if t.get("status") == "awaiting_gate")
         blocked = sum(1 for t in tickets if t.get("status") == "blocked")
         ready = sum(1 for t in tickets if t.get("status") == "ready_to_merge")
-        lines.append(f"· 「{p.get('name') or p['id']}」{len(tickets)} 单：在跑 {running}、"
-                     f"排队 {waiting}、待复核 {gates}、阻塞 {blocked}、可合并 {ready}")
+        lines.append(_l(
+            f"· 「{p.get('name') or p['id']}」{len(tickets)} 单：在跑 {running}、"
+            f"排队 {waiting}、待复核 {gates}、阻塞 {blocked}、可合并 {ready}",
+            f"· \"{p.get('name') or p['id']}\" {len(tickets)} tickets: running {running}, "
+            f"queued {waiting}, awaiting review {gates}, blocked {blocked}, mergeable {ready}"))
     if not lines:
-        return "一个项目都没有，先在下面点「新建项目」。"
-    return "各项目状态：\n" + "\n".join(lines)
+        return _l("一个项目都没有，先在下面点「新建项目」。",
+                  'No projects yet — click "New project" below first.')
+    return _l("各项目状态：\n", "By project:\n") + "\n".join(lines)
 
 
 def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
@@ -363,7 +405,9 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
     if item:
         if _CANCEL_RE.search(raw):
             _PENDING.pop(actor or "local", None)
-            return {"reply": "好，不删了，什么都没动。", "actions": [], "refresh": False}
+            return {"reply": _l("好，不删了，什么都没动。",
+                                "Fine, nothing deleted — no changes made."),
+                    "actions": [], "refresh": False}
         if len(raw) <= 24 and _CONFIRM_RE.search(raw):
             _PENDING.pop(actor or "local", None)
             return _run_delete(svc, item, actor)
@@ -376,10 +420,12 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             if exc.code == "chat_busy":  # 上一次还在理解，这句不排队，直接告诉人
                 raise
             hint = str(getattr(exc, "hint", "") or "").strip()
-            via = f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）"
+            via = _l(f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）",
+                     f"agent unavailable ({exc}" + (f"; {hint}" if hint else "") + ")")
         except Exception as exc:  # noqa: BLE001 - Agent 挂了不该让对话整条死掉
             hint = str(getattr(exc, "hint", "") or "").strip()
-            via = f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）"
+            via = _l(f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）",
+                     f"agent unavailable ({exc}" + (f"; {hint}" if hint else "") + ")")
     if plan:
         plan = _fix_project_id(svc, plan, raw, pid, ticket_id, actor)
         act = str(plan.get("action") or "")
@@ -403,7 +449,9 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             if re.search(r"删|清掉|清理掉", raw):
                 act = "delete"
             else:
-                return {"reply": str(plan.get("reply") or "这句没对上任何动作，换个说法。"),
+                return {"reply": str(plan.get("reply") or _l(
+                    "这句没对上任何动作，换个说法。",
+                    "That did not match any action — try rewording it.")),
                         "actions": [], "refresh": False, "_via": "agent"}
         if act not in _PLAN_ACTIONS:
             raise FactoryError("agent_bad_action", f"Agent 给的动作「{act}」不在白名单里",
@@ -422,14 +470,17 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
         if re.search(r"删|清掉|清理掉", raw):
             act = "delete"
         elif "预算" in raw:
-            return {"reply": "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
-                    "actions": [], "refresh": False}
+            return {"reply": _l(
+                "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
+                "The round budget is gone: run as many rounds as you want, "
+                'and hit "Force stop" when you are done.'), "actions": [], "refresh": False}
         else:
             raise FactoryError("not_understood", "这句话我没认出要做什么",
                                (via + "\n" if via else "") + "能这么写：" + "；".join(_EXAMPLES[:4]))
     res = _exec(svc, act, raw, {}, pid, actor, ticket_id)
     if via:
-        res["reply"] += f"\n（{via}，这句是按关键词认出来的）"
+        res["reply"] += _l(f"\n（{via}，这句是按关键词认出来的）",
+                          f"\n({via}; matched by keywords, no agent)")
     return res
 
 
@@ -437,21 +488,29 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
           actor: str, ticket_id: str = "") -> dict:
     # 预算已经取消：不再限制轮次，什么时候停由人按「强制终止」决定
     if "预算" in raw and not args:
-        return {"reply": "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
-                "actions": [], "refresh": False}
+        return {"reply": _l(
+            "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
+            "The round budget is gone: run as many rounds as you want, "
+            'and hit "Force stop" when you are done.'), "actions": [], "refresh": False}
     if act in {"issues_pull", "issues_sync"}:
         target = _pick_project(svc, pid, args, raw)
         if act == "issues_pull":
             res = svc.gitee_issues(target, "open")
             nums = [f"#{x.get('number')} {x.get('title')}" for x in (res.get("issues") or [])][:8]
             total = len(res.get("issues") or [])
-            reply = (f"Gitee 上有 {total} 条未关闭 issue。" + ("\n" + "\n".join(nums) if nums else "")) \
-                if total else "Gitee 上没有未关闭的 issue。"
-            reply += "\n要导入就说「导入 #12」，或者直接在项目页点「拉取」。"
+            reply = _l(
+                f"Gitee 上有 {total} 条未关闭 issue。" + ("\n" + "\n".join(nums) if nums else ""),
+                f"Gitee has {total} open issues." + ("\n" + "\n".join(nums) if nums else "")) \
+                if total else _l("Gitee 上没有未关闭的 issue。", "Gitee has no open issues.")
+            reply += _l("\n要导入就说「导入 #12」，或者直接在项目页点「拉取」。",
+                        '\nSay "import #12" to pull one in, or click "Fetch" on the project page.')
             return {"reply": reply, "actions": [{"op": "issues_pull", "ok": True}], "refresh": False}
         res = svc.sync_all_issues(target, actor=actor)
-        return {"reply": f"已同步：更新 {res.get('updated', 0)} 条，本地改动冲突 {res.get('conflicts', 0)} 条，"
-                         f"失败 {res.get('failed', 0)} 条。",
+        return {"reply": _l(
+            f"已同步：更新 {res.get('updated', 0)} 条，本地改动冲突 {res.get('conflicts', 0)} 条，"
+            f"失败 {res.get('failed', 0)} 条。",
+            f"Synced: {res.get('updated', 0)} updated, "
+            f"{res.get('conflicts', 0)} local-edit conflicts, {res.get('failed', 0)} failed."),
                 "actions": [{"op": "issues_sync", "ok": True}], "refresh": True}
 
     if act == "status":
@@ -478,11 +537,14 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
         made = svc.create_ticket(project_pid, {"title": title, "brief": brief, "acceptance": acceptance},
                                  actor=actor)
         tid = made["id"]
-        reply = f"已建工单 {tid}「{title}」。"
+        reply = _l(f"已建工单 {tid}「{title}」。", f'Created ticket {tid} "{title}".')
         if acceptance:
-            reply += f"\n验收 {len(acceptance)} 条：" + "；".join(acceptance)
+            reply += _l(f"\n验收 {len(acceptance)} 条：" + "；".join(acceptance),
+                        f"\nAcceptance ({len(acceptance)}): " + "; ".join(acceptance))
         # 建单不偷偷开工：跟页面「登记」按钮一致，开工要人再说一句
-        reply += "\n还没开工：说「开工」或点这一单的「跑一轮」，从需求分析开始。"
+        reply += _l("\n还没开工：说「开工」或点这一单的「跑一轮」，从需求分析开始。",
+                    '\nNot started yet: say "run it" or click "Run a round" on this ticket '
+                    "to begin with analysis.")
         return {"reply": reply, "actions": [{"op": "create", "ok": True, "ticket": tid}],
                 "ticket": tid, "refresh": True}
 
@@ -490,15 +552,19 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
     if not ticket:
         raise FactoryError("ticket_missing", "这个项目里没有工单", "先在首页建一条")
     tid = ticket["id"]
-    title = f"{tid}「{ticket.get('title')}」"
+    title = _l(f"{tid}「{ticket.get('title')}」", f'{tid} "{ticket.get("title")}"')
 
     if act == "cancel":
         res = svc.cancel_attempt(project_pid, tid, actor=actor)
         if res.get("from_queue"):
-            return {"reply": f"{title} 还在排队、没真跑，已经从队里撤下来了（回到未开工）。",
+            return {"reply": _l(f"{title} 还在排队、没真跑，已经从队里撤下来了（回到未开工）。",
+                                f"{title} was still queued and never ran; pulled it out "
+                                "(back to not started)."),
                     "actions": [{"op": "cancel", "ok": True}], "ticket": tid, "refresh": True,
                     "_status": res["ticket"].get("status")}
-        return {"reply": f"已强制终止 {title} 的当前这一轮，这轮作废，随时可以再跑。",
+        return {"reply": _l(f"已强制终止 {title} 的当前这一轮，这轮作废，随时可以再跑。",
+                            f"Force-stopped the current run of {title}; it is void, "
+                            "and you can run again any time."),
                 "actions": [{"op": "cancel", "ok": True}], "ticket": tid, "refresh": True,
                 "_status": res["ticket"].get("status")}
 
@@ -510,23 +576,32 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
             body["resume"] = True
         res = svc.start_attempt(project_pid, tid, body, actor=actor)
         if res.get("queued"):
-            return {"reply": f"{title} 已排进队列：第 {res.get('queue_pos')} 位，"
-                             f"现在有 {res.get('running')} 个在跑（上限 {res.get('cap')} 个），"
-                             f"前面的跑完就自动开工。不想等了说「终止」就撤下来。",
+            return {"reply": _l(
+                f"{title} 已排进队列：第 {res.get('queue_pos')} 位，"
+                f"现在有 {res.get('running')} 个在跑（上限 {res.get('cap')} 个），"
+                f"前面的跑完就自动开工。不想等了说「终止」就撤下来。",
+                f"{title} queued at #{res.get('queue_pos')}; "
+                f"{res.get('running')} running now (limit {res.get('cap')}). "
+                'It starts automatically as earlier runs finish. Say "stop" to pull it out.'),
                     "actions": [{"op": "run", "ok": True, "queued": True}], "ticket": tid,
                     "refresh": True, "_status": res["ticket"].get("status")}
-        return {"reply": f"{title} 已开工：第 {res['attempt']['attempt']} 轮，"
-                         f"「{STAGE_LABEL.get(res['attempt'].get('stage') or '', '')}」。",
-                "actions": [{"op": "run", "ok": True}], "ticket": tid, "refresh": True}
+        return {"reply": _l(
+            f"{title} 已开工：第 {res['attempt']['attempt']} 轮，"
+            f"「{STAGE_LABEL.get(res['attempt'].get('stage') or '', '')}」。",
+            f"{title} started: run {res['attempt']['attempt']}, "
+            f"{EN_STAGE.get(res['attempt'].get('stage') or '', '')}."),
+            "actions": [{"op": "run", "ok": True}], "ticket": tid, "refresh": True}
 
     if act == "pause":
         svc.set_hold(project_pid, tid, True, actor=actor)
-        return {"reply": f"{title} 已设为暂停自动推进：本轮跑完不再往下走。",
+        return {"reply": _l(f"{title} 已设为暂停自动推进：本轮跑完不再往下走。",
+                            f"{title} set to pause: auto-advance stops after this run."),
                 "actions": [{"op": "pause", "ok": True}], "ticket": tid, "refresh": True}
 
     if act == "resume":
         svc.set_hold(project_pid, tid, False, actor=actor)
-        return {"reply": f"{title} 已恢复自动推进。", "actions": [{"op": "resume", "ok": True}],
+        return {"reply": _l(f"{title} 已恢复自动推进。", f"{title} auto-advance resumed."),
+                "actions": [{"op": "resume", "ok": True}],
                 "ticket": tid, "refresh": True}
 
     if act in {"approve", "reject"}:
@@ -543,10 +618,17 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
             if not note.strip():
                 raise FactoryError("note_empty", "退回得写清哪里不行", "比如「打回需求分析，理由：边界没写清」")
         svc.stage_gate(project_pid, tid, act, note=note, actor=actor)
-        nx = "方案设计" if stage == "analysis" else ("开发" if stage == "design" else "")
-        reply = (f"{title} 的「{STAGE_LABEL.get(stage) or '当前段'}」已通过"
-                 + (f"，进入「{nx}」。" if nx and act == "approve" else "。")) if act == "approve" \
-            else f"{title} 已退回重做「{STAGE_LABEL.get(stage) or '当前段'}」。"
+        cur = _l(STAGE_LABEL.get(stage) or "当前段", EN_STAGE.get(stage) or "current stage")
+        nx = {"analysis": "design", "design": "dev"}.get(stage, "")
+        if act == "approve":
+            reply = _l(f"{title} 的「{cur}」已通过",
+                       f'{title}: "{cur}" approved')
+            if nx and act == "approve":
+                reply += _l(f"，进入「{STAGE_LABEL.get(nx)}」。", f'; moving on to "{EN_STAGE[nx]}".')
+            else:
+                reply += _l("。", ".")
+        else:
+            reply = _l(f"{title} 已退回重做「{cur}」。", f'{title} sent back to redo "{cur}".')
         return {"reply": reply, "actions": [{"op": act, "ok": True, "stage": stage}],
                 "ticket": tid, "refresh": True}
 
@@ -556,7 +638,8 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
         if not body_text:
             raise FactoryError("note_empty", "补充点内容为空", "比如「给这单补充需求：还要支持批量导入」")
         svc.add_note(project_pid, tid, {"text": body_text, "rerun": True}, actor=actor)
-        return {"reply": f"{title} 已补上需求点「{body_text}」，并按新口径重跑一轮。",
+        return {"reply": _l(f"{title} 已补上需求点「{body_text}」，并按新口径重跑一轮。",
+                            f'{title}: added requirement "{body_text}" and reran a round.'),
                 "actions": [{"op": "note", "ok": True}], "ticket": tid, "refresh": True}
 
     if act == "rewind":
@@ -564,12 +647,14 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
         note = str(args.get("note") or "").strip() or re.sub(
             r"^.*?(打回|重做|回到)[^：:，,]*[：:，, ]*", "", raw).strip() or raw
         svc.rewind(project_pid, tid, stage, note, actor=actor)
-        return {"reply": f"{title} 已打回「{STAGE_LABEL.get(stage)}」重做。",
+        cur = _l(STAGE_LABEL.get(stage), EN_STAGE.get(stage) or stage)
+        return {"reply": _l(f"{title} 已打回「{cur}」重做。", f'{title} sent back to redo "{cur}".'),
                 "actions": [{"op": "rewind", "ok": True}], "ticket": tid, "refresh": True}
 
     if act == "merge":
         svc.merge(project_pid, tid, actor=actor)
-        return {"reply": f"{title} 已合并进基线。", "actions": [{"op": "merge", "ok": True}],
+        return {"reply": _l(f"{title} 已合并进基线。", f"{title} merged into the base branch."),
+                "actions": [{"op": "merge", "ok": True}],
                 "ticket": tid, "refresh": True}
 
     raise FactoryError("not_understood", "这句话我没认出要做什么", "能这么写：" + "；".join(_EXAMPLES[:4]))

@@ -24,7 +24,8 @@ def build_automation_prompt(prompt: str, cwd: str = "",
                             require_evidence: bool = False,
                             discipline: str = "",
                             browser_discipline: str = "",
-                            budget_seconds: int = 0) -> str:
+                            budget_seconds: int = 0,
+                            attachments_note: str = "") -> str:
     """把规则提示词包上纪律和事实；浏览器任务再追加一份专用纪律。"""
     parts = [(discipline or "").strip() or AUTOMATION_DISCIPLINE]
     if _BROWSER_TASK_RE.search(prompt or ""):
@@ -38,6 +39,8 @@ def build_automation_prompt(prompt: str, cwd: str = "",
     else:
         parts.append("这条规则没有指定工作目录。不要假设某个文件存在；"
                      "需要操作文件时先确认路径，找不到就明确说找不到。")
+    if (attachments_note or "").strip():
+        parts.append(attachments_note.strip())
     if budget_seconds and budget_seconds > 0:
         # 资源信号要给真值：藏起来的限制会让 Agent 无法排期，给小了又会提前收工
         parts.append(

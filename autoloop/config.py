@@ -290,6 +290,7 @@ class Rule:
     retry_delay: int = 60    # 两次重试之间隔多久（秒）
     fail_limit: int = 0      # 连续失败几次自动置为无效并通知（0 = 不自动停用）
     require_evidence: bool = False  # 完成结果必须带可核对证据，否则判失败重试
+    attach_dir: str = ""     # 附件目录（页面上传时定下，随规则存；空 = 按 cwd 推导）
 
     def prompt_text(self, etype: str, obj: str, data=None) -> str:
         """事件占位符：{type} 事件类型、{object} 对象、{changed} 变更种类。
@@ -396,6 +397,7 @@ def load_rules(path: Path) -> list[Rule]:
             agent_type=_rule_agent_type(name, rr.get("agentType") or rr.get("agent_type") or ""),
             prompt=str(rr.get("prompt") or ""),
             skill=str(rr.get("skill") or ""),
+            attach_dir=str(rr.get("attachDir") or ""),
             parallel=int(rr.get("parallel") or 1),
             ask_first=bool(rr.get("askFirst", False)),
             enabled=bool(rr.get("enabled", True)) if "enabled" in rr

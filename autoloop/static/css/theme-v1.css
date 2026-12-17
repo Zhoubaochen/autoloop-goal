@@ -411,6 +411,17 @@ details.more .fhint{margin-top:6px}
 .rform .inlinerow .lab{font-size:12px;color:var(--muted)}
 .rform .assistrow{margin-top:8px}
 .rform textarea#f_prompt{min-height:96px}
+/* 附件：一行一个，名字+大小+删除，别做成缩略图墙 */
+.attachlist{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.attachrow{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);
+  border-radius:6px;background:var(--surface-2);font-size:12px}
+.attachrow .aname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--ink);cursor:pointer}
+.attachrow .aname:hover{text-decoration:underline}
+.attachrow .asize{color:var(--muted);flex:none}
+.attachrow .btn{flex:none}
+.attachlist .aitem-empty{font-size:12px;color:var(--faint);padding:4px 0}
+.attachdir{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60%}
 /* 折叠的「更多设置」：一行标题，不展开就不占版面 */
 details.fold{border:1px solid var(--line)!important;border-radius:8px;background:var(--surface-2);
   padding:10px 14px!important;margin-bottom:16px}

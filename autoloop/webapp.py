@@ -68,6 +68,7 @@ from .deliverables import (collect_chain_deliverables, manifest_payload,
                            zip_payload)
 from .errors import actionable as _actionable
 from .cron_suggest import inspect_cron, suggest_cron
+from . import attachments
 from .config import (AGENT_TIMEOUT_MAX, BACKUP_KEEP, BACKUP_KEEP_LIMIT, save_filewatch,
                      CHECK_TIMEOUT_MAX, CHECK_TIMEOUT_MIN,
                      FACTORY_MAX_RUNS_DEFAULT, FACTORY_MAX_RUNS_MAX, FACTORY_MAX_RUNS_MIN,
@@ -2489,6 +2490,9 @@ def create_app(source) -> Flask:
                 rule[key] = old[key]
         if "requireEvidence" not in body and "requireEvidence" in old:
             rule["requireEvidence"] = bool(old["requireEvidence"])
+        # 附件目录是页面上传时定下的，编辑表单不提交它；不能因为改个提示词就让附件失联
+        if "attachDir" not in body and old.get("attachDir"):
+            rule["attachDir"] = str(old["attachDir"])
         data["rules"][idx] = rule
         _write_rules_file(rules_path, data)
         reload_kernel()
@@ -2505,6 +2509,121 @@ def create_app(source) -> Flask:
         _write_rules_file(rules_path, data)
         reload_kernel()
         return jsonify({"ok": True})
+
+    # ---------- 规则附件：上传到工作目录，执行时 Agent 照着读 ----------
+
+    def _rule_row(name: str) -> dict | None:
+        data = _read_rules_file(rules_path)
+        return next((r for r in data.get("rules", [])
+                     if isinstance(r, dict) and str(r.get("name")) == name), None)
+
+    def _attach_folder(name: str, cwd_override: str = "") -> Path:
+        return attachments.resolve_dir(_rule_row(name), name, cwd_override)
+
+    def _attach_payload(folder: Path) -> dict:
+        return {"ok": True, "dir": str(folder), "attachments": attachments.listing(folder)}
+
+    @app.get("/api/rules/<name>/attachments")
+    def api_rule_attachments(name: str):
+        return jsonify(_attach_payload(
+            _attach_folder(name, request.args.get("cwd") or "")))
+
+    @app.post("/api/rules/<name>/attachments")
+    def api_rule_attachments_add(name: str):
+        """收上传的文件，落到工作目录（没有工作目录就落到系统目录）。"""
+        # 全局 1 MB 上限是给 JSON 接口的硬闸门，这里按附件口径单独放宽
+        request.max_content_length = attachments.MAX_TOTAL_BYTES + (1 << 20)
+        request.max_form_memory_size = attachments.MAX_TOTAL_BYTES + (1 << 20)
+        cwd = str(request.form.get("cwd") or "").strip()
+        folder = _attach_folder(name, cwd)
+        if not str(name or "").strip():
+            return jsonify({"ok": False, "error": "先填任务名，附件才有地方落"}), 400
+        if cwd:
+            base = Path(cwd).expanduser()
+            if not base.is_dir():
+                return jsonify({"ok": False,
+                                "error": f"工作目录不存在：{cwd}（先建好目录或把工作目录留空）"}), 400
+        uploads = [f for f in request.files.getlist("files") if f and f.filename]
+        if not uploads:
+            return jsonify({"ok": False, "error": "没收到文件"}), 400
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return jsonify({"ok": False, "error": f"建目录失败：{exc}"}), 500
+        saved, failed = [], []
+        total = sum((r.get("size") or 0) for r in attachments.listing(folder))
+        for item in uploads:
+            fname = attachments.safe_file_name(item.filename)
+            if not fname:
+                failed.append({"name": item.filename, "why": "文件名不可用"})
+                continue
+            target = folder / fname
+            tmp = target.with_name(target.name + ".part")
+            try:
+                size = 0
+                with open(tmp, "wb") as out:
+                    while True:
+                        chunk = item.stream.read(1 << 20)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        if size > attachments.MAX_FILE_BYTES:
+                            raise ValueError(f"单个文件超过 {attachments.MAX_FILE_BYTES // (1 << 20)} MB")
+                        total += len(chunk)
+                        if total > attachments.MAX_TOTAL_BYTES:
+                            raise ValueError(f"这条规则的附件总量超过 "
+                                             f"{attachments.MAX_TOTAL_BYTES // (1 << 20)} MB")
+                        out.write(chunk)
+                tmp.replace(target)
+                saved.append(fname)
+            except ValueError as exc:
+                tmp.unlink(missing_ok=True)
+                failed.append({"name": fname, "why": str(exc)})
+            except OSError as exc:
+                tmp.unlink(missing_ok=True)
+                failed.append({"name": fname, "why": f"写盘失败：{exc}"})
+        payload = _attach_payload(folder)
+        payload["saved"] = saved
+        payload["failed"] = failed
+        if saved and _rule_row(name) is not None:
+            _remember_attach_dir(name, folder)
+        return jsonify(payload)
+
+    def _remember_attach_dir(name: str, folder: Path):
+        """附件目录定下来就写进规则：以后改工作目录，老附件仍然找得到。"""
+        data = _read_rules_file(rules_path)
+        for r in data.get("rules", []):
+            if isinstance(r, dict) and str(r.get("name")) == name:
+                if str(r.get("attachDir") or "") != str(folder):
+                    r["attachDir"] = str(folder)
+                    _write_rules_file(rules_path, data)
+                    reload_kernel()
+                return
+
+    @app.post("/api/rules/<name>/attachments/delete")
+    def api_rule_attachments_delete(name: str):
+        body = request.get_json(silent=True) or {}
+        target = attachments.safe_file_name(str(body.get("name") or ""))
+        if not target:
+            return jsonify({"ok": False, "error": "没说删哪个附件"}), 400
+        folder = _attach_folder(name, str(body.get("cwd") or "").strip())
+        path = folder / target
+        if not path.is_file():
+            return jsonify({"ok": False, "error": f"附件 {target} 不在了"}), 404
+        try:
+            path.unlink()
+        except OSError as exc:
+            return jsonify({"ok": False, "error": f"删除失败：{exc}"}), 500
+        return jsonify(_attach_payload(folder))
+
+    @app.get("/api/rules/<name>/attachments/<path:fname>")
+    def api_rule_attachment_get(name: str, fname: str):
+        folder = _attach_folder(name, request.args.get("cwd") or "")
+        safe = attachments.safe_file_name(fname)
+        path = folder / safe
+        if not safe or not path.is_file():
+            return jsonify({"ok": False, "error": "附件不在了"}), 404
+        return send_file(path, as_attachment=False, download_name=safe)
 
     @app.get("/api/rules/export")
     def api_rules_export():

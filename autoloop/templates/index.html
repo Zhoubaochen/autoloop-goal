@@ -660,7 +660,7 @@
         </div>
         <div class="field">
           <label for="f_cwd">工作目录</label>
-          <input id="f_cwd" placeholder="留空 = Agent 默认目录">
+          <input id="f_cwd" placeholder="留空 = Agent 默认目录" onchange="loadAttachments()">
         </div>
         <div class="field">
           <label for="f_agentType">iCode 角色 -a</label>
@@ -676,6 +676,16 @@
           <label for="f_skill">附带说明文件</label>
           <input id="f_skill" placeholder="skills/add-rule.md">
         </div>
+      </div>
+
+      <div class="field">
+        <label>附件 <span class="opt">上传到工作目录，执行时 Agent 直接读</span></label>
+        <div class="inlinerow">
+          <input type="file" id="f_attachInput" multiple style="display:none" onchange="uploadAttachments(this)">
+          <button type="button" class="btn sm" onclick="pickAttachments()">选择文件</button>
+          <span class="muted attachdir" id="f_attachHint">没有附件</span>
+        </div>
+        <div class="attachlist" id="f_attachList"></div>
       </div>
     </div>
 

@@ -12,9 +12,25 @@ from autoloop import i18n
 from autoloop.config import home_dir
 from autoloop.security import role_allows
 
+from . import msg_en
 from .service import FactoryError, FactoryService
 
 bp = Blueprint("factory", __name__, url_prefix="/factory")
+
+
+def _en() -> bool:
+    return i18n.is_en()
+
+
+def _tr_payload(payload: dict) -> dict:
+    """英文界面：把盘上系统生成的状态话翻成英文（用户自己写的字段不碰）。"""
+    if not _en():
+        return payload
+    try:
+        return msg_en.deep(payload)
+    except Exception:                      # 翻译出问题也不能弄坏接口
+        current_app.logger.exception("工厂状态话翻译失败")
+        return payload
 
 
 def _svc() -> FactoryService:
@@ -67,12 +83,23 @@ def _deny():
 
 def _error(exc: Exception):
     if isinstance(exc, FactoryError):
-        return jsonify({"ok": False, **exc.as_dict()}), exc.status
+        body = exc.as_dict()
+        if _en():
+            body["error"] = msg_en.to_en(body.get("error") or "")
+            body["hint"] = msg_en.to_en(body.get("hint") or "")
+        return jsonify({"ok": False, **body}), exc.status
     if isinstance(exc, KeyError):
         message = str(exc.args[0]) if exc.args else "对象不存在"
+        if _en():
+            message = msg_en.to_en(message) or "Object not found"
+            return jsonify({"ok": False, "code": "missing", "error": message,
+                            "hint": "Refresh the list and try again"}), 404
         return jsonify({"ok": False, "code": "missing", "error": message,
                         "hint": "刷新列表后再试"}), 404
-    return jsonify({"ok": False, "code": "invalid", "error": str(exc), "hint": ""}), 400
+    text = str(exc)
+    if _en():
+        text = msg_en.to_en(text)
+    return jsonify({"ok": False, "code": "invalid", "error": text, "hint": ""}), 400
 
 
 @bp.before_request
@@ -100,12 +127,15 @@ def page():
 
 @bp.get("/api/projects")
 def api_projects():
-    return jsonify({"ok": True, "projects": _svc().list_projects()})
+    return jsonify(_tr_payload({"ok": True, "projects": _svc().list_projects()}))
 
 
 @bp.get("/api/users")
 def api_users():
-    return jsonify({"ok": True, "users": _svc().list_users(), "actor": _actor()})
+    users = _svc().list_users()
+    if _en():
+        users = msg_en.users_payload(users)
+    return jsonify(_tr_payload({"ok": True, "users": users, "actor": _actor()}))
 
 
 @bp.put("/api/users")
@@ -116,7 +146,7 @@ def api_save_users():
         users = _svc().save_users(payload.get("users") if isinstance(payload, dict) else payload)
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, "users": users})
+    return jsonify(_tr_payload({"ok": True, "users": users}))
 
 
 @bp.post("/api/projects")
@@ -125,7 +155,7 @@ def api_create_project():
         project = _svc().create_project(request.get_json(silent=True) or {}, actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, "project": project})
+    return jsonify(_tr_payload({"ok": True, "project": project}))
 
 
 @bp.get("/api/projects/<pid>")
@@ -134,8 +164,8 @@ def api_project(pid: str):
         project = _svc().get_project(pid)
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, "project": project,
-                    "metrics": _svc().metrics(pid)})
+    return jsonify(_tr_payload({"ok": True, "project": project,
+                                "metrics": _svc().metrics(pid)}))
 
 
 @bp.patch("/api/projects/<pid>")
@@ -145,7 +175,7 @@ def api_update_project(pid: str):
         project = _svc().update_project(pid, request.get_json(silent=True) or {})
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, "project": project})
+    return jsonify(_tr_payload({"ok": True, "project": project}))
 
 
 @bp.delete("/api/projects/<pid>")
@@ -154,7 +184,7 @@ def api_delete_project(pid: str):
         res = _svc().delete_project(pid, actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **res})
+    return jsonify(_tr_payload({"ok": True, **res}))
 
 
 @bp.post("/api/projects/<pid>/tickets")
@@ -163,7 +193,7 @@ def api_create_ticket(pid: str):
         ticket = _svc().create_ticket(pid, request.get_json(silent=True) or {}, actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, "ticket": ticket})
+    return jsonify(_tr_payload({"ok": True, "ticket": ticket}))
 
 
 @bp.get("/api/projects/<pid>/tickets/<tid>")
@@ -172,7 +202,7 @@ def api_ticket(pid: str, tid: str):
         payload = _svc().get_ticket(pid, tid)
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **payload})
+    return jsonify(_tr_payload({"ok": True, **_tr_payload(payload)}))
 
 
 @bp.get("/api/projects/<pid>/tickets/<tid>/prompts")
@@ -182,7 +212,7 @@ def api_ticket_prompts(pid: str, tid: str):
         payload = _svc().ticket_prompts(pid, tid, _attempt_arg())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **payload})
+    return jsonify(_tr_payload({"ok": True, **payload}))
 
 
 def _attempt_arg() -> int:
@@ -200,7 +230,7 @@ def api_update_ticket(pid: str, tid: str):
         ticket = _svc().update_ticket(pid, tid, request.get_json(silent=True) or {})
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, "ticket": ticket})
+    return jsonify(_tr_payload({"ok": True, "ticket": ticket}))
 
 
 @bp.delete("/api/projects/<pid>/tickets/<tid>")
@@ -209,7 +239,7 @@ def api_delete_ticket(pid: str, tid: str):
         res = _svc().delete_ticket(pid, tid, actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **res})
+    return jsonify(_tr_payload({"ok": True, **res}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/attempts")
@@ -218,7 +248,7 @@ def api_attempt(pid: str, tid: str):
         payload = _svc().start_attempt(pid, tid, request.get_json(silent=True) or {}, actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **payload})
+    return jsonify(_tr_payload({"ok": True, **payload}))
 
 
 @bp.get("/api/projects/<pid>/tickets/<tid>/precheck")
@@ -227,7 +257,8 @@ def api_precheck(pid: str, tid: str):
         rows = _svc().prechecks(pid, tid, _actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, "prechecks": rows, "actor": _actor()})
+    rows = msg_en.precheck_rows(rows) if _en() else rows
+    return jsonify(_tr_payload({"ok": True, "prechecks": rows, "actor": _actor()}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/review")
@@ -238,7 +269,7 @@ def api_human_review(pid: str, tid: str):
                                      payload.get("note") or "", actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, "ticket": ticket})
+    return jsonify(_tr_payload({"ok": True, "ticket": ticket}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/stage")
@@ -249,7 +280,7 @@ def api_stage_gate(pid: str, tid: str):
                                    payload.get("note") or "", actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **result})
+    return jsonify(_tr_payload({"ok": True, **result}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/notes")
@@ -260,14 +291,18 @@ def api_add_note(pid: str, tid: str):
         result = _svc().add_note(pid, tid, payload, actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **result})
+    return jsonify(_tr_payload({"ok": True, **result}))
 
 
 @bp.get("/api/assistant/prompts")
 def api_assistant_prompts():
     """首页对话框的快捷提示词：每条都对应一个真能执行的动作。"""
     from .assistant import prompt_templates
-    return jsonify({"ok": True, "prompts": prompt_templates()})
+    rows = prompt_templates()
+    if _en():
+        rows = [{"label": msg_en.to_en(r.get("label")), "text": msg_en.to_en(r.get("text"))}
+                for r in rows]
+    return jsonify(_tr_payload({"ok": True, "prompts": rows}))
 
 
 @bp.post("/api/assistant")
@@ -285,7 +320,7 @@ def api_assistant():
                         use_agent=use_agent, ticket_id=payload.get("ticket") or "")
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **result})
+    return jsonify(_tr_payload({"ok": True, **result}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/cancel")
@@ -295,7 +330,7 @@ def api_cancel(pid: str, tid: str):
         result = _svc().cancel_attempt(pid, tid, actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **result})
+    return jsonify(_tr_payload({"ok": True, **result}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/hold")
@@ -306,7 +341,7 @@ def api_hold(pid: str, tid: str):
         result = _svc().set_hold(pid, tid, bool(payload.get("hold")), actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **result})
+    return jsonify(_tr_payload({"ok": True, **result}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/rewind")
@@ -318,7 +353,7 @@ def api_rewind(pid: str, tid: str):
                                payload.get("note") or "", actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **result})
+    return jsonify(_tr_payload({"ok": True, **result}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/merge")
@@ -327,7 +362,7 @@ def api_merge(pid: str, tid: str):
         payload = _svc().merge(pid, tid, actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **payload})
+    return jsonify(_tr_payload({"ok": True, **payload}))
 
 
 @bp.get("/api/projects/<pid>/issues")
@@ -338,7 +373,7 @@ def api_issues(pid: str):
                                       int(request.args.get("page") or 1))
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **payload})
+    return jsonify(_tr_payload({"ok": True, **payload}))
 
 
 @bp.post("/api/projects/<pid>/issues/import")
@@ -348,7 +383,7 @@ def api_import_issues(pid: str):
         result = _svc().import_issues(pid, payload.get("numbers") or [], actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **result})
+    return jsonify(_tr_payload({"ok": True, **result}))
 
 
 @bp.post("/api/projects/<pid>/issues/sync")
@@ -358,7 +393,7 @@ def api_sync_issues(pid: str):
         result = _svc().sync_all_issues(pid, force=bool(payload.get("force")), actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **result})
+    return jsonify(_tr_payload({"ok": True, **result}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/issue-sync")
@@ -368,4 +403,4 @@ def api_sync_ticket_issue(pid: str, tid: str):
         result = _svc().sync_issue(pid, tid, force=bool(payload.get("force")), actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify({"ok": True, **result})
+    return jsonify(_tr_payload({"ok": True, **result}))

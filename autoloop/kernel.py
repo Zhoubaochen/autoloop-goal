@@ -20,6 +20,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from .automation import build_automation_prompt
+from .attachments import resolve_dir, summarize as _attach_summary
 from .config import Config, Rule, cron_matches, home_dir, set_rule_enabled
 from . import clock
 from .log import debug, error, info, warn
@@ -67,6 +68,17 @@ def _route_from_via(via) -> dict | None:
         "id": target[:256],
         "conversationType": str(route.get("conversationType") or "")[:16],
     }
+
+
+def _attachments_note(rule) -> str:
+    """规则的附件在哪、有几个：有附件才往提示词里加这一段。"""
+    try:
+        folder = resolve_dir({"attachDir": getattr(rule, "attach_dir", ""),
+                              "cwd": getattr(rule, "cwd", "")},
+                             getattr(rule, "name", "") or "")
+        return _attach_summary(folder)
+    except Exception:  # noqa: BLE001 - 附件目录坏了不该拦住这一轮执行
+        return ""
 
 
 def _pid_start(pid: int) -> int | None:
@@ -708,7 +720,8 @@ class Kernel:
                 build_automation_prompt(
                     prompt + skill_text, rule.cwd, rule.require_evidence,
                     discipline=self.config.prompt_templates.get("automationDiscipline", ""),
-                    budget_seconds=budget),
+                    budget_seconds=budget,
+                    attachments_note=_attachments_note(rule)),
                 has_contract=has_contract,
                 system_prompt=self.config.system_prompt,
                 contract=self.config.prompt_templates.get("contract", "")), event_id=event.id,

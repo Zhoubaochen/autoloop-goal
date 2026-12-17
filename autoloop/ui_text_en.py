@@ -500,3 +500,16 @@ EN.update({
     "验收规则描述": "Acceptance rule description",
     "默认与目标工作目录相同，也可以换到其他目录；不会改目标工作目录。目录不同时检查命令自动指向脚本绝对路径。": "Defaults to the goal working directory; another directory is allowed and the goal directory stays unchanged. If they differ, the check command points at the script's absolute path.",
 })
+
+# ── 规则附件 ─────────────────────────────────────────────────────────
+EN.update({
+    "附件": "Attachments",
+    "上传到工作目录，执行时 Agent 直接读": "Saved into the working directory; the agent reads them at run time",
+    "选择文件": "Choose files",
+    "没有附件": "No attachments",
+    "还没传附件。要 Agent 读的表格、日志、截图都放这里。": "No attachments yet. Put the sheets, logs and screenshots the agent should read here.",
+    "删除": "Delete",
+    "读取中…": "Loading…",
+    "共": "Total",
+    "个 ·": "files ·",
+})

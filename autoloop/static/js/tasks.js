@@ -262,6 +262,147 @@ function ruleFieldError(id, msg){
   input.scrollIntoView({block:'center', behavior:'smooth'});
 }
 
+// ---- 附件：上传到工作目录，执行时 Agent 直接读 ----
+function attachRuleName(){
+  const nameEl = document.getElementById('f_name');
+  const typed = nameEl ? nameEl.value.trim() : '';
+  return editingName || typed;
+}
+
+function attachCwd(){
+  const el = document.getElementById('f_cwd');
+  return el ? el.value.trim() : '';
+}
+
+function fmtSize(n){
+  const b = Number(n || 0);
+  if(b < 1024) return b + ' B';
+  if(b < 1024*1024) return (b/1024).toFixed(1) + ' KB';
+  return (b/1024/1024).toFixed(1) + ' MB';
+}
+
+function imgsExt(name){
+  return /\.(png|jpg|jpeg|gif|webp|svg)$/i.test(String(name||''));
+}
+
+function _at(zh, en){
+  return (typeof t === 'function') ? t(zh, en) : zh;
+}
+
+function renderAttachments(d){
+  const list = document.getElementById('f_attachList');
+  const hint = document.getElementById('f_attachHint');
+  if(!list || !hint) return;
+  const rows = (d && d.attachments) || [];
+  const dir = (d && d.dir) || '';
+  if(!rows.length){
+    list.innerHTML = '<div class="aitem-empty">'
+      + esc(_at('还没传附件。要 Agent 读的表格、日志、截图都放这里。',
+                'No attachments yet. Put the sheets, logs and screenshots the agent should read here.'))
+      + '</div>';
+    hint.textContent = dir ? _at('没有附件 · ', 'No attachments · ') + dir : _at('没有附件', 'No attachments');
+    return;
+  }
+  if(dir){
+    hint.textContent = _at('共 ', 'Total ') + rows.length + _at(' 个 · ', ' files · ') + dir;
+  }
+  const name = attachRuleName();
+  list.innerHTML = rows.map(function(r){
+    const q = '?cwd=' + encodeURIComponent(attachCwd());
+    return '<div class="attachrow"><a class="aname" title="' + esc(r.name) + '" target="_blank"'
+      + ' href="/api/rules/' + encodeURIComponent(name) + '/attachments/'
+      + encodeURIComponent(r.name) + q + '">' + esc(r.name) + '</a>'
+      + '<span class="asize">' + fmtSize(r.size) + '</span>'
+      + '<button type="button" class="btn sm danger" onclick="removeAttachment(\''
+      + String(r.name).replace(/'/g, "\\'") + '\')">' + _at('删除', 'Delete') + '</button></div>';
+  }).join('');
+}
+
+async function loadAttachments(){
+  const name = attachRuleName();
+  const list = document.getElementById('f_attachList');
+  const hint = document.getElementById('f_attachHint');
+  if(!name){ renderAttachments({attachments: [], dir: ''}); return; }
+  if(list) list.innerHTML = '<div class="aitem-empty">' + esc(_at('读取中…', 'Loading…')) + '</div>';
+  try{
+    const q = '?cwd=' + encodeURIComponent(attachCwd());
+    const r = await fetch('/api/rules/' + encodeURIComponent(name) + '/attachments' + q);
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    renderAttachments(d);
+  }catch(e){
+    if(list) list.innerHTML = '<div class="aitem-empty">'
+      + esc(_at('读不到附件列表：', 'Cannot read the attachment list: ') + e.message) + '</div>';
+    if(hint) hint.textContent = '';
+  }
+}
+
+function pickAttachments(){
+  const name = attachRuleName();
+  if(!name){
+    ruleFieldError('f_name', _at('先填任务名，附件才有地方落。',
+                                 'Fill in the task name first — attachments need a folder.'));
+    return;
+  }
+  const input = document.getElementById('f_attachInput');
+  if(input) input.click();
+}
+
+async function uploadAttachments(el){
+  const files = Array.prototype.slice.call(el.files || []);
+  el.value = '';
+  if(!files.length) return;
+  const name = attachRuleName();
+  if(!name){
+    ruleFieldError('f_name', _at('先填任务名，附件才有地方落。',
+                                 'Fill in the task name first — attachments need a folder.'));
+    return;
+  }
+  const list = document.getElementById('f_attachList');
+  if(list) list.innerHTML = '<div class="aitem-empty">'
+    + esc(_at('上传中（', 'Uploading (') + files.length + _at(' 个）…', ')…')) + '</div>';
+  const fd = new FormData();
+  files.forEach(function(f){ fd.append('files', f, f.name); });
+  fd.append('cwd', attachCwd());
+  try{
+    const r = await fetch('/api/rules/' + encodeURIComponent(name) + '/attachments',
+      {method:'POST', body: fd});
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    renderAttachments(d);
+    const bad = d.failed || [];
+    if((d.saved || []).length){
+      toast(_at('已上传 ', 'Uploaded ') + d.saved.length
+        + _at(' 个附件到工作目录', ' file(s) into the working directory'));
+    }
+    if(bad.length){
+      toast(_at('有 ', 'Failed: ') + bad.length + _at(' 个没传上去：', ' file(s) — ')
+        + bad.map(function(x){ return x.name + '（' + x.why + '）'; }).join('；'));
+    }
+  }catch(e){
+    toast(_at('上传失败：', 'Upload failed: ') + e.message);
+    if(/工作目录|working directory|not exist/i.test(e.message)) ruleFieldError('f_cwd', e.message);
+    loadAttachments();
+  }
+}
+
+async function removeAttachment(name){
+  const rule = attachRuleName();
+  if(!rule) return;
+  if(!confirm(_at('删掉附件「' + name + '」？文件会从工作目录里删掉。',
+                  'Delete attachment "' + name + '"? The file is removed from the working directory.'))) return;
+  try{
+    const d = await api('/api/rules/' + encodeURIComponent(rule) + '/attachments/delete', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name: name, cwd: attachCwd()})});
+    renderAttachments(d);
+    toast(_at('已删掉附件 ' + name, 'Deleted attachment ' + name));
+  }catch(e){
+    toast(_at('删除失败：', 'Delete failed: ') + e.message);
+    loadAttachments();
+  }
+}
+
 async function saveRule(){
   const name = document.getElementById('f_name').value.trim();
   if(!name){ ruleFieldError('f_name', '任务名必填：写一个英文短横线名字，例如 daily-log-check。'); return; }

@@ -1762,6 +1762,7 @@ function openForm(rule){
   previewCron();          // 打开就显示「接下来 5 次」，空 cron 显示提示
   scheduleCronDensity();  // 已有 cron 时，直接看这个时段挤不挤
   if(rule && ROLE === 'admin') loadSugEntry(rule.name);
+  loadAttachments();      // 附件按磁盘实况列，编辑表单直接看到工作目录里有什么
 }
 
 function clearCronSuggest(){
@@ -1870,5 +1871,11 @@ function copyCurl(){
   document.body.removeChild(ta);
 }
 
-function closeForm(){ document.getElementById('formMask').classList.remove('on'); }
+function closeForm(){
+  document.getElementById('formMask').classList.remove('on');
+  const list = document.getElementById('f_attachList');
+  if(list) list.innerHTML = '';      // 下次打开重新按磁盘列，不留上一条规则的附件
+  const hint = document.getElementById('f_attachHint');
+  if(hint) hint.textContent = '没有附件';
+}
 
