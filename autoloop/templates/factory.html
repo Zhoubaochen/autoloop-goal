@@ -25,6 +25,10 @@
 .fx-net{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .fx-net b{color:var(--ink);font-weight:500}
 .fx-net a{color:var(--blue);text-decoration:none;font-size:12.5px}
+.fx-work{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;color:var(--muted);min-width:0}
+.fx-work>span{flex:none}
+.fx-work code{flex:1 1 auto;min-width:0;font-family:"Fragment Mono",monospace;font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:3px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-work .btn{padding:3px 10px;font-size:12px;flex:none}
 .fx-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:16px 0}
 .fx-kpi{background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:14px 18px}
 .fx-kpi label{display:block;font-size:11.5px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-family:"Fragment Mono",monospace;margin-bottom:6px}
@@ -797,6 +801,40 @@ function nowLine(t,p){
   if(t.status==='queued')return{dot:'wait',txt:T('还没开工，这一单没人在跑', 'Not started, nothing is running'),k:T('点右上「跑一轮」从'+stg+'开始','Click Run to start '+stg)};
   return{dot:'wait',txt:L(t.status),k:''};
 }
+/* 工作目录：路径要能一眼看到、能复制，基线落后就给个按钮同步 */
+function workLine(t){
+  const w=t.work||{};if(!w.dir)return '';
+  const behind=Number(w.behind||0);
+  let tag='';
+  if(w.userRepo)tag=`<span class="fx-tag">${T('原仓库','User repo')}</span>`;
+  else if(!w.exists)tag=`<span class="fx-tag">${T('还没建目录','Not created')}</span>`;
+  else if(behind>0)tag=`<span class="fx-tag amber">${T('基线落后 '+behind,'behind '+behind)}</span>`;
+  else tag=`<span class="fx-tag green">${T('基线最新','Up to date')}</span>`;
+  const btns=w.userRepo?'':`<button class="btn" type="button" data-p="${esc(w.dir)}" onclick="copyPath(this)">${T('复制','Copy')}</button>
+     <button class="btn" type="button" onclick="syncBase(this)" ${w.dirty?'disabled':''}>${T('同步基线','Sync base')}</button>`;
+  // 路径太长会挤掉后面按钮：只显示末两段，完整路径在悬停和「复制」里
+  const tail=w.dir.split(/[\\/]/).filter(Boolean).slice(-2).join('/');
+  return `<div class="fx-work"><span>${T('工作目录','Work dir')}</span><code title="${esc(w.dir)}">…/${esc(tail)}</code>${tag}${btns}</div>`;
+}
+function copyPath(btn){
+  const p=btn.getAttribute('data-p')||'';
+  const done=()=>toast(T('路径已复制','Path copied'));
+  if(navigator.clipboard)navigator.clipboard.writeText(p).then(done).catch(()=>toast(p));
+  else toast(p);
+}
+function syncBase(btn){
+  const old=btn.textContent;btn.disabled=true;btn.textContent=T('同步中…','Syncing…');
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/sync-base`,
+      {method:'POST',body:JSON.stringify({actor:S.actor})})
+    .then(d=>{
+      const n=Number(d.behind||0);
+      if(d.merged)toast(T('基线已合进 '+d.merged_into,'Base merged into '+d.merged_into));
+      else if(n)toast(T('已同步，原来落后 '+n+' 个提交','Synced, was behind '+n));
+      else toast(T('已经是最新基线','Already up to date'));
+      loadTicket();
+    })
+    .catch(e=>{btn.disabled=false;btn.textContent=old;sayErr(e);});
+}
 function backToProject(){ if(S.pid)openProject(S.pid); }
 function renderTicket(){
   const t=S.detail||{},p=S.project||{},ats=S.ats||[];
@@ -815,6 +853,7 @@ function renderTicket(){
       ${last.commit?`<span>· ${T('第','round ')}${last.attempt}${T(' 次','')}</span>`:''}
       ${t.human_review&&t.human_review.reviewer?`<span>· ${esc(who(t.human_review.reviewer))} ${t.human_review.decision==='approve'?T('已批准','approved'):T('已打回','changes requested')}</span>`:''}
       <a href="#diff" onclick="jumpDiff();return false;">${T('看 diff →','See diff →')}</a></div>
+      ${workLine(t)}
     </div>
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
       ${t.ownWork?`<span class="fx-tag" title="${T('这张单在自己的目录里干活','works in its own copy')}">${T('独立目录','Own dir')}</span>`:''}

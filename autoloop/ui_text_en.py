@@ -527,3 +527,32 @@ EN.update({
     "换目录等于把历史轮次留在旧地方；要隔离就新建一条工单":
         "Switching would strand the finished rounds; create a new ticket to get isolation",
 })
+
+# ── 工单工作目录 / 同步基线 ──────────────────────────────────────────────
+EN.update({
+    "工作目录": "Work dir",
+    "复制": "Copy",
+    "路径已复制": "Path copied",
+    "同步基线": "Sync base",
+    "同步中…": "Syncing…",
+    "原仓库": "User repo",
+    "还没建目录": "Not created",
+    "基线最新": "Up to date",
+    "基线落后 ": "behind ",
+    "工作目录有未提交改动": "uncommitted changes in the work dir",
+    "基线已合进 ": "Base merged into ",
+    "已同步，原来落后 ": "Synced, was behind ",
+    "已经是最新基线": "Already up to date",
+    "这个项目没开工作副本，直接在原仓库干活": "This project works in the user repo, no copy",
+    "项目设置里打开工作副本后才能单独同步": "Turn on the work copy to sync a ticket separately",
+    "这条工单正在跑，先等它跑完": "This ticket is running, wait for it to finish",
+    "跑的过程中动工作区会把这一轮搞坏": "Touching the work tree mid-run would break the round",
+    "项目没配仓库路径": "No repo path on this project",
+    "先在项目设置里填仓库": "Set the repo path in project settings",
+    "工作目录有未提交改动，同步会被拦下": "The work dir has uncommitted changes; sync is blocked",
+    "先 commit 或 stash，再点同步；工厂不会覆盖你的改动":
+        "Commit or stash first, then sync; the factory never overwrites your changes",
+    "基线进不去": "Base can't be merged in",
+    "在工单目录里手工 git merge 解掉冲突，再点同步":
+        "Resolve the conflict with git merge in the ticket dir, then sync again",
+})

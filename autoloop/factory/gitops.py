@@ -226,3 +226,34 @@ def allow_update_instead(repo: str) -> None:
     拒绝，所以不会覆盖正在写的东西。
     """
     _run(repo, ["config", "receive.denyCurrentBranch", "updateInstead"])
+
+
+# ---------------- 基线同步 ----------------
+
+def fetch(repo: str) -> None:
+    """从 origin（工厂副本里就是主仓库路径）取最新引用。"""
+    proc = _run(repo, ["fetch", "-q", "--prune", "origin"], timeout=300)
+    if proc.returncode != 0:
+        raise GitError((proc.stderr or proc.stdout or "").strip()[:300] or "git fetch 失败")
+
+
+def behind_count(repo: str, old: str, new: str) -> int:
+    """old 到 new 之间有多少提交；算不出来就当 0，别让页面因为这个 500。"""
+    try:
+        out = _out(repo, ["rev-list", "--count", f"{old}..{new}"])
+    except GitError:
+        return 0
+    return int(out) if out.isdigit() else 0
+
+
+def is_ancestor(repo: str, older: str, newer: str) -> bool:
+    return _run(repo, ["merge-base", "--is-ancestor", older, newer]).returncode == 0
+
+
+def merge_ref(repo: str, ref: str) -> bool:
+    """把 ref 并进当前分支；冲突就 abort 退回干净状态，返回 False。"""
+    proc = _run(repo, ["merge", "--no-ff", "--quiet", "-m", f"Merge {ref}", ref])
+    if proc.returncode == 0:
+        return True
+    _run(repo, ["merge", "--abort"])
+    return False

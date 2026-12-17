@@ -390,6 +390,19 @@ checkout/commit/丢弃脏改动都在副本里做，不碰用户仓库；合并�
 时可以并行（仍受全局并发上限约束）。项目 `workCopy:false` 时这个开关无效。删工单会
 连带删掉它那份 `work-<工单id>`。列表摘要里带 `ownWork` 字段。
 
+**工作目录与一键同步基线**：工单详情（`GET /api/projects/<pid>/tickets/<tid>`）的 `ticket.work`
+带目录情况：`dir`（干活的实际路径，项目关了工作副本时是用户仓库）、`exists`、`dirty`、
+`base`、`branch`、`behind`（副本基线比主仓库当前基线落后几个提交）、`own`、`userRepo`。
+页面在标题下面直接显示这个路径，可复制。
+
+`POST /api/projects/<pid>/tickets/<tid>/sync-base` 一键把主仓库基线拉进这张单的目录：
+副本没建就先建；工作区脏直接报 `work_dirty`（不覆盖未提交改动）；正在跑报
+`ticket_running`；随后 `fetch` + 快进/平移基线引用，工单分支还没含新基线就
+`merge --no-ff` 合进去，冲突则 `merge --abort` 退回原样并报 `base_conflict`。
+返回 `{behind, merged, merged_into, created, work}`。项目 `workCopy:false` 报 `no_workcopy`。
+注意：每轮开工前的自动同步只对齐基线引用、不并分支；已经有提交的工单，工单分支要吃到新
+基线只能点这个接口（下一轮是从自己上一轮的提交接着跑）。
+
 **心跳与跨进程终止**：每轮每 10 秒写 `attempts/<n>/heartbeat.json`（pid/阶段/时间戳）。
 重启巡检遇到心跳新鲜的轮次会跳过，不把别的进程正干的活判死；心跳早断的照旧标
 `service_restart`。终止时若本进程没有这一轮的取消事件但心跳新鲜，会写

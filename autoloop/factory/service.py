@@ -1084,6 +1084,8 @@ class FactoryService:
                 patch = ""
             item["patch"] = patch[:8000]
             item["patch_truncated"] = len(patch) > 8000
+        project = self.store.load_project(pid) or {}
+        ticket["work"] = self.work_info(project, ticket)
         return {"ticket": ticket, "attempts": attempts}
 
     # ---------------- Gitee issue 源 ----------------
@@ -1341,6 +1343,99 @@ class FactoryService:
                 shutil.rmtree(staging, ignore_errors=True)
                 raise gitops.GitError(f"工作副本就位失败：{exc}") from exc
         return work
+
+    def _work_path(self, project: dict, ticket: dict | None = None) -> str:
+        """这条工单干活用的目录路径，只算不建。"""
+        if self._own_work(project, ticket):
+            return str(self.store.project_dir(project["id"]) / f"work-{self._work_key(ticket)}")
+        return str(self.store.project_dir(project["id"]) / "work")
+
+    def work_info(self, project: dict, ticket: dict | None = None) -> dict:
+        """工单的目录情况：路径、有没有建、是否脏、基线落后几个提交。
+
+        落后多少是拿副本里的基线指向和主仓库当前基线的头比，不 fetch——页面每几秒
+        刷一次，不能每次都去戳一遍远端。
+        """
+        user_repo = not self._workcopy(project) or not str(project.get("repo") or "")
+        info = {"dir": str(project.get("repo") or ""), "own": False, "exists": False,
+                "dirty": False, "behind": 0, "base": str(project.get("baseBranch") or ""),
+                "branch": "", "userRepo": user_repo}
+        if user_repo:
+            info["exists"] = bool(info["dir"]) and Path(info["dir"]).is_dir()
+            return info
+        work = self._work_path(project, ticket)
+        info["dir"] = work
+        info["own"] = self._own_work(project, ticket)
+        info["exists"] = gitops.is_repo(work)
+        if not info["exists"]:
+            return info
+        try:
+            info["dirty"] = not gitops.is_clean(work)
+            info["branch"] = gitops.current_branch(work)
+            base = info["base"] or gitops.current_branch(str(project["repo"]))
+            info["base"] = base
+            local = gitops.head_sha(work, f"refs/heads/{base}")
+            main = gitops.head_sha(str(project["repo"]), f"refs/heads/{base}")
+            info["behind"] = gitops.behind_count(work, local, main) if local != main else 0
+        except gitops.GitError:
+            pass
+        return info
+
+    def sync_base(self, pid: str, tid: str, actor: str = "local") -> dict:
+        """一键同步基线：把主仓库的基线拉进这张单的目录，并合进它自己的分支。
+
+        只在工作区干净时动手——有未提交改动就报错，不覆盖任何东西。合不动（冲突）
+        就把合并 abort 掉，让这单保持原样，由人去解。
+        """
+        project = self.store.load_project(pid)
+        ticket = self.store.load_ticket(pid, tid)
+        if not project or not ticket:
+            raise _err("ticket_missing", "项目或工单不存在", "刷新页面后再试", 404)
+        if not self._workcopy(project):
+            raise _err("no_workcopy", "这个项目没开工作副本，直接在原仓库干活",
+                       "项目设置里打开工作副本后才能单独同步", 409)
+        if str(ticket.get("status") or "") in {"implementing", "ci_running", "reviewing"}:
+            raise _err("ticket_running", "这条工单正在跑，先等它跑完",
+                       "跑的过程中动工作区会把这一轮搞坏", 409)
+        main = str(project.get("repo") or "")
+        if not main:
+            raise _err("repo_empty", "项目没配仓库路径", "先在项目设置里填仓库")
+        work = self._work_path(project, ticket)
+        created = False
+        if not gitops.is_repo(work):
+            work = self._repo_for(project, ticket)
+            created = True
+        if not gitops.is_clean(work):
+            raise _err("work_dirty", "工作目录有未提交改动，同步会被拦下",
+                       "先 commit 或 stash，再点同步；工厂不会覆盖你的改动", 409)
+        base = str(project.get("baseBranch") or "") or gitops.current_branch(main)
+        before = gitops.head_sha(work, f"refs/heads/{base}") if gitops.branch_exists(work, base) else ""
+        main_sha = gitops.head_sha(main, f"refs/heads/{base}")
+        behind = gitops.behind_count(work, before, main_sha) if before else 0
+        gitops.fetch(work)
+        gitops.sync_work_copy(work, base)
+        merged, merged_into, conflict = False, "", False
+        branch = str((ticket.get("pr") or {}).get("branch") or "")
+        if branch and gitops.branch_exists(work, branch) and not gitops.is_ancestor(
+                work, f"refs/heads/{base}", f"refs/heads/{branch}"):
+            back = gitops.current_branch(work)
+            gitops.checkout(work, branch)
+            merged = gitops.merge_ref(work, base)
+            if not merged:
+                conflict = True
+                gitops.checkout(work, back)
+            else:
+                merged_into = branch
+                if back and back != branch:
+                    gitops.checkout(work, back)
+        state = self.work_info(project, ticket)
+        if conflict:
+            raise _err("base_conflict", f"基线进不去「{branch}」：和这张单的改动冲突",
+                       "在工单目录里手工 git merge 解掉冲突，再点同步", 409)
+        info("factory", "同步基线", project=pid, ticket=tid, behind=behind,
+             merged=merged_into or "", by=actor)
+        return {"behind": behind, "merged": merged, "merged_into": merged_into,
+                "created": created, "work": state}
 
     def _repo_for(self, project: dict, ticket: dict | None = None) -> str:
         """这条项目（或这张工单）干活用的仓库目录。

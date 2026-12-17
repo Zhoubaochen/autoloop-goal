@@ -439,6 +439,16 @@ def api_rewind(pid: str, tid: str):
     return jsonify(_tr_payload({"ok": True, **result}))
 
 
+@bp.post("/api/projects/<pid>/tickets/<tid>/sync-base")
+def api_sync_base(pid: str, tid: str):
+    """一键同步基线：把主仓库的基线拉进这张单的目录，并合进它自己的分支。"""
+    try:
+        result = _svc().sync_base(pid, tid, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, **result}))
+
+
 @bp.post("/api/projects/<pid>/tickets/<tid>/merge")
 def api_merge(pid: str, tid: str):
     try:
