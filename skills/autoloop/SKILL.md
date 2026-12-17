@@ -466,6 +466,11 @@ GET  /factory/api/projects/<pid>/tickets/<tid>/attachments/<fname>  # 预览/下
 页面等价入口：工单详情每一轮右侧「看提示词」，也可以用深链
 `/factory/?project=<pid>&ticket=<tid>&prompt=<n>` 直接打开。
 
+**轮次口径（别混）**：`attempt` 是工单全局流水号，跨阶段连续；「第几轮」在界面上和提示词里
+一律指**当前阶段的第几轮**（`_stage_round()` 只数同一 `stage` 且序号不晚于本轮的 attempt）。
+提示词开头写的是「当前是「开发」段，这是本段第 2 轮（工单累计第 5 次）」。流水线节点可点，
+点哪段就只列那段的轮次；默认当前段，卡片右上角可切「看全部」。
+
 # 备份与恢复（管理端「备份与日志」）
 GET  /api/admin/backup                        # 现场打一个 zip 并下载
 GET  /api/admin/backups                       # 列出 backups/*.zip（版本/时间/大小/是否含库与工厂数据）+ 待恢复登记

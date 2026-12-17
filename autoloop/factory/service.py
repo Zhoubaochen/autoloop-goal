@@ -478,6 +478,17 @@ class FactoryService:
         return self.actor_info(actor)["role"] == "owner"
 
     # ---------------- Agent 调用 ----------------
+    def _stage_round(self, pid: str, tid: str, stage: str, n: int) -> int:
+        """这一轮是「这个阶段」的第几轮。
+
+        工单的 attempt 是全局流水号，拿去跟 Agent 说「第 N 次尝试」会让人以为
+        是这一段重做了 N 遍——退回重做、跨阶段续跑都会让全局号虚高。
+        """
+        rows = [a for a in self.store.list_attempts(pid, tid)
+                if str(a.get("stage") or "") == str(stage)
+                and _int(a.get("attempt") or 0) <= int(n)]
+        return len(rows) or 1
+
     def _save_prompt(self, pid: str, tid: str, n: int, label: str, prompt: str,
                      agent: str, cwd: str) -> None:
         """把实际发给 Agent 的提示词原样落盘，方便事后排查；失败不影响执行。"""
@@ -2055,7 +2066,9 @@ class FactoryService:
         if str(rw.get("to") or "") == stage and rw.get("note"):
             rw_note = f"\n人工打回的理由（必须处理）：\n- {rw['note']}\n"
         head = (
-            f"你在一个软件工厂里做「{STAGE_LABEL[stage]}」，这是第 {n} 次尝试。\n"
+            f"你在一个软件工厂里做「{STAGE_LABEL[stage]}」，"
+            f"这是本段第 {self._stage_round(ticket['project'], ticket['id'], stage, n)} 轮"
+            f"（工单累计第 {n} 次）。\n"
             f"仓库：{project.get('repo')}（基线分支 {project.get('baseBranch')}）。\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
             f"验收条件：\n{ac}\n{self._addendum_block(ticket)}{prev_note}{rw_note}\n"
@@ -2453,7 +2466,9 @@ class FactoryService:
             where += (f"这是工厂的工作副本（主仓库 {project['repo']} 的一份克隆，"
                       "改动合并时会推回主仓库）；只在这个目录里改。\n")
         return (
-            f"你在一个软件工厂里执行工单，这是第 {n} 次尝试，当前是「开发」段。\n"
+            f"你在一个软件工厂里执行工单，当前是「开发」段，这是本段第 "
+            f"{self._stage_round(ticket['project'], ticket['id'], 'dev', n)} 轮"
+            f"（工单累计第 {n} 次）。\n"
             f"{where}{cont}\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
             f"验收条件（由独立脚本判定，不要自己宣称通过）：\n{ac}\n"

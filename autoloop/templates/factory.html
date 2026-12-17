@@ -79,7 +79,9 @@
 .fx-step p{margin:5px 0 0 16px;font-size:12px;color:var(--muted)}
 .fx-step .tm{margin:3px 0 0 16px;font:11.5px "Fragment Mono",monospace;color:var(--muted)}
 .fx-stg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--line)}
-.fx-st{position:relative;padding:14px 14px 12px}
+.fx-st{position:relative;padding:14px 14px 12px;cursor:pointer;transition:background .12s}
+.fx-st:hover{background:rgba(0,0,0,.018)}
+.fx-st.sel{background:rgba(64,120,255,.05)}
 .fx-st:before{content:"";position:absolute;left:0;right:0;top:-1px;height:2px;background:var(--line)}
 .fx-st.done:before{background:#5C8F4E}
 .fx-st.act:before{background:var(--blue)}
@@ -838,6 +840,8 @@ function syncBase(btn){
 function backToProject(){ if(S.pid)openProject(S.pid); }
 function renderTicket(){
   const t=S.detail||{},p=S.project||{},ats=S.ats||[];
+  const scope=S.flowPick||(t.stage||'analysis');
+  const rows=(scope==='*')?ats:ats.filter(a=>a.stage===scope);
   // 有轮次还在跑就以它为准：工单状态可能是上一轮刚回写的旧值，页面不能同时显示「未开工」和「第 N 次进行中」
   const live=ats.slice().reverse().find(a=>String(a.status||'')==='running');
   const te=live?{...t,status:'implementing',stage:(live.stage||t.stage)}:t;
@@ -868,8 +872,11 @@ function renderTicket(){
     </div></div>
   ${renderFlow(te,p)}
   <div class="fx-cols">
-    <div class="fx-card" id="rounds"><div class="fx-ch"><h2>${T('轮次','Attempts')}</h2><span style="font-size:12px;color:var(--muted)">${ats.length} ${T('次','')}</span></div>
-      ${ats.length?ats.slice().reverse().map(a=>renderAttempt(a,t,p,ats)).join(''):`<div class="fx-empty">${T('还没跑过。','Not run yet.')}
+    <div class="fx-card" id="rounds"><div class="fx-ch"><h2>${T('轮次','Attempts')}${scope==='*'?'':` · ${esc(stageName(scope))}`}</h2>
+      <span style="font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:center">
+        <span>${rows.length}/${ats.length} ${T('次','')}</span>
+        ${ats.length?`<a href="#" onclick="toggleScope('${esc(scope)}');return false;" style="font-size:12px;color:var(--blue);text-decoration:none">${scope==='*'?T('只看本段','This stage'):T('看全部','All')}</a>`:''}</span></div>
+      ${rows.length?rows.slice().reverse().map(a=>renderAttempt(a,t,p,ats)).join(''):`<div class="fx-empty">${ats.length?T('这一段还没跑过。','Nothing in this stage yet.'):T('还没跑过。','Not run yet.')}
         ${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="runAttempt('${esc(t.id)}',this)">${T('从'+stageName(t.stage||'analysis',false)+'开始跑','Start '+stageName(t.stage||'analysis',true))}</button>`:''}</div>`}
     </div>
     <div class="fx-card"><div class="fx-ch"><h2>${T('说明','Brief')}</h2><span style="font-size:12px;color:var(--muted)">${(t.acceptance||[]).length} ${T('条验收','checks')}</span></div>
@@ -934,8 +941,17 @@ function faDel(name){
     .then(d=>{S.attach=d.attachments||[];S.attachDir=d.dir||'';render();toast(T('已删除','Deleted'));})
     .catch(e=>sayErr(e));
 }
+/* 阶段内轮次：attempt 是工单全局流水号，图上和列表里都按「本段第几轮」说话 */
+function stageRound(ats,stage,attempt){
+  const list=(ats||[]).filter(a=>a.stage===stage);
+  const i=list.findIndex(a=>a.attempt===attempt);
+  return i<0?0:i+1;
+}
+function pickStage(k){S.flowPick=(S.flowPick===k)?null:k;render();}
+function toggleScope(scope){S.flowPick=(scope==='*')?null:'*';render();}
 function renderFlow(t,p){
   const ats=S.ats||[],cur=t.stage||'analysis',merged=t.status==='merged';
+  const pick=S.flowPick||cur;
   const iCur=Math.max(0,STAGES.findIndex(x=>x.k===cur));
   const idxOf=k=>STAGES.findIndex(x=>x.k===k);
   const lastAt=k=>ats.filter(a=>a.stage===k).slice(-1)[0]||{};
@@ -961,15 +977,15 @@ function renderFlow(t,p){
     }
     if(st==='pending')return [T('待开始','Not started'),'—'];
     if(st==='wait')return [T('未开工','Not started'),'—'];
-    if(st==='done')return [(a.attempt?T('第','round ')+a.attempt+T(' 轮通过',' ok'):T('已通过','Passed')),tm];
+    if(st==='done')return [(stageRound(ats,k,a.attempt)?T('第','round ')+stageRound(ats,k,a.attempt)+T(' 轮通过',' ok'):T('已通过','Passed')),tm];
     if(st==='gate')return [t.status==='held'?T('等你继续','Waiting for you'):T('待你复核','Awaiting your review'),tm];
     if(st==='bad')return [a.status==='cancelled'?T('已终止','Stopped'):T('需重做','Needs redo'),tm];
-    if(st==='act')return [T('第','round ')+(a.attempt||0)+T(' 轮在跑',' running'),a.started_at?T('已跑 ','')+elapsedText(a.started_at):'—'];
+    if(st==='act')return [T('第','round ')+(stageRound(ats,k,a.attempt)||1)+T(' 轮在跑',' running'),a.started_at?T('已跑 ','')+elapsedText(a.started_at):'—'];
     return [T('待开始','Not started'),'—'];
   };
   const cells=STAGES.map(x=>{
     const st=stateOf(x.k),s=subOf(x.k);
-    return `<div class="fx-st ${st}"><div class="h"><i></i>${T(x.zh,x.en)}</div>
+    return `<div class="fx-st ${st}${pick===x.k?' sel':''}" onclick="pickStage('${x.k}')" title="${T('只看这一段的轮次','Show this stage only')}"><div class="h"><i></i>${T(x.zh,x.en)}</div>
       <div class="s">${esc(s[0])}</div><div class="t">${esc(s[1])}</div></div>`;
   }).join('');
 
@@ -1017,9 +1033,12 @@ function renderFlow(t,p){
           ${pauseBtn}</div>`;
   }
 
-  const docBlock=(curAt&&curAt.artifact)?`<div class="fx-doc-h">${T('本阶段产物','Stage output')} · ${esc(stageName(cur))}
-    <span>${T('第','round ')}${curAt.attempt}${T(' 轮','')}${curAt.ended_at?' · '+esc(fmt(curAt.ended_at)):''}</span></div>
-    <div class="fx-doc">${esc(curAt.artifact)}</div>`:'';
+  // 点了别的阶段就看那一段的产物，别让上面的产物和选中的阶段对不上
+  const docK=(S.flowPick&&S.flowPick!=='*')?S.flowPick:cur;
+  const docAt=(docK===cur)?curAt:lastAt(docK);
+  const docBlock=(docAt&&docAt.artifact)?`<div class="fx-doc-h">${T('本阶段产物','Stage output')} · ${esc(stageName(docK))}
+    <span>${T('第','round ')}${stageRound(ats,docK,docAt.attempt)}${T(' 轮','')}${docAt.ended_at?' · '+esc(fmt(docAt.ended_at)):''}</span></div>
+    <div class="fx-doc">${esc(docAt.artifact)}</div>`:'';
 
   return `<div class="fx-card"><div class="fx-ch"><h2>${T('流水线','Pipeline')}</h2>
     <span style="font-size:12px;color:var(--muted)">${statusOf(t,p).t}</span></div>
@@ -1055,7 +1074,7 @@ function renderAttempt(a,t,p,ats){
   }
   const files=(a.changes||[]);
   let html=`<div class="fx-att" ${isLast?'id="diff"':''}>
-    <div class="fx-att-h"><div class="l">${T('第 '+a.attempt+' 次','Attempt '+a.attempt)} <span class="fx-tag ${tone}">${esc(tag)}</span></div>
+    <div class="fx-att-h"><div class="l">${T('第 '+(stageRound(ats,st,a.attempt)||a.attempt)+' 轮','Round '+(stageRound(ats,st,a.attempt)||a.attempt))} <span style="font-size:11.5px;color:var(--muted);font-weight:400">${T('工单第 '+a.attempt+' 次','ticket #'+a.attempt)}</span> <span class="fx-tag ${tone}">${esc(tag)}</span></div>
       <div class="r">${a.duration_sec||0}s · ${files.length} ${T('文件','files')} · ${esc((a.commit||'').slice(0,7))}${promptLink(a)}</div></div>`;
   if(a.error) html+=errorBlock(a.error_code||'blocked',a.error,a.error_hint||'');
   if((a.ci||{}).status&&a.ci.status!=='idle'){
@@ -1087,7 +1106,9 @@ function renderAttempt(a,t,p,ats){
     }
   }
   if(files.length){
-    html+=`<div class="fx-chg"><div class="fx-chg-h"><span>${T('变动内容','Changes')}</span><span style="font-family:'Fragment Mono',monospace;color:var(--muted)">${esc(files.join(' · '))}</span></div>
+    // changes 里是 {path,operation,...}，直接 join 会把 [object Object] 显示给用户
+    const names=files.map(f=>typeof f==='string'?f:(f&&f.path)||'').filter(Boolean);
+    html+=`<div class="fx-chg"><div class="fx-chg-h"><span>${T('变动内容','Changes')}</span><span style="font-family:'Fragment Mono',monospace;color:var(--muted)">${esc(names.join(' · '))}</span></div>
       <div class="fx-diff" id="d${a.attempt}">${diffBody(a)}</div></div>`;
   }
   return html+'</div>';
@@ -1175,7 +1196,7 @@ function renderOutputsSheet(){
   const cur=currentOutput();
   const tabs=items.map(it=>`<button class="btn ${it.name===S.outName?'primary':''}" type="button" onclick="pickOutput('${esc(it.name)}')">${esc(outputLabelName(it.name))}</button>`).join('');
   return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeOutputs()"><div class="fx-sheet" style="width:880px">
-    <div class="sh"><h2>${T('第 '+round+' 轮的产出物','Outputs of attempt '+round)}</h2>
+    <div class="sh"><h2>${esc(roundTitle(round,'「{s}」第 {r} 轮 · 工单第 {x} 次的产出物','[{s}] round {r} · outputs of ticket #{x}'))}</h2>
       <div class="sub">${esc(cur.name||'')}${cur.name?(' · '+sizeText(cur.size)+(cur.truncated?' · '+T('已截断','truncated'):'')):''}</div></div>
     <div class="fx-pre" style="padding:12px 20px 0">
       ${items.length?`<div style="display:flex;gap:8px;flex-wrap:wrap">${tabs}</div>
@@ -1206,6 +1227,13 @@ function currentPrompt(){
   const items=(S.promptRounds[0]||{}).items||[];
   return items.find(x=>x.label===S.promptLabel)||items[0]||{};
 }
+function roundTitle(n,zh,en){
+  const at=((S.detail&&S.ats)||S.ats||[]).find(x=>x.attempt===n)||{};
+  if(!at.stage)return T(zh.replace('{x}',n),en.replace('{x}',n));
+  const r=stageRound(S.ats||[],at.stage,n)||n;
+  return T(zh.replace('{x}',n).replace('{s}',stageName(at.stage,false)).replace('{r}',r),
+           en.replace('{x}',n).replace('{s}',stageName(at.stage,true)).replace('{r}',r));
+}
 function renderPromptsSheet(){
   if(!S.promptOpen){return '';}
   const round=S.promptRound;
@@ -1215,7 +1243,7 @@ function renderPromptsSheet(){
     cur.chars?(''+cur.chars+' chars'):'',cur.at?fmt(cur.at):''].filter(Boolean).join(' · ');
   const tabs=items.map(it=>`<button class="btn ${it.label===S.promptLabel?'primary':''}" type="button" onclick="pickPrompt('${esc(it.label)}')">${esc(promptLabelName(it.label))}</button>`).join('');
   return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closePrompts()"><div class="fx-sheet" style="width:880px">
-    <div class="sh"><h2>${T('第 '+round+' 次发给 Agent 的提示词','Attempt '+round+' prompt sent to the agent')}</h2>
+    <div class="sh"><h2>${esc(roundTitle(round,'「{s}」第 {r} 轮 · 工单第 {x} 次发给 Agent 的提示词','[{s}] round {r} · prompt of ticket #{x}'))}</h2>
       <div class="sub">${esc(meta||T('提示词还没落盘','Nothing saved yet'))}</div></div>
     <div class="fx-pre" style="padding:12px 20px 0">
       ${items.length?`<div style="display:flex;gap:8px;flex-wrap:wrap">${tabs}</div>
@@ -1512,7 +1540,7 @@ function dashSig(){
   return (S.tickets||[]).map(t=>[t.id,t.status,t.stage,t.attempt,t.status_note||'',t.updated_at||''].join(':')).join('|');
 }
 function openTicket(tid){
-  S.tid=tid;S.view='ticket';S.attach=[];S._tsig='';
+  S.tid=tid;S.view='ticket';S.attach=[];S._tsig='';S.flowPick=null;
   syncHash();
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}`)
     .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];S._tsig=JSON.stringify([d.ticket,d.attempts||[]]);
