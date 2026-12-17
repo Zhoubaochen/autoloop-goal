@@ -22,7 +22,7 @@ from autoloop.log import error, info, warn
 
 from ..goal_v3.store import GoalStore
 from ..goal_v3.verifier import generate_verify_script
-from . import gitops, issues
+from . import attach, gitops, issues
 from .store import FactoryStore
 
 RUNNING_STATUS = {"implementing", "ci_running", "reviewing"}
@@ -405,6 +405,57 @@ class FactoryService:
         except Exception as exc:  # noqa: BLE001 - 留证失败不能拖垮流水线
             warn("factory", "提示词留证失败", ticket=tid, attempt=n, label=label,
                  detail=str(exc)[:200])
+
+    # ---------------- 工单附件 ----------------
+    def ticket_attachments(self, pid: str, tid: str) -> dict:
+        """这条工单带了哪些资料：磁盘实况，不做索引。"""
+        if not self.store.load_ticket(pid, tid):
+            raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后再选", 404)
+        return {"dir": str(attach.folder(self.store, pid, tid)),
+                "attachments": attach.listing(self.store, pid, tid)}
+
+    def add_ticket_attachments(self, pid: str, tid: str, uploads: list,
+                               actor: str = "local") -> dict:
+        ticket = self.store.load_ticket(pid, tid)
+        if not ticket:
+            raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后再选", 404)
+        if not uploads:
+            raise _err("no_files", "没收到文件", "选好文件再点上传", 400)
+        try:
+            result = attach.save(self.store, pid, tid, uploads)
+        except OSError as exc:
+            raise _err("attach_write_failed", f"附件写盘失败：{exc}",
+                       "检查系统盘空间和目录权限", 500) from exc
+        if result["saved"]:
+            info("factory", "工单收到附件", project=pid, ticket=tid,
+                 files=result["saved"], actor=actor)
+        return result
+
+    def remove_ticket_attachment(self, pid: str, tid: str, name: str,
+                                 actor: str = "local") -> dict:
+        if not self.store.load_ticket(pid, tid):
+            raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后再选", 404)
+        if not str(name or "").strip():
+            raise _err("no_files", "没说删哪个附件", "刷新列表后再删", 400)
+        try:
+            attach.remove(self.store, pid, tid, name)
+        except FileNotFoundError as exc:
+            raise _err("attach_missing", f"附件「{name}」不在了", "刷新列表后再看",
+                       404) from exc
+        except OSError as exc:
+            raise _err("attach_write_failed", f"删除失败：{exc}", "过一会儿再试", 500) from exc
+        return {"dir": str(attach.folder(self.store, pid, tid)),
+                "attachments": attach.listing(self.store, pid, tid)}
+
+    def _attach_note(self, pid: str, tid: str) -> str:
+        """提示词尾部的附件事实；没附件就不加，异常也不拦执行。"""
+        try:
+            text = attach.note(self.store, pid, tid)
+        except Exception as exc:  # noqa: BLE001 - 附件坏了不能拦执行
+            warn("factory", "附件提示词生成失败", ticket=tid,
+                 detail=f"{type(exc).__name__}: {exc}")
+            return ""
+        return ("\n\n" + text) if text else ""
 
     def ticket_prompts(self, pid: str, tid: str, attempt: int = 0) -> dict:
         """回读每轮发给 Agent 的提示词；attempt=0 表示全部轮次。"""
@@ -1111,7 +1162,8 @@ class FactoryService:
 
             if stage in DOC_STAGES:
                 # 文档阶段只读仓库：不开分支、不落提交，产物是一份给人复核的 Markdown
-                doc_prompt = self._doc_prompt(ticket, project, stage, n)
+                doc_prompt = (self._doc_prompt(ticket, project, stage, n)
+                              + self._attach_note(pid, tid))
                 self._save_prompt(pid, tid, n, stage, doc_prompt,
                                   project.get("agent") or "", repo)
                 result = self._agent(
@@ -1317,7 +1369,8 @@ class FactoryService:
         attempt["start_sha"] = start_sha
         attempt["continued_from"] = start_sha if start_sha != base_sha else ""
 
-        dev_prompt = self._impl_prompt(ticket, project, n, attempt["continued_from"])
+        dev_prompt = (self._impl_prompt(ticket, project, n, attempt["continued_from"])
+                      + self._attach_note(pid, tid))
         self._save_prompt(pid, tid, n, "dev", dev_prompt, project.get("agent") or "", repo)
         result = self._agent(
             dev_prompt, repo,
@@ -1648,7 +1701,7 @@ class FactoryService:
     # ---------------- 复核 ----------------
     def _review(self, project: dict, ticket: dict, patch: str, repo: str,
                 pid: str, tid: str, n: int) -> dict:
-        prompt = self._review_prompt(ticket, project, patch)
+        prompt = self._review_prompt(ticket, project, patch) + self._attach_note(pid, tid)
         self._save_prompt(pid, tid, n, "review", prompt, project.get("agent") or "", repo)
         result = self._agent(prompt, repo, f"factory_review_{tid}_{n}",
                              agent=project.get("agent") or "")

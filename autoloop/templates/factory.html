@@ -161,6 +161,15 @@
 .fx-acc{margin:0;padding:0;list-style:none}
 .fx-acc li{font-size:13px;padding:3px 0}
 .fx-acc li b{font-weight:400;color:var(--muted);margin-right:6px}
+.fx-att{margin-top:4px}
+.fx-attrow{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px dotted var(--line)}
+.fx-attrow:last-child{border-bottom:0}
+.fx-attname{flex:1 1 auto;min-width:0;font-size:13px;color:var(--ink);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-attname:hover{text-decoration:underline}
+.fx-attsize{font:11.5px "Fragment Mono",monospace;color:var(--muted);white-space:nowrap}
+.fx-attdel{border:0;background:none;padding:0 4px;font-size:14px;line-height:1;color:var(--muted);cursor:pointer}
+.fx-attdel:hover{color:var(--bad)}
+.fx-attdel:disabled{opacity:.4;cursor:not-allowed}
 .fx-err{border:1px solid #E8CFC9;background:#FBF2F0;border-radius:2px;padding:12px 14px;margin:0 20px 8px}
 .fx-err h3{display:flex;gap:8px;align-items:center;margin:0 0 6px;font-size:13.5px;font-weight:600;color:var(--bad)}
 .fx-err h3 span{font:11.5px "Fragment Mono",monospace;border:1px solid #E8CFC9;background:#fff;padding:1px 6px;font-weight:400}
@@ -711,8 +720,61 @@ function renderTicket(){
         ${(t.addendum||[]).length?`<div class="sep"></div>
           <div style="font-size:12px;color:var(--muted)">${T('人工补充的需求点','Added requirements')} · ${(t.addendum||[]).length}</div>
           ${(t.addendum||[]).map(r=>`<p style="margin:6px 0 0">· ${esc(r.text)} <span style="font-size:11.5px;color:var(--muted)">${esc(fmt(r.at))}${r.by?' · '+esc(who(r.by)):''}</span></p>`).join('')}`:''}
+        <div class="sep"></div>
+        ${attachBlock()}
       </div></div>
   </div>`;
+}
+/* 工单附件：资料落在工单目录、不进仓库；开工前会随提示词一起交给 Agent */
+function fs_(n){
+  n=Number(n)||0;
+  if(n<1024)return n+' B';
+  if(n<1048576)return (n/1024).toFixed(n<10240?1:0)+' KB';
+  return (n/1048576).toFixed(1)+' MB';
+}
+function attachBlock(){
+  const rows=S.attach||[],dir=S.attachDir||'',running=['implementing','ci_running','reviewing'].includes((S.detail||{}).status);
+  return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div style="font-size:12px;color:var(--muted)">${T('附件','Attachments')} · ${rows.length}</div>
+      <button class="btn" type="button" onclick="faPick()" ${running?'disabled':''}>${T('上传','Add files')}</button>
+    </div>
+    <input type="file" id="faInput" multiple style="display:none" onchange="faUpload(this)">
+    <div class="fx-att" id="faList">${rows.length?rows.map(a=>`<div class="fx-attrow">
+        <a href="/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/attachments/${encodeURIComponent(a.name)}" target="_blank" class="fx-attname">${esc(a.name)}</a>
+        <span class="fx-attsize">${fs_(a.size)}</span>
+        <button class="fx-attdel" type="button" title="${T('删除','Delete')}" onclick="faDel('${esc(a.name)}')" ${running?'disabled':''}>×</button>
+      </div>`).join(''):`<div class="fx-empty" style="padding:8px 0">${T('还没上传资料。开工前传进来，Agent 会读到。','No attachments yet. Add files before running; the agent will read them.')}</div>`}
+    </div>
+    <div style="font-size:11.5px;color:var(--muted);margin-top:6px">${dir?esc(dir):''}</div>`;
+}
+function faLoad(){
+  if(!S.tid)return;
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/attachments`)
+    .then(d=>{S.attach=d.attachments||[];S.attachDir=d.dir||'';if(S.view==='ticket')render();})
+    .catch(()=>{S.attach=S.attach||[];});
+}
+function faPick(){const el=$('faInput');if(el)el.click();}
+function faUpload(input){
+  const files=[...(input.files||[])];input.value='';
+  if(!files.length)return;
+  const fd=new FormData();files.forEach(f=>fd.append('files',f,f.name));
+  const list=$('faList');if(list)list.innerHTML=`<div class="fx-empty" style="padding:8px 0">${T('上传中…','Uploading…')}</div>`;
+  fetch(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/attachments`,{method:'POST',body:fd,headers:{'X-Factory-Actor':S.actor}})
+    .then(r=>r.json().then(d=>{if(!r.ok||d.ok===false)throw new Error(d.error||T('上传失败','Upload failed'));return d;}))
+    .then(d=>{
+      S.attach=d.attachments||[];S.attachDir=d.dir||'';render();
+      const bad=(d.failed||[]).map(x=>x.name+'：'+x.why).join('；');
+      if(bad)toast(T('部分没传上去：','Some files failed: ')+bad);
+      else toast(T('已上传 '+(d.saved||[]).length+' 个文件','Uploaded '+(d.saved||[]).length+' file(s)'));
+    })
+    .catch(e=>{render();toast(e.message||T('上传失败','Upload failed'));});
+}
+function faDel(name){
+  if(!confirm(T('删掉附件「'+name+'」？','Delete attachment "'+name+'"?')))return;
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/attachments/delete`,
+      {method:'POST',body:JSON.stringify({name,actor:S.actor})})
+    .then(d=>{S.attach=d.attachments||[];S.attachDir=d.dir||'';render();toast(T('已删除','Deleted'));})
+    .catch(e=>sayErr(e));
 }
 function renderFlow(t,p){
   const ats=S.ats||[],cur=t.stage||'analysis',merged=t.status==='merged';
@@ -1166,9 +1228,9 @@ function loadProject(){
   }).catch(e=>sayErr(e));
 }
 function openTicket(tid){
-  S.tid=tid;S.view='ticket';
+  S.tid=tid;S.view='ticket';S.attach=[];
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}`)
-    .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];render();
+    .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];render();faLoad();
       if(['implementing','ci_running','reviewing','waiting'].includes(d.ticket.status))startPoll();else stopPoll();})
     .catch(e=>sayErr(e));
 }

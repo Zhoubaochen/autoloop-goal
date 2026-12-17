@@ -242,6 +242,60 @@ def api_delete_ticket(pid: str, tid: str):
     return jsonify(_tr_payload({"ok": True, **res}))
 
 
+@bp.get("/api/projects/<pid>/tickets/<tid>/attachments")
+def api_ticket_attachments(pid: str, tid: str):
+    """这条工单带了哪些资料（落在工单目录，不进仓库）。"""
+    try:
+        payload = _svc().ticket_attachments(pid, tid)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, **payload}))
+
+
+@bp.post("/api/projects/<pid>/tickets/<tid>/attachments")
+def api_ticket_attachments_add(pid: str, tid: str):
+    # 全局 1 MB 上限是给 JSON 接口的硬闸门，附件按自己的口径单独放宽
+    from .. import attachments as _att
+    request.max_content_length = _att.MAX_TOTAL_BYTES + (1 << 20)
+    request.max_form_memory_size = _att.MAX_TOTAL_BYTES + (1 << 20)
+    uploads = [f for f in request.files.getlist("files") if f and f.filename]
+    try:
+        payload = _svc().add_ticket_attachments(pid, tid, uploads, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, **payload}))
+
+
+@bp.post("/api/projects/<pid>/tickets/<tid>/attachments/delete")
+def api_ticket_attachment_delete(pid: str, tid: str):
+    body = request.get_json(silent=True) or {}
+    try:
+        payload = _svc().remove_ticket_attachment(pid, tid, str(body.get("name") or ""),
+                                                 actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, **payload}))
+
+
+@bp.get("/api/projects/<pid>/tickets/<tid>/attachments/<path:fname>")
+def api_ticket_attachment_file(pid: str, tid: str, fname: str):
+    """直接下载/预览一个附件。"""
+    from flask import send_file
+    try:
+        svc = _svc()
+        svc.ticket_attachments(pid, tid)        # 顺带校验工单存在
+        folder = svc.store.attach_dir(pid, tid)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    from ..attachments import safe_file_name
+    name = safe_file_name(fname)
+    path = folder / name if name else None
+    if not path or not path.is_file():
+        return jsonify({"ok": False, "code": "attach_missing",
+                        "error": "附件不在了", "hint": "刷新列表后再看"}), 404
+    return send_file(path, as_attachment=False, download_name=name)
+
+
 @bp.post("/api/projects/<pid>/tickets/<tid>/attempts")
 def api_attempt(pid: str, tid: str):
     try:

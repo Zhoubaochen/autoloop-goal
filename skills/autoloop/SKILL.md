@@ -404,7 +404,20 @@ POST /factory/api/projects/<pid>/tickets/<tid>/merge      # 只接受 ready_to_m
 
 # 查「这一轮到底给 Agent 发了什么」
 GET  /factory/api/projects/<pid>/tickets/<tid>/prompts?attempt=N
+
+# 工单附件（资料，不是指令）
+GET  /factory/api/projects/<pid>/tickets/<tid>/attachments
+POST /factory/api/projects/<pid>/tickets/<tid>/attachments          # multipart，字段名 files，可多个
+POST /factory/api/projects/<pid>/tickets/<tid>/attachments/delete   # {"name":"x.csv"}
+GET  /factory/api/projects/<pid>/tickets/<tid>/attachments/<fname>  # 预览/下载
 ```
+
+工单附件的落盘口径（只有这一套）：`<factory home>/<项目>/tickets/<工单>/attachments/`。
+**不放仓库**——每轮结尾都是 `git add -A` 提交，资料落进去会被提交进分支、污染 diff。
+删工单时这个目录跟着 `tickets/<工单>` 一起清掉。文件名按「只有文件名」处理
+（`../../x` → `x`），单文件 100 MB、单工单 1 GB；上限和校验复用 `autoloop/attachments.py`。
+文档段、开发段、复核段的提示词末尾会自动追加一段附件事实（几个、绝对路径、只读），
+没有附件时不加；附件目录坏了只 warn，不拦这一轮。
 
 `prompts` 接口返回 `{ok, prompts:[{attempt, stage, status, items:[{label, at, agent, cwd, chars, bytes, text}]}]}`：
 `attempt=0` 或不传＝全部轮次，`label` 取 `analysis` / `design` / `dev` / `review`（`test` 段不调 Agent，没有这一项）。

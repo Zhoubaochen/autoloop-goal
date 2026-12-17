@@ -51,6 +51,12 @@ class FactoryStore:
     def attempt_dir(self, pid: str, tid: str, n: int) -> Path:
         return self.project_dir(pid) / "tickets" / tid / "attempts" / str(int(n))
 
+    def attach_dir(self, pid: str, tid: str) -> Path:
+        """工单附件目录：跟轮次记录同级，删工单时一起清掉，不落进用户仓库。"""
+        if not ID_RE.match(str(tid or "")):
+            raise ValueError("工单 id 不合法")
+        return self.project_dir(pid) / "tickets" / tid / "attachments"
+
     # ---------- 原子写 ----------
     @staticmethod
     def _atomic_write(path: Path, data: Any) -> None:
