@@ -88,9 +88,11 @@ def test_workcopy_off_ignores_flag(svc, repo):
 
 
 def test_work_key_sanitised(svc):
-    assert FactoryService._work_key({"id": "../../etc"}) == ".._.._etc"
+    key = FactoryService._work_key({"id": "../../etc"})
+    assert key.startswith(".._.._etc") and "/" not in key
     assert "/" not in FactoryService._work_key({"id": "a/b"})
-    assert FactoryService._work_key({"id": ""}) == "t"
+    assert FactoryService._work_key({"id": ""}).startswith("t")
+    assert FactoryService._work_key({"id": ".."}).startswith("..")
 
 
 def test_delete_removes_own_dir(svc, repo):

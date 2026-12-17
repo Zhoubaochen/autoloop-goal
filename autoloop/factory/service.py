@@ -1287,9 +1287,60 @@ class FactoryService:
 
     @staticmethod
     def _work_key(ticket: dict) -> str:
-        """目录名只留安全字符：工单 id 是人填的，别让它拼出 ../"""
+        """目录名只留安全字符：工单 id 是人填的，别让它拼出 ../
+
+        净化会撞车：`a/b` 和 `a_b` 净化后都是 `a_b`，两张单就会共用同一个目录，
+        正是这个功能要避免的事。被改过或截断过 id 的，再拼一段原 id 的短哈希。
+        """
         tid = str(ticket.get("id") or "")
-        return re.sub(r"[^A-Za-z0-9_.-]", "_", tid)[:60] or "t"
+        key = re.sub(r"[^A-Za-z0-9_.-]", "_", tid)[:60] or "t"
+        if key != tid or key in (".", ".."):
+            key += "-" + hashlib.sha1(tid.encode("utf-8")).hexdigest()[:6]
+        return key
+
+    _copy_locks: dict[str, threading.Lock] = {}
+    _copy_locks_guard = threading.Lock()
+
+    @classmethod
+    def _copy_lock(cls, path: str) -> threading.Lock:
+        with cls._copy_locks_guard:
+            lock = cls._copy_locks.get(path)
+            if lock is None:
+                lock = cls._copy_locks[path] = threading.Lock()
+            return lock
+
+    def _ensure_copy(self, main: str, work: str, base: str) -> str:
+        """把工作副本建出来，只建一次。
+
+        两个坑：开工和合并可能同时进来，一起 clone 到同一路径会有一个失败；进程在
+        clone 中途挂掉会留下半个目录，之后 `is_repo` 永远 False，这条单就再也起不来。
+        所以先 clone 到 `<work>.building`，成了再改名就位——改名是原子的，谁先到谁算。
+        """
+        if gitops.is_repo(work):
+            return work
+        with self._copy_lock(work):
+            if gitops.is_repo(work):
+                return work
+            staging = work + ".building"
+            shutil.rmtree(staging, ignore_errors=True)
+            try:
+                gitops.make_shared_copy(main, staging, base)
+            except gitops.GitError:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            if Path(work).exists():
+                # 别的进程刚刚建好了，用它那份
+                shutil.rmtree(staging, ignore_errors=True)
+                if gitops.is_repo(work):
+                    return work
+                raise gitops.GitError(
+                    f"{work} 已存在但不是 git 仓库，先把它删掉或改名")
+            try:
+                os.replace(staging, work)
+            except OSError as exc:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise gitops.GitError(f"工作副本就位失败：{exc}") from exc
+        return work
 
     def _repo_for(self, project: dict, ticket: dict | None = None) -> str:
         """这条项目（或这张工单）干活用的仓库目录。
@@ -1311,8 +1362,7 @@ class FactoryService:
             work = str(self.store.project_dir(project["id"]) / f"work-{self._work_key(ticket)}")
         else:
             work = str(self.store.project_dir(project["id"]) / "work")
-        if not gitops.is_repo(work):
-            return gitops.make_shared_copy(main, work, base)
+        work = self._ensure_copy(main, work, base)
         try:
             gitops.sync_work_copy(work, base)
         except gitops.GitError:
