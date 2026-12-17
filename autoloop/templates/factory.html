@@ -319,6 +319,11 @@
         <label>标题</label><input id="tTitle" placeholder="例如：修掉 release 页面的空指针">
         <label>说明</label><textarea id="tBrief" placeholder="这个改动要解决什么，边界在哪"></textarea>
         <label>验收条件</label><textarea id="tAc" placeholder="一行一条，由门禁脚本判定"></textarea>
+        <label style="display:flex;align-items:flex-start;gap:8px;margin-top:14px;cursor:pointer">
+          <input type="checkbox" id="tOwn" checked style="margin-top:2px">
+          <span><b style="font-size:13px">复制项目目录，这张单自己用一份</b>
+            <span style="display:block;font-size:12px;color:var(--muted);margin-top:2px">同项目的其他工单不会改到它的文件和提交；首次复制要点几秒。</span></span>
+        </label>
       </div>
       <div style="margin-top:14px;display:flex;gap:8px">
         <button class="btn primary" type="button" data-act="create" onclick="createTicket(this)">登记</button>
@@ -812,6 +817,7 @@ function renderTicket(){
       <a href="#diff" onclick="jumpDiff();return false;">${T('看 diff →','See diff →')}</a></div>
     </div>
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
+      ${t.ownWork?`<span class="fx-tag" title="${T('这张单在自己的目录里干活','works in its own copy')}">${T('独立目录','Own dir')}</span>`:''}
       <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')}</span>
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
       <button class="btn danger" type="button" onclick="delTicket('${esc(t.id)}')" ${running?'disabled':''}>${T('删除工单','Delete')}</button>
@@ -1391,7 +1397,7 @@ function delTicket(tid){
 
 /* ---------- 编辑工单面板 ---------- */
 function renderEditSheet(){
-  const t=S.detail||{};
+  const t=S.detail||{},ats=(S.ats||[]).length;
   return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeEditSheet()"><div class="fx-sheet" onkeydown="if(event.key==='Escape')closeEditSheet()">
     <div class="sh"><h2>${T('编辑工单','Edit ticket')} ${esc(t.id||'')}</h2>
       <div class="sub">${esc(t.status?L(t.status):'')}</div></div>
@@ -1402,6 +1408,10 @@ function renderEditSheet(){
       <textarea id="eBrief" style="min-height:88px">${esc(t.brief||'')}</textarea>
       <label>${T('验收条件','Acceptance')}</label>
       <textarea id="eAc" style="min-height:66px">${esc((t.acceptance||[]).join('\n'))}</textarea>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:14px;cursor:pointer;${ats?'opacity:.5':''}">
+        <input type="checkbox" id="eOwn" ${t.ownWork?'checked':''} ${ats?'disabled':''}>
+        <span>${T('复制项目目录给这张单单独用','Give this ticket its own copy')}${ats?`<span style="color:var(--muted)"> · ${T('跑过就不能改','locked after runs')}</span>`:''}</span>
+      </label>
     </div>
     ${S.errcode?errorBlock(S.errcode,S.errmsg||S.errcode,S.errhint||''):''}
     <div class="sf"><button class="btn" type="button" onclick="closeEditSheet()">${T('取消','Cancel')}</button>
@@ -1429,7 +1439,8 @@ function saveTicketEdit(){
   const btn=$('eSave');if(btn)btn.disabled=true;
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}`,
       {method:'PATCH',body:JSON.stringify({
-        title:$('eTitle').value.trim(),brief:$('eBrief').value.trim(),acceptance:ac,actor:S.actor})})
+        title:$('eTitle').value.trim(),brief:$('eBrief').value.trim(),acceptance:ac,actor:S.actor,
+        ownWork:!!($('eOwn')&&$('eOwn').checked)})})
     .then(()=>{S.sheet=false;S.errcode='';toast(T('工单已保存','Saved'));
       return Promise.all([loadTicket(),loadProject()]);})
     .catch(e=>{S.errcode=e.code||'ticket_save_failed';S.errmsg=e.message;S.errhint=e.hint||'';
@@ -1622,7 +1633,8 @@ function createTicket(btn){
   const done=pend(btn,T('登记中…','Creating…'));
   const ac=$('tAc').value.split('\n').map(s=>s.trim()).filter(Boolean);
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets`,{method:'POST',body:JSON.stringify({
-    title:$('tTitle').value.trim(),brief:$('tBrief').value.trim(),acceptance:ac,actor:S.actor})})
+    title:$('tTitle').value.trim(),brief:$('tBrief').value.trim(),acceptance:ac,actor:S.actor,
+    ownWork:!!($('tOwn')&&$('tOwn').checked)})})
     .then(d=>{closeTicketForm();S.tid=d.ticket.id;
       /* 建单即开工：不让工单停在「没人跑」的状态里让人猜 */
       return api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(d.ticket.id)}/attempts`,

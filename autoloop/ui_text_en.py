@@ -513,3 +513,17 @@ EN.update({
     "共": "Total",
     "个 ·": "files ·",
 })
+
+# ── 工单独立目录 ─────────────────────────────────────────────────────────
+EN.update({
+    "复制项目目录，这张单自己用一份": "Copy the project folder for this ticket",
+    "同项目的其他工单不会改到它的文件和提交；首次复制要点几秒。":
+        "Other tickets in this project can't touch its files or commits; the first copy takes a few seconds.",
+    "独立目录": "Own dir",
+    "这张单在自己的目录里干活": "This ticket works in its own copy",
+    "复制项目目录给这张单单独用": "Give this ticket its own copy",
+    "跑过就不能改": "locked after runs",
+    "这单已经跑过，不能再切目录": "This ticket has already run, can't switch its folder",
+    "换目录等于把历史轮次留在旧地方；要隔离就新建一条工单":
+        "Switching would strand the finished rounds; create a new ticket to get isolation",
+})

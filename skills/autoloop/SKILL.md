@@ -383,6 +383,13 @@ checkout 掉对方的分支、把对方的改动 commit 走。所以同一个项
 checkout/commit/丢弃脏改动都在副本里做，不碰用户仓库；合并后把基线 `push_back` 回主仓库。
 显式传 `"workCopy": false` 才原地在用户仓库里干活（脏工作区会被拒）。
 
+**工单独立目录**：工单可以带 `"ownWork": true`（建单或改单时给，跑过一轮后不许改），
+这张单就落在 `<factory home>/<项目>/work-<工单id>`，同样 `git clone --shared`，跟同项目
+别的工单不共用分支和未提交改动。开工、合并、预检都按这张单自己的目录走，合并后照样
+`push_back` 把基线推回主仓库。项目串行只约束「共用同一份目录」的工单：两单都独立目录
+时可以并行（仍受全局并发上限约束）。项目 `workCopy:false` 时这个开关无效。删工单会
+连带删掉它那份 `work-<工单id>`。列表摘要里带 `ownWork` 字段。
+
 **心跳与跨进程终止**：每轮每 10 秒写 `attempts/<n>/heartbeat.json`（pid/阶段/时间戳）。
 重启巡检遇到心跳新鲜的轮次会跳过，不把别的进程正干的活判死；心跳早断的照旧标
 `service_restart`。终止时若本进程没有这一轮的取消事件但心跳新鲜，会写
@@ -402,9 +409,9 @@ POST   /factory/api/projects/<pid>           # 改项目设置
 DELETE /factory/api/projects/<pid>           # 删项目（连同工单和目录）
 
 # 工单
-POST   /factory/api/projects/<pid>/tickets            {"title":"...","brief":"...","acceptance":["..."]}
+POST   /factory/api/projects/<pid>/tickets            {"title":"...","brief":"...","acceptance":["..."],"ownWork":true}
 GET    /factory/api/projects/<pid>/tickets/<tid>      # 工单 + 每轮 attempt（ci / review / diffstat）
-POST   /factory/api/projects/<pid>/tickets/<tid>      # 改标题/说明/验收
+POST   /factory/api/projects/<pid>/tickets/<tid>      # 改标题/说明/验收/ownWork（跑过不许改）
 DELETE /factory/api/projects/<pid>/tickets/<tid>
 
 # 推进

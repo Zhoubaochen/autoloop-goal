@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -245,9 +246,18 @@ class FactoryService:
         判活要连同心跳一起看——盘上写着 implementing 但心跳早断的，是上一进程的
         尸体，不能一直占着项目。
         """
+        project = self.store.load_project(pid)
+        me = self.store.load_ticket(pid, tid) if tid else None
+        mine_own = self._own_work(project, me) if (project and me) else None
+        if mine_own:
+            # 自己有独立目录，谁的目录都不抢
+            return ""
         for ticket in self.store.list_tickets(pid):
             other = str(ticket.get("id") or "")
             if not other or other == tid:
+                continue
+            # 对方用独立目录就不算抢工作区：各写各的
+            if project and self._own_work(project, ticket):
                 continue
             if str(ticket.get("status") or "") not in RUNNING_STATUS:
                 continue
@@ -793,6 +803,11 @@ class FactoryService:
                 token = ""
             if not ok:
                 raise _err("delete_failed", "工单文件没删掉", "可能是文件被占用，重试一次")
+            # 独享目录跟着工单一起走：否则删一单就留一份几十兆的废目录在工厂里
+            project = self.store.load_project(pid)
+            if self._own_work(project, ticket):
+                shutil.rmtree(self.store.project_dir(pid) / f"work-{self._work_key(ticket)}",
+                              ignore_errors=True)
         info("factory", "工单已删除", project=pid, ticket=tid, trash=token, actor=actor)
         return {"project": pid, "ticket": tid, "trash": token}
 
@@ -889,6 +904,7 @@ class FactoryService:
             # 排队原因要带出去：以前只给位次，用户看不出是等槽位还是等同一个项目的上一单
             "waiting": ticket.get("waiting") or {},
             "source": FactoryService._source_summary(ticket),
+            "ownWork": bool(ticket.get("ownWork")),
             "updated_at": ticket.get("updated_at") or "",
             "duration_sec": sum(_num(a.get("duration_sec")) for a in attempts),
         }
@@ -972,6 +988,7 @@ class FactoryService:
             "status": "queued", "attempts": [], "pr": {}, "blocked": "",
             "stage": "analysis", "gate": {}, "stages": [],
             "author": actor, "human_review": {}, "merge": {}, "source": source,
+            "ownWork": bool(body.get("ownWork", False)),
             "created_at": _now(), "updated_at": _now(),
         }
         return self.store.save_ticket(ticket)
@@ -1000,6 +1017,11 @@ class FactoryService:
             if not isinstance(acceptance, list):
                 raise _err("acceptance_invalid", "验收条件必须是数组", "一行一条")
             ticket["acceptance"] = [str(x).strip()[:400] for x in acceptance if str(x).strip()]
+        if "ownWork" in body:
+            if ticket.get("attempts"):
+                raise _err("ticket_has_runs", "这单已经跑过，不能再切目录",
+                           "换目录等于把历史轮次留在旧地方；要隔离就新建一条工单")
+            ticket["ownWork"] = bool(body.get("ownWork"))
         if "status" in body and str(body.get("status") or "") == "queued":
             # 允许把「待改」的工单收回队列，等于手工清除阻塞结论
             ticket["blocked"] = ""
@@ -1250,8 +1272,27 @@ class FactoryService:
             return raw.strip().lower() not in ("0", "false", "no", "")
         return bool(raw)
 
-    def _repo_for(self, project: dict) -> str:
-        """这条项目干活用的仓库目录。
+    @staticmethod
+    def _own_work(project: dict, ticket: dict | None) -> bool:
+        """这张工单是否用自己的一份目录。
+
+        项目关掉工作副本时一律在原仓库干活，独享目录没有意义（也复制不出第二份）。
+        """
+        if not ticket or not FactoryService._workcopy(project):
+            return False
+        raw = ticket.get("ownWork", False)
+        if isinstance(raw, str):
+            return raw.strip().lower() in ("1", "true", "yes", "on")
+        return bool(raw)
+
+    @staticmethod
+    def _work_key(ticket: dict) -> str:
+        """目录名只留安全字符：工单 id 是人填的，别让它拼出 ../"""
+        tid = str(ticket.get("id") or "")
+        return re.sub(r"[^A-Za-z0-9_.-]", "_", tid)[:60] or "t"
+
+    def _repo_for(self, project: dict, ticket: dict | None = None) -> str:
+        """这条项目（或这张工单）干活用的仓库目录。
 
         默认在工厂目录里用 `git clone --shared` 建一份工作副本（对象库和主仓库共用，
         历史不复制、建一次几秒）：工厂要 checkout / commit / 丢脏改动，这些动作放在
@@ -1265,7 +1306,11 @@ class FactoryService:
         if not self._workcopy(project):
             return main
         base = str(project.get("baseBranch") or "") or gitops.current_branch(main)
-        work = str(self.store.project_dir(project["id"]) / "work")
+        if self._own_work(project, ticket):
+            # 这张工单自己一份目录：改动、分支、未提交文件都不跟同项目别的工单共用
+            work = str(self.store.project_dir(project["id"]) / f"work-{self._work_key(ticket)}")
+        else:
+            work = str(self.store.project_dir(project["id"]) / "work")
         if not gitops.is_repo(work):
             return gitops.make_shared_copy(main, work, base)
         try:
@@ -1379,7 +1424,7 @@ class FactoryService:
         try:
             project = self.store.load_project(pid) or project
             ticket = self.store.load_ticket(pid, tid) or {}
-            repo = self._repo_for(project)
+            repo = self._repo_for(project, ticket)
             base = project.get("baseBranch") or ""
             if repo and not Path(repo).is_dir():
                 raise _err("repo_missing", f"仓库目录不在了：{repo}",
@@ -2183,7 +2228,7 @@ class FactoryService:
                 message, hint = MERGE_BLOCKERS.get(code, (bad[0]["label"] + " 未通过", ""))
                 raise _err(code, f"{bad[0]['value']}：{message}", hint, 409)
             pr = ticket.get("pr") or {}
-            repo = self._repo_for(project)
+            repo = self._repo_for(project, ticket)
             sha = gitops.merge_into_base(repo, pr["base"], pr["branch"])
             merged = {"sha": sha, "at": _now(), "branch": pr["branch"],
                       "base": pr["base"], "head_sha": pr.get("head_sha") or "",
