@@ -377,3 +377,59 @@ def run_for(items: list[dict], scope: str) -> dict:
         if it.get("runCmd"):
             return it
     return {}
+
+
+NEGATIONS = ("别动", "不要动", "不用动", "别改", "不要改", "不改", "别碰", "不要碰",
+             "不需要", "先不动", "不涉及", "无关")
+
+
+def _negated(text: str, index: int) -> bool:
+    """这个 token 是不是在否定句里（「别动 svc-order」）。只看前面 8 个字。"""
+    head = text[max(0, index - 8):index]
+    return any(word in head for word in NEGATIONS)
+
+
+def _count_token(text: str, token: str) -> int:
+    """按词边界数 token，并跳过被否定的出现：`svc-user` 不该被 `svc-usersx` 命中。"""
+    import re as _re
+
+    if not token:
+        return 0
+    pattern = r"(?<![0-9a-z_-])" + _re.escape(token) + r"(?![0-9a-z_-])"
+    return sum(1 for m in _re.finditer(pattern, text) if not _negated(text, m.start()))
+
+
+def infer_scope(items: list[dict], text: str) -> str:
+    """从工单标题/说明里认出要改哪个工程；认不准就不猜（返回空 = 整个仓库）。
+
+    分值：写全路径最强，其次是工程名 / artifact / 目录名。两个工程打平说明这句
+    话同时命中了两个，宁可不猜——猜错会把门禁缩到错的工程上，比全量跑更糟。
+    """
+    raw = str(text or "")
+    if not raw.strip() or not items:
+        return ""
+    low = raw.lower()
+    scored: list[tuple[int, str]] = []
+    for it in items:
+        path = str(it.get("path") or "").strip("/")
+        score = 0
+        if len(path) >= 3 and _count_token(low, path.lower()):
+            score = 100 + len(path)
+        for raw_token in (it.get("name"), it.get("artifact"),
+                          path.rsplit("/", 1)[-1] if path else ""):
+            token = str(raw_token or "").strip().lower()
+            if len(token) < 3:
+                continue
+            hit = _count_token(low, token)
+            if hit:
+                score = max(score, 60 + len(token) * 2 + (hit - 1))
+        if score:
+            scored.append((score, path))
+    if not scored:
+        return ""
+    scored.sort(reverse=True)
+    # 同时点到两个工程（"svc-user 和 svc-order 都要动" / "别动 svc-order"）一律不猜：
+    # 分不清就该按整仓跑，猜错会把门禁缩到错的工程上，比全量跑更糟。
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < 10:
+        return ""
+    return scored[0][1]

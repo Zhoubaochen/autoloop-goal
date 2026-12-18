@@ -942,6 +942,51 @@ class FactoryService:
                        "从下拉里选一个已识别的工程，或选「整个仓库」")
         return path
 
+    def _resolve_scope(self, project: dict, raw, text: str = "") -> tuple[str, bool]:
+        """工单作用域：返回 (路径, 是否自动识别)。
+
+        不传或传 auto 就按标题+说明自己认；认得准就直接收敛，认不准回整个仓库。
+        没人愿意为了「只改一个工程」在表单里挑一遍——认出来才是默认体验。
+        """
+        from . import workspaces as ws
+
+        value = str(raw or "").strip()
+        if value in {"", "auto"}:
+            guess = ws.infer_scope(project.get("workspaces") or [], text)
+            return guess, bool(guess)
+        return self._normalise_scope(project, value), False
+
+    def _learn_scope(self, project: dict, ticket: dict, files: list) -> list:
+        """从这一轮真的改了哪些文件反推工程，返回落在指定工程之外的文件。
+
+        文字认不准时这是最硬的证据：改的文件全在一个工程里，就把范围定下来，
+        下一轮门禁、起服务都只针对它。
+        """
+        items = project.get("workspaces") or []
+        norm = [str(f).replace("\\", "/") for f in (files or [])]
+        if not items or not norm:
+            return []
+        scope = str(ticket.get("scope") or "").strip()
+        inside = lambda f, p: bool(p) and (f == p or f.startswith(p + "/"))  # noqa: E731
+        if scope:
+            return [f for f in norm if not inside(f, scope)]
+        owners = set()
+        for f in norm:
+            best = ""
+            for it in items:
+                path = str(it.get("path") or "").strip("/")
+                if inside(f, path) and len(path) > len(best):
+                    best = path
+            owners.add(best)
+        if len(owners) == 1 and "" not in owners:
+            only = owners.pop()
+            ticket["scope"] = only
+            ticket["scopeAuto"] = True
+            with self._lock:
+                self.store.save_ticket(ticket)
+            info("factory", "按改动文件认出工程", project=project.get("id"), scope=only)
+        return []
+
     @staticmethod
     def _ticket_ws(project: dict, ticket: dict) -> dict:
         from . import workspaces as ws
@@ -1546,16 +1591,19 @@ class FactoryService:
                 if str(other_issue.get("number") or "").strip() == number:
                     raise _err("issue_imported", f"#{number} 已经导入过（工单 {other['id']}）",
                                "直接在那条工单上点同步，不要重复建单", 409)
+        brief = str(body.get("brief") or "").strip()[:4000]
+        scope, scope_auto = self._resolve_scope(project, body.get("scope"),
+                                                f"{title} {brief}")
         ticket = {
             "id": tid, "project": pid, "title": title[:200],
-            "brief": str(body.get("brief") or "").strip()[:4000],
+            "brief": brief,
             "acceptance": [str(x).strip()[:400] for x in acceptance if str(x).strip()],
             "status": "queued", "attempts": [], "pr": {}, "blocked": "",
             "stage": "analysis", "gate": {}, "stages": [],
             "author": actor, "human_review": {}, "merge": {}, "source": source,
             "ownWork": bool(body.get("ownWork", False)),
-            # 只改哪个工程：空 = 整个仓库；填了路径就只编这个工程（含它的依赖）
-            "scope": self._normalise_scope(project, body.get("scope")),
+            # 只改哪个工程：空 = 整个仓库；自动认出来的标 scopeAuto
+            "scope": scope, "scopeAuto": scope_auto,
             "created_at": _now(), "updated_at": _now(),
         }
         return self.store.save_ticket(ticket)
@@ -1593,7 +1641,14 @@ class FactoryService:
             if ticket.get("attempts"):
                 raise _err("ticket_has_runs", "这单已经跑过，不能再换工程",
                            "换工程等于要让历史轮次的门禁口径变一次；要换就新建一条工单")
-            ticket["scope"] = self._normalise_scope(project, body.get("scope"))
+            scope, auto = self._resolve_scope(project, body.get("scope"),
+                                              f"{ticket['title']} {ticket.get('brief') or ''}")
+            ticket["scope"], ticket["scopeAuto"] = scope, auto
+        elif ticket.get("scopeAuto") and not ticket.get("attempts"):
+            # 自动认的，标题/说明一改就重新认一遍，别拿着旧判断
+            scope, auto = self._resolve_scope(
+                project, "auto", f"{ticket['title']} {ticket.get('brief') or ''}")
+            ticket["scope"], ticket["scopeAuto"] = scope, auto
         if "status" in body and str(body.get("status") or "") == "queued":
             # 允许把「待改」的工单收回队列，等于手工清除阻塞结论
             ticket["blocked"] = ""
@@ -2389,6 +2444,9 @@ class FactoryService:
 
         files = gitops.changed_files(repo)
         attempt["changes"] = files
+        # 改了哪些文件是最硬的证据：没定工程就按它定，定了就看看有没有越界
+        attempt["scopeDrift"] = self._learn_scope(project, ticket, files)
+        ticket = self.store.load_ticket(pid, tid) or ticket
         if not result.get("ok") and not files:
             raise _err("agent_failed",
                        f"Agent 执行失败：{str(result.get('error') or '未知错误')[:200]}",

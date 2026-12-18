@@ -391,7 +391,7 @@
         <div id="tScopeBox" hidden style="grid-column:1/-1;display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px 14px;align-items:start">
           <label>只改哪个工程</label>
           <select id="tScope"></select>
-          <div style="grid-column:2;font-size:12px;color:var(--muted)">选一个工程，门禁和起服务都只针对它（依赖会自动先装）；知道改哪就别全量编。</div>
+          <div style="grid-column:2;font-size:12px;color:var(--muted)">默认按标题和说明自己认：认出来就只编那个工程（依赖自动先装），认不准就整仓跑。想指定就自己选。</div>
         </div>
         <label style="grid-column:2;display:flex;align-items:flex-start;gap:8px;margin-top:14px;cursor:pointer">
           <input type="checkbox" id="tOwn" checked style="width:auto;flex:none;margin-top:2px">
@@ -935,7 +935,7 @@ function renderTicket(){
     </div>
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
       ${t.ownWork?`<span class="fx-tag" title="${T('这张单在自己的目录里干活','works in its own copy')}">${T('独立目录','Own dir')}</span>`:''}
-      ${t.scope?`<span class="fx-tag blue" title="${T('门禁和起服务只针对这个工程','gate and run target this workspace only')}">${esc(t.scope)}</span>`:''}
+      ${t.scope?`<span class="fx-tag blue" title="${t.scopeAuto?T('从工单文字或改动文件里认出来的，可以在编辑里改','Inferred from the ticket text or changed files; edit to override'):T('门禁和起服务只针对这个工程','gate and run target this workspace only')}">${t.scopeAuto?T('自动 · ','auto · '):''}${esc(t.scope)}</span>`:''}
       <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')}</span>
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
       <button class="btn danger" type="button" onclick="delTicket('${esc(t.id)}')" ${running?'disabled':''}>${T('删除工单','Delete')}</button>
@@ -1134,18 +1134,20 @@ function setCodeMode(mode){
 }
 
 /* ---------- 起服务：改完在页面上跑一下 ---------- */
-function wsOptions(cur){
+function wsOptions(cur,auto){
   const items=(S.project&&S.project.workspaces)||[];
   if(!items.length)return '';
-  const head=`<option value="">${T('整个仓库（全部工程）','Whole repo (all workspaces)')}</option>`;
-  return head+items.map(w=>`<option value="${esc(w.path)}" ${w.path===cur?'selected':''}>${esc(w.path)} · ${esc(w.name||'')} · ${wsKind(w.kind)}</option>`).join('');
+  const autoOn=auto||!cur;
+  return `<option value="auto" ${autoOn?'selected':''}>${T('自动识别（按标题和说明判断）','Auto (from title & brief)')}</option>`
+    +`<option value="" ${!autoOn&&!cur?'selected':''}>${T('整个仓库（全部工程）','Whole repo (all workspaces)')}</option>`
+    +items.map(w=>`<option value="${esc(w.path)}" ${!autoOn&&w.path===cur?'selected':''}>${esc(w.path)} · ${esc(w.name||'')} · ${wsKind(w.kind)}</option>`).join('');
 }
 function fillScopeBox(){
   const box=$('tScopeBox'),sel=$('tScope');
   if(!box||!sel)return;
   const items=(S.project&&S.project.workspaces)||[];
   box.hidden=!items.length;
-  if(items.length)sel.innerHTML=wsOptions('');
+  if(items.length)sel.innerHTML=wsOptions('',true);
 }
 function runInner(){
   const r=S.run||{};
@@ -1385,6 +1387,11 @@ function renderAttempt(a,t,p,ats){
     <div class="fx-att-h"><div class="l">${T('第 '+(stageRound(ats,st,a.attempt)||a.attempt)+' 轮','Round '+(stageRound(ats,st,a.attempt)||a.attempt))} <span style="font-size:11.5px;color:var(--muted);font-weight:400">${T('工单第 '+a.attempt+' 次','ticket #'+a.attempt)}</span> <span class="fx-tag ${tone}">${esc(tag)}</span></div>
       <div class="r">${a.duration_sec||0}s · ${files.length} ${T('文件','files')} · ${esc((a.commit||'').slice(0,7))}${promptLink(a)}</div></div>`;
   if(a.error) html+=errorBlock(a.error_code||'blocked',a.error,a.error_hint||'');
+  const drift=(a.scopeDrift||[]);
+  if(drift.length){
+    html+=`<div style="padding:8px 16px 0;font-size:12.5px;color:var(--warn)">${T('改了工程外的文件（门禁只覆盖本工程，这些没被验到）：','Files outside the workspace (not covered by its gate):')}
+      <span style="font-family:'Fragment Mono',monospace;color:var(--ink)">${drift.slice(0,4).map(esc).join(', ')}${drift.length>4?' …':''}</span></div>`;
+  }
   if((a.ci||{}).status&&a.ci.status!=='idle'){
     html+=`<table class="fx-gt"><tr><th style="width:60px">${T('门禁','Gate')}</th><th style="width:70px">${T('结果','Result')}</th><th>${T('观测','Observed')}</th><th style="width:86px"></th></tr>
       ${((a.ci.checks||[]).length?a.ci.checks:[{id:'—',status:gateOk?'pass':'fail',observed:obs}]).map(c=>`<tr class="gl" onclick="openGateLog(${Number(a.attempt)||0},'${esc(c.id)}')"><td style="font-family:'Fragment Mono',monospace">${esc(c.id)}</td><td style="color:${c.status==='pass'?'var(--ink)':'#B4453C'}">${esc(c.status)}</td><td style="color:var(--muted);font-family:'Fragment Mono',monospace">${esc(c.observed)}</td><td class="lk">${T('看日志','log')} →</td></tr>`).join('')}
@@ -1819,7 +1826,7 @@ function renderEditSheet(){
       <label>${T('验收条件','Acceptance')}</label>
       <textarea id="eAc" style="min-height:66px">${esc((t.acceptance||[]).join('\n'))}</textarea>
       ${((S.project||{}).workspaces||[]).length?`<label>${T('只改哪个工程','Workspace')}</label>
-      <select id="eScope" ${ats?'disabled':''}>${wsOptions(t.scope||'')}</select>
+      <select id="eScope" ${ats?'disabled':''}>${wsOptions(t.scope||'',!!t.scopeAuto)}</select>
       ${ats?`<div style="font-size:12px;color:var(--muted)">${T('跑过就不能换工程','locked after runs')}</div>`:''}`:''}
       <label style="grid-column:1/-1;display:flex;align-items:flex-start;gap:8px;margin-top:6px;cursor:pointer;${ats?'opacity:.5':''}">
         <input type="checkbox" id="eOwn" ${t.ownWork?'checked':''} ${ats?'disabled':''} style="width:auto;flex:none;margin-top:2px">

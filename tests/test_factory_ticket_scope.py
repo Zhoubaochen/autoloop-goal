@@ -234,3 +234,87 @@ def test_delete_ticket_stops_run(tmp_path: Path):
     assert svc.run_status("p1", "t1")["running"] is True
     svc.delete_ticket("p1", "t1")
     assert svc.run_status("p1", "t1")["running"] is False
+
+
+# ---------------- 自动识别：不让用户自己挑 ----------------
+
+def test_scope_inferred_from_title(tmp_path: Path):
+    svc = _svc(tmp_path)
+    _project(svc)
+    svc.create_ticket("p1", {"id": "t1", "title": "只改 svc-user 的 Money 加减",
+                             "brief": "金额改成 long"})
+    ticket = svc.store.load_ticket("p1", "t1")
+    assert ticket["scope"] == "code/svc-user"
+    assert ticket["scopeAuto"] is True
+
+
+def test_scope_uses_full_path_when_written(tmp_path: Path):
+    svc = _svc(tmp_path)
+    _project(svc)
+    svc.create_ticket("p1", {"id": "t1", "title": "修 code/svc-order 的下单接口"})
+    assert svc.store.load_ticket("p1", "t1")["scope"] == "code/svc-order"
+
+
+def test_ambiguous_text_leaves_whole_repo(tmp_path: Path):
+    svc = _svc(tmp_path)
+    _project(svc)
+    svc.create_ticket("p1", {"id": "t1",
+                             "title": "svc-user 和 svc-order 都要加字段"})
+    ticket = svc.store.load_ticket("p1", "t1")
+    assert ticket["scope"] == "" and ticket["scopeAuto"] is False
+
+
+def test_negated_workspace_is_ignored(tmp_path: Path):
+    svc = _svc(tmp_path)
+    _project(svc)
+    svc.create_ticket("p1", {"id": "t1",
+                             "title": "给 svc-user 加方法，别动 svc-order"})
+    assert svc.store.load_ticket("p1", "t1")["scope"] == "code/svc-user"
+
+
+def test_manual_choice_wins_over_text(tmp_path: Path):
+    svc = _svc(tmp_path)
+    _project(svc)
+    svc.create_ticket("p1", {"id": "t1", "title": "改 svc-user", "scope": "code/common"})
+    ticket = svc.store.load_ticket("p1", "t1")
+    assert ticket["scope"] == "code/common" and ticket["scopeAuto"] is False
+
+
+def test_auto_scope_follows_edited_title(tmp_path: Path):
+    svc = _svc(tmp_path)
+    _project(svc)
+    svc.create_ticket("p1", {"id": "t1", "title": "改 svc-user"})
+    svc.update_ticket("p1", "t1", {"title": "改成 svc-order"})
+    assert svc.store.load_ticket("p1", "t1")["scope"] == "code/svc-order"
+
+
+def test_scope_learned_from_changed_files(tmp_path: Path):
+    svc = _svc(tmp_path)
+    _project(svc)
+    svc.create_ticket("p1", {"id": "t1", "title": "随便改点什么"})
+    project = svc.store.load_project("p1")
+    ticket = svc.store.load_ticket("p1", "t1")
+    assert ticket["scope"] == ""
+    svc._learn_scope(project, ticket, ["code/svc-order/src/A.java", "code/svc-order/pom.xml"])
+    learned = svc.store.load_ticket("p1", "t1")
+    assert learned["scope"] == "code/svc-order" and learned["scopeAuto"] is True
+
+
+def test_learn_scope_skips_mixed_changes(tmp_path: Path):
+    svc = _svc(tmp_path)
+    _project(svc)
+    svc.create_ticket("p1", {"id": "t1", "title": "随便改点什么"})
+    project = svc.store.load_project("p1")
+    ticket = svc.store.load_ticket("p1", "t1")
+    svc._learn_scope(project, ticket, ["code/svc-order/A.java", "code/svc-user/B.java"])
+    assert svc.store.load_ticket("p1", "t1")["scope"] == ""
+
+
+def test_scope_drift_reported(tmp_path: Path):
+    svc = _svc(tmp_path)
+    _project(svc)
+    svc.create_ticket("p1", {"id": "t1", "title": "只改 svc-user", "scope": "code/svc-user"})
+    project = svc.store.load_project("p1")
+    ticket = svc.store.load_ticket("p1", "t1")
+    drift = svc._learn_scope(project, ticket, ["code/svc-user/A.java", "code/common/B.java"])
+    assert drift == ["code/common/B.java"]
