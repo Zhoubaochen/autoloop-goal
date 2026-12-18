@@ -386,7 +386,7 @@ def _reply_status_any(svc: FactoryService) -> str:
 
 
 def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
-                    ticket_id: str, actor: str) -> dict:
+                    ticket_id: str, actor: str, agent: str = "") -> dict:
     """Agent 的 project 必须是真 id。填了显示名就让它带真 id 重说一遍，不按名字糊。"""
     want = str(plan.get("project") or "").strip()
     if not want or _project_exists(svc, want):
@@ -395,7 +395,8 @@ def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
     correction = (f"project 写成了「{want}」，它不是任何项目的 id。"
                   f"project 只能原样填这些 id：{ids}；显示名、名字片段都不行，也不许编。")
     try:
-        fixed = _ask_guarded(svc, raw, pid, ticket_id, actor, correction=correction)
+        fixed = _ask_guarded(svc, raw, pid, ticket_id, actor, correction=correction,
+                             agent=agent)
     except FactoryError as exc:
         if exc.code == "chat_busy":
             raise
@@ -418,7 +419,7 @@ _CHAT_BUSY: set[str] = set()
 
 
 def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
-                 actor: str, correction: str = "") -> dict:
+                 actor: str, correction: str = "", agent: str = "") -> dict:
     """同一个人的 Agent 调用串行：重复请求直接拒绝，不排队堆进程。"""
     actor_key = actor or "local"
     with _CHAT_GUARD:
@@ -427,14 +428,15 @@ def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
                                "等它回完再发；连着发只会一起卡住这台机器", 429)
         _CHAT_BUSY.add(actor_key)
     try:
-        return ask_agent(svc, raw, pid, ticket_id, actor, correction=correction)
+        return ask_agent(svc, raw, pid, ticket_id, actor,
+                         correction=correction, agent=agent)
     finally:
         with _CHAT_GUARD:
             _CHAT_BUSY.discard(actor_key)
 
 
 def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
-           use_agent: bool = False, ticket_id: str = "") -> dict:
+           use_agent: bool = False, ticket_id: str = "", agent: str = "") -> dict:
     """执行一句话，返回 {reply, actions, ticket, refresh}。
 
     默认走 Agent：把这句话连同「页面上有什么、工单现在什么状态」一起交给配置的
@@ -459,9 +461,12 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
     via = ""
     if use_agent:
         try:
-            plan = _ask_guarded(svc, raw, pid, ticket_id, actor)
+            plan = _ask_guarded(svc, raw, pid, ticket_id, actor, agent=agent)
         except FactoryError as exc:
             if exc.code == "chat_busy":  # 上一次还在理解，这句不排队，直接告诉人
+                raise
+            if exc.code == "agent_unknown":
+                # 人选了个不存在的 Agent：说清楚，别悄悄退回关键词
                 raise
             hint = str(getattr(exc, "hint", "") or "").strip()
             via = _l(f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）",
@@ -471,7 +476,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             via = _l(f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）",
                      f"agent unavailable ({exc}" + (f"; {hint}" if hint else "") + ")")
     if plan:
-        plan = _fix_project_id(svc, plan, raw, pid, ticket_id, actor)
+        plan = _fix_project_id(svc, plan, raw, pid, ticket_id, actor, agent=agent)
         act = str(plan.get("action") or "")
         if act and act not in _PLAN_ACTIONS:
             # Agent 自造动作名：给它一次纠正机会，再不行就按「没听懂」处理，绝不瞎执行
@@ -837,7 +842,8 @@ def _plan_from(output: str) -> dict | None:
 
 
 def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
-              actor: str = "local", timeout: int = 120, correction: str = "") -> dict:
+              actor: str = "local", timeout: int = 300, correction: str = "",
+              agent: str = "") -> dict:
     """把这一句交给「对话用 Agent」，拿回 {action,...} 计划；Agent 不在就把异常抛出去。
 
     Agent 只负责理解这句话，不许它直接动数据：执行一律回到本模块的白名单动作。
@@ -856,7 +862,11 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
     task.write_text(prompt, encoding="utf-8")
     shim = (f"读取 {task} 这个文件，严格按里面的全部指令执行，"
             "判断用户那句话对应哪个动作，只输出要求的 JSON，不要任何解释。")
-    agent = "chat-agent" if "chat-agent" in svc.agents else ""
+    agent = agent or ("chat-agent" if "chat-agent" in svc.agents else "")
+    if agent and agent not in svc.agents and agent != getattr(svc, "agent_name", ""):
+        chatty = [n for n, c in (svc.agents or {}).items() if (c or {}).get("chat") is True]
+        raise FactoryError("agent_unknown", f"没有叫「{agent}」的 Agent",
+                           "能用来对话的有：" + ("、".join(chatty) or "（一个都没配）"))
     res = svc._agent(shim, cwd, f"chat-{int(time.time() * 1000)}", agent=agent, timeout=timeout)
     if not res.get("ok"):
         raise FactoryError("agent_failed", str(res.get("error") or "Agent 调用失败")[:200],

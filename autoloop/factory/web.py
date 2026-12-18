@@ -496,20 +496,60 @@ def api_assistant_prompts():
 
 @bp.post("/api/assistant")
 def api_assistant():
-    """一句话操作：交给 Agent 理解，再由后端按白名单执行。"""
+    """一句话操作：交给 Agent 理解，再由后端按白名单执行。
+
+    payload.agent 指定用哪个 Agent 理解："" 表示不用 Agent、只按关键词识别；
+    不传则沿用老行为（有 chat-agent 就用它，否则用默认 Agent）。
+    """
     import os
 
     from .assistant import handle
     payload = request.get_json(silent=True) or {}
     # AUTOLOOP_ASSISTANT_RULES=1 时强制走关键词识别（排查用）
-    use_agent = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") not in {"1", "true", "yes"}
+    env_rules = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") in {"1", "true", "yes"}
+    picked = payload.get("agent", None)
+    if picked is None:
+        use_agent, agent = (not env_rules), ""
+    else:
+        picked = str(picked).strip()
+        use_agent = bool(picked) and not env_rules
+        agent = picked
     try:
         result = handle(_svc(), payload.get("text") or "",
                         payload.get("project") or "", actor=_actor(),
-                        use_agent=use_agent, ticket_id=payload.get("ticket") or "")
+                        use_agent=use_agent, ticket_id=payload.get("ticket") or "",
+                        agent=agent)
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **result}))
+
+
+@bp.get("/api/chat-agents")
+def api_chat_agents():
+    """对话框「由谁理解」的下拉：列出可用的 Agent，外加「不猜，按关键词」。"""
+    svc = _svc()
+    rows = [{"id": "", "label": "不用 Agent（按关键词识别）",
+             "labelEn": "No agent (rule-based)"}]
+    default = str(getattr(svc, "agent_name", "") or "")
+    agents = dict(svc.agents or {})
+    # 只列标了 chat 的；一个都没有就全列（老配置兼容）
+    chatty = {k: v for k, v in agents.items() if (v or {}).get("chat") is True}
+    for name, cfg in sorted((chatty or agents).items()):
+        rows.append({"id": name,
+                     "label": str(cfg.get("label") or name),
+                     "labelEn": str(cfg.get("labelEn") or cfg.get("label") or name),
+                     "use": str(cfg.get("use") or "command")})
+    # 默认谁答：优先真 Agent（use=icode）；其次流水线默认 Agent（如果它也能对话）；
+    # 最后随便挑一个能对话的。mockagent 是「挂起等人手工回一句」的装置，
+    # 拿它当默认等于每次对话都卡到超时，所以排在真 Agent 后面。
+    if chatty:
+        real = [n for n, c in sorted(chatty.items())
+                if str((c or {}).get("use") or "") == "icode"]
+        if real:
+            default = real[0]
+        elif default not in chatty:
+            default = sorted(chatty)[0]
+    return jsonify(_tr_payload({"ok": True, "agents": rows, "default": default}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/cancel")

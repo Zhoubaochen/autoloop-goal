@@ -65,6 +65,7 @@
       <div class="ch-msgs" id="msgs"><div class="ch-empty">{{ 'Pick a suggestion below or type what you want to do.' if ui_lang == 'en' else '点下面的建议，或直接说要干什么。' }}</div></div>
       <div class="ch-chips" id="chips"></div>
       <div class="ch-row">
+        <select id="chatAgent" title="{{ 'Which agent understands the sentence' if ui_lang == 'en' else '这句话交给谁来理解' }}"></select>
         <input id="chatInput" placeholder="{{ 'e.g. what is stuck right now?' if ui_lang == 'en' else '比如：看看现在卡在哪' }}" onkeydown="if(event.key==='Enter'){event.preventDefault();send();}">
         <button class="btn primary" id="sendBtn" type="button" onclick="send()">{{ 'Send' if ui_lang == 'en' else '发送' }}</button>
       </div>
@@ -79,6 +80,30 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var chips = document.getElementById('chips');
   var input = document.getElementById('chatInput');
   var btn = document.getElementById('sendBtn');
+  var agentSel = document.getElementById('chatAgent');
+  var agentPick = null;
+  try { agentPick = localStorage.getItem('autoloop.chatAgent'); } catch (e) {}
+  function agentValue(){
+    if (agentPick !== null) return agentPick;
+    return agentSel && agentSel.dataset.def !== undefined ? agentSel.dataset.def : '';
+  }
+  if (agentSel) {
+    agentSel.addEventListener('change', function(){
+      agentPick = agentSel.value;
+      try { localStorage.setItem('autoloop.chatAgent', agentPick); } catch (e) {}
+    });
+    fetch('/factory/api/chat-agents').then(function(r){ return r.json(); }).then(function(d){
+      var rows = d.agents || [];
+      agentSel.dataset.def = d.default || '';
+      rows.forEach(function(a){
+        var o = document.createElement('option');
+        o.value = a.id || '';
+        o.textContent = (window.__UI_LANG === 'en' && a.labelEn) ? a.labelEn : (a.label || a.id || '');
+        agentSel.appendChild(o);
+      });
+      agentSel.value = agentValue();
+    }).catch(function(){});
+  }
   var busy = false;
   var n = 0;
 
@@ -109,7 +134,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     fetch('/factory/api/assistant', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text: text, project: '', ticket: '', actor: ''})
+      body: JSON.stringify({text: text, project: '', ticket: '', actor: '', agent: agentValue()})
     }).then(function(r){ return r.json().then(function(d){ return {ok: r.ok, d: d}; }); })
       .then(function(res){
         var d = res.d || {};

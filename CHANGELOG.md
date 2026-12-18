@@ -1,3 +1,14 @@
+## 0.22.41 — 对话由谁理解，改成下拉可选
+
+以前对话框永远交给配置里一个叫 `chat-agent` 的名字，谁也说不出现在到底是哪个 Agent 在答；要是那个名字被随手填成别的运行时（比如 opencode），用户根本无从察觉。
+
+- 对话条右侧加了下拉：来源是 `GET /factory/api/chat-agents`，只列标了 `chat: true` 的 Agent —— 默认 `mockagent`，另有本机 `icode`；其他 `form-check`、`factory-writer`、`mockui` 是流水线专用的，不混进来。
+- `POST /api/assistant` 支持 `agent` 字段：传名字就用它，传空串就走关键词规则（不调 Agent），不传还是老行为；名字不存在直接报 `agent_unknown`，不再默默退回默认。
+- 选过的 Agent 记在 localStorage，刷新页面不跳回默认；英文界面显示 `labelEn`。
+- 删掉历史配置里那条 opencode 的 `chat-agent`，改为 `icode`（`C:\Users\tnt53\.local\bin\icode.exe`）。默认取真 Agent（`use=icode`），因为 mockagent 是「挂起等人去 4198 页面回一句」的装置，当默认就是每次卡到超时。
+- 修了一个真 bug：`agents.*.timeout` 会把调用方要的短超时直接顶掉，对话配 3600 就等于等一小时。现在取两者较小值，对话 300 秒封顶，不会再锁死整条对话。
+- 新增 `tests/test_factory_chat_agents.py` 6 条：下拉存在、请求带 agent、会话页同样可选、接口只列对话 Agent、未知 Agent 报错、改项目 id 时 agent 一路透传。
+
 ## 0.22.40 — 工程可以自己加，启动命令自己填
 
 识别工程只能给「规则能认出来的」那种预先给出的结果：认不出（纯库、纯 CLI、或者只想指某个子目录）时，

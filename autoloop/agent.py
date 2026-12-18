@@ -710,7 +710,10 @@ def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
         prompt = (note + "\n\n" + prompt) if prompt else note
     argv = resolve_argv(agent_cfg, prompt, agent_type=agent_type, cwd=cwd,
                         session_id=session_id, json_output=capture_session)
-    limit = max(10, int(agent_cfg.get("timeout", timeout)))
+    # 配置里的 timeout 是上限，但调用方明确要更短就该更短：对话这种一问一答
+    # 以前会被 agents.*.timeout=3600 顶成等一小时，人早走了进程还挂着。
+    limit = int(agent_cfg.get("timeout", timeout) or timeout)
+    limit = max(10, min(limit, int(timeout or limit)))
     env = dict(os.environ)
     env.setdefault("AGENT_AUTOLOOP", "1")
     # 配置了 pythonVenv 时，Agent 进程里的 python / python3 都指向它；

@@ -420,7 +420,7 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   prechecks:[],actor:localStorage.getItem(ACTOR_KEY)||'local',users:[],q:'',filter:'all',
   timer:null,sheet:false,errcode:'',errhint:'',projEditing:false,
   issues:null,issuePick:[],issueState:'open',issueRepo:'',issueErr:null,
-  chat:[],chatChips:[],chatBusy:false,chatPid:'',layout:'flow',metrics:null,
+  chat:[],chatChips:[],chatBusy:false,chatPid:'',chatAgents:[],chatAgent:null,layout:'flow',metrics:null,
   promptOpen:false,promptRound:0,promptRounds:[],promptLabel:'',
   /* 通知 / 撤销 / 焦点归还：都不进 URL，纯前端状态 */
   seen:{},badge:0,undo:null,sheetReturn:null,outOpen:false,outRound:0,outRounds:[],outName:'',
@@ -610,6 +610,8 @@ function chatCard(){
   const cur=S.chatPid||'';
   const opts=`<option value=""${cur?'':' selected'}>${T('全部项目（按说法判断）','All projects')}</option>`+
     (S.projects||[]).map(p=>`<option value="${esc(p.id)}"${cur===p.id?' selected':''}>${esc(p.name||p.id)}</option>`).join('');
+  const curAgent=S.chatAgent===null?(S.chatAgentDefault||''):S.chatAgent;
+  const agentOpts=(S.chatAgents||[]).map(a=>`<option value="${esc(a.id)}"${curAgent===a.id?' selected':''}>${esc(en()&&a.labelEn?a.labelEn:a.label)}</option>`).join('');
   const intro=(S.chat||[]).length?'':`<div class="fx-msg bot"><div class="b">${T('先在上面选项目，再说一句要干什么：建单、开工、停掉、通过或退回、合并、同步 issue。','Pick a project above, then say what to do: create, run, stop, approve or reject, merge, sync issues.')}</div></div>`;
   return `<div class="fx-card" style="margin-bottom:16px">
     <div class="fx-ch"><h2>${T('对话操作','Ask to act')}</h2>
@@ -619,6 +621,7 @@ function chatCard(){
       <div class="fx-chips">${chips}</div>
       <div class="fx-chat-row">
         <select id="chatProj" title="${T('这次操作作用到哪个项目','Which project this applies to')}" onchange="chatPickProj(this.value)">${opts}</select>
+        <select id="chatAgent" title="${T('这句话交给谁来理解','Which agent understands the sentence')}" onchange="chatPickAgent(this.value)">${agentOpts}</select>
         <input id="chatInput" placeholder="${T('比如：给导出功能建个工单，要求能选时间范围','e.g. create a ticket for exporting with a date range')}"
           onkeydown="if(event.key==='Enter'){event.preventDefault();chatSend();}">
         <button class="btn primary" type="button" onclick="chatSend()" ${S.chatBusy?'disabled':''}>${S.chatBusy?T('Agent 在理解…','Agent thinking…'):T('发送','Send')}</button>
@@ -626,6 +629,7 @@ function chatCard(){
     </div></div>`;
 }
 function chatPickProj(pid){S.chatPid=pid||'';}
+function chatPickAgent(a){S.chatAgent=a||'';try{localStorage.setItem('autoloop.chatAgent',S.chatAgent);}catch(e){}}
 function chatChip(text){
   const el=$('chatInput');if(el)el.value=text;
   chatSend();
@@ -638,7 +642,7 @@ function chatSend(){
   S.chat.push({role:'me',text});
   S.chatBusy=true;render();
   S.chat.push({role:'bot',text:T('交给 Agent 理解，稍等…','Handing to the agent…')});render();
-  api('/factory/api/assistant',{method:'POST',body:JSON.stringify({text,project:S.chatPid||'',ticket:S.tid||'',actor:S.actor})})
+  api('/factory/api/assistant',{method:'POST',body:JSON.stringify({text,project:S.chatPid||'',ticket:S.tid||'',actor:S.actor,agent:(S.chatAgent===null?(S.chatAgentDefault||''):S.chatAgent)})})
     .then(d=>{
       S.chat.pop();
       S.chat.push({role:'bot',text:d.reply||'已处理',confirm:d._confirm==='delete'});
@@ -2327,6 +2331,12 @@ function boot(){
     /* 快捷提示词：后端给，保证每条都对应一个真能跑的动作 */
     api('/factory/api/assistant/prompts').then(d=>{S.chatChips=d.prompts||[];if(S.view==='projects')render();})
       .catch(()=>{S.chatChips=[];});
+    api('/factory/api/chat-agents').then(d=>{
+      S.chatAgents=d.agents||[];S.chatAgentDefault=d.default||'';
+      let saved=null;try{saved=localStorage.getItem('autoloop.chatAgent');}catch(e){}
+      if(saved!==null&&S.chatAgents.some(a=>a.id===saved))S.chatAgent=saved;
+      if(S.view==='projects')render();
+    }).catch(()=>{S.chatAgents=[];});
     return api('/factory/api/projects').then(d=>{S.projects=d.projects||[];S._psig=JSON.stringify(S.projects);
       S.loading.projects=false;
       const q=new URLSearchParams(location.search),pid=q.get('project'),tid=q.get('ticket');
