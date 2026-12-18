@@ -997,30 +997,45 @@ function renderTicket(){
 /* ---------- 工程清单（建项目时识别） ---------- */
 function wsSet(i,k,v){ if(!S.ws[i])return; S.ws[i][k]=v; }
 function wsToggle(i,on){ if(!S.ws[i])return; S.ws[i].useChecks=!!on; }
+function wsAdd(){
+  S.ws=S.ws||[];
+  S.ws.push({path:'',name:'',kind:'service',stack:'',runCmd:'',port:'',checks:[],dependsOn:[],useChecks:true,source:'manual'});
+  renderWsBox();
+  const el=document.querySelector('#pWsBox tr:last-child input.wsPath');
+  if(el)el.focus();
+}
+function wsDel(i){
+  if(!S.ws||!S.ws[i])return;
+  S.ws.splice(i,1);renderWsBox();
+}
 function wsKind(k){
   return k==='service'?T('服务','Service'):k==='lib'?T('库','Lib'):k==='web'?T('Web','Web'):T('未知','Unknown');
 }
 function renderWsBox(){
   const box=$('pWsBox'); if(!box)return;
+  const addBtn=`<button class="btn" type="button" onclick="wsAdd()">+ ${T('添加工程','Add workspace')}</button>`;
   if(!(S.ws||[]).length){
     box.innerHTML='<div style="padding:10px 0;font-size:12.5px;color:var(--muted)">'
       +(S.wsNote
         ? '<div style="color:var(--amber,#b58105);margin-bottom:4px">'+esc(S.wsNote)+'</div>'
         : '')
-      +T('没识别到工程，工单就只能按整仓跑、门禁用下面手写的那几条。','No workspace found: tickets run against the whole repo and use the checks written above.')
+      +T('没识别到工程。工单会按整仓跑；也可以自己加一个，填仓库里的相对目录和启动命令。','No workspace found. Tickets run against the whole repo; you can also add one by hand with its relative path and run command.')
+      +'<div style="margin-top:8px">'+addBtn+'</div>'
       +'</div>';
     return;
   }
   const rows=S.ws.map((w,i)=>`<tr>
-    <td class="p" title="${esc(w.path)}">${esc(w.path)}${(w.dependsOn||[]).length?`<div class="k">← ${esc((w.dependsOn||[]).join(', '))}</div>`:''}</td>
-    <td class="k ${w.kind==='service'?'svc':''}">${esc(wsKind(w.kind))}</td>
+    <td><input class="wsPath" value="${esc(w.path||'')}" placeholder="${T('相对目录，根目录写 .','relative path, . for repo root')}" oninput="wsSet(${i},'path',this.value)">${(w.dependsOn||[]).length?`<div class="k">← ${esc((w.dependsOn||[]).join(', '))}</div>`:''}</td>
+    <td class="k ${w.kind==='service'?'svc':''}" style="width:64px">${esc(wsKind(w.kind))}</td>
     <td><input value="${esc(w.runCmd||'')}" placeholder="${w.kind==='lib'?T('库不用起服务','library, nothing to run'):T('填启动命令','run command')}" oninput="wsSet(${i},'runCmd',this.value)"></td>
     <td style="width:78px"><input value="${w.port||''}" placeholder="-" oninput="wsSet(${i},'port',this.value)"></td>
     <td style="width:56px;text-align:center"><input type="checkbox" ${w.useChecks===false?'':'checked'} onchange="wsToggle(${i},this.checked)" title="${T('把这个工程的检查并进门禁','include its checks')}"></td>
+    <td style="width:44px;text-align:center"><button class="btn" type="button" onclick="wsDel(${i})" title="${T('删掉这个工程','remove')}">×</button></td>
   </tr>`).join('');
   box.innerHTML=`<div class="fx-ws"><div class="hd"><span>${S.ws.length} ${T('个工程','workspaces')}</span>
-    <span>${T('启动命令和端口按工程走，勾选的检查会并进门禁','run cmd & port per workspace; checked checks join the gate')}</span></div>
-    <table><thead><tr><th>${T('工程','Path')}</th><th>${T('类型','Kind')}</th><th>${T('启动命令','Run')}</th><th>${T('端口','Port')}</th><th>${T('门禁','Gate')}</th></tr></thead>
+    <span>${T('启动命令和端口按工程走，勾选的检查会并进门禁','run cmd & port per workspace; checked checks join the gate')}</span>
+    ${addBtn}</div>
+    <table><thead><tr><th>${T('工程','Path')}</th><th>${T('类型','Kind')}</th><th>${T('启动命令','Run')}</th><th>${T('端口','Port')}</th><th>${T('门禁','Gate')}</th><th></th></tr></thead>
     <tbody>${rows}</tbody></table></div>`;
 }
 function scanWorkspaces(btn){
@@ -2119,9 +2134,15 @@ function saveProject(){
   const checks=$('pChecks').value.split('\n').map(s=>s.trim()).filter(Boolean).map((line,i)=>{
     const [cmd,target]=line.split('|');
     return{id:'C'+(i+1),type:'command',cmd:(cmd||'').trim(),target:(target||'退出码 0').trim()};});
-  const workspaces=(S.ws||[]).map(w=>({path:w.path,name:w.name,kind:w.kind,stack:w.stack,
-    group:w.group,artifact:w.artifact,runCmd:w.runCmd||'',port:Number(w.port)||0,
-    dependsOn:w.dependsOn||[],checks:w.useChecks===false?[]:(w.checks||[]),source:w.source||'user'}));
+  const workspaces=(S.ws||[]).map(w=>({path:String(w.path||'').trim(),name:w.name,kind:w.kind,stack:w.stack,
+    group:w.group,artifact:w.artifact,runCmd:(w.runCmd||'').trim(),port:Number(w.port)||0,
+    dependsOn:w.dependsOn||[],checks:w.useChecks===false?[]:(w.checks||[]),source:w.source||'user'}))
+    .filter(w=>w.path!=='');
+  const dup=new Set();
+  for(const w of workspaces){
+    if(dup.has(w.path)){toast(T('工程路径重复：'+w.path,'Duplicate workspace path: '+w.path));return;}
+    dup.add(w.path);
+  }
   const body={name:$('pName').value.trim(),repo:$('pRepo').value.trim(),baseBranch:$('pBase').value.trim(),
     agent:$('pAgent').value.trim(),
     requireReview:$('pReview').value==='1',requireHumanReview:$('pHumanReview').value==='1',checks,workspaces,

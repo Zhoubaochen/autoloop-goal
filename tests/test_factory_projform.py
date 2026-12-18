@@ -29,3 +29,18 @@ def test_checks_use_textarea_and_grid_does_not_overflow():
     html = TPL.read_text(encoding="utf-8")
     assert '<textarea id="pChecks"' in html
     assert ".fx-form>*{min-width:0}" in html
+
+
+def test_workspace_row_can_be_added_by_hand():
+    """识别不出来或想只指某个子工程时，人能自己加一行并填启动命令。"""
+    html = TPL.read_text(encoding="utf-8")
+    assert "function wsAdd()" in html and "function wsDel(" in html
+    for tid in ("'添加工程'", "'相对目录，根目录写 .'", "'填启动命令'"):
+        assert tid in html, tid
+    assert 'class="wsPath"' in html
+
+
+def test_save_drops_blank_and_duplicate_paths():
+    html = TPL.read_text(encoding="utf-8")
+    assert "filter(w=>w.path!=='')" in html or "filter(w=>w.path!==\"\")" in html
+    assert "工程路径重复" in html
