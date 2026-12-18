@@ -477,6 +477,31 @@ function api(path,opt){
     return d;});
 }
 function fmt(t){return String(t||'').replace('T',' ').slice(0,16);}
+// 流式一句话：SSE 一条条读，回调里自己决定怎么画。回复等一整段再蹦出来太难受了。
+function streamAssistant(payload,onEvent){
+  return fetch('/factory/api/assistant/stream',{method:'POST',
+    headers:{'Content-Type':'application/json','X-Factory-Actor':S.actor},
+    body:JSON.stringify(payload)}).then(r=>{
+    if(!r.ok||!r.body)throw new Error('HTTP '+r.status);
+    const reader=r.body.getReader(),dec=new TextDecoder();
+    let buf='';
+    const pump=()=>reader.read().then(({value,done})=>{
+      if(done)return;
+      buf+=dec.decode(value,{stream:true});
+      let i;
+      while((i=buf.indexOf('\n\n'))>=0){
+        const chunk=buf.slice(0,i);buf=buf.slice(i+2);
+        chunk.split('\n').forEach(line=>{
+          if(line.indexOf('data:')!==0)return;
+          let ev;try{ev=JSON.parse(line.slice(5).trim());}catch(e){return;}
+          onEvent(ev);
+        });
+      }
+      return pump();
+    });
+    return pump();
+  });
+}
 function hm(t){const s=fmt(t);return s.slice(11,16)||s;}
 function netLine(t){
   const pr=t.pr||{};
@@ -640,21 +665,31 @@ function chatSend(){
   if(!text||S.chatBusy)return;
   if(el)el.value='';
   S.chat.push({role:'me',text});
-  S.chatBusy=true;render();
-  S.chat.push({role:'bot',text:T('交给 Agent 理解，稍等…','Handing to the agent…')});render();
-  api('/factory/api/assistant',{method:'POST',body:JSON.stringify({text,project:S.chatPid||'',ticket:S.tid||'',actor:S.actor,agent:(S.chatAgent===null?(S.chatAgentDefault||''):S.chatAgent)})})
-    .then(d=>{
-      S.chat.pop();
-      S.chat.push({role:'bot',text:d.reply||'已处理',confirm:d._confirm==='delete'});
-      S.chatBusy=false;render();
-      if(d.refresh){return reloadProjects();}
-    })
-    .catch(e=>{
-      S.chat.pop();
-      S.chat.push({role:'bot',bad:true,text:e.message+(e.hint?'\n'+e.hint:'')});
-      S.chatBusy=false;render();
-    })
-    .then(()=>{const box=$('chatMsgs');if(box)box.scrollTop=box.scrollHeight;});
+  S.chatBusy=true;
+  const slot={role:'bot',text:T('理解中…','Thinking…')};
+  S.chat.push(slot);render();
+  // 首页也走同一个流式接口：边跑边显示，跟会话页共用一段聊天记录
+  let home='';
+  try{home=localStorage.getItem('autoloop.homechat')||'';}catch(e){}
+  let pending=false;
+  const paint=()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;render();
+    const box=$('chatMsgs');if(box)box.scrollTop=box.scrollHeight;});};
+  let got='';
+  streamAssistant({text,project:S.chatPid||'',ticket:S.tid||'',actor:S.actor,
+                   agent:(S.chatAgent===null?(S.chatAgentDefault||''):S.chatAgent),
+                   chat:home},ev=>{
+    if(ev.type==='chat'){try{localStorage.setItem('autoloop.homechat',ev.chat);}catch(e){}return;}
+    if(ev.type==='stage'){if(!got)slot.text=ev.text||slot.text;paint();return;}
+    if(ev.type==='delta'){got+=ev.text||'';slot.text=got;slot.confirm=false;paint();return;}
+    if(ev.type==='error'){slot.bad=true;slot.text=(ev.message||'request failed')+(ev.hint?'\n'+ev.hint:'');paint();return;}
+    if(ev.type==='done'){
+      slot.text=got||T('已处理','Done');
+      slot.confirm=ev._confirm===true;
+      if(ev.refresh)reloadProjects();
+      paint();
+    }
+  }).catch(e=>{slot.bad=true;slot.text=e.message+(e.hint?'\n'+e.hint:'');paint();})
+    .then(()=>{S.chatBusy=false;render();});
 }
 
 

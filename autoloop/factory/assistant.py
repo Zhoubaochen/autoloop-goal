@@ -386,7 +386,8 @@ def _reply_status_any(svc: FactoryService) -> str:
 
 
 def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
-                    ticket_id: str, actor: str, agent: str = "") -> dict:
+                    ticket_id: str, actor: str, agent: str = "",
+                    history: list[dict] | None = None, emit=None) -> dict:
     """Agent 的 project 必须是真 id。填了显示名就让它带真 id 重说一遍，不按名字糊。"""
     want = str(plan.get("project") or "").strip()
     if not want or _project_exists(svc, want):
@@ -396,7 +397,7 @@ def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
                   f"project 只能原样填这些 id：{ids}；显示名、名字片段都不行，也不许编。")
     try:
         fixed = _ask_guarded(svc, raw, pid, ticket_id, actor, correction=correction,
-                             agent=agent)
+                             agent=agent, history=history, emit=emit)
     except FactoryError as exc:
         if exc.code == "chat_busy":
             raise
@@ -419,7 +420,8 @@ _CHAT_BUSY: set[str] = set()
 
 
 def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
-                 actor: str, correction: str = "", agent: str = "") -> dict:
+                 actor: str, correction: str = "", agent: str = "",
+                 history: list[dict] | None = None, emit=None) -> dict:
     """同一个人的 Agent 调用串行：重复请求直接拒绝，不排队堆进程。"""
     actor_key = actor or "local"
     with _CHAT_GUARD:
@@ -427,22 +429,36 @@ def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
             raise FactoryError("chat_busy", "上一句还在让 Agent 理解",
                                "等它回完再发；连着发只会一起卡住这台机器", 429)
         _CHAT_BUSY.add(actor_key)
+    # Agent 吐一行就推一行：界面上能看到它正在读现场、正在想，而不是干等
+    on_line = (lambda line: emit("log", {"line": line})) if emit else None
     try:
         return ask_agent(svc, raw, pid, ticket_id, actor,
-                         correction=correction, agent=agent)
+                         correction=correction, agent=agent,
+                         history=history, on_line=on_line)
     finally:
         with _CHAT_GUARD:
             _CHAT_BUSY.discard(actor_key)
 
 
 def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
-           use_agent: bool = False, ticket_id: str = "", agent: str = "") -> dict:
+           use_agent: bool = False, ticket_id: str = "", agent: str = "",
+           history: list[dict] | None = None, emit=None) -> dict:
     """执行一句话，返回 {reply, actions, ticket, refresh}。
 
     默认走 Agent：把这句话连同「页面上有什么、工单现在什么状态」一起交给配置的
     Agent，由它吐出 {action, args, reply} 的计划，再由这里按白名单执行。
     Agent 拿不到（没配置/超时/吐不出 JSON）才退回关键词识别，并在回复里说明。
+
+    history 是这段对话的前几轮（会话页才传）；emit(kind, data) 用来把进度推给页面，
+    kind 有 stage（一句话进度）、log（Agent 原始输出行）、action（执行了哪一步）。
     """
+    def say(text_: str) -> None:
+        if emit:
+            try:
+                emit("stage", {"text": text_})
+            except Exception:  # noqa: BLE001 - 推不动进度不影响执行
+                pass
+
     raw = _norm(text)
     if not raw:
         raise FactoryError("empty_command", "说一句话我再动手", "比如：" + _EXAMPLES[0])
@@ -460,8 +476,11 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
     plan = None
     via = ""
     if use_agent:
+        say(_l(f"交给 {agent or '默认 Agent'} 理解这句话…",
+               f"Handing this to {agent or 'the default agent'}…"))
         try:
-            plan = _ask_guarded(svc, raw, pid, ticket_id, actor, agent=agent)
+            plan = _ask_guarded(svc, raw, pid, ticket_id, actor, agent=agent,
+                                history=history, emit=emit)
         except FactoryError as exc:
             if exc.code == "chat_busy":  # 上一次还在理解，这句不排队，直接告诉人
                 raise
@@ -476,14 +495,16 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             via = _l(f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）",
                      f"agent unavailable ({exc}" + (f"; {hint}" if hint else "") + ")")
     if plan:
-        plan = _fix_project_id(svc, plan, raw, pid, ticket_id, actor, agent=agent)
+        plan = _fix_project_id(svc, plan, raw, pid, ticket_id, actor, agent=agent,
+                               history=history, emit=emit)
         act = str(plan.get("action") or "")
         if act and act not in _PLAN_ACTIONS:
             # Agent 自造动作名：给它一次纠正机会，再不行就按「没听懂」处理，绝不瞎执行
             try:
                 plan = _ask_guarded(svc, raw, pid, ticket_id, actor,
                                     correction=f"动作「{act}」不存在，action 只能是："
-                                               + "、".join(sorted(_PLAN_ACTIONS)))
+                                               + "、".join(sorted(_PLAN_ACTIONS)),
+                                    agent=agent, history=history, emit=emit)
                 act = str(plan.get("action") or "")
             except FactoryError as exc:
                 if exc.code == "chat_busy":
@@ -505,6 +526,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
         if act not in _PLAN_ACTIONS:
             raise FactoryError("agent_bad_action", f"Agent 给的动作「{act}」不在白名单里",
                                "只允许：" + "、".join(sorted(_PLAN_ACTIONS)))
+        say(_l(f"懂了，执行 {act}…", f"Got it — running {act}…"))
         res = _exec(svc, act, raw, plan, pid, actor, ticket_id)
         res["_via"] = "agent"
         if res.get("_confirm"):
@@ -798,8 +820,19 @@ def _context(svc: FactoryService, pid: str, tid: str) -> str:
     return "\n".join(lines) or "（还没有任何项目）"
 
 
-def _prompt(text: str, ctx: str) -> str:
+def _prompt(text: str, ctx: str, history: list[dict] | None = None) -> str:
+    told = ""
+    turns = [h for h in (history or []) if str(h.get("content") or "").strip()]
+    if turns:
+        lines = []
+        for h in turns[-12:]:
+            who = "用户" if h.get("role") == "user" else "系统"
+            said = " ".join(str(h.get("content") or "").split())
+            lines.append(f"{who}：{said[:300]}")
+        told = ("这段对话之前说过（「这个」「它」「继续」指的就是这里面的东西）：\n"
+                + "\n".join(lines) + "\n\n")
     return (
+        told +
         "用户刚刚在软件工厂页面说了一句：\n"
         f"「{text}」\n\n"
         "你要判断他想在工厂里做哪个动作。只输出一个 JSON 对象，不要解释、不要代码块、不要多余文字。\n"
@@ -862,13 +895,16 @@ def _plan_from(output: str) -> dict | None:
 
 def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
               actor: str = "local", timeout: int = 300, correction: str = "",
-              agent: str = "") -> dict:
+              agent: str = "", history: list[dict] | None = None,
+              on_line=None) -> dict:
     """把这一句交给「对话用 Agent」，拿回 {action,...} 计划；Agent 不在就把异常抛出去。
 
     Agent 只负责理解这句话，不许它直接动数据：执行一律回到本模块的白名单动作。
+    history 是这段对话的前几轮，让它能接住「这个」「继续」；on_line 拿来把 Agent
+    正在打的行实时推给页面，不然页面只能干等几十秒。
     """
     ctx = _context(svc, pid, ticket_id)
-    prompt = _prompt(text, ctx)
+    prompt = _prompt(text, ctx, history=history)
     if correction:
         prompt += "\n\n上一次的回复不合格：" + correction + "\n请只按上面的格式重发一次 JSON。"
     # 聊天 Agent 在一个空目录里跑，别让它翻仓库、翻工单文件：这里只要一句判断
@@ -886,7 +922,8 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
         chatty = [n for n, c in (svc.agents or {}).items() if (c or {}).get("chat") is True]
         raise FactoryError("agent_unknown", f"没有叫「{agent}」的 Agent",
                            "能用来对话的有：" + ("、".join(chatty) or "（一个都没配）"))
-    res = svc._agent(shim, cwd, f"chat-{int(time.time() * 1000)}", agent=agent, timeout=timeout)
+    res = svc._agent(shim, cwd, f"chat-{int(time.time() * 1000)}", agent=agent,
+                     timeout=timeout, on_line=on_line)
     if not res.get("ok"):
         raise FactoryError("agent_failed", str(res.get("error") or "Agent 调用失败")[:200],
                            "检查设置页里的 Agent 是否可用", 502)

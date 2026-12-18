@@ -450,7 +450,8 @@ def _win_job_assign(pid: int) -> bool:
 
 def _popen_run(argv, cwd, env, limit: int, cancel: threading.Event | None = None,
                job_id: str = "", console: Path | None = None,
-               display_command: str = "", on_process=None) -> subprocess.CompletedProcess:
+               display_command: str = "", on_process=None,
+               on_line=None) -> subprocess.CompletedProcess:
     """像 subprocess.run 一样跑完并返回输出，但中途能被 cancel 打断。
 
     stdout/stderr 由两个读线程逐行收走：一边累积最终响应，一边实时写入
@@ -501,6 +502,14 @@ def _popen_run(argv, cwd, env, limit: int, cancel: threading.Event | None = None
         try:
             for line in iter(stream.readline, ""):
                 buf.append(line)
+                # 对话页要「边跑边看」：每来一行就回调一次，调用方自己决定怎么推给前端
+                if on_line is not None and not label:
+                    try:
+                        text = str(line).rstrip("\n")
+                        if text.strip():
+                            on_line(text)
+                    except Exception:
+                        pass
                 if logfh is not None:
                     try:
                         with write_lock:
@@ -690,7 +699,7 @@ def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
               agent_type: str = "",
               cancel: threading.Event | None = None,
               session_id: str = "", capture_session: bool = False,
-              on_process=None) -> Receipt:
+              on_process=None, on_line=None) -> Receipt:
     """运行一次命令行 Agent，返回回执。
 
     结构化结果有三条路：回执文件（最稳）→ 协议块 → 格式修复轮。
@@ -745,7 +754,7 @@ def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
             console=console_path(job_id) if job_id else None,
             display_command=" ".join(
                 "{prompt}" if a == prompt else str(a) for a in argv),
-            on_process=on_process)
+            on_process=on_process, on_line=on_line)
     except FileNotFoundError as e:
         error("agent", "可执行文件不存在", exe=argv[0], cwd=cwd or ".")
         raise CommandAgentError(

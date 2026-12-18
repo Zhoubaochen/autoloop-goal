@@ -10,26 +10,53 @@
 <link rel="stylesheet" href="/static/css/theme-v1.css?v={{ version }}">
 <style>
 .ch-shell{max-width:none;margin:0;padding:0}
-.ch-wrap{padding:18px 22px 28px;max-width:960px}
+.ch-wrap{padding:18px 22px 28px;max-width:1180px}
+.ch-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:12px}
 .ch-title h1{font-size:23px;margin:0 0 6px;font-weight:600;letter-spacing:.2px}
-.ch-title p{margin:0 0 14px;font-size:13px;color:var(--muted);line-height:1.7}
-.ch-note{background:#F5F8FC;border:1px solid var(--line);border-radius:2px;padding:10px 14px;font-size:12.5px;color:#4B5A70;line-height:1.7;margin-bottom:14px}
+.ch-title p{margin:0;font-size:13px;color:var(--muted);line-height:1.7}
+.ch-body{display:grid;grid-template-columns:236px minmax(0,1fr);gap:14px;align-items:start}
+.ch-side{background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:10px}
+.ch-new{width:100%;display:flex;align-items:center;justify-content:center;gap:6px;padding:8px 10px;
+  border:1px dashed var(--line-strong);border-radius:2px;background:#fff;cursor:pointer;
+  font:inherit;font-size:13px;color:var(--blue-deep)}
+.ch-new:hover{background:var(--blue-soft);border-color:#C7D8FF}
+.ch-list{margin-top:10px;display:flex;flex-direction:column;gap:2px;max-height:56vh;overflow:auto}
+.ch-item{position:relative;padding:8px 26px 8px 10px;border-radius:2px;cursor:pointer;border:1px solid transparent}
+.ch-item:hover{background:#F6F8FC;border-color:var(--line)}
+.ch-item.on{background:var(--blue-soft);border-color:#D6E4FF}
+.ch-item .t{font-size:13px;color:var(--ink);line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-item .s{font-size:11.5px;color:var(--muted);font-family:"Fragment Mono",monospace;margin-top:2px}
+.ch-del{position:absolute;right:4px;top:7px;width:18px;height:18px;line-height:16px;text-align:center;
+  border-radius:2px;color:#93A1B5;font-size:14px;display:none}
+.ch-item:hover .ch-del{display:block}
+.ch-del:hover{background:#FDEEEE;color:#C0322B}
+.ch-side-empty{font-size:12.5px;color:var(--muted);padding:10px 4px;line-height:1.7}
+.ch-note{background:#F5F8FC;border:1px solid var(--line);border-radius:2px;padding:10px 14px;font-size:12.5px;color:#4B5A70;line-height:1.7;margin-bottom:12px}
 .ch-note b{color:var(--ink);font-weight:600}
 .ch-card{background:var(--surface);border:1px solid var(--line);border-radius:2px}
-.ch-msgs{padding:16px 18px;display:flex;flex-direction:column;gap:10px;min-height:280px;max-height:52vh;overflow:auto}
-.ch-msg{max-width:80%;padding:9px 12px;border-radius:3px;font-size:13.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.ch-msgs{padding:16px 18px;display:flex;flex-direction:column;gap:10px;min-height:320px;max-height:56vh;overflow:auto}
+.ch-msg{max-width:82%;padding:9px 12px;border-radius:3px;font-size:13.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
 .ch-msg.me{align-self:flex-end;background:var(--blue);color:#fff}
 .ch-msg.bot{align-self:flex-start;background:#F4F6FA;color:var(--ink)}
 .ch-msg.bot.bad{background:#FDEEEE;color:#93221B}
 .ch-msg .meta{display:block;margin-top:6px;font-size:11.5px;color:#6B7A90;font-family:"Fragment Mono",monospace}
+.ch-msg .caret{display:inline-block;width:7px;height:14px;background:var(--blue);margin-left:2px;
+  vertical-align:-2px;animation:blink 1s steps(1,end) infinite}
+@keyframes blink{50%{opacity:0}}
+.ch-stage{display:flex;align-items:center;gap:7px;font-size:12.5px;color:#5B6B82;padding:2px 0}
+.ch-stage .dot{width:6px;height:6px;border-radius:50%;background:var(--blue);animation:pulse 1.1s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}
+.ch-stage .log{font-family:"Fragment Mono",monospace;font-size:11.5px;color:#8494A8;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:560px}
 .ch-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 18px 10px}
 .ch-chip{font-size:12.5px;padding:5px 11px;border:1px solid var(--line-strong);border-radius:2px;background:var(--surface);cursor:pointer;color:var(--ink)}
 .ch-chip:hover{background:var(--blue-soft);border-color:#C7D8FF;color:var(--blue-deep)}
 .ch-row{display:flex;gap:8px;padding:0 18px 16px;align-items:center}
-.ch-row input{flex:1;padding:9px 11px;border:1px solid var(--line-strong);border-radius:2px;font:inherit;font-size:13.5px}
-.ch-row input:focus{outline:none;border-color:#9DBCF5;box-shadow:0 0 0 2px rgba(29,78,216,.08)}
+.ch-row input[type=text]{flex:1;padding:9px 11px;border:1px solid var(--line-strong);border-radius:2px;font:inherit;font-size:13.5px}
+.ch-row input[type=text]:focus{outline:none;border-color:#9DBCF5;box-shadow:0 0 0 2px rgba(29,78,216,.08)}
 .ch-empty{color:var(--muted);font-size:13px;padding:24px 0;text-align:center}
-@media (max-width:760px){.ch-msg{max-width:92%}.ch-wrap{padding:14px 12px 22px}}
+@media (max-width:900px){.ch-body{grid-template-columns:1fr}.ch-list{max-height:26vh}.ch-msg{max-width:92%}}
+@media (max-width:760px){.ch-wrap{padding:14px 12px 22px}}
 </style>
 </head>
 <body>
@@ -46,28 +73,39 @@
   </div>
 
   <div class="ch-wrap">
-    <div class="ch-title">
-      <h1>{{ 'Chat' if ui_lang == 'en' else '会话' }}</h1>
-      <p>{{ 'One sentence, one action. Factory tickets, goals and automation rules all work here — the reply names what changed.' if ui_lang == 'en' else '一句话一次操作：建工单、跑目标、改自动化规则都在这儿说，回复里会说明动了哪条、结果是什么。' }}</p>
+    <div class="ch-head">
+      <div class="ch-title">
+        <h1>{{ 'Chat' if ui_lang == 'en' else '会话' }}</h1>
+        <p>{{ 'One sentence, one action. Every thread is saved — reopen the page and keep going.' if ui_lang == 'en' else '一句话一次操作：建工单、跑目标、改自动化规则都在这儿说，说过的话会存下来，关掉页面回来还能接着聊。' }}</p>
+      </div>
     </div>
 
-    <div class="ch-note">
-      {% if ui_lang == 'en' %}
-      <b>What works here:</b> software factory (create/start/stop/approve/send back/merge tickets, pull and sync issues), goals (list, create, run, verify, approve or send back, delete) and automation rules (list, create, enable, disable, run once, delete).<br>
-      <b>Still off-limits:</b> system settings — those stay on their own page.
-      {% else %}
-      <b>这里能做的：</b>软件工厂（建工单、开工、停掉、通过或退回某一段、合并、拉取和同步 issue）、目标（列出、新建、开工、验收、通过归档或打回、删除）、自动化规则（列出、新建、启用、停用、手动跑一次、删除）。<br>
-      <b>仍然不开放：</b>系统参数 —— 那些继续在各自页面改，会话里不动。
-      {% endif %}
-    </div>
+    <div class="ch-body">
+      <aside class="ch-side">
+        <button class="ch-new" id="newChat" type="button">{{ '+ New chat' if ui_lang == 'en' else '＋ 新建会话' }}</button>
+        <div class="ch-list" id="chList"></div>
+      </aside>
 
-    <div class="ch-card">
-      <div class="ch-msgs" id="msgs"><div class="ch-empty">{{ 'Pick a suggestion below or type what you want to do.' if ui_lang == 'en' else '点下面的建议，或直接说要干什么。' }}</div></div>
-      <div class="ch-chips" id="chips"></div>
-      <div class="ch-row">
-        <select id="chatAgent" title="{{ 'Which agent understands the sentence' if ui_lang == 'en' else '这句话交给谁来理解' }}"></select>
-        <input id="chatInput" placeholder="{{ 'e.g. what is stuck right now?' if ui_lang == 'en' else '比如：看看现在卡在哪' }}" onkeydown="if(event.key==='Enter'){event.preventDefault();send();}">
-        <button class="btn primary" id="sendBtn" type="button" onclick="send()">{{ 'Send' if ui_lang == 'en' else '发送' }}</button>
+      <div>
+        <div class="ch-note">
+          {% if ui_lang == 'en' %}
+          <b>What works here:</b> software factory (create/start/stop/approve/send back/merge tickets, pull and sync issues), goals (list, create, run, verify, approve or send back, delete) and automation rules (list, create, enable, disable, run once, delete).<br>
+          <b>Still off-limits:</b> system settings — those stay on their own page.
+          {% else %}
+          <b>这里能做的：</b>软件工厂（建工单、开工、停掉、通过或退回某一段、合并、拉取和同步 issue）、目标（列出、新建、开工、验收、通过归档或打回、删除）、自动化规则（列出、新建、启用、停用、手动跑一次、删除）。<br>
+          <b>仍然不开放：</b>系统参数 —— 那些继续在各自页面改，会话里不动。
+          {% endif %}
+        </div>
+
+        <div class="ch-card">
+          <div class="ch-msgs" id="msgs"><div class="ch-empty">{{ 'Pick a suggestion below or type what you want to do.' if ui_lang == 'en' else '点下面的建议，或直接说要干什么。' }}</div></div>
+          <div class="ch-chips" id="chips"></div>
+          <div class="ch-row">
+            <select id="chatAgent" title="{{ 'Which agent understands the sentence' if ui_lang == 'en' else '这句话交给谁来理解' }}"></select>
+            <input id="chatInput" type="text" placeholder="{{ 'e.g. what is stuck right now?' if ui_lang == 'en' else '比如：看看现在卡在哪' }}" onkeydown="if(event.key==='Enter'){event.preventDefault();send();}">
+            <button class="btn primary" id="sendBtn" type="button" onclick="send()">{{ 'Send' if ui_lang == 'en' else '发送' }}</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -76,13 +114,18 @@
 <script>
 window.__UI_LANG = {{ ui_lang|tojson }};
 (function(){
+  var EN = window.__UI_LANG === 'en';
   var msgs = document.getElementById('msgs');
   var chips = document.getElementById('chips');
   var input = document.getElementById('chatInput');
   var btn = document.getElementById('sendBtn');
   var agentSel = document.getElementById('chatAgent');
+  var listBox = document.getElementById('chList');
+  var newBtn = document.getElementById('newChat');
   var agentPick = null;
   try { agentPick = localStorage.getItem('autoloop.chatAgent'); } catch (e) {}
+  var S = {chat: null, busy: false};
+
   function agentValue(){
     if (agentPick !== null) return agentPick;
     return agentSel && agentSel.dataset.def !== undefined ? agentSel.dataset.def : '';
@@ -98,60 +141,212 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       rows.forEach(function(a){
         var o = document.createElement('option');
         o.value = a.id || '';
-        o.textContent = (window.__UI_LANG === 'en' && a.labelEn) ? a.labelEn : (a.label || a.id || '');
+        o.textContent = (EN && a.labelEn) ? a.labelEn : (a.label || a.id || '');
         agentSel.appendChild(o);
       });
       agentSel.value = agentValue();
     }).catch(function(){});
   }
-  var busy = false;
-  var n = 0;
 
   function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-  function add(role, text, meta, bad){
-    if (n === 0) { msgs.innerHTML = ''; }
-    n++;
+  function clearMsgs(){
+    msgs.innerHTML = '<div class="ch-empty">' +
+      (EN ? 'Pick a suggestion below or type what you want to do.' : '点下面的建议，或直接说要干什么。') + '</div>';
+  }
+  function push(role, text, meta, bad){
+    var empty = msgs.querySelector('.ch-empty');
+    if (empty) msgs.innerHTML = '';
     var d = document.createElement('div');
     d.className = 'ch-msg ' + role + (bad ? ' bad' : '');
     d.innerHTML = esc(text) + (meta ? '<span class="meta">' + esc(meta) + '</span>' : '');
     msgs.appendChild(d);
     msgs.scrollTop = msgs.scrollHeight;
+    return d;
   }
   function setBusy(v){
-    busy = v;
+    S.busy = v;
     btn.disabled = v;
-    btn.textContent = v
-      ? {{ ('Thinking…' if ui_lang == 'en' else '理解中…')|tojson }}
-      : {{ ('Send' if ui_lang == 'en' else '发送')|tojson }};
+    btn.textContent = v ? (EN ? 'Thinking…' : '理解中…') : (EN ? 'Send' : '发送');
+  }
+
+  // ---------- 会话列表 ----------
+  function when(ts){
+    return String(ts || '').replace('T', ' ').slice(5, 16);
+  }
+  function renderList(){
+    listBox.innerHTML = '';
+    if (!S.list.length) {
+      listBox.innerHTML = '<div class="ch-side-empty">' +
+        (EN ? 'No saved chats yet. Your first sentence creates one.' : '还没有记录。说第一句话就会自动存成一段会话。') + '</div>';
+      return;
+    }
+    S.list.forEach(function(c){
+      var it = document.createElement('div');
+      it.className = 'ch-item' + (c.id === S.chat ? ' on' : '');
+      it.innerHTML = '<div class="t">' + esc(c.title || (EN ? 'Untitled' : '未命名')) + '</div>' +
+                     '<div class="s">' + esc(when(c.updated)) + ' · ' + (c.count || 0) + '</div>' +
+                     '<div class="ch-del" title="' + (EN ? 'Delete' : '删除') + '">×</div>';
+      it.onclick = function(ev){
+        if (ev.target.classList.contains('ch-del')) { delChat(c.id); return; }
+        openChat(c.id);
+      };
+      listBox.appendChild(it);
+    });
+  }
+  function loadList(){
+    return fetch('/factory/api/chats').then(function(r){ return r.json(); }).then(function(d){
+      S.list = d.chats || [];
+      renderList();
+      return S.list;
+    }).catch(function(){});
+  }
+  function delChat(id){
+    if (!confirm(EN ? 'Delete this chat? The messages go with it.' : '删掉这段会话？里面的消息一起没。')) return;
+    fetch('/factory/api/chats/' + encodeURIComponent(id), {method: 'DELETE'}).then(function(){
+      if (S.chat === id) { S.chat = null; clearMsgs(); }
+      loadList();
+    });
+  }
+  function openChat(id){
+    fetch('/factory/api/chats/' + encodeURIComponent(id)).then(function(r){ return r.json(); }).then(function(d){
+      if (!d.ok) return;
+      S.chat = d.chat.id;
+      try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
+      clearMsgs();
+      (d.messages || []).forEach(function(m){
+        if (m.role === 'user') push('me', m.content);
+        else push('bot', m.content, m.meta || '');
+      });
+      renderList();
+      input.focus();
+    }).catch(function(){});
+  }
+  function newChat(){
+    S.chat = null;
+    try { localStorage.removeItem('autoloop.chat'); } catch (e) {}
+    clearMsgs();
+    renderList();
+    input.focus();
+  }
+  newBtn.onclick = newChat;
+
+  // ---------- 发送（SSE 流式） ----------
+  function stageLine(){
+    var d = document.createElement('div');
+    d.className = 'ch-stage';
+    d.innerHTML = '<span class="dot"></span><span class="txt">' +
+      esc(EN ? 'Working…' : '正在理解这句话…') + '</span><span class="log"></span>';
+    msgs.appendChild(d);
+    msgs.scrollTop = msgs.scrollHeight;
+    return d;
   }
 
   function send(){
     var text = (input.value || '').trim();
-    if (!text || busy) return;
+    if (!text || S.busy) return;
     input.value = '';
-    add('me', text);
+    var empty = msgs.querySelector('.ch-empty');
+    if (empty) msgs.innerHTML = '';
+    push('me', text);
     setBusy(true);
-    fetch('/factory/api/assistant', {
+    var stage = stageLine();
+    var bubble = null;
+    var stageTxt = stage.querySelector('.txt');
+    var stageLog = stage.querySelector('.log');
+    var got = '';
+
+    function ensureBubble(){
+      if (bubble) return bubble;
+      stage.remove();
+      bubble = document.createElement('div');
+      bubble.className = 'ch-msg bot';
+      bubble.innerHTML = '<span class="body"></span><span class="caret"></span>';
+      msgs.appendChild(bubble);
+      return bubble;
+    }
+    function fail(msg){
+      if (stage.parentNode) stage.remove();
+      var b = ensureBubble();
+      b.className = 'ch-msg bot bad';
+      b.querySelector('.caret').remove();
+      b.querySelector('.body').textContent = msg;
+      msgs.scrollTop = msgs.scrollHeight;
+    }
+
+    fetch('/factory/api/assistant/stream', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text: text, project: '', ticket: '', actor: '', agent: agentValue()})
-    }).then(function(r){ return r.json().then(function(d){ return {ok: r.ok, d: d}; }); })
-      .then(function(res){
-        var d = res.d || {};
-        if (!res.ok || d.ok === false) {
-          add('bot', (d.error || d.hint || 'request failed'), '', true);
-          return;
-        }
-        var reply = d.reply || d.message || '';
-        var meta = [];
-        var acts = d.actions || [];
-        if (acts.length) meta.push(acts.map(function(a){ return a.op + (a.ok === false ? '（失败）' : ''); }).join(', '));
-        if (d.ticket) meta.push(d.ticket);
-        if (d.project) meta.push(d.project);
-        add('bot', reply || '(no reply)', meta.join(' · '), false);
-      })
-      .catch(function(e){ add('bot', 'request failed: ' + e, '', true); })
-      .then(function(){ setBusy(false); });
+      body: JSON.stringify({text: text, project: '', ticket: '', actor: '',
+                            agent: agentValue(), chat: S.chat || ''})
+    }).then(function(res){
+      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      var reader = res.body.getReader();
+      var dec = new TextDecoder();
+      var buf = '';
+      function pump(){
+        return reader.read().then(function(r){
+          if (r.done) return;
+          buf += dec.decode(r.value, {stream: true});
+          var i;
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            var chunk = buf.slice(0, i);
+            buf = buf.slice(i + 2);
+            chunk.split('\n').forEach(function(line){
+              if (line.indexOf('data:') !== 0) return;
+              var ev;
+              try { ev = JSON.parse(line.slice(5).trim()); } catch (e) { return; }
+              if (ev.type === 'chat') {
+                S.chat = ev.chat;
+                try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
+                // 后端一开口就建好这段会话了：左栏立刻出现，不用等回复完
+                loadList();
+                return;
+              }
+              if (ev.type === 'stage') {
+                if (stageTxt) stageTxt.textContent = ev.text || '';
+                return;
+              }
+              if (ev.type === 'log') {
+                if (stageLog) stageLog.textContent = '· ' + String(ev.line || '').slice(0, 120);
+                return;
+              }
+              if (ev.type === 'delta') {
+                got += ev.text || '';
+                var b = ensureBubble();
+                b.querySelector('.body').textContent = got;
+                msgs.scrollTop = msgs.scrollHeight;
+                return;
+              }
+              if (ev.type === 'error') {
+                fail((ev.message || 'request failed') + (ev.hint ? '\n' + ev.hint : ''));
+                loadList();
+                return;
+              }
+              if (ev.type === 'done') {
+                var bb = ensureBubble();
+                var caret = bb.querySelector('.caret');
+                if (caret) caret.remove();
+                if (ev.meta) {
+                  var m = document.createElement('span');
+                  m.className = 'meta';
+                  m.textContent = ev.meta;
+                  bb.appendChild(m);
+                }
+                msgs.scrollTop = msgs.scrollHeight;
+                loadList();
+              }
+            });
+          }
+          return pump();
+        });
+      }
+      return pump();
+    }).catch(function(e){
+      fail((EN ? 'Request failed: ' : '请求失败：') + e);
+    }).then(function(){
+      if (stage.parentNode) stage.remove();
+      setBusy(false);
+    });
   }
 
   fetch('/factory/api/assistant/prompts').then(function(r){ return r.json(); }).then(function(d){
@@ -164,6 +359,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       chips.appendChild(b);
     });
   }).catch(function(){});
+
+  // 打开页面：接着上次那段会话
+  var last = null;
+  try { last = localStorage.getItem('autoloop.chat'); } catch (e) {}
+  loadList().then(function(rows){
+    if (!rows || !rows.length) { clearMsgs(); return; }
+    var pick = null;
+    for (var i = 0; i < rows.length; i++) if (rows[i].id === last) pick = rows[i];
+    openChat((pick || rows[0]).id);
+  });
 
   window.send = send;
 })();

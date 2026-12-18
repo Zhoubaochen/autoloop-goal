@@ -1330,7 +1330,7 @@ class FactoryService:
         return {"prompts": rounds}
 
     def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "",
-               timeout: int = 0) -> dict:
+               timeout: int = 0, on_line=None) -> dict:
         cancel = getattr(_TL, "cancel", None)
         if self._runner is not None:
             try:
@@ -1343,7 +1343,8 @@ class FactoryService:
         receipt = run_agent(cfg, prompt, cwd=cwd, timeout=int(timeout or self.timeout),
                             job_id=job_id, agent_type="Code",
                             cancel=cancel,
-                            capture_session=True, allow_repair=False)
+                            capture_session=True, allow_repair=False,
+                            on_line=on_line)
         return {
             "ok": bool(getattr(receipt, "ok", False)),
             "output": str(getattr(receipt, "output", "") or ""),

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
+import queue
+import threading
+import time
 from pathlib import Path
 
-from flask import Blueprint, current_app, jsonify, make_response, render_template, request
+from flask import (Blueprint, Response, current_app, jsonify, make_response,
+                   render_template, request, stream_with_context)
 
 from autoloop import __version__
 from autoloop import i18n
@@ -13,6 +18,7 @@ from autoloop.config import home_dir
 from autoloop.security import role_allows
 
 from . import msg_en
+from .chats import ChatStore
 from .service import FactoryError, FactoryService
 
 bp = Blueprint("factory", __name__, url_prefix="/factory")
@@ -522,6 +528,147 @@ def api_assistant():
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **result}))
+
+
+# ---------------- 会话记忆 ----------------
+# 聊天记录单独一个 sqlite（home/chat.sqlite3）：它跟工单事实没有一致性要求，
+# 混进 facts 只会让重放变慢；但关掉页面再回来，人说的话必须还在。
+def _chats() -> ChatStore:
+    key = "factory_chats"
+    if key not in current_app.extensions:
+        current_app.extensions[key] = ChatStore(home_dir() / "chat.sqlite3")
+    return current_app.extensions[key]
+
+
+@bp.get("/api/chats")
+def api_chats():
+    chats = _chats()
+    return jsonify(_tr_payload({"ok": True, "chats": chats.list(actor=_actor())}))
+
+
+@bp.post("/api/chats")
+def api_chat_create():
+    payload = request.get_json(silent=True) or {}
+    chat = _chats().create(title=str(payload.get("title") or ""),
+                           agent=str(payload.get("agent") or ""), actor=_actor())
+    return jsonify(_tr_payload({"ok": True, "chat": chat}))
+
+
+@bp.get("/api/chats/<cid>")
+def api_chat_get(cid: str):
+    chats = _chats()
+    chat = chats.get(cid)
+    if not chat:
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能是换了机器或已被删掉", 404))
+    return jsonify(_tr_payload({"ok": True, "chat": chat, "messages": chats.messages(cid)}))
+
+
+@bp.patch("/api/chats/<cid>")
+def api_chat_rename(cid: str):
+    payload = request.get_json(silent=True) or {}
+    ok = _chats().rename(cid, str(payload.get("title") or ""))
+    if not ok:
+        return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
+    return jsonify(_tr_payload({"ok": True, "chat": _chats().get(cid)}))
+
+
+@bp.delete("/api/chats/<cid>")
+def api_chat_delete(cid: str):
+    ok = _chats().delete(cid)
+    return jsonify(_tr_payload({"ok": bool(ok)}))
+
+
+# 回复已经拿全了，但一次性塞给页面就是「卡三十秒然后哗一下出现」。
+# 这里按小块推下去，页面边收边显示；阶段和 Agent 的原始输出行也一起推。
+_CHUNK = 24
+
+
+@bp.post("/api/assistant/stream")
+def api_assistant_stream():
+    """一句话操作（流式）：SSE 推进度、推回复分片，同时把这段对话记下来。"""
+    import os
+
+    from .assistant import handle
+
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get("text") or "").strip()
+    chats = _chats()
+    cid = str(payload.get("chat") or "").strip()
+    if not (cid and chats.exists(cid)):
+        cid = chats.create(agent=str(payload.get("agent") or ""), actor=_actor())["id"]
+    history = chats.history(cid)
+    if text:
+        chats.append(cid, "user", text)
+
+    actor = _actor()
+    env_rules = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") in {"1", "true", "yes"}
+    picked = payload.get("agent", None)
+    if picked is None:
+        use_agent, agent = (not env_rules), ""
+    else:
+        picked = str(picked).strip()
+        use_agent = bool(picked) and not env_rules
+        agent = picked
+
+    q: queue.Queue = queue.Queue()
+    app = current_app._get_current_object()
+    svc = _svc()
+
+    def emit(kind: str, data: dict) -> None:
+        item = {"type": kind}
+        item.update(data or {})
+        q.put(item)
+
+    def work() -> None:
+        try:
+            with app.app_context():
+                result = handle(svc, text,
+                                str(payload.get("project") or ""), actor=actor,
+                                use_agent=use_agent,
+                                ticket_id=str(payload.get("ticket") or ""),
+                                agent=agent, history=history, emit=emit)
+        except FactoryError as exc:
+            msg = str(exc)
+            hint = str(getattr(exc, "hint", "") or "")
+            chats.append(cid, "bot", msg, exc.code)
+            q.put({"type": "error", "message": msg, "hint": hint, "code": exc.code})
+            q.put(None)
+            return
+        except Exception as exc:  # noqa: BLE001
+            chats.append(cid, "bot", f"出错了：{exc}")
+            q.put({"type": "error", "message": f"出错了：{exc}"})
+            q.put(None)
+            return
+        reply = str(result.get("reply") or result.get("message") or "(no reply)")
+        acts = result.get("actions") or []
+        meta = " · ".join([x for x in [
+            ", ".join(f"{a.get('op')}{'（失败）' if a.get('ok') is False else ''}" for a in acts),
+            str(result.get("ticket") or ""), str(result.get("project") or "")] if x])
+        chats.append(cid, "bot", reply, meta)
+        # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
+        for i in range(0, len(reply), _CHUNK):
+            q.put({"type": "delta", "text": reply[i:i + _CHUNK]})
+            time.sleep(0.02)
+        q.put({"type": "done", "chat": cid, "meta": meta,
+               "ticket": result.get("ticket") or "", "project": result.get("project") or "",
+               "actions": acts, "refresh": bool(result.get("refresh")),
+               "_via": result.get("_via") or "", "_confirm": bool(result.get("_confirm"))})
+        q.put(None)
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def gen():
+        yield "data: " + json.dumps({"type": "chat", "chat": cid}, ensure_ascii=False) + "\n\n"
+        while True:
+            item = q.get()
+            if item is None:
+                break
+            yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+
+    resp = Response(stream_with_context(gen()), mimetype="text/event-stream")
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Accel-Buffering"] = "no"
+    return resp
 
 
 @bp.get("/api/chat-agents")

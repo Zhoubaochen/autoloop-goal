@@ -28,9 +28,11 @@ def test_factory_page_has_agent_picker():
 
 def test_chat_send_passes_agent():
     html = _factory_html()
-    line = [ln for ln in html.splitlines() if "/factory/api/assistant'" in ln][0]
-    assert "agent:" in line, "对话请求没带上 agent，后端只能按老逻辑自己猜"
-    assert "S.chatAgentDefault" in line, "没选过时要跟随配置里的默认 Agent"
+    # 0.22.44 起首页也走流式接口，找那一段调用
+    assert "streamAssistant({" in html
+    seg = html.split("streamAssistant({", 1)[1].split("},ev=>", 1)[0]
+    assert "agent:" in seg, "对话请求没带上 agent，后端只能按老逻辑自己猜"
+    assert "S.chatAgentDefault" in seg, "没选过时要跟随配置里的默认 Agent"
 
 
 def test_chat_page_has_agent_picker():
@@ -62,7 +64,7 @@ def test_assistant_rejects_unknown_agent():
 
 def test_handle_passes_agent_down():
     src = _src("assistant.py")
-    assert "_fix_project_id(svc, plan, raw, pid, ticket_id, actor, agent=agent)" in src
+    assert "_fix_project_id(svc, plan, raw, pid, ticket_id, actor, agent=agent" in src
 
 def test_loose_json_from_command_agents():
     """opencode 这类 CLI 会吐 {action:status,reply:ok}（键值都没引号）。"""
