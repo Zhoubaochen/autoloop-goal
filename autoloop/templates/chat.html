@@ -685,6 +685,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       bodyEl.textContent = msg;
       node.className = 'm bot bad';
       if (caret) caret.remove();
+      // 报错也是条消息，一样要能复制、能重试，不然出问题只能靠截图
+      attachActs(node, {id: '', content: msg});
       down();
     }
 

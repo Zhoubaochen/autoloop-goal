@@ -117,7 +117,7 @@ def test_handle_emits_stage_and_passes_history(monkeypatch):
             on_line("> build · deepseek")
         return {"action": "status", "reply": "在跑"}
 
-    def fake_exec(svc, act, raw, args, pid, actor, ticket_id=""):
+    def fake_exec(svc, act, raw, args, pid, actor, ticket_id="", scope=""):
         return {"reply": "有两个在跑", "actions": [{"op": "status", "ok": True}],
                 "refresh": False}
 

@@ -524,7 +524,7 @@ def api_assistant():
         result = handle(_svc(), payload.get("text") or "",
                         payload.get("project") or "", actor=_actor(),
                         use_agent=use_agent, ticket_id=payload.get("ticket") or "",
-                        agent=agent)
+                        agent=agent, scope=str(payload.get("chat") or ""))
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **result}))
@@ -693,7 +693,7 @@ def api_assistant_stream():
                                 str(payload.get("project") or ""), actor=actor,
                                 use_agent=use_agent,
                                 ticket_id=str(payload.get("ticket") or ""),
-                                agent=agent, history=history, emit=emit)
+                                agent=agent, history=history, emit=emit, scope=cid)
         except FactoryError as exc:
             msg = str(exc)
             hint = str(getattr(exc, "hint", "") or "")
