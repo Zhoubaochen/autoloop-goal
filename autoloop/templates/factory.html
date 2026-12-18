@@ -48,18 +48,24 @@
 .fx-tid{display:block;margin-top:2px;font-size:12px;color:var(--muted);font-family:"Fragment Mono",monospace}
 .fx-src{font:11.5px "Fragment Mono",monospace;color:var(--muted);white-space:nowrap}
 .fx-src.issue{color:var(--blue-deep)}
-.fx-iss{padding:0}
-.fx-iss .row{display:flex;gap:10px;align-items:flex-start;padding:11px 20px;border-bottom:1px solid var(--line);cursor:pointer;font-size:13px}
+.fx-iss{padding:0;overflow-x:hidden}
+.fx-iss .row{display:grid;grid-template-columns:44px minmax(0,1fr) 22px;gap:10px;align-items:start;padding:11px 20px;border-bottom:1px solid var(--line);cursor:pointer;font-size:13px}
 .fx-iss .row:hover{background:#FAFBFC}
 .fx-iss .row.on{background:var(--blue-soft)}
 .fx-iss .row.done{cursor:default;color:var(--muted);background:var(--surface)}
-.fx-iss .n{flex:none;width:42px;font:12px "Fragment Mono",monospace;color:var(--muted);padding-top:1px}
-.fx-iss .t{flex:1;min-width:0}
+.fx-iss .n{font:12px "Fragment Mono",monospace;color:var(--muted);padding-top:1px}
+.fx-iss .t{min-width:0}
 .fx-iss .t b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fx-iss .t .m{display:block;margin-top:3px;font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fx-iss .r{flex:none;font-size:12.5px;color:var(--muted);padding-top:1px}
-.fx-iss .r.on{color:var(--blue-deep)}
+.fx-iss .r{display:flex;justify-content:flex-end;padding-top:1px}
+.fx-iss .box{width:16px;height:16px;border:1px solid var(--line-strong);border-radius:3px;background:#fff;display:flex;align-items:center;justify-content:center;color:transparent;font-size:11px;line-height:1}
+.fx-iss .box svg{display:block}
+.fx-iss .row:hover .box{border-color:var(--blue)}
+.fx-iss .row.on .box{border-color:var(--blue);background:var(--blue);color:#fff}
+.fx-iss .r.done{font-size:12px;color:var(--muted);white-space:nowrap;align-items:center;height:16px}
 .fx-sheet .sf-note{flex:1;align-self:center;font-size:12.5px;color:var(--muted)}
+/* 弹层里点不了的按钮要看得出来点不了，否则人以为坏了 */
+.fx-sheet .btn:disabled{opacity:.45;cursor:not-allowed}
 .fx-tag{display:inline-block;font-size:11.5px;padding:2px 8px;border:1px solid var(--line-strong);border-radius:2px;color:var(--muted);background:var(--surface);white-space:nowrap;line-height:1.6}
 .fx-tag.green{border-color:#C8DCC2;background:#F1F8EF;color:var(--ok)}
 .fx-tag.blue{border-color:#C7D8FF;background:#EEF3FF;color:var(--blue-deep)}
@@ -186,7 +192,7 @@
 .fx-err p{margin:0 0 4px;font-size:13px;color:#5A4038}
 .fx-err .nx{margin-top:6px;color:var(--ink)}
 .fx-sheet-wrap{position:fixed;inset:0;background:rgba(31,35,41,.32);display:flex;align-items:flex-start;justify-content:center;padding:64px 20px;z-index:40}
-.fx-sheet{width:620px;max-width:100%;background:var(--surface);border:1px solid var(--line-strong);border-radius:2px}
+.fx-sheet{width:620px;max-width:100%;background:var(--surface);border:1px solid var(--line-strong);border-radius:2px;overflow:hidden}
 .fx-sheet .sh{padding:16px 20px 12px;border-bottom:1px solid var(--line)}
 .fx-sheet .sh h2{margin:0;font-size:17px;font-weight:600}
 .fx-sheet .sub{margin-top:4px;font:11.5px "Fragment Mono",monospace;color:var(--muted)}
@@ -572,6 +578,8 @@ function sheetSig(){
     S.outRound||0,S.outName||'',
     (S.promptRounds||[]).length,(S.outRounds||[]).length,
     (S.issues||[]).map(x=>(x.id||'')+':'+(x.status||'')).join(','),
+    /* 勾选了哪几条也要算进签名，否则勾了不重绘：看着像点不动 */
+    (S.issuePick||[]).join(','), S.issueState||'',
     (S.prechecks||[]).map(r=>r.ok?'1':'0').join(''),
     S.gateAttempt||0,S.gateCheck||'',
     S.gateLog?('log'+String((S.gateLog||{}).text||'').length):'',
@@ -1783,12 +1791,13 @@ function renderIssueSheet(){
   const rows=S.issues;
   const list=rows===null?`<div class="fx-empty">${T('读取中','Loading')}</div>`
     :rows.length?`<div class="fx-iss" style="max-height:54vh;overflow:auto">`+rows.map(x=>{
-      const done=!!x.ticket,on=S.issuePick.includes(x.number);
+      const num=String(x.number==null?'':x.number).trim().replace(/[^A-Za-z0-9_\-]/g,'');
+      const done=!!x.ticket,on=S.issuePick.includes(num);
       const first=String(x.body||'').split('\n').find(l=>l.trim())||'—';
-      return `<div class="row ${done?'done':''} ${on?'on':''}" ${done?'':`onclick="toggleIssue(${x.number})"`}>
-        <div class="n">#${x.number}</div>
+      return `<div class="row ${done?'done':''} ${on?'on':''}" data-n="${num}" ${done?'':`onclick="toggleIssue(this.dataset.n)"`}>
+        <div class="n">#${esc(String(x.number==null?'':x.number))}</div>
         <div class="t"><b>${esc(x.title)}</b><span class="m">${esc(first.slice(0,96))}</span></div>
-        <div class="r ${done||on?'on':''}">${done?T('已导入','imported'):(on?T('已选','picked'):T('选','pick'))}</div></div>`;
+        <div class="r ${done?'done':''}">${done?T('已导入','imported'):`<span class="box">${on?'<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>':''}</span>`}</div></div>`;
     }).join('')+`</div>`
     :`<div class="fx-empty">${T('这里没有 issue','No issues here')}</div>`;
   return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeSheet()"><div class="fx-sheet" style="width:680px">
@@ -1799,9 +1808,9 @@ function renderIssueSheet(){
       </div></div>
     ${S.issueErr?errorBlock(S.issueErr.code,S.issueErr.message,S.issueErr.hint):''}
     ${list}
-    <div class="sf"><span class="sf-note">${S.issuePick.length?S.issuePick.length+' '+T('条已选','picked'):''}</span>
+    <div class="sf"><span class="sf-note">${rows&&rows.length?(S.issuePick.length?S.issuePick.length+' '+T('条已选','picked'):T('点一行勾上要导入的 issue','Tick the issues to import')):''}</span>
       <button class="btn" type="button" onclick="closeSheet()">${T('取消','Cancel')}</button>
-      <button class="btn primary" type="button" onclick="importIssues()" ${S.issuePick.length?'':'disabled'}>${T('导入','Import')}</button></div>
+      <button class="btn primary" type="button" onclick="importIssues()" ${S.issuePick.length?'':'disabled'}>${S.issuePick.length?T('导入 '+S.issuePick.length+' 条','Import '+S.issuePick.length):T('导入','Import')}</button></div>
   </div></div>`;
 }
 function importIssues(){
