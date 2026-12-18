@@ -1004,7 +1004,11 @@ function renderWsBox(){
   const box=$('pWsBox'); if(!box)return;
   if(!(S.ws||[]).length){
     box.innerHTML='<div style="padding:10px 0;font-size:12.5px;color:var(--muted)">'
-      +T('还没识别到工程。填好仓库路径点「识别工程」，或者直接在上面手写门禁检查。','No workspace yet. Fill the repo path and hit Scan, or just write checks above.')+'</div>';
+      +(S.wsNote
+        ? '<div style="color:var(--amber,#b58105);margin-bottom:4px">'+esc(S.wsNote)+'</div>'
+        : '')
+      +T('没识别到工程，工单就只能按整仓跑、门禁用下面手写的那几条。','No workspace found: tickets run against the whole repo and use the checks written above.')
+      +'</div>';
     return;
   }
   const rows=S.ws.map((w,i)=>`<tr>
@@ -1026,6 +1030,7 @@ function scanWorkspaces(btn){
   api('/factory/api/detect-workspaces',{method:'POST',body:JSON.stringify({repo})})
     .then(d=>{
       S.ws=(d.workspaces||[]).map(w=>({...w,useChecks:true}));
+      S.wsNote=(d.notes||[]).join('；');
       renderWsBox();
       const box=$('pChecks');
       if(box&&!box.value.trim()&&(d.checks||[]).length){
@@ -1033,7 +1038,7 @@ function scanWorkspaces(btn){
       }
       toast((d.workspaces||[]).length
         ?T('识别到 '+d.workspaces.length+' 个工程','Found '+d.workspaces.length+' workspace(s)')
-        :T('没识别到工程，手写检查也行','No workspace found, write checks manually'));
+        :(S.wsNote||T('没识别到工程','No workspace found')));
       done();
     })
     .catch(e=>{done();sayErr(e);});
@@ -1953,6 +1958,8 @@ function loadProject(){
   return api('/factory/api/projects/'+encodeURIComponent(S.pid)).then(d=>{
     S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;S.loading.projects=false;
     trackStatus(S.tickets);
+    /* 表单开着的时候别重排页面：重绘会把正在填的表单关掉，填到一半就没了 */
+    if(!$('projForm').hidden || !$('ticketForm').hidden)return;
     // 看板每 3 秒拉一次，数据没变就不重绘：重绘会打断选中/滚动，也白费 CPU
     const sig=dashSig();
     if(S.view==='dash'&&sig===S._sig)return;
@@ -2100,7 +2107,7 @@ function openProjForm(){
     $('pReview').value=p.requireReview===false?'0':'1';$('pHumanReview').value=p.requireHumanReview?'1':'0';
     $('pChecks').value=(p.checks||[]).map(c=>`${c.cmd||''}|${c.target||'退出码 0'}`).join('\n');
     $('pRefPaths').value=(p.refPaths||[]).join(', ');$('pRefNote').value=p.refNote||'';
-    S.ws=(p.workspaces||[]).map(w=>({...w,useChecks:(w.checks||[]).length>0}));}
+    S.ws=(p.workspaces||[]).map(w=>({...w,useChecks:(w.checks||[]).length>0}));S.wsNote='';}
   else {$('pId').value='';$('pId').disabled=false;$('pName').value='';$('pRepo').value='';$('pBase').value='';
     $('pAgent').value='';$('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';
     $('pRefPaths').value='';$('pRefNote').value='';

@@ -180,6 +180,99 @@ def _node_workspace(repo: Path, pkg: Path) -> dict:
     }
 
 
+def _py_meta(manifest: Path) -> dict:
+    """读 pyproject.toml / setup.py 里的名字，读不出来就用目录名。"""
+    name = ""
+    text = ""
+    try:
+        text = manifest.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        pass
+    if manifest.name == "pyproject.toml" and text:
+        data = None
+        try:
+            import tomllib  # py3.11+
+            data = tomllib.loads(text)
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            name = str(((data.get("project") or {}).get("name")) or "").strip()
+            if not name:
+                name = str(((data.get("tool") or {}).get("poetry") or {}).get("name") or "").strip()
+        if not name:
+            m = re.search(r'^name\s*=\s*"([^"]+)"', text, re.M)
+            name = m.group(1) if m else ""
+    elif manifest.name == "setup.py" and text:
+        m = re.search(r"""name\s*=\s*['"]([^'"]+)['"]""", text)
+        name = m.group(1) if m else ""
+    return {"name": name or manifest.parent.name}
+
+
+def _py_workspace(repo: Path, manifest: Path) -> dict:
+    """Python 工程：有 __main__.py 才算能起服务，其余按库处理。"""
+    rel = manifest.parent.relative_to(repo).as_posix()
+    workdir = manifest.parent
+    meta = _py_meta(manifest)
+    run_cmd = ""
+    kind = "lib"
+    main_pkg = ""
+    if manifest.name == "pyproject.toml" or manifest.name == "setup.py":
+        for entry in sorted(workdir.glob("*/__main__.py")) + sorted(workdir.glob("__main__.py")):
+            main_pkg = entry.parent.name if entry.parent != workdir else workdir.name
+            break
+    if main_pkg:
+        kind = "service"
+        run_cmd = f"python -m {main_pkg}"
+    checks = []
+    if (workdir / "tests").is_dir() or (workdir / "test").is_dir():
+        checks.append({"id": "C1", "type": "command",
+                       "cmd": "python -m pytest -q", "target": "退出码 0"})
+    return {
+        "path": rel or ".",
+        "name": meta["name"],
+        "kind": kind,
+        "stack": "python",
+        "runCmd": run_cmd,
+        "port": 0,
+        "checks": checks,
+        "dependsOn": [],
+        "source": "rule",
+    }
+
+
+def _bare_python(root: Path) -> dict | None:
+    """没有清单文件的裸 Python 仓：requirements.txt 或根下带 __init__.py 的包目录。
+
+    这种仓没有「可起的服务」概念，只给一条 pytest 门禁，启动命令留空让人填。
+    """
+    has_req = (root / "requirements.txt").is_file()
+    pkg = None
+    try:
+        for child in sorted(root.iterdir()):
+            if child.is_dir() and (child / "__init__.py").is_file():
+                pkg = child.name
+                break
+    except OSError:
+        pass
+    if not (has_req or pkg):
+        return None
+    checks = []
+    if (root / "tests").is_dir() or (root / "test").is_dir():
+        checks.append({"id": "C1", "type": "command",
+                       "cmd": "python -m pytest -q", "target": "退出码 0"})
+    return {
+        "path": ".",
+        "name": root.name,
+        "kind": "lib",
+        "stack": "python",
+        "runCmd": "",
+        "port": 0,
+        "checks": checks,
+        "dependsOn": [],
+        "source": "rule",
+    }
+
+
 def _walk(repo: Path) -> list[Path]:
     """找出所有工程清单文件，深度和数量都设上限，别把大仓扫穿。"""
     found: list[Path] = []
@@ -190,11 +283,15 @@ def _walk(repo: Path) -> list[Path]:
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
         if depth >= MAX_DEPTH:
             dirs[:] = []
-        for name in ("pom.xml", "package.json"):
-            if name in files:
-                found.append(root_path / name)
-                if len(found) >= MAX_POMS:
-                    return found
+        for name in ("pom.xml", "package.json", "pyproject.toml", "setup.py"):
+            if name not in files:
+                continue
+            # 一个目录里有 pyproject.toml 就不再拿 setup.py 重复算一个工程
+            if name == "setup.py" and "pyproject.toml" in files:
+                continue
+            found.append(root_path / name)
+            if len(found) >= MAX_POMS:
+                return found
     return found
 
 
@@ -274,7 +371,10 @@ def detect(repo: str, limit: int = MAX_POMS) -> dict:
             pkg = path.parent
             if any(part in SKIP_DIRS for part in pkg.relative_to(root).parts):
                 continue
-            item = _node_workspace(root, path)
+            if path.name in {"pyproject.toml", "setup.py"}:
+                item = _py_workspace(root, path)
+            else:
+                item = _node_workspace(root, path)
             if item["path"] == ".":
                 item["path"] = "."
             items.append(item)
@@ -286,7 +386,14 @@ def detect(repo: str, limit: int = MAX_POMS) -> dict:
         it.pop("modules", None)
     order = build_order(items)
     if not items:
-        notes.append("没找到工程（pom.xml / package.json 都没有）")
+        bare = _bare_python(root)
+        if bare:
+            items = [bare]
+            order = [bare["path"]]
+            notes.append("没有工程清单，按根目录的 Python 仓处理（requirements.txt / 包目录）")
+        else:
+            notes.append(f"扫了 {MAX_DEPTH} 层目录，没有 pom.xml、package.json、pyproject.toml、setup.py"
+                         f"（跳过 .git、node_modules 这类目录）")
     return {"workspaces": items, "order": order, "notes": notes}
 
 
@@ -308,6 +415,8 @@ def checks_for(items: list[dict]) -> list[dict]:
     for it in items:
         for check in it.get("checks") or []:
             cid = f"{it['path']}::{check.get('id') or 'C1'}".replace("/", "-")
+            if it["path"] in {".", ""}:
+                cid = check.get("id") or "C1"
             out.append({"id": cid, "type": check.get("type") or "command",
                         "cmd": check.get("cmd") or "", "target": check.get("target") or "退出码 0"})
     return out

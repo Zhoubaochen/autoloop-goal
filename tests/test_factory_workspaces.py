@@ -110,3 +110,58 @@ def test_ref_paths_normalised(tmp_path):
     assert _normalise_refs(["a", "a", "b"]) == ["a", "b"]
     assert _normalise_refs(None) == []
     assert len(_normalise_refs([f"d{i}" for i in range(40)])) == 20
+
+
+def _pyproject(name: str) -> str:
+    return f'[project]\nname = "{name}"\nversion = "0.1.0"\n'
+
+
+def test_python_pyproject_workspace(tmp_path):
+    repo = tmp_path / "repo"
+    _write(repo / "svc/pyproject.toml", _pyproject("svc-api"))
+    _write(repo / "svc/svc_api/__init__.py", "")
+    _write(repo / "svc/svc_api/__main__.py", "print(1)\n")
+    _write(repo / "svc/tests/test_x.py", "")
+    got = workspaces.detect(str(repo))
+    assert [w["path"] for w in got["workspaces"]] == ["svc"]
+    w = got["workspaces"][0]
+    assert w["stack"] == "python" and w["name"] == "svc-api"
+    assert w["kind"] == "service" and w["runCmd"] == "python -m svc_api"
+    assert [c["cmd"] for c in w["checks"]] == ["python -m pytest -q"]
+
+
+def test_python_pyproject_without_main_is_lib(tmp_path):
+    repo = tmp_path / "repo"
+    _write(repo / "lib/pyproject.toml", _pyproject("mylib"))
+    got = workspaces.detect(str(repo))
+    w = got["workspaces"][0]
+    assert w["kind"] == "lib" and w["runCmd"] == ""
+
+
+def test_setup_py_ignored_when_pyproject_present(tmp_path):
+    repo = tmp_path / "repo"
+    _write(repo / "a/pyproject.toml", _pyproject("a"))
+    _write(repo / "a/setup.py", "setup(name='a')\n")
+    got = workspaces.detect(str(repo))
+    assert [w["path"] for w in got["workspaces"]] == ["a"]
+
+
+def test_bare_python_repo_falls_back_to_root(tmp_path):
+    repo = tmp_path / "repo"
+    _write(repo / "requirements.txt", "flask\n")
+    _write(repo / "pkg/__init__.py", "")
+    _write(repo / "tests/test_a.py", "")
+    got = workspaces.detect(str(repo))
+    assert [w["path"] for w in got["workspaces"]] == ["."]
+    w = got["workspaces"][0]
+    assert w["stack"] == "python" and w["runCmd"] == ""
+    assert [c["cmd"] for c in w["checks"]] == ["python -m pytest -q"]
+    assert [c["id"] for c in workspaces.checks_for(got["workspaces"])] == ["C1"]
+
+
+def test_empty_repo_explains_what_it_looked_for(tmp_path):
+    repo = tmp_path / "repo"
+    _write(repo / "README.md", "hi\n")
+    got = workspaces.detect(str(repo))
+    assert got["workspaces"] == []
+    assert "pyproject.toml" in got["notes"][0] and "package.json" in got["notes"][0]
