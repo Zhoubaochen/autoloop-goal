@@ -584,8 +584,10 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             # 删除要先问人确认：这一句只说明「要删什么」，不能把 Agent 的「我这就删」拼接上去
             return res
         said = _strip_meta(_strip_chatter(str(plan.get("reply") or "")))
-        # 目标和自动化这两类，回复本身就是结论；Agent 那句「我来列出…」只会把结果盖住
-        if said and act not in lab.GOAL_RULES_ACTS and said not in res["reply"]:
+        # 目标和自动化这两类，回复本身就是结论；Agent 那句「我来列出…」只会把结果盖住。
+        # projects_list 同理：清单第一行就说清有几个了，再来一句「目前有 2 个项目」就是重复。
+        if said and act not in lab.GOAL_RULES_ACTS and act != "projects_list" \
+                and said not in res["reply"]:
             res["reply"] = said + "\n" + res["reply"]
         return res
     act = detect(raw)
