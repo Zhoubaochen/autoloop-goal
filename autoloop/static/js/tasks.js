@@ -1247,7 +1247,9 @@ async function loadAbout(){
     const set = (id, text) => { const e = document.getElementById(id); if(e) e.textContent = text; };
     set('footVer', 'v' + (d.version || '-'));
     set('footHome', d.home || '-');
-    set('footAgents', (d.agents && d.agents.length) ? d.agents.join(' / ') : '（未配置）');
+    // 页脚也会出现在英文界面，这里走 window.t，别把中文写死
+    set('footAgents', (d.agents && d.agents.length) ? d.agents.join(' / ')
+      : (window.t ? window.t('（未配置）', '(not set)') : '（未配置）'));
   }catch(e){}
 }
 

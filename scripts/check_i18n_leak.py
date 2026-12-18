@@ -10,7 +10,10 @@
 3. 出现汉字就算残留，逐行打出来，退出码 1。
 
 用法：
-    python3 scripts/check_i18n_leak.py [--limit 40] [--keep]
+    python3 scripts/check_i18n_leak.py [--limit 40] [--keep] [--lang en|zh]
+
+不带 --lang 时两件事都做：先英文界面扫残留（0 处才过），再中文界面验关键文案还在
+（防止为了去中文把中文界面改坏）。两段任一失败退出码 1。
 """
 from __future__ import annotations
 
@@ -30,6 +33,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CJK = re.compile("[\u4e00-\u9fff]")
 CHROMIUM = "/usr/local/bin/chromium"
+# 中文界面必须还在的串：英文模式下被修掉的这几处，中文侧不能跟着丢
+ZH_MUST = ["需求分析", "次", "还没有目标", "未配置"]
 
 
 def _free_port() -> int:
@@ -90,30 +95,44 @@ def _start_hub(home: Path, port: int) -> subprocess.Popen:
     return proc
 
 
-def _scan(port: int, pages: list[str], limit: int) -> list[str]:
+def _scan_lines(port: int, pages: list[str], limit: int = 0) -> list[str]:
+    """抓这些页面的可见文本，一行一条，带页面前缀。limit<=0 表示不截断。"""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
         raise SystemExit("没装 playwright，跑不了真浏览器检查：pip install playwright")
-    found: list[str] = []
+    lines: list[str] = []
     with sync_playwright() as p:
         kwargs = {"headless": True}
         if Path(CHROMIUM).exists():
             kwargs["executable_path"] = CHROMIUM
         browser = p.chromium.launch(**kwargs)
         page = browser.new_page(viewport={"width": 1600, "height": 1200})
-        for path in pages:
-            page.goto("http://127.0.0.1:%d%s" % (port, path), wait_until="networkidle")
-            page.wait_for_timeout(1200)
-            text = page.inner_text("body")
-            for line in text.splitlines():
-                line = line.strip()
-                if line and CJK.search(line):
-                    found.append("%s → %s" % (path, line[:120]))
-                    if len(found) >= limit:
-                        browser.close()
-                        return found
-        browser.close()
+        try:
+            for path in pages:
+                page.goto("http://127.0.0.1:%d%s" % (port, path), wait_until="networkidle")
+                page.wait_for_timeout(1200)
+                text = page.inner_text("body")
+                for line in text.splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    lines.append("%s → %s" % (path, line))
+                    if limit and len(lines) >= limit:
+                        return lines
+        finally:
+            browser.close()
+    return lines
+
+
+def _scan(port: int, pages: list[str], limit: int) -> list[str]:
+    """兼容老口径：只返回含汉字的行。"""
+    found: list[str] = []
+    for line in _scan_lines(port, pages, 0):
+        if CJK.search(line):
+            found.append(line[:200])
+            if limit and len(found) >= limit:
+                break
     return found
 
 
@@ -121,14 +140,28 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=40)
     ap.add_argument("--keep", action="store_true", help="留着临时目录方便排查")
+    ap.add_argument("--lang", choices=["en", "zh"], default="",
+                    help="只跑一种语言；不给就两种都跑")
     args = ap.parse_args(argv)
+
+    langs = [args.lang] if args.lang else ["en", "zh"]
+    failed = 0
+    if "en" in langs:
+        failed |= _check_en(args)
+    if "zh" in langs:
+        failed |= _check_zh(args)
+    return failed
+
+
+def _run_hub(language: str, limit: int, keep: bool):
+    """起一个隔离 hub，收页面文本。返回 (文案行, 临时目录)。"""
 
     tmp = Path(tempfile.mkdtemp(prefix="al-i18n-"))
     home = tmp / "home"
     home.mkdir()
     port = _free_port()
     (home / "config.json").write_text(json.dumps({
-        "language": "en",
+        "language": language,
         "hub": {"host": "127.0.0.1", "port": port},
         "agents": {}, "channels": {}, "notify": [],
     }, ensure_ascii=False), encoding="utf-8")
@@ -148,7 +181,7 @@ def main(argv=None) -> int:
             "acceptance": ["pass"],
         })["ticket"]["id"]
         pages = ["/factory/", "/factory/#/p/%s" % pid, "/factory/#/p/%s/t/%s" % (pid, tid), "/"]
-        leaks = _scan(port, pages, args.limit)
+        lines = _scan_lines(port, pages, limit)
     finally:
         proc.terminate()
         try:
@@ -156,17 +189,34 @@ def main(argv=None) -> int:
         except subprocess.TimeoutExpired:
             proc.kill()
 
-    if args.keep:
+    if keep:
         print("临时目录：%s" % tmp)
     else:
         shutil.rmtree(tmp, ignore_errors=True)
+    return lines, tmp
 
+
+def _check_en(args) -> int:
+    lines, _ = _run_hub("en", args.limit, args.keep)
+    leaks = [l for l in lines if CJK.search(l)]
     if leaks:
         print("英文界面还有 %d 处中文：" % len(leaks))
         for line in leaks:
             print("  " + line)
         return 1
     print("英文界面没有中文残留。")
+    return 0
+
+
+def _check_zh(args) -> int:
+    lines, _ = _run_hub("zh", 0, args.keep)
+    text = "\n".join(lines)
+    missing = [k for k in ZH_MUST if k not in text]
+    if missing:
+        print("中文界面丢了这些文案：%s" % "、".join(missing))
+        print("页面文本前 800 字：\n" + text[:800])
+        return 1
+    print("中文界面关键文案都在：%s" % "、".join(ZH_MUST))
     return 0
 
 

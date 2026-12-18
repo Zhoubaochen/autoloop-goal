@@ -444,6 +444,8 @@ function $(id){return document.getElementById(id);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));}
 function en(){return !!(window.AutoLoopI18n&&window.AutoLoopI18n.lang==='en');}
 function T(zh,x){return window.t?window.t(zh,x):zh;}
+/* 允许英文侧是空串：T(zh,'') 会回落中文，拼接单位时必须用这个 */
+function K(zh,x){return en()?(x||''):zh;}
 function L(s){return en()?(LABEL_EN[s]||LABEL[s]||s):(LABEL[s]||s);}
 function who(id){const u=(S.users||[]).find(x=>x.id===id);return u?u.name:(id||T('本地','Local'));}
 function api(path,opt){
@@ -814,7 +816,7 @@ function filterTickets(v){S.q=(v||'').trim().toLowerCase();if(S.view==='dash')re
 function stageName(k,en_){
   const s=STAGES.find(x=>x.k===k);
   if(!s)return k||'';
-  return en_?s.en:s.zh;
+  return (en_===undefined?en():en_)?s.en:s.zh;
 }
 /* 项目要求他人复核时，测试通过也只是「等你复核批准」，不是「等你合并」 */
 function needHumanReview(t,p){
@@ -929,7 +931,7 @@ function renderTicket(){
       <h1>${esc(t.title||'')}</h1>
       <div class="fx-net"><span>${esc(netLine({...t,attemptsDetail:ats}))}</span>
       ${issueLine(t)}
-      ${last.commit?`<span>· ${T('第','round ')}${last.attempt}${T(' 次','')}</span>`:''}
+      ${last.commit?`<span>· ${T('第','round ')}${last.attempt}${K(' 次','')}</span>`:''}
       ${t.human_review&&t.human_review.reviewer?`<span>· ${esc(who(t.human_review.reviewer))} ${t.human_review.decision==='approve'?T('已批准','approved'):T('已打回','changes requested')}</span>`:''}
       <a href="#diff" onclick="jumpDiff();return false;">${T('看 diff →','See diff →')}</a></div>
       ${workLine(t)}
@@ -951,7 +953,7 @@ function renderTicket(){
   <div class="fx-cols">
     <div class="fx-card" id="rounds"><div class="fx-ch"><h2>${T('轮次','Attempts')}${scope==='*'?'':` · ${esc(stageName(scope))}`}</h2>
       <span style="font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:center">
-        <span>${rows.length}/${ats.length} ${T('次','')}</span>
+        <span>${rows.length}/${ats.length}${K(' 次','')}</span>
         ${ats.length?`<a href="#" onclick="toggleScope('${esc(scope)}');return false;" style="font-size:12px;color:var(--blue);text-decoration:none">${scope==='*'?T('只看本段','This stage'):T('看全部','All')}</a>`:''}</span></div>
       ${rows.length?rows.slice().reverse().map(a=>renderAttempt(a,t,p,ats)).join(''):`<div class="fx-empty">${ats.length?T('这一段还没跑过。','Nothing in this stage yet.'):T('还没跑过。','Not run yet.')}
         ${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="runAttempt('${esc(t.id)}',this)">${T('从'+stageName(t.stage||'analysis',false)+'开始跑','Start '+stageName(t.stage||'analysis',true))}</button>`:''}</div>`}
