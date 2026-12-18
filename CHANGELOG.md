@@ -1,3 +1,11 @@
+## 0.22.43 — 概览页不再被裁
+
+概览页是 iframe 套首页看板，高度原来写死 `calc(100vh - 240px)`：底部「状态分布 / 按任务 / 最近执行」全被裁掉，iframe 里还重复长出一个「工作区 / 证据台 + 概览」页头，而且它抢了默认 tab。
+
+- 默认 tab 回到「系统参数」，概览只在点进去时加载。
+- iframe 高度跟着内容走：`fitOverview()` 读同源文档的 `scrollHeight` 设高度，`resize` 和 iframe `load` 都会再量一次；切到概览 tab 时补量两拍（`loading="lazy"` 的 iframe 在隐藏状态下 load 早触发过，不补量就永远停在初始 600px）。
+- embed 模式补 `body.embed .hd{display:none}`：iframe 内不再重复页头，上边距归零，看板不再被挤。
+- 实测：iframe 1403px = 文档 1403px，截图见 `admin_overview3.png`。
 ## 0.22.42 — opencode 也能当对话 Agent
 
 - 下拉里加了 `opencode（本机 CLI）`：`cmd.exe /c opencode.cmd run {prompt}`，实测一句 7 秒回来了。
@@ -3357,4 +3365,5 @@ README 里明确写着「Windows 部署（v0.4.0 起支持）」。这一版把�
 - 各版本代码：本机 `agent-autoloop-py`（0.1.0）、`agent-autoloop-py-v0.4.3`（0.4.3）、`agent-autoloop-py-v0.5.1/`（内容为 0.5.2）；云端 `agent-autoloop-py/`（0.4.3）、`agent-autoloop-py-v0.5.2/`（0.5.2）。
 - 访问控制细节：`SECURITY-AUDIT-0.4.8.md` 的「〇、处理状态」表（每项修在哪个版本）+ `security.py` / `sessions.py` / `ratelimit.py` / `visits.py` 的常量。
 - 交付前回归：`bash tests/run_all.sh`（单元 + 14 项冒烟，含真等 cron 到点、真 kill -9 重启）。
+
 

@@ -11,8 +11,12 @@
 {% if embed %}<style>
 body.embed .side{display:none}
 body.embed .layout{display:block}
-body.embed .main{margin-left:0;padding-left:0}
 body.embed .topbar{display:none}
+/* 嵌到系统参数里时，外层已经有标题和操作按钮，这里不要再来一层 */
+body.embed .hd{display:none}
+body.embed .main{margin-left:0;padding:14px 14px 2px}
+body.embed .dash-top .quick{display:none}
+body.embed{background:#fff}
 </style>{% endif %}
 </head>
 <body{% if embed %} class="embed"{% endif %}>
