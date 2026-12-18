@@ -13,6 +13,8 @@ import json
 import os
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import threading
 import time
@@ -706,6 +708,200 @@ class FactoryService:
                                "items": files})
         return {"outputs": rounds}
 
+    # ---------------- 起服务：改完在这儿跑一下 ----------------
+    # 进程只活在当前服务进程里（页面就是入口，重启就没了），满足「改完点开看看」，
+    # 不做通用进程托管——那会退化成半个 IDE。
+    _RUNS: dict[str, dict] = {}
+    _RUNS_LOCK = threading.Lock()
+    RUN_IDLE_SEC = 1800
+    RUN_TAIL = 200
+
+    @staticmethod
+    def _port_free(port: int) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind(("127.0.0.1", int(port)))
+            except OSError:
+                return False
+        return True
+
+    @staticmethod
+    def _port_open(port: int) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.4)
+            return sock.connect_ex(("127.0.0.1", int(port))) == 0
+
+    @staticmethod
+    def _port_from_log(text: str, want: int) -> int:
+        """从日志里认出进程真正监听的端口。
+
+        端口是靠环境变量给的，但命令不一定会用（`python -m http.server` 就不看
+        PORT）；日志里的端口才是真的，认出来才能给出能点开的地址。
+        """
+        pats = [r"Tomcat started on port\(s\)?:\s*(\d+)",
+                r"Serving HTTP on \S+ port (\d+)",
+                r"Listening on[^\n]*?:(\d+)",
+                r"https?://[\w.]+:(\d+)",
+                r"port[=: ](\d{2,5})"]
+        for pat in pats:
+            found = re.findall(pat, text)
+            if found:
+                port = _int(found[-1])
+                if 1 < port < 65536:
+                    return port
+        return want
+
+    def _run_dir(self, pid: str, tid: str) -> Path:
+        return self.store.project_dir(pid) / "tickets" / str(tid) / "run"
+
+    def _run_target(self, pid: str, tid: str) -> dict:
+        """这条工单要起哪个服务：工单指定了工程就用它，没指定就挑第一个能起的。"""
+        from . import workspaces as ws
+
+        project = self.store.load_project(pid)
+        ticket = self.store.load_ticket(pid, tid)
+        if not project or not ticket:
+            raise _err("ticket_missing", "工单不存在", "刷新列表后再试", 404)
+        items = project.get("workspaces") or []
+        item = self._ticket_ws(project, ticket) or ws.run_for(items, "")
+        if not item or not item.get("runCmd"):
+            raise _err("no_run_cmd", "这个工程没配启动命令，起不了服务",
+                       "在项目设置里给工程补一条启动命令（比如 mvn spring-boot:run）")
+        return {"project": project, "ticket": ticket, "ws": item,
+                "cmd": str(item.get("runCmd") or ""), "port": _int(item.get("port"))}
+
+    def run_start(self, pid: str, tid: str, actor: str = "local") -> dict:
+        """起服务：端口被占就往后找，找到能用的再起。"""
+        with self._RUNS_LOCK:
+            cur = self._RUNS.get(f"{pid}/{tid}")
+            if cur and cur["proc"].poll() is None:
+                return self.run_status(pid, tid)
+        target = self._run_target(pid, tid)
+        if target["ticket"].get("status") in RUNNING_STATUS:
+            raise _err("ticket_running", "这一轮还在跑，等它结束再起服务",
+                       "Agent 正在改文件，这时候起的服务读到的是半截代码")
+        repo = self._repo_for(target["project"], target["ticket"])
+        base = target["port"] or 8080
+        port = 0
+        for delta in range(0, 31):
+            if self._port_free(base + delta):
+                port = base + delta
+                break
+        if not port:
+            raise _err("port_busy", f"{base}–{base + 30} 都被占了",
+                       "先停掉占端口的进程，或在项目设置里改这个工程的端口")
+        folder = self._run_dir(pid, tid)
+        folder.mkdir(parents=True, exist_ok=True)
+        log = folder / "run.log"
+        env = dict(os.environ)
+        # 端口用环境变量传：Spring Boot 认 SERVER_PORT，Node 认 PORT
+        env.update({"PORT": str(port), "SERVER_PORT": str(port)})
+        kwargs = {}
+        if os.name != "nt":
+            kwargs["start_new_session"] = True   # 单独进程组，停的时候能连子进程一起收
+        try:
+            with open(log, "wb") as fh:
+                fh.write(f"$ {target['cmd']}\n# cwd={repo} port={port}\n".encode("utf-8"))
+                fh.flush()
+                proc = subprocess.Popen(target["cmd"], shell=True, cwd=repo,
+                                        stdout=fh, stderr=subprocess.STDOUT,
+                                        env=env, **kwargs)
+        except OSError as exc:
+            raise _err("run_failed", f"起不来：{exc}",
+                       "看这条启动命令能不能在终端里单独跑通") from exc
+        with self._RUNS_LOCK:
+            self._RUNS[f"{pid}/{tid}"] = {
+                "proc": proc, "port": port, "log": str(log), "cmd": target["cmd"],
+                "ws": target["ws"].get("path") or "", "started": time.time(),
+                "seen": time.time(), "repo": repo}
+        info("factory", "服务已启动", project=pid, ticket=tid, port=port)
+        return self.run_status(pid, tid)
+
+    def run_status(self, pid: str, tid: str) -> dict:
+        """服务状态 + 日志尾巴。前端只轮询这一个接口，不重绘整页。"""
+        key = f"{pid}/{tid}"
+        target = None
+        try:
+            target = self._run_target(pid, tid)
+        except Exception:  # noqa: BLE001  没配启动命令也要能看状态，不能炸页面
+            target = None
+        with self._RUNS_LOCK:
+            cur = self._RUNS.get(key)
+            if cur:
+                cur["seen"] = time.time()
+        if not cur:
+            ws = (target or {}).get("ws") or {}
+            return {"running": False, "none": True, "port": 0, "url": "", "log": "",
+                    "cmd": (target or {}).get("cmd") or "",
+                    "workspace": ws.get("path") or "",
+                    "ready": bool(target), "err": ""}
+        proc = cur["proc"]
+        code = proc.poll()
+        if code is None and time.time() - cur.get("seen", 0) > self.RUN_IDLE_SEC:
+            self._stop_run(key, reason="idle")
+            code = proc.poll()
+        text = ""
+        try:
+            size = os.path.getsize(cur["log"])
+            with open(cur["log"], "rb") as fh:
+                fh.seek(max(0, size - 200_000))
+                text = fh.read().decode("utf-8", "replace")
+        except OSError:
+            pass
+        lines = text.splitlines()[-self.RUN_TAIL:]
+        port = int(cur["port"])
+        running = code is None
+        # 进程可能没按环境变量起，日志里说的端口才算数
+        real = self._port_from_log(text, port)
+        if real != port:
+            port = real
+            if running:
+                cur["port"] = port
+        return {"running": running, "exitCode": code, "port": port,
+                "url": f"http://127.0.0.1:{port}" if running else "",
+                "up": running and self._port_open(port),
+                "cmd": cur["cmd"], "workspace": cur.get("ws") or "",
+                "startedAt": int(cur.get("started") or 0), "ready": True,
+                "lines": len(lines), "log": "\n".join(lines), "err": ""}
+
+    def _stop_run(self, key: str, reason: str = "") -> bool:
+        with self._RUNS_LOCK:
+            cur = self._RUNS.pop(key, None)
+        if not cur:
+            return False
+        proc = cur["proc"]
+        if proc.poll() is not None:
+            return True
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                               capture_output=True, timeout=10)
+            else:
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except (OSError, subprocess.SubprocessError):
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.name == "nt":
+                    proc.kill()
+                else:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except OSError:
+                pass
+        if reason:
+            info("factory", "服务已停止", reason=reason, key=key)
+        return True
+
+    def run_stop(self, pid: str, tid: str, actor: str = "local") -> dict:
+        self._stop_run(f"{pid}/{tid}", reason="manual")
+        return self.run_status(pid, tid)
+
     # ---------------- 代码视图：不打开 IDE 也能看完改动 ----------------
     _CODE_MAX = 512 * 1024
     _SECRET_NAMES = {".env", ".env.local", ".npmrc", ".netrc", ".git-credentials"}
@@ -724,6 +920,65 @@ class FactoryService:
         data = ws.detect(str(root))
         data["checks"] = ws.checks_for(data["workspaces"])
         return data
+
+    # ---------------- 工单落在哪个工程 ----------------
+    @staticmethod
+    def _normalise_scope(project: dict, raw) -> str:
+        """工单作用域：空 = 整个仓库；否则必须是项目工程表里已有的路径。
+
+        不让工单随便写路径：写错了门禁会对着一个空目录跑，看起来「通过」。
+        """
+        from . import workspaces as ws
+
+        path = str(raw or "").strip().replace("\\", "/").strip("/")
+        if path in {"", "."}:
+            return ""
+        items = project.get("workspaces") or []
+        if not items:
+            raise _err("scope_needs_workspaces", "这个项目还没识别工程，不能只改某个工程",
+                       "先在项目设置里点「识别工程」，再回来看这条工单")
+        if not ws.find(items, path):
+            raise _err("scope_unknown", f"工程「{path}」不在项目工程表里",
+                       "从下拉里选一个已识别的工程，或选「整个仓库」")
+        return path
+
+    @staticmethod
+    def _ticket_ws(project: dict, ticket: dict) -> dict:
+        from . import workspaces as ws
+
+        return ws.find(project.get("workspaces") or [], ticket.get("scope") or "") or {}
+
+    def _checks_for(self, project: dict, ticket: dict | None = None) -> list[dict]:
+        """这条工单该跑哪些门禁：指定了工程就只跑那个工程（+依赖），否则用项目全量。"""
+        from . import workspaces as ws
+
+        scope = str((ticket or {}).get("scope") or "").strip()
+        items = project.get("workspaces") or []
+        if scope and items:
+            scoped = ws.checks_for_scope(items, scope)
+            if scoped:
+                return scoped
+        return project.get("checks") or []
+
+    def _scope_block(self, project: dict, ticket: dict) -> str:
+        """提示词里讲清「只动这个工程」：不说清，Agent 会顺手把别的服务也改了。"""
+        scope = str(ticket.get("scope") or "").strip()
+        if not scope:
+            return ""
+        item = self._ticket_ws(project, ticket)
+        if not item:
+            return ""
+        deps = item.get("dependsOn") or []
+        lines = [f"\n本次只改这一个工程：{scope}（{item.get('name') or ''} · {item.get('stack') or ''}）。",
+                 f"只改这个目录里的文件；同仓其他工程、公共模块不要顺手改。"
+                 f"确实必须动公共模块时，停下来在说明里写清改哪里、为什么，不要自己动手。"]
+        if deps:
+            lines.append(f"它依赖：{', '.join(deps)}（这些会被先装好，不需要你改）。")
+        if item.get("runCmd"):
+            port = item.get("port") or ""
+            lines.append(f"本工程启动命令：{item['runCmd']}"
+                         + (f"，端口 {port}。" if port else "。"))
+        return "\n".join(lines) + "\n"
 
     def _pick_attempt_row(self, pid: str, tid: str, attempt: int) -> dict:
         rows = self.store.list_attempts(pid, tid)
@@ -1104,6 +1359,7 @@ class FactoryService:
             if self._live(pid, tid):
                 raise _err("ticket_running", "这单还在跑，不能删",
                            "先在页面上点「强制终止」，等它停下来再删")
+            self._stop_run(f"{pid}/{tid}", reason="ticket_deleted")
             try:
                 token = self.store.move_to_trash("ticket", pid, tid)
                 ok = True
@@ -1298,6 +1554,8 @@ class FactoryService:
             "stage": "analysis", "gate": {}, "stages": [],
             "author": actor, "human_review": {}, "merge": {}, "source": source,
             "ownWork": bool(body.get("ownWork", False)),
+            # 只改哪个工程：空 = 整个仓库；填了路径就只编这个工程（含它的依赖）
+            "scope": self._normalise_scope(project, body.get("scope")),
             "created_at": _now(), "updated_at": _now(),
         }
         return self.store.save_ticket(ticket)
@@ -1331,6 +1589,11 @@ class FactoryService:
                 raise _err("ticket_has_runs", "这单已经跑过，不能再切目录",
                            "换目录等于把历史轮次留在旧地方；要隔离就新建一条工单")
             ticket["ownWork"] = bool(body.get("ownWork"))
+        if "scope" in body:
+            if ticket.get("attempts"):
+                raise _err("ticket_has_runs", "这单已经跑过，不能再换工程",
+                           "换工程等于要让历史轮次的门禁口径变一次；要换就新建一条工单")
+            ticket["scope"] = self._normalise_scope(project, body.get("scope"))
         if "status" in body and str(body.get("status") or "") == "queued":
             # 允许把「待改」的工单收回队列，等于手工清除阻塞结论
             ticket["blocked"] = ""
@@ -2381,6 +2644,7 @@ class FactoryService:
             f"这是本段第 {self._stage_round(ticket['project'], ticket['id'], stage, n)} 轮"
             f"（工单累计第 {n} 次）。\n"
             f"仓库：{project.get('repo')}（基线分支 {project.get('baseBranch')}）。\n"
+            f"{self._scope_block(project, ticket)}\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
             f"验收条件：\n{ac}\n{self._ref_block(project)}{self._addendum_block(ticket)}{prev_note}{rw_note}\n"
         )
@@ -2409,7 +2673,7 @@ class FactoryService:
     # ---------------- 门禁 ----------------
     def _ci(self, project: dict, attempt: dict, n: int, repo: str,
             pid: str, tid: str) -> dict:
-        checks = project.get("checks") or []
+        checks = self._checks_for(project, self.store.load_ticket(pid, tid) or {})
         if not checks:
             return {"status": "none", "verdict": "", "checks": [],
                     "note": "项目没有配置门禁检查，跳过"}
@@ -2784,6 +3048,7 @@ class FactoryService:
             f"{self._stage_round(ticket['project'], ticket['id'], 'dev', n)} 轮"
             f"（工单累计第 {n} 次）。\n"
             f"{where}{cont}\n"
+            f"{self._scope_block(project, ticket)}\n"
             f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
             f"验收条件（由独立脚本判定，不要自己宣称通过）：\n{ac}\n"
             f"{self._ref_block(project)}{self._addendum_block(ticket)}{design_block}{prev}\n"

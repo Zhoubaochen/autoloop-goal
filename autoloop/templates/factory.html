@@ -301,6 +301,13 @@
 .fx-code-tools .seg{display:flex;border:1px solid var(--line-strong);border-radius:2px;overflow:hidden}
 .fx-code-tools .seg button{border:0;background:#fff;padding:4px 10px;font-size:12px;cursor:pointer;color:var(--ink)}
 .fx-code-tools .seg button.on{background:var(--blue-soft);color:var(--blue-deep)}
+.fx-runbar{border-top:1px solid var(--line);padding:10px 14px 12px;display:flex;flex-direction:column;gap:8px}
+.fx-runbar .hd{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);flex-wrap:wrap}
+.fx-runbar .hd b{color:var(--ink);font-weight:500}
+.fx-runbar .hd code{font:11.5px "Fragment Mono",monospace;color:var(--ink);background:var(--surface);border:1px solid var(--line);padding:2px 7px;border-radius:2px}
+.fx-runbar .hd a{color:var(--blue);text-decoration:none}
+.fx-runbar pre{max-height:190px;overflow:auto;margin:0;background:#191D24;color:#D5DBE5;font:11.5px/1.65 "Fragment Mono",monospace;padding:9px 11px;border-radius:2px;white-space:pre-wrap;word-break:break-all}
+.fx-runbar .btn{padding:3px 10px;font-size:12px}
 /* ---------- 工程清单 ---------- */
 .fx-ws{margin-top:10px;border:1px solid var(--line);border-radius:2px}
 .fx-ws .hd{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--muted)}
@@ -381,6 +388,11 @@
         <label>标题</label><input id="tTitle" placeholder="例如：修掉 release 页面的空指针">
         <label>说明</label><textarea id="tBrief" placeholder="这个改动要解决什么，边界在哪"></textarea>
         <label>验收条件</label><textarea id="tAc" placeholder="一行一条，由门禁脚本判定"></textarea>
+        <div id="tScopeBox" hidden>
+          <label>只改哪个工程</label>
+          <select id="tScope"></select>
+          <div style="font-size:12px;color:var(--muted);margin-top:6px">选一个工程，门禁和起服务都只针对它（依赖会自动先装）；知道改哪就别全量编。</div>
+        </div>
         <label style="display:flex;align-items:flex-start;gap:8px;margin-top:14px;cursor:pointer">
           <input type="checkbox" id="tOwn" checked style="margin-top:2px">
           <span><b style="font-size:13px">复制项目目录，这张单自己用一份</b>
@@ -923,6 +935,7 @@ function renderTicket(){
     </div>
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
       ${t.ownWork?`<span class="fx-tag" title="${T('这张单在自己的目录里干活','works in its own copy')}">${T('独立目录','Own dir')}</span>`:''}
+      ${t.scope?`<span class="fx-tag blue" title="${T('门禁和起服务只针对这个工程','gate and run target this workspace only')}">${esc(t.scope)}</span>`:''}
       <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')}</span>
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
       <button class="btn danger" type="button" onclick="delTicket('${esc(t.id)}')" ${running?'disabled':''}>${T('删除工单','Delete')}</button>
@@ -1028,6 +1041,7 @@ function codeBlock(t,ats,scope){
       ${S.tree&&S.treeAt===n&&S.tree.stat?`<span style="font-size:11.5px">${esc(String(S.tree.stat).split('\n')[0])}</span>`:''}
     </div></div>
     <div class="fx-code ${count?'':'solo'}" id="codeBody">${codeInner(t,ats,n)}</div>
+    <div class="fx-runbar" id="runBar">${runInner()}</div>
   </div>`;
 }
 function codeMeta(n){
@@ -1118,6 +1132,72 @@ function setCodeMode(mode){
   S.codeMode=mode; S.codeText='';
   repaintCode(); loadCode(S.pick);
 }
+
+/* ---------- 起服务：改完在页面上跑一下 ---------- */
+function wsOptions(cur){
+  const items=(S.project&&S.project.workspaces)||[];
+  if(!items.length)return '';
+  const head=`<option value="">${T('整个仓库（全部工程）','Whole repo (all workspaces)')}</option>`;
+  return head+items.map(w=>`<option value="${esc(w.path)}" ${w.path===cur?'selected':''}>${esc(w.path)} · ${esc(w.name||'')} · ${wsKind(w.kind)}</option>`).join('');
+}
+function fillScopeBox(){
+  const box=$('tScopeBox'),sel=$('tScope');
+  if(!box||!sel)return;
+  const items=(S.project&&S.project.workspaces)||[];
+  box.hidden=!items.length;
+  if(items.length)sel.innerHTML=wsOptions('');
+}
+function runInner(){
+  const r=S.run||{};
+  if(!r.ready&&r.none){
+    return `<div class="hd"><span>${T('这个工程没配启动命令，起不了服务。','No run command for this workspace.')}</span></div>`;
+  }
+  const on=!!r.running;
+  const state=on?(r.up?T('已就绪','up'):T('启动中…','starting'))
+    :(r.exitCode!=null?T('已退出，代码 '+r.exitCode,'exited, code '+r.exitCode):T('没在跑','stopped'));
+  const badge=on?`<span class="fx-tag ${r.up?'green':'amber'}">${state}</span>`:`<span class="fx-tag">${state}</span>`;
+  const link=(on&&r.url)?`<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a>`:'';
+  const cmd=r.cmd?`<code title="${esc(r.cmd)}">${esc(r.cmd.length>64?r.cmd.slice(0,64)+'…':r.cmd)}</code>`:'';
+  const ws=r.workspace?`<span title="${T('工作目录里的工程','workspace')}">${esc(r.workspace)}</span>`:'';
+  return `<div class="hd">${badge}${ws}${cmd}${link}
+      <span style="flex:1"></span>
+      ${on?`<button class="btn danger" type="button" onclick="runStop(this)">${T('停止','Stop')}</button>`
+          :`<button class="btn" type="button" onclick="runStart(this)">${T('起服务','Run')}</button>`}
+    </div>
+    ${r.log?`<pre id="runLog">${esc(r.log)}</pre>`:`<div style="font-size:12px;color:var(--muted)">${T('还没起。点「起服务」在这里看进程输出。','Not started yet. Hit Run to see the process output here.')}</div>`}`;
+}
+function repaintRun(){
+  const box=$('runBar');
+  if(!box)return;
+  const old=box.querySelector('pre');
+  const atBottom=old?old.scrollTop+old.clientHeight>=old.scrollHeight-24:true;
+  box.innerHTML=runInner();
+  const pre=box.querySelector('pre');
+  if(pre&&atBottom)pre.scrollTop=pre.scrollHeight;
+}
+function runFetch(){
+  if(!S.pid||!S.tid||S.view!=='ticket'||S._runBusy)return;
+  S._runBusy=1;
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/run`)
+    .then(d=>{S._runBusy=0;const same=JSON.stringify(d)===JSON.stringify(S.run);S.run=d;if(!same)repaintRun();})
+    .catch(()=>{S._runBusy=0;});
+}
+function runStart(btn){
+  const done=pend(btn,T('启动中…','Starting…'));
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/run`,
+      {method:'POST',body:JSON.stringify({actor:S.actor})})
+    .then(d=>{done();S.run=d;repaintRun();
+      toast(d.port?T('已起在 '+d.port+' 端口','Started on port '+d.port):T('已启动','Started'));})
+    .catch(e=>{done();sayErr(e);});
+}
+function runStop(btn){
+  const done=pend(btn,T('停止中…','Stopping…'));
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/run/stop`,
+      {method:'POST',body:JSON.stringify({actor:S.actor})})
+    .then(d=>{done();S.run=d;repaintRun();toast(T('已停止','Stopped'));})
+    .catch(e=>{done();sayErr(e);});
+}
+setInterval(runFetch,4000);
 
 function fs_(n){
   n=Number(n)||0;
@@ -1738,6 +1818,9 @@ function renderEditSheet(){
       <textarea id="eBrief" style="min-height:88px">${esc(t.brief||'')}</textarea>
       <label>${T('验收条件','Acceptance')}</label>
       <textarea id="eAc" style="min-height:66px">${esc((t.acceptance||[]).join('\n'))}</textarea>
+      ${((S.project||{}).workspaces||[]).length?`<label>${T('只改哪个工程','Workspace')}</label>
+      <select id="eScope" ${ats?'disabled':''}>${wsOptions(t.scope||'')}</select>
+      ${ats?`<div style="font-size:12px;color:var(--muted)">${T('跑过就不能换工程','locked after runs')}</div>`:''}`:''}
       <label style="display:flex;align-items:center;gap:8px;margin-top:14px;cursor:pointer;${ats?'opacity:.5':''}">
         <input type="checkbox" id="eOwn" ${t.ownWork?'checked':''} ${ats?'disabled':''}>
         <span>${T('复制项目目录给这张单单独用','Give this ticket its own copy')}${ats?`<span style="color:var(--muted)"> · ${T('跑过就不能改','locked after runs')}</span>`:''}</span>
@@ -1770,7 +1853,8 @@ function saveTicketEdit(){
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}`,
       {method:'PATCH',body:JSON.stringify({
         title:$('eTitle').value.trim(),brief:$('eBrief').value.trim(),acceptance:ac,actor:S.actor,
-        ownWork:!!($('eOwn')&&$('eOwn').checked)})})
+        ownWork:!!($('eOwn')&&$('eOwn').checked),
+        scope:($('eScope')?$('eScope').value:(S.detail||{}).scope||'')})})
     .then(()=>{S.sheet=false;S.errcode='';toast(T('工单已保存','Saved'));
       return Promise.all([loadTicket(),loadProject()]);})
     .catch(e=>{S.errcode=e.code||'ticket_save_failed';S.errmsg=e.message;S.errhint=e.hint||'';
@@ -1803,7 +1887,7 @@ function dashSig(){
   return (S.tickets||[]).map(t=>[t.id,t.status,t.stage,t.attempt,t.status_note||'',t.updated_at||''].join(':')).join('|');
 }
 function openTicket(tid){
-  S.tid=tid;S.view='ticket';S.attach=[];S._tsig='';S.flowPick=null;
+  S.tid=tid;S.view='ticket';S.attach=[];S._tsig='';S.flowPick=null;S.run=null;
   syncHash();
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}`)
     .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];S._tsig=JSON.stringify([d.ticket,d.attempts||[]]);
@@ -1966,14 +2050,15 @@ function saveProject(){
     if(editing){loadProject();}else{S.projects=null;S.pid=d.project.id;return reloadProjects();}})
     .catch(e=>sayErr(e));
 }
-function openTicketForm(){$('ticketForm').hidden=false;}
+function openTicketForm(){$('ticketForm').hidden=false;fillScopeBox();}
 function closeTicketForm(){$('ticketForm').hidden=true;}
 function createTicket(btn){
   const done=pend(btn,T('登记中…','Creating…'));
   const ac=$('tAc').value.split('\n').map(s=>s.trim()).filter(Boolean);
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets`,{method:'POST',body:JSON.stringify({
     title:$('tTitle').value.trim(),brief:$('tBrief').value.trim(),acceptance:ac,actor:S.actor,
-    ownWork:!!($('tOwn')&&$('tOwn').checked)})})
+    ownWork:!!($('tOwn')&&$('tOwn').checked),
+    scope:($('tScope')&&!$('tScopeBox').hidden)?$('tScope').value:''})})
     .then(d=>{closeTicketForm();S.tid=d.ticket.id;
       /* 建单即开工：不让工单停在「没人跑」的状态里让人猜 */
       return api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(d.ticket.id)}/attempts`,

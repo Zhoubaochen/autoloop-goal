@@ -311,3 +311,69 @@ def checks_for(items: list[dict]) -> list[dict]:
             out.append({"id": cid, "type": check.get("type") or "command",
                         "cmd": check.get("cmd") or "", "target": check.get("target") or "退出码 0"})
     return out
+
+
+def find(items: list[dict], scope: str) -> dict | None:
+    """按路径找工程；scope 为空/`.` 表示整个仓库，返回 None。"""
+    want = str(scope or "").strip().strip("/")
+    if want in {"", "."}:
+        return None
+    for it in items:
+        if str(it.get("path") or "").strip("/") == want:
+            return it
+    return None
+
+
+def scope_chain(items: list[dict], scope: str) -> list[str]:
+    """一个工程要跑起来，需要先构建谁：它自己和它的传递依赖，按构建顺序排。"""
+    me = find(items, scope)
+    if not me:
+        return []
+    want: set[str] = {me["path"]}
+    stack = [me["path"]]
+    by_path = {it["path"]: it for it in items}
+    while stack:
+        cur = stack.pop()
+        for dep in (by_path.get(cur) or {}).get("dependsOn") or []:
+            if dep not in want and dep in by_path:
+                want.add(dep)
+                stack.append(dep)
+    return [p for p in build_order(items) if p in want]
+
+
+def checks_for_scope(items: list[dict], scope: str) -> list[dict]:
+    """只给这一条工单要动的工程算门禁：
+
+    依赖链上的库先 install（否则服务工程找不到 SNAPSHOT），再跑选中工程自己的
+    检查；同仓别的服务一概不碰——知道只改一个工程还全量编译，纯浪费。
+    """
+    chain = scope_chain(items, scope)
+    if not chain:
+        return []
+    picked = [it for it in items if it["path"] in chain]
+    out: list[dict] = []
+    me = find(items, scope) or {}
+    for path in chain:
+        it = next((x for x in picked if x["path"] == path), None)
+        if not it:
+            continue
+        if it is not me and it.get("stack") == "maven" and it.get("kind") != "service":
+            out.append({"id": f"{path}::install".replace("/", "-"), "type": "command",
+                        "cmd": f"mvn -f {path}/pom.xml -q -DskipTests install",
+                        "target": "退出码 0"})
+        for check in it.get("checks") or []:
+            cid = f"{path}::{check.get('id') or 'C1'}".replace("/", "-")
+            out.append({"id": cid, "type": check.get("type") or "command",
+                        "cmd": check.get("cmd") or "", "target": check.get("target") or "退出码 0"})
+    return out
+
+
+def run_for(items: list[dict], scope: str) -> dict:
+    """这条工单该起哪个服务：给了工程就用它，没给就用第一个能起的。"""
+    me = find(items, scope)
+    if me:
+        return me if me.get("runCmd") else {}
+    for it in items:
+        if it.get("runCmd"):
+            return it
+    return {}

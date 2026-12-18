@@ -268,6 +268,35 @@ def api_ticket_gate_log(pid: str, tid: str):
     return jsonify({"ok": True, **_tr_payload(payload)})
 
 
+@bp.get("/api/projects/<pid>/tickets/<tid>/run")
+def api_ticket_run_status(pid: str, tid: str):
+    """工单起服务的状态 + 日志尾巴。页面只轮询这个，不重绘整页。"""
+    try:
+        payload = _svc().run_status(pid, tid)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **_tr_payload(payload)})
+
+
+@bp.post("/api/projects/<pid>/tickets/<tid>/run")
+def api_ticket_run_start(pid: str, tid: str):
+    """起服务：端口被占自动往后找，命令和端口来自这条工单对应的工程。"""
+    try:
+        payload = _svc().run_start(pid, tid, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **_tr_payload(payload)})
+
+
+@bp.post("/api/projects/<pid>/tickets/<tid>/run/stop")
+def api_ticket_run_stop(pid: str, tid: str):
+    try:
+        payload = _svc().run_stop(pid, tid, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **_tr_payload(payload)})
+
+
 @bp.post("/api/detect-workspaces")
 def api_detect_workspaces():
     """读仓库认出工程清单，建项目时先看一眼再保存。"""
