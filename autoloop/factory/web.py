@@ -697,7 +697,8 @@ def api_assistant_stream():
         except FactoryError as exc:
             msg = str(exc)
             hint = str(getattr(exc, "hint", "") or "")
-            chats.append(cid, "bot", msg, exc.code)
+            # 错误码是给日志看的，别当小字挂到消息底下（not_understood 这种没人想看）
+            chats.append(cid, "bot", msg, "")
             q.put({"type": "error", "message": msg, "hint": hint, "code": exc.code})
             q.put(None)
             return
@@ -708,9 +709,8 @@ def api_assistant_stream():
             return
         reply = str(result.get("reply") or result.get("message") or "(no reply)")
         acts = result.get("actions") or []
-        meta = " · ".join([x for x in [_acts_line(acts),
-                                       str(result.get("ticket") or ""),
-                                       str(result.get("project") or "")] if x])
+        # 底下那行小字只说「做了什么」，不拼工单号/项目 id：那些在回复正文里已经有了
+        meta = _acts_line(acts)
         saved = chats.append(cid, "bot", reply, meta)
         # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
         for i in range(0, len(reply), _CHUNK):

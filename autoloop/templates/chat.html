@@ -318,7 +318,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         function(){ regenerate(el); }));
     }
   }
+  // 小字只放人话。老数据里存过 not_understood / project_ambiguous 这种错误码，一律不显示
+  function cleanMeta(s){
+    var t = String(s == null ? '' : s).trim();
+    if (!t) return '';
+    if (/^[a-z][a-z0-9_]*$/i.test(t)) return '';
+    return t;
+  }
   function msgNode(role, text, meta, bad, m){
+    meta = cleanMeta(meta);
     var el = document.createElement('div');
     el.className = 'm ' + role + (bad ? ' bad' : '');
     // 顺序跟流式那边一致：正文 → 操作图标 → 来源小字，刷新前后位置不跳
@@ -739,10 +747,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
               }
               if (ev.type === 'done') {
                 fill(got || (EN ? '(no reply)' : '（没有回复）'));
-                if (ev.meta) {
+                var _meta = cleanMeta(ev.meta);
+                if (_meta) {
                   var m = document.createElement('div');
                   m.className = 'meta';
-                  m.textContent = ev.meta;
+                  m.textContent = _meta;
                   node.appendChild(m);
                 }
                 attachActs(node, {id: ev.mid || '', content: got});

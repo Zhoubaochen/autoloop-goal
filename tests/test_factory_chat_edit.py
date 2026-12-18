@@ -123,3 +123,14 @@ def test_message_meta_is_readable():
     assert w._acts_line([{"op": "projects_list", "ok": True}]) == "查了项目清单"
     assert w._acts_line([{"op": "run", "ok": False}]) == "发起了执行（没成功）"
     assert w._acts_line([{"op": "unknown_thing", "ok": True}]) == ""
+
+
+def test_no_error_code_under_message():
+    """not_understood / project_ambiguous 这种错误码不该当小字挂到消息底下。"""
+    src = (SRC / "web.py").read_text(encoding="utf-8")
+    assert 'chats.append(cid, "bot", msg, "")' in src, "错误码别存成 meta"
+    html = (TPL / "chat.html").read_text(encoding="utf-8")
+    assert "function cleanMeta(" in html
+    assert "/^[a-z][a-z0-9_]*$/i.test(t)" in html, "老数据里的蛇形标识也要挡掉"
+    assert "meta = cleanMeta(meta)" in html
+    assert "var _meta = cleanMeta(ev.meta)" in html
