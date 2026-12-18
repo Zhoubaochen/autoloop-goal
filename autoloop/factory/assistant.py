@@ -813,6 +813,41 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
     return res
 
 
+def _guess_source(args: dict, raw: str) -> tuple[str, str]:
+    """从这句里认出「接哪个源、接哪份数据」。
+
+    优先用 Agent 填的 source / repo；没填就看这句话里有没有文件路径或平台域名。
+    返回 (源名, 地址)；地址可能是空，交给 resolve 去报「没填路径」。
+    """
+    from . import sources
+
+    text = str(raw or "")
+    src = str(args.get("source") or "").strip().lower()
+    repo = str(args.get("repo") or args.get("path") or args.get("url") or "").strip().strip('"').strip("'")
+    if not src:
+        if re.search(r"\.(xlsx|xlsm|csv)\b", text, re.I) or re.search(r"表格|excel|csv", text, re.I):
+            src = "excel"
+        elif "github.com" in text.lower():
+            src = "github"
+        elif "gitee.com" in text.lower() or "gitee" in text.lower():
+            src = "gitee"
+    if not repo:
+        # 绝对路径：Windows（C:\a\b.xlsx）或 POSIX（/a/b.csv），允许带空格
+        m = re.search(r"([A-Za-z]:[\\/][^\"'，,、\s]*\.(?:xlsx|xlsm|csv))", text, re.I) \
+            or re.search(r"(/[^\"'，,、\s]*\.(?:xlsx|xlsm|csv))", text, re.I)
+        if m:
+            repo = m.group(1)
+        else:
+            m = re.search(r"((?:https?://)?(?:gitee|github)\.com/[^\s\"'，,、]+)", text, re.I)
+            if m:
+                repo = m.group(1)
+    src = src or "excel"
+    if src not in sources.names():
+        raise FactoryError("issue_source_unknown", f"没有这个工单源：{src}",
+                           "可用的是：" + "、".join(sources.names()))
+    return src, repo
+
+
 def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
           actor: str, ticket_id: str = "", scope: str = "") -> dict:
     # 目标和自动化走另一套服务/文件，跟工单无关：先分出去，别让下面的项目解析把它们带偏
@@ -842,6 +877,41 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
             "预算限制已经去掉了：想跑多少轮就多少轮，不想跑了就点「强制终止」。",
             "The round budget is gone: run as many rounds as you want, "
             'and hit "Force stop" when you are done.'), "actions": [], "refresh": False}
+    if act == "source_add":
+        target = _pick_project(svc, pid, args, raw)
+        src, repo = _guess_source(args, raw)
+        patch = {"issueSource": src}
+        if repo:
+            patch["issueRepo"] = repo
+        token = str(args.get("token") or "").strip()
+        if token:
+            patch["issueToken"] = token
+        svc.update_project(target, patch)
+        try:
+            res = svc.gitee_issues(target, "open", source=src)
+        except FactoryError as exc:
+            return {"reply": _l(
+                f"项目「{target}」的工单源已经切成 {src}"
+                + (f"，地址记成 {repo}" if repo else "")
+                + f"，但试拉失败：{exc.message}" + (f"\n{exc.hint}" if exc.hint else ""),
+                f"Switched project {target} to source {src}"
+                + (f" ({repo})" if repo else "")
+                + f", but the test pull failed: {exc.message}"),
+                "actions": [{"op": "source_add", "ok": False}], "refresh": True}
+        rows = res.get("issues") or []
+        preview = "\n".join(f"#{x.get('number')} {x.get('title')}" for x in rows[:5])
+        return {"reply": _l(
+            f"接上了：项目「{target}」的工单源 = {src}"
+            + (f"，地址 = {repo}" if repo else "")
+            + f"，现在能列出 {len(rows)} 条待拉取的工单。"
+            + ("\n" + preview if preview else "")
+            + "\n到项目页点「拉取工单」勾选导入，或者说「导入 #编号」。",
+            f"Connected: project {target} now pulls tickets from {src}"
+            + (f" ({repo})" if repo else "")
+            + f"; {len(rows)} open items listed."),
+            "actions": [{"op": "source_add", "ok": True, "source": src}],
+            "refresh": True}
+
     if act in {"issues_pull", "issues_sync"}:
         target = _pick_project(svc, pid, args, raw)
         if act == "issues_pull":
@@ -1016,7 +1086,7 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
 _PLAN_ACTIONS = {
     "status", "create", "run", "cancel", "pause", "resume", "delete",
     "approve", "reject", "note", "rewind", "merge",
-    "issues_pull", "issues_sync", "none", "projects_list",
+    "issues_pull", "issues_sync", "source_add", "none", "projects_list",
     "goal_list", "goal_create", "goal_run", "goal_verify", "goal_approve",
     "goal_reject", "goal_delete",
     "rules_list", "rule_create", "rule_enable", "rule_disable", "rule_run",
@@ -1036,8 +1106,11 @@ _ACTION_DOC = """括号里是这个动作要填的字段（都平铺在顶层）
 - note：补充需求点并重跑（project, ticket, text）
 - rewind：把工单打回前一段重做（project, ticket, stage, note）
 - merge：把 PR 合并进基线（project, ticket）
-- issues_pull：列出 Gitee 上未关闭 issue（project）
-- issues_sync：同步 Gitee issue 到本地（project）
+- issues_pull：列出现有工单源里未关闭的 issue（project）
+- issues_sync：同步 issue 到本地（project）
+- source_add：把一个工单数据源接到项目上（本地 Excel/CSV、Gitee、GitHub），
+  用户说「把 xx.xlsx 接成工单源」「从那个表拉工单」就是它
+  （project, source 取值 excel/gitee/github，repo 填 xlsx 绝对路径或仓库地址，token 可省）
 
 目标和自动化（跟工单是两套东西，别混）：
 - goal_list：查目标状态/进度（无）

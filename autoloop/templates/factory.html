@@ -361,6 +361,17 @@
         <label>仓库路径</label><input id="pRepo" placeholder="C:\path\to\git-repo">
         <label>基线分支</label><input id="pBase" placeholder="留空取当前分支">
         <label>执行 Agent</label><input id="pAgent" placeholder="留空用系统默认 Agent">
+        <label>工单源</label>
+        <select id="pSrc" onchange="syncSrcHint()">
+          <option value="gitee">Gitee issue</option>
+          <option value="github">GitHub issue</option>
+          <option value="excel">本地 Excel / CSV</option>
+        </select>
+        <label>工单地址</label>
+        <input id="pIssueRepo" placeholder="owner/repo 或仓库地址；Excel/CSV 填文件绝对路径">
+        <label id="pTokenLabel">令牌</label>
+        <input id="pToken" placeholder="可选：留空则用 remote 里的令牌或环境变量">
+        <div id="pTokenHint" style="grid-column:1/-1;font-size:12px;color:var(--muted);margin:-4px 0 6px"></div>
         <label>Agent 复核</label>
         <select id="pReview"><option value="1">需要（Agent 复核通过才可合并）</option><option value="0">关闭（门禁通过即可合并）</option></select>
         <label>他人复核</label>
@@ -1780,8 +1791,13 @@ function openIssueSheet(){
   rememberFocus();
   S.sheet='issue';S.issues=null;S.issuePick=[];S.issueErr=null;render();loadIssues();
 }
+function issueSrcName(){
+  const s=(S.project&&S.project.issueSource)||'gitee';
+  return s==='github'?'GitHub':'Gitee';
+}
 function loadIssues(){
-  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/issues?state=${S.issueState}`)
+  const src=(S.project&&S.project.issueSource)||'gitee';
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/issues?state=${S.issueState}&source=${encodeURIComponent(src)}`)
     .then(d=>{S.issues=d.issues||[];S.issueRepo=d.repo||'';S.issueErr=null;render();})
     .catch(e=>{S.issues=[];S.issueErr={code:e.code||'issue_failed',message:e.message,hint:e.hint||''};render();});
 }
@@ -1801,7 +1817,7 @@ function renderIssueSheet(){
     }).join('')+`</div>`
     :`<div class="fx-empty">${T('这里没有 issue','No issues here')}</div>`;
   return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeSheet()"><div class="fx-sheet" style="width:680px">
-    <div class="sh"><h2>${T('从 Gitee 拉取','Pull from Gitee')}</h2><div class="sub">${esc(S.issueRepo||'')}</div>
+    <div class="sh"><h2>${T('从','Pull from')} ${esc(issueSrcName())} ${T('拉取','')}</h2><div class="sub">${esc(S.issueRepo||'')}</div>
       <div class="fx-pills" style="margin-top:10px">
         <span class="fx-pill ${S.issueState==='open'?'on':''}" onclick="setIssueState('open')">${T('开放','Open')}</span>
         <span class="fx-pill ${S.issueState==='all'?'on':''}" onclick="setIssueState('all')">${T('全部','All')}</span>
@@ -1816,7 +1832,7 @@ function renderIssueSheet(){
 function importIssues(){
   if(!S.issuePick.length)return;
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/issues/import`,
-      {method:'POST',body:JSON.stringify({numbers:S.issuePick,actor:S.actor})})
+      {method:'POST',body:JSON.stringify({numbers:S.issuePick,actor:S.actor,source:(S.project&&S.project.issueSource)||'gitee'})})
     .then(d=>{S.sheet=false;const made=d.created||[];S.issuePick=[];render();
       toast(T('导入 ','Imported ')+made.length+T(' 条',''));
       return loadProject().then(()=>{if(made.length)openTicket(made[0]);});})
@@ -2167,17 +2183,39 @@ function openProjForm(){
   $('projFormTitle').textContent=p?T('编辑项目','Edit project'):T('新建项目','New project');
   if(p){$('pId').value=p.id;$('pId').disabled=true;$('pName').value=p.name||'';$('pRepo').value=p.repo||'';
     $('pBase').value=p.baseBranch||'';$('pAgent').value=p.agent||'';
+    $('pSrc').value=p.issueSource||'gitee';$('pToken').value=p.issueToken||'';
+    if($('pIssueRepo'))$('pIssueRepo').value=p.issueRepo||'';syncSrcHint();
     $('pReview').value=p.requireReview===false?'0':'1';$('pHumanReview').value=p.requireHumanReview?'1':'0';
     $('pChecks').value=(p.checks||[]).map(c=>`${c.cmd||''}|${c.target||'退出码 0'}`).join('\n');
     $('pRefPaths').value=(p.refPaths||[]).join(', ');$('pRefNote').value=p.refNote||'';
     S.ws=(p.workspaces||[]).map(w=>({...w,useChecks:(w.checks||[]).length>0}));S.wsNote='';}
   else {$('pId').value='';$('pId').disabled=false;$('pName').value='';$('pRepo').value='';$('pBase').value='';
-    $('pAgent').value='';$('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';
+    $('pAgent').value='';$('pSrc').value='gitee';$('pToken').value='';
+    if($('pIssueRepo'))$('pIssueRepo').value='';syncSrcHint();
+    $('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';
     $('pRefPaths').value='';$('pRefNote').value='';
     S.ws=[];}
   renderWsBox();
 }
 function closeProjForm(){$('projForm').hidden=true;}
+/* 工单源切换时把令牌提示一起换掉：GitHub 可以匿名，Gitee 必须有令牌 */
+function syncSrcHint(){
+  const src=$('pSrc')?$('pSrc').value:'gitee';
+  const hint=$('pTokenHint');if(!hint)return;
+  const token=$('pToken');const repo=$('pIssueRepo');
+  const isFile=src==='excel';
+  if(token){token.disabled=isFile;token.style.opacity=isFile?'0.5':'';
+    if(isFile)token.value='';}
+  const label=$('pTokenLabel');if(label)label.textContent=isFile?T('令牌（本地文件不需要）','Token (not needed)'):(src==='github'?'Personal Access Token':'授权令牌');
+  if(repo){repo.placeholder=isFile
+    ?T('表格绝对路径，如 D:\\data\\工单.xlsx','absolute path to the sheet, e.g. D:\\data\\tickets.xlsx')
+    :'owner/repo 或仓库地址；留空走 git remote';}
+  hint.textContent=isFile
+    ?T('表头要有 number / title / body / state，中文列名也认；xlsx 需要 openpyxl','Columns: number/title/body/state; Chinese headers also work; xlsx needs openpyxl')
+    :(src==='github'
+      ?T('公共仓库可不填令牌，匿名 60 次/小时；私有仓库要填有 repo 读权限的 token','Public repos work without a token (60 req/h); private repos need a token with repo read')
+      :T('Gitee 必须有令牌：填在这里，或写进 remote 地址，或设环境变量 GITEE_TOKEN','Gitee requires a token: here, in the remote URL, or GITEE_TOKEN env'));
+}
 function saveProject(){
   const checks=$('pChecks').value.split('\n').map(s=>s.trim()).filter(Boolean).map((line,i)=>{
     const [cmd,target]=line.split('|');
@@ -2193,6 +2231,7 @@ function saveProject(){
   }
   const body={name:$('pName').value.trim(),repo:$('pRepo').value.trim(),baseBranch:$('pBase').value.trim(),
     agent:$('pAgent').value.trim(),
+    issueSource:$('pSrc').value||'gitee',issueRepo:($('pIssueRepo')?$('pIssueRepo').value.trim():''),issueToken:$('pToken').value.trim(),
     requireReview:$('pReview').value==='1',requireHumanReview:$('pHumanReview').value==='1',checks,workspaces,
     refPaths:$('pRefPaths').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean),refNote:$('pRefNote').value.trim(),
     actor:S.actor};

@@ -56,7 +56,8 @@ def svc(tmp_path: Path, repo: Path, monkeypatch) -> FactoryService:
                         lambda ctx, state="open", page=1, per_page=20: (
                             [dict(v) for v in sorted(REMOTE.values(), key=lambda x: str(x["number"]), reverse=True)],
                             len(REMOTE)))
-    monkeypatch.setattr(FactoryService, "_issue_ctx", lambda self, project: dict(CTX))
+    monkeypatch.setattr(FactoryService, "_issue_ctx",
+                        lambda self, project, source="": dict(CTX))
     service = FactoryService(tmp_path / "factory", python_venv="")
     service.create_project({"id": "demo", "name": "demo", "repo": str(repo)}, actor="local")
     return service
@@ -69,7 +70,9 @@ def test_parse_remote_reads_https_token_and_ssh_without():
     plain = gitee.parse_remote("git@gitee.com:autoloop_goal/autoloop.git")
     assert plain["owner"] == "autoloop_goal" and plain["repo"] == "autoloop"
     assert plain["token"] == ""
-    assert gitee.parse_remote("git@github.com:Zhoubaochen/autoloop-goal.git") is None
+    # 工单源现在不只 Gitee：GitHub 的 remote 也要认得出 host/owner/repo
+    gh = gitee.parse_remote("git@github.com:Zhoubaochen/autoloop-goal.git")
+    assert gh["host"] == "github.com" and gh["owner"] == "Zhoubaochen"
     assert gitee._clean_url("https://u:tok@gitee.com/a/b.git") == "https://***@gitee.com/a/b.git"
 
 
@@ -93,7 +96,7 @@ def test_import_creates_issue_ticket_and_skips_duplicate(svc: FactoryService):
     assert ticket["source"]["issue"]["number"] == "1"
     # 摘要里也要带来源，列表页靠它标 Gitee #1
     summary = next(t for t in svc.get_project("demo")["tickets"] if t["id"] == "issue_1")
-    assert summary["source"] == {"kind": "issue", "number": "1",
+    assert summary["source"] == {"kind": "issue", "provider": "gitee", "number": "1",
                                  "url": "https://gitee.com/autoloop_goal/autoloop/issues/1",
                                  "state": "open",
                                  "issue_updated_at": "2026-12-01T10:00:00+08:00",

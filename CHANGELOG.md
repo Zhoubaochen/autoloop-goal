@@ -1,3 +1,28 @@
+## 0.22.55 — 工单从哪来改成插件：Gitee / GitHub / 本地表格
+
+「工单从哪来」不再写死 Gitee。每个来源一个 `Source` 子类，注册进注册表即可：
+
+- 新增 `autoloop/factory/sources/`：`base.py`（契约 + 统一 issue 字段）、`repo.py`（remote 解析，
+  Gitee / GitHub 共用）、`gitee.py`、`github.py`、`excel.py`、`__init__.py`（注册表）。
+- GitHub 源：REST v3，列表自动剔除 PR；令牌走 Authorization 头，可以匿名（60 次/小时，
+  超额单独报「次数用完了，填 token」）；401/403/404/限流各有明确错误码。
+- 本地表格源（`sources/excel.py`）：一张 `.xlsx` / `.csv` 就是一套工单。项目里
+  `issueSource=excel`、`issueRepo` 填文件绝对路径；列名认中英文（number/编号、title/标题、
+  body/描述……），状态把「关闭/已完成」归成 closed，编号空着用行号；
+  xlsx 缺 openpyxl 时报 `issue_dependency_missing` 并给安装提示。
+- 项目设置新增「工单源」下拉与令牌输入（`issueSource` / `issueToken`），补「工单地址」
+  （`issueRepo`）输入框；选本地表格时令牌框自动禁用、提示换成表头要求。
+  令牌优先级：项目配置 > remote 里嵌的 > 环境变量（`GITHUB_TOKEN` / `GITEE_TOKEN`）。
+- 修上一次的漏存：新建/编辑项目时 `issueSource` / `issueToken` 根本没落盘
+  （表单填了等于白填，工单始终按 gitee 走），现在会校验源名并保存。
+- 拉取弹窗标题跟着源变，导入与同步都按项目的源走；工单记下 `source.provider`，
+  之后项目切源也不会把老工单同步到新源上。同号不同源导入直接报 `issue_id_conflict`，不静默串号。
+- 新增 `GET /factory/api/issue-sources` 给下拉取可用源；`/issues` 返回 `source` 字段，
+  `/issues/import` 接受 `source`。
+- 会话新增 `source_add` 动作：说「把 D:\data\tickets.xlsx 接成工单源」就改项目配置
+  并试拉一次，回复里直接列出能拉到几条；认得出 xlsx/csv 路径、gitee/github 仓库地址。
+- 接入文档落进 skill：`skills/autoloop/issue-sources.md`，含本地 Excel/CSV 源的完整示例。
+
 ## 0.22.54 — 拉取 issue 的面板能勾了、能导了
 
 - 点一行没反应的真因：Gitee 的 issue 号是 `IL47E8` 这种带字母的，塞进 `onclick="toggleIssue(IL47E8)"` 就成未定义变量，浏览器直接抛 ReferenceError。改成走 `data-n` 传字符串。
