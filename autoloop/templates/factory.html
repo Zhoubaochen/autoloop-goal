@@ -888,9 +888,10 @@ function workLine(t){
   else tag=`<span class="fx-tag green">${T('基线最新','Up to date')}</span>`;
   const btns=w.userRepo?'':`<button class="btn" type="button" data-p="${esc(w.dir)}" onclick="copyPath(this)">${T('复制','Copy')}</button>
      <button class="btn" type="button" onclick="syncBase(this)" ${w.dirty?'disabled':''}>${T('同步基线','Sync base')}</button>`;
-  // 路径太长会挤掉后面按钮：只显示末两段，完整路径在悬停和「复制」里
-  const tail=w.dir.split(/[\\/]/).filter(Boolean).slice(-2).join('/');
-  return `<div class="fx-work"><span>${T('工作目录','Work dir')}</span><code title="${esc(w.dir)}">…/${esc(tail)}</code>${tag}${btns}</div>`;
+  // 路径要能直接抄去 cd：太长的从中间省，保留开头盘符/根和末尾工程，别只剩两段尾巴
+  const full=String(w.dir||'');
+  const shown=full.length>64?full.slice(0,26)+'…'+full.slice(-32):full;
+  return `<div class="fx-work"><span>${T('工作目录','Work dir')}</span><code title="${esc(full)}">${esc(shown)}</code>${tag}${btns}</div>`;
 }
 function copyPath(btn){
   const p=btn.getAttribute('data-p')||'';
@@ -1184,6 +1185,20 @@ function runFetch(){
     .then(d=>{S._runBusy=0;const same=JSON.stringify(d)===JSON.stringify(S.run);S.run=d;if(!same)repaintRun();})
     .catch(()=>{S._runBusy=0;});
 }
+function rerunCheck(attempt,cid){
+  if(!cid)return;
+  toast(T('重跑 '+cid+'…','Rerunning '+cid+'…'));
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/checks/rerun?attempt=${Number(attempt)||0}`,
+      {method:'POST',body:JSON.stringify({check:cid,actor:S.actor})})
+    .then(d=>{
+      toast(d.status==='pass'
+        ?T(cid+' 通过','{0} passed'.replace('{0}',cid))
+        :T(cid+' 未通过，看日志','{0} failed, check the log'.replace('{0}',cid)));
+      const reopen=(S.sheet==='gatelog'&&S.gateCheck===cid)?cid:'';
+      return loadTicket().then(()=>{if(reopen)openGateLog(attempt,reopen);});
+    })
+    .catch(e=>sayErr(e));
+}
 function runStart(btn){
   const done=pend(btn,T('启动中…','Starting…'));
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/run`,
@@ -1394,7 +1409,7 @@ function renderAttempt(a,t,p,ats){
   }
   if((a.ci||{}).status&&a.ci.status!=='idle'){
     html+=`<table class="fx-gt"><tr><th style="width:60px">${T('门禁','Gate')}</th><th style="width:70px">${T('结果','Result')}</th><th>${T('观测','Observed')}</th><th style="width:86px"></th></tr>
-      ${((a.ci.checks||[]).length?a.ci.checks:[{id:'—',status:gateOk?'pass':'fail',observed:obs}]).map(c=>`<tr class="gl" onclick="openGateLog(${Number(a.attempt)||0},'${esc(c.id)}')"><td style="font-family:'Fragment Mono',monospace">${esc(c.id)}</td><td style="color:${c.status==='pass'?'var(--ink)':'#B4453C'}">${esc(c.status)}</td><td style="color:var(--muted);font-family:'Fragment Mono',monospace">${esc(c.observed)}</td><td class="lk">${T('看日志','log')} →</td></tr>`).join('')}
+      ${((a.ci.checks||[]).length?a.ci.checks:[{id:'—',status:gateOk?'pass':'fail',observed:obs}]).map(c=>`<tr class="gl" onclick="openGateLog(${Number(a.attempt)||0},'${esc(c.id)}')"><td style="font-family:'Fragment Mono',monospace;white-space:nowrap">${esc(c.id)}</td><td style="color:${c.status==='pass'?'var(--ink)':'#B4453C'}">${esc(c.status)}</td><td style="color:var(--muted);font-family:'Fragment Mono',monospace">${esc(c.observed)}</td><td class="lk" style="white-space:nowrap">${T('看日志','log')} · <span onclick="event.stopPropagation();rerunCheck(${Number(a.attempt)||0},'${esc(c.id)}')" style="color:var(--blue);cursor:pointer">${T('重跑','rerun')}</span></td></tr>`).join('')}
     </table>`;
   }
   const rv=a.review||{};
@@ -1601,6 +1616,7 @@ function renderGateLogSheet(){
       <pre class="fx-prompt">${esc(d.text||'')}</pre>`}
     </div>
     <div class="sf">
+      ${S.gateCheck?`<button class="btn" type="button" onclick="rerunCheck(${Number(S.gateAttempt)||0},'${esc(S.gateCheck)}')">${T('重跑这条检查','Rerun this check')}</button>`:''}
       ${(!err&&d.text)?`<button class="btn" type="button" onclick="copyGateLog()">${T('复制全文','Copy')}</button>`:''}
       <button class="btn" type="button" onclick="closeGateLog()">${T('关闭','Close')}</button>
     </div>

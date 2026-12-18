@@ -1159,6 +1159,21 @@ class FactoryService:
         n = _int(row.get("attempt"))
         folder = self.store.attempt_dir(pid, tid, n)
         text, source = "", ""
+        # 重跑过的话，这一条的旧日志已经过时了：直接给重跑那份，
+        # 否则点完「重跑」再打开日志，看到的还是上一轮的结果，像是没生效。
+        if check:
+            safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", str(check))
+            fresh = folder / "rerun" / f"{safe}.log"
+            if fresh.is_file():
+                body = fresh.read_text(encoding="utf-8", errors="replace")
+                status = ""
+                for row_ci in ((row.get("ci") or {}).get("checks") or []):
+                    if str(row_ci.get("id")) == str(check):
+                        status = str(row_ci.get("status") or "")
+                        break
+                return {"attempt": n, "check": check, "source": "rerun",
+                        "sections": [{"id": str(check), "status": status}],
+                        "text": body[:400_000], "truncated": len(body) > 400_000}
         for name in ("checks.log", "verify.log"):
             try:
                 text = (folder / name).read_text(encoding="utf-8", errors="replace")
@@ -1188,6 +1203,98 @@ class FactoryService:
         return {"attempt": n, "check": check, "source": source,
                 "sections": [{"id": s["id"], "status": s["status"]} for s in sections if s["id"]],
                 "text": body[:limit], "truncated": len(body) > limit}
+
+    def rerun_check(self, pid: str, tid: str, check_id: str, attempt: int = 0,
+                    actor: str = "local") -> dict:
+        """只重跑一条门禁检查：改一个文件不用再从头跑一整轮。
+
+        跑的是当前工作副本里的代码，结果直接回写到这一轮的门禁表——真变红了就是变红了，
+        不能只在日志里留个记录、表上还显示旧的 pass。
+        """
+        project = self.store.load_project(pid)
+        ticket = self.store.load_ticket(pid, tid)
+        if not project or not ticket:
+            raise _err("ticket_missing", "项目或工单不存在", "刷新列表后再试", 404)
+        if ticket.get("status") in RUNNING_STATUS:
+            raise _err("ticket_running", "这一轮还在跑，等它结束再单独跑检查",
+                       "Agent 正在写文件，现在跑出来的是半截代码")
+        cid = str(check_id or "").strip()
+        if not cid:
+            raise _err("check_empty", "没说重跑哪一条检查", "从门禁表里点")
+        row = self._pick_attempt_row(pid, tid, attempt)
+        n = _int(row.get("attempt"))
+        checks = self._checks_for(project, ticket)
+        target = next((c for c in checks if str(c.get("id")) == cid), None)
+        if not target or not target.get("cmd"):
+            raise _err("check_missing", f"第 {n} 轮没有编号为 {cid} 的检查",
+                       "刷新页面，按当前工程的作用域重新看门禁表", 404)
+        repo = self._view_repo(project, ticket)
+        cmd = str(target["cmd"])
+        started = time.monotonic()
+        try:
+            proc = subprocess.run(cmd, shell=True, cwd=repo, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace",
+                                  timeout=self.check_timeout)
+            code = proc.returncode
+            out = (proc.stdout or "") + (proc.stderr or "")
+        except subprocess.TimeoutExpired as exc:
+            code = -1
+            out = ((exc.stdout or "") if isinstance(exc.stdout, str) else "") + \
+                  ((exc.stderr or "") if isinstance(exc.stderr, str) else "")
+            out += f"\n重跑超时（>{self.check_timeout}s）"
+        except OSError as exc:
+            raise _err("check_run_failed", f"命令起不来：{exc}",
+                       "确认这条检查能在终端里单独跑通") from exc
+        duration = round(time.monotonic() - started, 1)
+        status = "pass" if code == 0 else "fail"
+        folder = self.store.attempt_dir(pid, tid, n)
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", cid)
+        self.store.write_text(folder / "rerun" / f"{safe}.log",
+                              f"$ {cmd}\n# cwd={repo} exit={code} {duration}s\n"
+                              + out[-2_000_000:])
+        with self._lock:
+            fresh = self.store.read_attempt(pid, tid, n) or {}
+            ci = dict(fresh.get("ci") or {})
+            rows = [dict(r) for r in (ci.get("checks") or [])]
+            hit = next((r for r in rows if str(r.get("id")) == cid), None)
+            # 没有输出的检查（test -f、grep -q 这类）以前会把 observed 洗成空，
+            # 表上就只剩一个红色状态、看不到到底怎么判的；退回退出码口径。
+            lines = [x for x in (out or "").strip().splitlines() if x.strip()]
+            observed = lines[-1].strip()[:200] if lines else f"退出码 {code}"
+            if hit is None:
+                rows.append({"id": cid, "status": status, "observed": observed})
+            else:
+                hit["status"] = status
+                hit["observed"] = observed
+            ci["checks"] = rows
+            failed = [r["id"] for r in rows if r.get("status") != "pass"]
+            ci["status"] = "pass" if rows and not failed else "fail"
+            if failed:
+                ci["verdict"] = "重跑未通过: " + ", ".join(failed)
+            else:
+                ci["verdict"] = f"{len(rows)} 条检查全部通过"
+            ci["rerunAt"] = _now()
+            fresh["ci"] = ci
+            runs = list(fresh.get("reruns") or [])
+            runs.append({"id": cid, "status": status, "exitCode": code,
+                         "duration": duration, "at": _now(), "by": actor})
+            fresh["reruns"] = runs[-20:]
+            self.store.save_attempt(pid, tid, n, fresh)
+            # 门禁状态跟工单状态不能各说各的：重跑把它跑红了，工单就不能还挂着「可合并」
+            # （合并接口本身也会拦，但看板和详情页会先把人骗过去）。
+            live = self.store.load_ticket(pid, tid) or {}
+            tstatus = str(live.get("status") or "")
+            if failed and tstatus == "ready_to_merge":
+                live["status"] = "gate_failed"
+                self.store.save_ticket(live)
+            elif not failed and tstatus == "gate_failed":
+                live["status"] = "ready_to_merge"
+                self.store.save_ticket(live)
+        info("factory", "单条检查已重跑", project=pid, ticket=tid, attempt=n,
+             check=cid, status=status)
+        return {"attempt": n, "check": cid, "status": status, "exitCode": code,
+                "duration": duration, "output": out[-4000:],
+                "ci": ci}
 
     def ticket_prompts(self, pid: str, tid: str, attempt: int = 0) -> dict:
         """回读每轮发给 Agent 的提示词；attempt=0 表示全部轮次。"""

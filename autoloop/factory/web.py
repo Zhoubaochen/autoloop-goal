@@ -297,6 +297,18 @@ def api_ticket_run_stop(pid: str, tid: str):
     return jsonify({"ok": True, **_tr_payload(payload)})
 
 
+@bp.post("/api/projects/<pid>/tickets/<tid>/checks/rerun")
+def api_ticket_check_rerun(pid: str, tid: str):
+    """只重跑一条门禁检查，结果回写到这一轮的门禁表。"""
+    body = request.get_json(silent=True) or {}
+    try:
+        payload = _svc().rerun_check(pid, tid, str(body.get("check") or ""),
+                                     _attempt_arg(), actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, **_tr_payload(payload)})
+
+
 @bp.post("/api/detect-workspaces")
 def api_detect_workspaces():
     """读仓库认出工程清单，建项目时先看一眼再保存。"""
