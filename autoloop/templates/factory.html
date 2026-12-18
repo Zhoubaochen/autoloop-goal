@@ -214,8 +214,9 @@
 .fx-pcard .k div b{display:block;font-size:20px;color:var(--ink);font-weight:600}
 .fx-pcard.new{display:grid;place-items:center;border-style:dashed;color:var(--muted);min-height:132px;font-size:13px}
 .fx-form{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px 14px;align-items:start}
-.fx-form label{font-size:12.5px;color:var(--muted);padding-top:8px}
-.fx-form input,.fx-form textarea,.fx-form select{width:100%;background:var(--surface);border:1px solid var(--line-strong);border-radius:2px;padding:7px 9px;font:inherit;font-size:13px;color:var(--ink)}
+.fx-form>*{min-width:0}
+.fx-form label{font-size:12.5px;color:var(--muted);padding-top:8px;overflow-wrap:anywhere}
+.fx-form input,.fx-form textarea,.fx-form select{width:100%;min-width:0;box-sizing:border-box;background:var(--surface);border:1px solid var(--line-strong);border-radius:2px;padding:7px 9px;font:inherit;font-size:13px;color:var(--ink)}
 .fx-form textarea{min-height:72px;resize:vertical}
 .fx-empty{padding:26px 18px;font-size:13px;color:var(--muted)}
 .fx-actor{display:flex;align-items:center;gap:6px;border:1px solid var(--line-strong);border-radius:2px;padding:3px 8px;background:var(--surface)}
@@ -358,18 +359,22 @@
         <select id="pReview"><option value="1">需要（Agent 复核通过才可合并）</option><option value="0">关闭（门禁通过即可合并）</option></select>
         <label>他人复核</label>
         <select id="pHumanReview"><option value="0">不要求（作者可自行合并）</option><option value="1">要求（合并前需他人批准）</option></select>
-        <label>门禁检查</label><input id="pChecks" placeholder="python -m pytest -q|退出码 0">
-        <label style="grid-column:1/-1;margin-top:6px">${T('参考材料（可选）','Reference material (optional)')}</label>
-        <div style="grid-column:1/-1">
-          <input id="pRefPaths" placeholder="${T('仓内目录或文件，逗号分隔，如 docs/design, api/spec','paths inside the repo, comma separated, e.g. docs/design, api/spec')}">
-          <textarea id="pRefNote" rows="3" style="margin-top:8px;width:100%" placeholder="${T('给 Agent 的提示：这些材料怎么用、重点看哪部分','Tell the agent how to use them')}"></textarea>
-          <div style="font-size:12px;color:var(--muted);margin-top:4px">${T('给了就只读这些，不全仓扫；留空由 Agent 自己判断','If set, the agent reads only these instead of scanning the repo')}</div>
+        <label>门禁检查</label>
+        <div>
+          <textarea id="pChecks" rows="3" style="font-family:'Fragment Mono',monospace;font-size:12px"></textarea>
+          <div id="pChecksHint" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
         </div>
-        <label style="grid-column:1/-1;margin-top:6px">${T('工程','Workspaces')}</label>
+        <label style="grid-column:1/-1;margin-top:6px" id="pRefTitle"></label>
         <div style="grid-column:1/-1">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
-            <span style="font-size:12px;color:var(--muted)">一个仓里多个工程时，每个工程有自己的启动命令、端口和检查；工单按工程跑</span>
-            <button class="btn" type="button" id="pWsScan" onclick="scanWorkspaces(this)">识别工程</button>
+          <input id="pRefPaths">
+          <textarea id="pRefNote" rows="3" style="margin-top:8px;width:100%"></textarea>
+          <div id="pRefHint" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
+        </div>
+        <label style="grid-column:1/-1;margin-top:6px" id="pWsTitle"></label>
+        <div style="grid-column:1/-1">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <span id="pWsHint" style="font-size:12px;color:var(--muted)"></span>
+            <button class="btn" type="button" id="pWsScan" onclick="scanWorkspaces(this)"></button>
           </div>
           <div id="pWsBox"></div>
         </div>
@@ -444,6 +449,22 @@ function $(id){return document.getElementById(id);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));}
 function en(){return !!(window.AutoLoopI18n&&window.AutoLoopI18n.lang==='en');}
 function T(zh,x){return window.t?window.t(zh,x):zh;}
+/* 项目表单里这些提示是静态 HTML，模板里写 ${T()} 不会被求值（会原样露出来），
+   统一在这里按界面语言填一次 */
+function paintProjForm(){
+  const txt=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};
+  const ph=(id,v)=>{const el=document.getElementById(id);if(el)el.placeholder=v;};
+  txt('pRefTitle',T('参考材料（可选）','Reference material (optional)'));
+  ph('pChecks',T('一行一条：命令|通过条件，例如 python -m pytest -q|退出码 0','One per line: command|pass condition, e.g. python -m pytest -q|exit code 0'));
+  txt('pChecksHint',T('一行一条检查，格式「命令|通过条件」；不填就没门禁，工单只能人工判断','One check per line as "command|pass condition"; leave empty and tickets have no gate at all'));
+  ph('pRefPaths',T('仓内目录或文件，逗号分隔，如 docs/design, api/spec','paths inside the repo, comma separated, e.g. docs/design, api/spec'));
+  ph('pRefNote',T('给 Agent 的提示：这些材料怎么用、重点看哪部分','Tell the agent how to use them'));
+  txt('pRefHint',T('给了就只读这些，不全仓扫；留空由 Agent 自己判断','If set, the agent reads only these instead of scanning the repo'));
+  txt('pWsTitle',T('工程','Workspaces'));
+  txt('pWsHint',T('一个仓里多个工程时，每个工程有自己的启动命令、端口和检查；工单按工程跑','Multiple projects in one repo: each keeps its own start command, port and checks; a ticket runs against one of them'));
+  txt('pWsScan',T('识别工程','Scan workspaces'));
+}
+paintProjForm();
 /* 允许英文侧是空串：T(zh,'') 会回落中文，拼接单位时必须用这个 */
 function K(zh,x){return en()?(x||''):zh;}
 function L(s){return en()?(LABEL_EN[s]||LABEL[s]||s):(LABEL[s]||s);}
@@ -2071,6 +2092,7 @@ let toastTimer;function toast(m){clearTimeout(toastTimer);const el=document.crea
 /* ---------- 表单 ---------- */
 function openProjForm(){
   const p=S.project;
+  paintProjForm();
   $('projForm').hidden=false;
   $('projFormTitle').textContent=p?T('编辑项目','Edit project'):T('新建项目','New project');
   if(p){$('pId').value=p.id;$('pId').disabled=true;$('pName').value=p.name||'';$('pRepo').value=p.repo||'';
