@@ -652,7 +652,7 @@ def api_assistant_stream():
     """一句话操作（流式）：SSE 推进度、推回复分片，同时把这段对话记下来。"""
     import os
 
-    from .assistant import handle
+    from .assistant import handle, remember_pick
 
     payload = request.get_json(silent=True) or {}
     text = str(payload.get("text") or "").strip()
@@ -697,6 +697,12 @@ def api_assistant_stream():
         except FactoryError as exc:
             msg = str(exc)
             hint = str(getattr(exc, "hint", "") or "")
+            if exc.code in {"project_ambiguous", "project_not_found"}:
+                # 就差一个项目名：把人这句记着，下一句只回项目名也能接着办
+                try:
+                    remember_pick(actor, cid, text)
+                except Exception:  # noqa: BLE001 - 记不住不影响报错本身
+                    pass
             # 错误码是给日志看的，别当小字挂到消息底下（not_understood 这种没人想看）
             chats.append(cid, "bot", msg, "")
             q.put({"type": "error", "message": msg, "hint": hint, "code": exc.code})

@@ -239,6 +239,8 @@ def _named_thing(text: str, known: list[str]) -> str:
     """从一句话里挑出「人提到但不是已知 id」的那个词，只用来把报错写准，不参与选项目。
     先把已知 id 和动词虚词抹掉，再从剩下的片段里挑第一个像名字的。"""
     t = text or ""
+    # 「给导出功能建个工单」里的「给…建」是在说做什么，不是在说项目名：先整段抹掉
+    t = re.sub(r"给.{1,12}?(建|做|加|提|开|新增)", " ", t)
     for w in sorted(known, key=len, reverse=True):
         t = t.replace(w, " ")
     for w in sorted(_NOISE_WORDS, key=len, reverse=True):
@@ -271,7 +273,8 @@ def _find_project(svc: FactoryService, pid: str, text: str) -> str:
             raise FactoryError("project_ambiguous",
                                f"「{said}」对得上 {len(same)} 个项目，不好替你选",
                                "用 id 说：" + "、".join(same))
-        # 人说了个名字，但没有这个项目：直说没有，别含糊成「没说是哪个项目」
+    if said and re.search(r"[A-Za-z0-9]", said):
+        # 人明确说了个名字（英文/编号）但没这项目：直说没有，别含糊成「没说是哪个项目」
         raise FactoryError("project_not_found", f"没找到叫「{said}」的项目",
                            "现在只有：" + "、".join(known))
     raise FactoryError("project_ambiguous", "没说是哪个项目",
@@ -314,6 +317,12 @@ def _pkey(actor: str, scope: str = "") -> str:
     """待确认状态按「谁 + 哪段会话」分开存：A 会话里挂起的「确认删除」不能被 B 会话的一句
     「确认」代答掉，那会删错东西。"""
     return (actor or "local") + "|" + (scope or "")
+
+
+def remember_pick(actor: str, scope: str, text: str) -> None:
+    """一句话缺项目、被问回来了：把原话记下，人接着只回一个项目名时能接上，
+    不用让人把整句重说一遍。"""
+    _PENDING[_pkey(actor, scope)] = {"kind": "pick_project", "text": text, "at": time.time()}
 
 
 def _pending_of(actor: str, scope: str = "") -> dict:
@@ -674,6 +683,20 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             "I will not run that as an instruction. Tell me the action directly, "
             'e.g. "rerun the blocked ticket" or "sync Gitee issues".'),
                 "actions": [], "refresh": False, "_via": "guard"}
+    # 上一句因为「没说是哪个项目」被问回来了：这句要是只回了个项目名/id，就替人拼回原话
+    item = _pending_of(actor, scope)
+    if item.get("kind") == "pick_project":
+        cand = raw.strip()
+        head = str(item.get("text") or "")
+        projects = svc.list_projects()
+        pids = [p["id"] for p in projects]
+        names = [(p.get("name") or "") for p in projects]
+        hit = cand if cand in pids else (pids[names.index(cand)] if cand in names else "")
+        if head and hit:
+            _PENDING.pop(_pkey(actor, scope), None)
+            # 原话照用，项目单独通过 pid 传下去——别拼进句子里，否则会污染工单标题
+            raw, text, pid = head, head, hit
+            say(_l(f"接上刚才那句，项目用 {hit}", f"Using project {hit} for that request"))
     # 删除的第二步：上一句已经问过「确认删除」了，这句就是在回答
     item = _pending_of(actor, scope)
     if item:
@@ -682,7 +705,8 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             return {"reply": _l("好，不删了，什么都没动。",
                                 "Fine, nothing deleted — no changes made."),
                     "actions": [], "refresh": False}
-        if len(raw) <= 24 and _CONFIRM_RE.search(raw):
+        if item.get("kind") in {"project", "ticket", "goal", "rule", "act"} \
+                and len(raw) <= 24 and _CONFIRM_RE.search(raw):
             _PENDING.pop(_pkey(actor, scope), None)
             if item.get("kind") == "act":  # 现场可疑时挂起的高风险动作，人再说一遍才执行
                 return _exec(svc, str(item.get("act") or ""), str(item.get("raw") or ""),

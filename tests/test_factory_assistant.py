@@ -189,6 +189,19 @@ def test_delete_confirmation_expires(tmp_path):
     assert res.get("refresh") is not True
 
 
+def test_answer_with_project_name_continues_previous_request(tmp_path):
+    """问「给导出功能建个工单」没说项目，人接着只回「p1」：要接上那句，别当成听不懂。"""
+    from autoloop.factory import assistant as A
+    svc = _svc(tmp_path)
+    svc.store.save_project({"id": "p2", "name": "另一个", "repo": "", "baseBranch": "main"})
+    with pytest.raises(FactoryError):
+        handle(svc, "给导出功能建个工单，要求能选时间范围", scope="c1")
+    A.remember_pick("local", "c1", "给导出功能建个工单，要求能选时间范围")
+    res = handle(svc, "p1", scope="c1")
+    assert "没认出" not in res["reply"]
+    assert "导出功能" in res["reply"] or "已建" in res["reply"]
+
+
 def test_bare_confirm_without_pending_does_not_guess(tmp_path):
     """光说「确认删除」但这会儿没有待确认的事（比如服务重启过）：不许拿它去猜着删东西。"""
     svc = _svc(tmp_path)
