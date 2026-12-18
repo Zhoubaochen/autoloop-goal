@@ -1,3 +1,10 @@
+## 0.22.42 — opencode 也能当对话 Agent
+
+- 下拉里加了 `opencode（本机 CLI）`：`cmd.exe /c opencode.cmd run {prompt}`，实测一句 7 秒回来了。
+- 命令行的 Agent 不一定吐严格 JSON —— opencode 给的是 `{action:status,reply:ok}`，键值连引号都没有。`_plan_from` 在严格解析失败后再宽松捞一次：只认 `action`（它在白名单里，猜错也执行不了），`reply` 尽力取。
+- `mockagent` 加了 `plainPrompt`，4198 页面上的提示词不再带一整段「Python 虚拟环境说明」。
+- 测试 8 条（新增 2 条：宽松 JSON、严格 JSON 优先）。
+
 ## 0.22.41 — 对话由谁理解，改成下拉可选
 
 以前对话框永远交给配置里一个叫 `chat-agent` 的名字，谁也说不出现在到底是哪个 Agent 在答；要是那个名字被随手填成别的运行时（比如 opencode），用户根本无从察觉。

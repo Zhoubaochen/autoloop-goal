@@ -63,3 +63,14 @@ def test_assistant_rejects_unknown_agent():
 def test_handle_passes_agent_down():
     src = _src("assistant.py")
     assert "_fix_project_id(svc, plan, raw, pid, ticket_id, actor, agent=agent)" in src
+
+def test_loose_json_from_command_agents():
+    """opencode 这类 CLI 会吐 {action:status,reply:ok}（键值都没引号）。"""
+    plan = assistant_mod._plan_from("> build · deepseek\n{action:status,reply:ok}")
+    assert plan is not None and plan["action"] == "status"
+    assert "ok" in str(plan.get("reply") or "")
+
+
+def test_strict_json_still_wins():
+    plan = assistant_mod._plan_from('说明一下\n{"action":"status","reply":"ok"}')
+    assert plan == {"action": "status", "reply": "ok"}

@@ -817,6 +817,21 @@ def _prompt(text: str, ctx: str) -> str:
     )
 
 
+def _loose_plan(text: str) -> dict | None:
+    """兜底：模型吐的是 {action:status,reply:ok} 这种没引号的半 JSON。
+
+    只认 action —— 它有白名单，猜错也执行不了；reply 尽力取到「,」或「}」为止。
+    """
+    m = re.search(r'action\s*["\']?\s*[:=]\s*["\']?([A-Za-z_]+)', text)
+    if not m:
+        return None
+    plan: dict = {"action": m.group(1)}
+    r = re.search(r'reply\s*["\']?\s*[:=]\s*["\']?([^\n}]*?)\s*(?:"\s*,|\s*}|$)', text)
+    if r and r.group(1).strip():
+        plan["reply"] = r.group(1).strip().strip('"').strip()
+    return plan
+
+
 def _plan_from(output: str) -> dict | None:
     """从 Agent 输出里抠出第一个能解析的 JSON 对象。"""
     text = str(output or "")
@@ -838,6 +853,10 @@ def _plan_from(output: str) -> dict | None:
                     if isinstance(plan, dict) and str(plan.get("action") or ""):
                         return plan
                     break
+    # 严格 JSON 拿不到（opencode 常见：{action:status,reply:ok}），再宽松捞一次
+    loose = _loose_plan(text)
+    if loose:
+        return loose
     return None
 
 
