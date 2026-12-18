@@ -21,10 +21,27 @@ from typing import Any
 
 from .msg_en import STAGE_EN as EN_STAGE
 from .service import RUNNING_STATUS, STAGE_LABEL, FactoryError, FactoryService
+from . import lab
 
 # 认动作：先认动词，动作之间互不吞并（顺序就是优先级）
 _ACTS = [
-    # 先认可执行动词，再认查询：否则「把卡住的那单再跑一轮」会被「卡住」抢成查询
+    # 目标和自动化这两块放在最前面：它们的动词（开工、启用、跑一下）跟工单动作重叠，
+    # 放到后面会被工单的「开工」「状态」先吃掉，结果总是操作到工单上。
+    ("rule_run", r"(?:试?跑|执行|触发|跑一下).{0,20}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:试?跑|执行|触发|跑一下)"),
+    ("rule_delete", r"(?:删|删除|清掉).{0,24}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:删|删除|清掉)"),
+    ("rule_create", r"(?:新建|建|加|创建|做个).{0,8}(?:规则|自动化|定时任务)"),
+    ("rule_enable", r"(?:启用|打开|开启|恢复).{0,24}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:启用|打开|开启|恢复)"),
+    ("rule_disable", r"(?:停用|禁用|关闭|关掉).{0,24}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:停用|禁用|关闭|关掉)"),
+    ("rules_list", r"(?:有哪些|列出|看看|查看|列一下).{0,12}(?:自动化|规则)"),
+    ("goal_delete", r"(?:删|删除|清掉).{0,10}目标"),
+    ("goal_create", r"(?:建|新建|创建|加|定).{0,4}个?目标|目标.{0,4}(?:定一下|写下|新建)"
+                    r"|检查(?:命令|脚本)\s*[是为：:]"),
+    ("goal_run", r"目标.{0,10}(?:开工|开跑|开始跑|执行|跑起来|跑一轮)|(?:开工|执行|跑一轮|跑起来).{0,6}目标"),
+    ("goal_approve", r"目标.{0,10}(?:通过|采纳)|(?:通过|采纳).{0,6}目标"),
+    ("goal_reject", r"目标.{0,10}(?:打回|退回|不通过)"),
+    ("goal_verify", r"目标.{0,8}验收|验收.{0,6}目标"),
+    ("goal_list", r"目标.{0,6}(?:状态|进度|有哪些|情况)|(?:有哪些|列出|看看).{0,6}目标"),
+    # 工单动作：先认可执行动词，再认查询：否则「把卡住的那单再跑一轮」会被「卡住」抢成查询
     ("cancel", r"强制终止|终止|停止|停掉|停下|别跑了|中断这轮|取消这轮|杀掉"),
     ("delete", r"删掉|删除|删了|清掉|清理掉"),
     ("create", r"建个工单|建一?个?工单|新建工单|提个工单|提一?个?工单|登记工单|开个工单|做个需求|加个工单"),
@@ -235,8 +252,35 @@ def _start_delete(svc: FactoryService, pid: str, args: dict, raw: str,
     return {"reply": reply, "actions": [], "refresh": False, "_confirm": "delete"}
 
 
+def _start_lab_delete(act: str, args: dict, raw: str, pid: str, actor: str) -> dict:
+    """目标/规则的删除第一步：只说清要删哪个、删了会丢什么，等人回「确认删除」。"""
+    if act == "goal_delete":
+        g = lab.goal_lookup(args, raw)
+        _PENDING[actor or "local"] = {"kind": "goal", "gid": g["id"], "at": time.time()}
+        return {"reply": _l(
+            f"要删的是目标「{g['title']}」（{g['id']}），它跑过的轮次、证据和归档记录一起没，"
+            f"删了没法恢复。\n回一句「确认删除」我就删；不想删就说「算了」。",
+            f'About to delete goal "{g["title"]}" ({g["id"]}); its runs, evidence and archive '
+            f"record go with it and this cannot be undone.\n"
+            f'Say "confirm delete" and I will do it; say "never mind" to skip.'),
+                "actions": [], "refresh": False, "_confirm": "delete"}
+    name = lab.rule_lookup(args, raw)
+    _PENDING[actor or "local"] = {"kind": "rule", "rule": name, "at": time.time()}
+    return {"reply": _l(
+        f"要删的是自动化规则「{name}」，它的配置会从 rules.json 里去掉，"
+        f"已经跑出来的任务记录不动。\n回一句「确认删除」我就删；不想删就说「算了」。",
+        f'About to delete automation rule "{name}"; its config is removed from rules.json, '
+        f"existing job records stay.\n"
+        f'Say "confirm delete" and I will do it; say "never mind" to skip.'),
+            "actions": [], "refresh": False, "_confirm": "delete"}
+
+
 def _run_delete(svc: FactoryService, item: dict, actor: str) -> dict:
     kind = item.get("kind")
+    if kind == "goal":
+        return lab.delete_goal(str(item.get("gid") or ""))
+    if kind == "rule":
+        return lab.delete_rule(str(item.get("rule") or ""))
     pid, tid = str(item.get("pid") or ""), str(item.get("tid") or "")
     if kind == "ticket":
         ticket = svc.store.load_ticket(pid, tid)
@@ -486,6 +530,27 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
 
 def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
           actor: str, ticket_id: str = "") -> dict:
+    # 目标和自动化走另一套服务/文件，跟工单无关：先分出去，别让下面的项目解析把它们带偏
+    if act in lab.GOAL_RULES_ACTS:
+        if act in {"goal_delete", "rule_delete"}:
+            return _start_lab_delete(act, args, raw, pid, actor)
+        default_cwd = ""
+        if pid and _project_exists(svc, pid):
+            try:
+                default_cwd = str((svc.get_project(pid) or {}).get("repo") or "")
+            except Exception:  # noqa: BLE001
+                default_cwd = ""
+        if not default_cwd:
+            # 会话页没选项目：只有一个项目时就用它的仓库，别让人为了建目标再报一遍路径
+            try:
+                projects = svc.list_projects()
+                if len(projects) == 1:
+                    default_cwd = str(projects[0].get("repo") or "")
+            except Exception:  # noqa: BLE001
+                default_cwd = ""
+        res = lab.dispatch(act, args, raw, default_cwd, actor)
+        if res is not None:
+            return res
     # 预算已经取消：不再限制轮次，什么时候停由人按「强制终止」决定
     if "预算" in raw and not args:
         return {"reply": _l(
@@ -664,9 +729,13 @@ _PLAN_ACTIONS = {
     "status", "create", "run", "cancel", "pause", "resume", "delete",
     "approve", "reject", "note", "rewind", "merge",
     "issues_pull", "issues_sync", "none",
+    "goal_list", "goal_create", "goal_run", "goal_verify", "goal_approve",
+    "goal_reject", "goal_delete",
+    "rules_list", "rule_create", "rule_enable", "rule_disable", "rule_run",
+    "rule_delete",
 }
 
-_ACTION_DOC = """- status：查状态/进度/有哪些在跑/卡在哪
+_ACTION_DOC = """- status：查工单状态/进度/有哪些在跑/卡在哪
 - create：建工单，args: {"project", "title", "brief", "acceptance": ["..."]}
 - run：真的跑一轮/开工/重跑（要花 Agent 成本），args: {"project", "ticket", "resume": true|false}
 - cancel：强制终止当前这一轮，args: {"project", "ticket"}
@@ -679,6 +748,19 @@ _ACTION_DOC = """- status：查状态/进度/有哪些在跑/卡在哪
 - merge：把 PR 合并进基线，args: {"project", "ticket"}
 - issues_pull：列出 Gitee 上未关闭 issue，args: {"project"}
 - issues_sync：同步 Gitee issue 到本地，args: {"project"}
+
+目标和自动化（跟工单是两套东西，别混）：
+- goal_list：查目标状态/进度，args: {}
+- goal_create：建目标，args: {"title", "outcome"（目标说明/验收口径）, "cwd"（绝对路径，可省，省了用当前项目的仓库）}
+- goal_run：开始跑一个目标，args: {"goal": "目标id或标题片段"}
+- goal_verify：对目标跑验收，args: {"goal"}
+- goal_approve / goal_reject：目标验收通过后拍板通过归档 / 打回重跑，args: {"goal", "note"}
+- goal_delete：删目标（不可逆，先问人），args: {"goal"}
+- rules_list：列出自动化规则，args: {}
+- rule_create：新建自动化规则，args: {"rule"（名字，可省）, "prompt"（这条规则要干什么，必填）, "cron"（如 "0 9 * * *"，可省）}
+- rule_enable / rule_disable：启用/停用一条规则，args: {"rule": "规则名"}
+- rule_run：立刻手动跑一次规则，args: {"rule": "规则名"}
+- rule_delete：删规则（不可逆，先问人），args: {"rule": "规则名"}
 - none：这句话不对应任何动作，此时必须给 reply 说明为什么"""
 
 
@@ -703,6 +785,10 @@ def _context(svc: FactoryService, pid: str, tid: str) -> str:
             lines.append(f"用户在下拉框里选了项目「{pid}」，用户没明说别的项目时就按它办")
     elif found:
         lines.append(found + "，「这单」就是指它")
+    try:
+        lines.extend(lab.context_lines())
+    except Exception:  # noqa: BLE001 - 读不到目标/规则就少写两行现场，不该让整句失败
+        pass
     return "\n".join(lines) or "（还没有任何项目）"
 
 
@@ -820,6 +906,9 @@ def prompt_templates() -> list[dict]:
         {"label": "通过需求分析", "text": "通过这单的需求分析，进方案设计"},
         {"label": "打回需求分析", "text": "把这单打回需求分析，理由：边界没写清"},
         {"label": "同步 issue", "text": "同步一下 gitee 上的 issue"},
+        {"label": "看看目标", "text": "现在目标都有哪些，跑到哪了"},
+        {"label": "跑一个目标", "text": "把「周报自动化」那个目标开工"},
+        {"label": "建自动化", "text": "新建一条自动化规则：每天九点检查构建失败并汇总"},
     ]
 
 

@@ -99,7 +99,12 @@ class ChatPageTest(NavChatBase):
         body = self.html("/factory/chat")
         self.assertIn("factory/api/assistant", body)
         self.assertIn("id=\"chatInput\"", body)
-        self.assertIn("暂时还不能", body)      # 能力边界：做不到的要先讲清
+        self.assertIn("仍然不开放", body)      # 能力边界：做不到的要先讲清
+
+    def test_chat_page_lists_goals_and_rules(self):
+        body = self.html("/factory/chat")
+        for word in ("目标", "自动化规则", "系统参数"):
+            self.assertIn(word, body)
 
     def test_chat_in_guard_whitelist(self):
         from autoloop.factory import web as fweb

@@ -1,0 +1,517 @@
+"""会话里操作「目标」和「自动化」。
+
+工厂那套动作在 assistant.py 里，这里补上另外两块：目标（goal_v3）和自动化规则
+（rules.json）。会话页要能替代页面上的按钮，所以这里一律调既有服务/既有文件，
+不自己造新的数据结构和执行路径。
+
+三条底线，和 assistant.py 一致：
+  1. 只做页面上真有的动作，不偷偷多给能力（系统参数仍然不可改）。
+  2. 认不出来就说认不出来，不猜着执行。
+  3. 删除这类不可逆动作，先把「要删哪个」摆出来问人。
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from .service import FactoryError
+
+
+def _l(zh: str, en: str) -> str:
+    try:
+        from autoloop import i18n
+        return en if i18n.is_en() else zh
+    except Exception:  # noqa: BLE001
+        return zh
+
+
+# ---------- 目标 ----------
+
+def _goal_svc():
+    """复用目标页那套服务：同一个 home、同一份配置、同一把锁。"""
+    from ..goal_v3.web import _svc
+    return _svc()
+
+
+def goals_summary(limit: int = 20) -> list[dict]:
+    try:
+        rows = _goal_svc().list() or []
+    except Exception:  # noqa: BLE001 - 目标没起来不该让会话崩
+        return []
+    out = []
+    for g in rows[:limit]:
+        out.append({"id": str(g.get("id") or ""), "title": str(g.get("title") or ""),
+                    "status": str(g.get("status") or ""),
+                    "run_no": int(g.get("run_no") or 0)})
+    return out
+
+
+def _find_goal(args: dict, raw: str) -> dict:
+    svc = _goal_svc()
+    rows = svc.list() or []
+    want = str((args or {}).get("goal") or (args or {}).get("goal_id") or "").strip()
+    if want:
+        for g in rows:
+            if str(g.get("id")) == want:
+                return g
+        raise FactoryError("goal_missing", f"没有 id 为「{want}」的目标",
+                           "现有目标：" + ("、".join(str(g.get("id")) for g in rows[:8])
+                                          or "一个都没有"))
+    # 标题片段命中：先说完整标题，再用标题里的两字片段兜一次；命中多条不猜
+    text = str(raw or "")
+    hits = [g for g in rows if str(g.get("title") or "") and str(g.get("title")) in text]
+    if not hits:
+        def _overlap(title: str) -> bool:
+            t = str(title or "")
+            return any(t[i:i + 2] in text for i in range(max(0, len(t) - 1)))
+        hits = [g for g in rows if _overlap(g.get("title") or "")]
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        raise FactoryError("goal_ambiguous", "这句话对上了好几个目标",
+                           "带上目标 id 再说：" + "、".join(str(g.get("id")) for g in hits[:5]))
+    if len(rows) == 1:
+        return rows[0]
+    if not rows:
+        raise FactoryError("goal_missing", "现在一个目标都没有", "先说清要建什么目标，我建好再开工")
+    raise FactoryError("goal_ambiguous", "没说是哪个目标",
+                       "带上目标 id 再说，现有：" + "、".join(str(g.get("id")) for g in rows[:8]))
+
+
+def _goal_id(title: str) -> str:
+    # 目标 id 只认 ASCII：中文标题没法当目录名，用 ascii 片段 + 时间，缺了就 goal
+    base = re.sub(r"[^0-9A-Za-z]+", "-", str(title or "")).strip("-")[:24] or "goal"
+    return f"{base}-{time.strftime('%m%d%H%M%S')}"
+
+
+def _split_goal_text(raw: str) -> tuple[str, str]:
+    """从一句话里拆出目标名和验收口径：「建个目标：X，说明是 Y」。"""
+    t = str(raw or "").strip().rstrip("。")
+    m = re.search(r"目标\s*[：:]?\s*(.+)$", t)
+    body = m.group(1) if m else t
+    parts = re.split(r"[，,；;]\s*(?:说明|要求|验收(?:标准)?)\s*[是为：:]?\s*", body, maxsplit=1)
+    title = parts[0].strip(" 「」\"'“”")
+    outcome = parts[1].strip(" 「」\"'“”") if len(parts) > 1 else title
+    return title, outcome
+
+
+_DRAFTS: dict[str, dict] = {}
+
+
+def _parse_check(raw: str) -> dict | None:
+    """从「检查命令是 npm test，通过条件是退出码 0」里拆一条检查出来。"""
+    m = re.search(r"检查(?:命令|脚本)\s*[是为：:]?\s*(.+?)"
+                  r"(?:[，,；;]\s*通过条件\s*[是为：:]?\s*(.+))?$", str(raw or "").strip())
+    if not m:
+        return None
+    cmd = m.group(1).strip(" 「」\"'“”。")
+    target = (m.group(2) or "退出码 0").strip(" 「」\"'“”。")
+    return {"id": "C1", "type": "command", "cmd": cmd, "target": target}
+
+
+def goal_create(args: dict, raw: str, default_cwd: str = "", actor: str = "local") -> dict:
+    svc = _goal_svc()
+    draft = _DRAFTS.pop(actor or "local", {}) or {}
+    title = str((args or {}).get("title") or draft.get("title") or "").strip()
+    outcome = str((args or {}).get("outcome") or (args or {}).get("brief")
+                  or draft.get("outcome") or "").strip()
+    if not title:
+        title, fallback_outcome = _split_goal_text(raw)
+        outcome = outcome or fallback_outcome
+    cwd = str((args or {}).get("cwd") or draft.get("cwd") or default_cwd or "").strip()
+    if not title:
+        raise FactoryError("goal_no_title", "没听出这个目标叫什么",
+                           "例如：建个目标「本周把登录页改完」，说明是……")
+    if not outcome:
+        outcome = title
+    if not cwd or not Path(cwd).expanduser().is_dir():
+        raise FactoryError("goal_no_cwd", "目标得有个已存在的工作目录才能跑",
+                           "在工厂项目里建目标时我会用它配置的仓库；直接建目标请带上绝对路径")
+    checks = (args or {}).get("checks") or []
+    if not checks:
+        one = _parse_check(raw)
+        checks = [one] if one else []
+    if not checks:
+        # 目标没有检查就没法判定「算不算达成」：先把已经说清的部分记下来，问那一句
+        _DRAFTS[actor or "local"] = {"title": title, "outcome": outcome, "cwd": cwd}
+        raise FactoryError(
+            "goal_need_check",
+            f"目标「{title}」还差一条能判定的检查",
+            "再说一句「检查命令是 npm test，通过条件是退出码 0」，我就把它建起来；"
+            "已经有命令的话直接说那条命令也行")
+    body = {"id": _goal_id(title), "title": title[:80], "outcome": outcome[:2000],
+            "cwd": str(Path(cwd).expanduser().resolve()), "checks": checks}
+    payload = svc.create(body)
+    goal = payload.get("goal") if isinstance(payload, dict) else None
+    goal = goal or {"id": body["id"], "title": body["title"]}
+    return {"reply": _l(f"目标「{goal.get('title')}」建好了（{goal.get('id')}），要开工就说「跑这个目标」。",
+                        f"Goal “{goal.get('title')}” created ({goal.get('id')}). Say run it to start."),
+            "actions": [{"op": "goal_create", "ok": True, "goal": goal.get("id")}],
+            "refresh": True, "goal": goal.get("id")}
+
+
+def goal_run(args: dict, raw: str) -> dict:
+    g = _find_goal(args, raw)
+    got = _goal_svc().start_run(str(g.get("id")), {}) or {}
+    run_no = (got.get("goal") or {}).get("run_no") or (got.get("run") or {}).get("run_no") \
+        or got.get("run_no") or 1
+    return {"reply": _l(f"目标「{g.get('title')}」开始跑了（第 {run_no} 轮），跑完我会把证据摆出来。",
+                        f"Goal “{g.get('title')}” started (run {run_no})."),
+            "actions": [{"op": "goal_run", "ok": True, "goal": g.get("id")}],
+            "refresh": True, "goal": str(g.get("id"))}
+
+
+def goal_verify(args: dict, raw: str) -> dict:
+    g = _find_goal(args, raw)
+    _goal_svc().start_verify(str(g.get("id")))
+    return {"reply": _l(f"开始验收目标「{g.get('title')}」，脚本跑完会给出判定。",
+                        f"Verifying goal “{g.get('title')}”."),
+            "actions": [{"op": "goal_verify", "ok": True}], "refresh": True,
+            "goal": str(g.get("id"))}
+
+
+def goal_decide(args: dict, raw: str, ok: bool) -> dict:
+    g = _find_goal(args, raw)
+    note = str((args or {}).get("note") or "").strip()
+    svc = _goal_svc()
+    body = {"note": note}
+    try:
+        svc.approve(str(g.get("id")), body) if ok else svc.reject(str(g.get("id")), body)
+    except (KeyError, ValueError) as exc:
+        raise FactoryError("goal_not_decidable", str(exc),
+                           "只有验收通过、在等你拍板的目标能通过或打回")
+    note_suffix = f"（{note}）" if note else ""
+    if ok:
+        reply = _l(f"目标「{g.get('title')}」已通过并归档。{note_suffix}",
+                   f"Goal “{g.get('title')}” approved and archived. {note_suffix}")
+    else:
+        reply = _l(f"目标「{g.get('title')}」已打回重跑。{note_suffix}",
+                   f"Goal “{g.get('title')}” rejected — it goes back for another run. {note_suffix}")
+    return {"reply": reply,
+            "actions": [{"op": "goal_approve" if ok else "goal_reject", "ok": True}],
+            "refresh": True, "goal": str(g.get("id"))}
+
+
+def goal_delete(args: dict, raw: str) -> dict:
+    g = _find_goal(args, raw)
+    _goal_svc().delete(str(g.get("id")))
+    return {"reply": _l(f"目标「{g.get('title')}」已删除，跑过的轮次和证据也一起清掉了。",
+                        f"Goal “{g.get('title')}” deleted."),
+            "actions": [{"op": "goal_delete", "ok": True}], "refresh": True}
+
+
+def goal_lookup(args: dict, raw: str) -> dict:
+    """删除第一步用：只查清楚要删哪个，不动数据。"""
+    g = _find_goal(args, raw)
+    return {"id": str(g.get("id")), "title": str(g.get("title") or "")}
+
+
+def delete_goal(goal_id: str) -> dict:
+    _goal_svc().delete(goal_id)
+    return {"reply": _l("目标已删除，跑过的轮次和证据也一起清掉了。",
+                        "Goal deleted, together with its runs and evidence."),
+            "actions": [{"op": "goal_delete", "ok": True}], "refresh": True}
+
+
+# ---------- 自动化规则 ----------
+
+def _rules_path() -> Path:
+    from ..config import home_dir
+    return Path(home_dir()) / "rules.json"
+
+
+def _read_rules() -> dict:
+    path = _rules_path()
+    if not path.exists():
+        return {"rules": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise FactoryError("rules_unreadable", f"rules.json 读不出来：{exc}",
+                           "先修好这个文件再用会话改规则")
+    if not isinstance(data, dict) or not isinstance(data.get("rules"), list):
+        raise FactoryError("rules_unreadable", "rules.json 结构不对",
+                           "顶层要是 {\"rules\": [...]}")
+    return data
+
+
+def _write_rules(data: dict) -> None:
+    path = _rules_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    _reload_kernel()
+
+
+def _reload_kernel() -> None:
+    from flask import current_app, has_app_context
+    if not has_app_context():
+        return
+    src = current_app.extensions.get("al_source")
+    kernel = getattr(src, "kernel", None)
+    if kernel is not None:
+        try:
+            kernel.reload_rules()
+        except Exception:  # noqa: BLE001 - 重载失败不该把已经落盘的改动回滚
+            pass
+
+
+def rules_summary(limit: int = 30) -> list[dict]:
+    try:
+        data = _read_rules()
+    except FactoryError:
+        return []
+    out = []
+    for r in data["rules"][:limit]:
+        if not isinstance(r, dict):
+            continue
+        when = r.get("when") if isinstance(r.get("when"), dict) else {}
+        out.append({"name": str(r.get("name") or ""),
+                    "enabled": bool(r.get("enabled", True)),
+                    "cron": str(when.get("cron") or ""),
+                    "manual": bool(when.get("manual")),
+                    "prompt": str(r.get("prompt") or "")[:120]})
+    return out
+
+
+def rules_list(args: dict | None = None, raw: str = "") -> dict:
+    rows = rules_summary()
+    if not rows:
+        return {"reply": _l("现在一条自动化规则都没有。", "There are no automation rules yet."),
+                "actions": [], "refresh": False}
+    lines = []
+    for r in rows[:12]:
+        trig = r["cron"] or (_l("仅手动", "manual only"))
+        lines.append(f"- {r['name']}（{trig}，{'启用' if r['enabled'] else '已停用'}）")
+    return {"reply": _l("现在的自动化规则：\n", "Automation rules:\n") + "\n".join(lines),
+            "actions": [], "refresh": False}
+
+
+def _find_rule(args: dict, raw: str) -> dict:
+    data = _read_rules()
+    rows = [r for r in data["rules"] if isinstance(r, dict)]
+    want = str((args or {}).get("rule") or "").strip()
+    if want:
+        for r in rows:
+            if str(r.get("name")) == want:
+                return r
+        raise FactoryError("rule_missing", f"没有叫「{want}」的规则",
+                           "现有：" + "、".join(str(r.get("name")) for r in rows[:8]))
+    text = str(raw or "")
+    hit = [r for r in rows if str(r.get("name") or "") and str(r.get("name")) in text]
+    if len(hit) == 1:
+        return hit[0]
+    if len(hit) > 1:
+        raise FactoryError("rule_ambiguous", "这句话对上了好几条规则",
+                           "带上规则名再说：" + "、".join(str(r.get("name")) for r in hit[:5]))
+    raise FactoryError("rule_ambiguous", "没说是哪条规则",
+                       "带上规则名再说，现有：" + ("、".join(str(r.get("name")) for r in rows[:8]) or "一条都没有"))
+
+
+def _slug(text: str) -> str:
+    s = re.sub(r"[^0-9A-Za-z\u4e00-\u9fa5]+", "-", str(text or "")).strip("-").lower()
+    return (s[:32] or f"rule-{int(time.time())}")
+
+
+def _auto_rule_name(prompt: str) -> str:
+    """没给名字就用「这条规则要干什么」当名字：只剥掉开头的时间说法，别把正事也删了。"""
+    text = str(prompt or "").strip()
+    text = re.sub(r"^(?:每天|每小时|每\s*\d+\s*分钟|每周[一二三四五六日天])"
+                  r"(?:\s*\d{1,2}\s*[点:：]\s*\d{0,2})?", "", text)
+    text = re.sub(r"^[，,、:：\s]+", "", text)
+    text = re.sub(r"^(?:帮我|定时|定期|看一下|查一下|检查一下|跑一下)", "", text).strip()
+    return _slug(text or prompt)[:20].strip("-") or f"rule-{int(time.time())}"
+
+
+_CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+           "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _cn_int(raw: str) -> int:
+    t = str(raw or "").strip()
+    if t.isdigit():
+        return int(t)
+    if t == "十":
+        return 10
+    if t.startswith("十"):
+        return 10 + _CN_NUM.get(t[1:], 0)
+    if "十" in t:
+        a, b = t.split("十", 1)
+        return _CN_NUM.get(a, 0) * 10 + (_CN_NUM.get(b, 0) if b else 0)
+    return _CN_NUM.get(t, -1)
+
+
+def cron_from_text(text: str) -> str:
+    """把「每天 9 点」「每小时」「每 30 分钟」「每周一 9:30」翻成 cron；认不出返回空。"""
+    t = str(text or "")
+    m = re.search(r"每(?:隔)?\s*([0-9]+|[一二两三四五六七八九十]+)\s*分钟", t)
+    if m:
+        n = _cn_int(m.group(1))
+        if 1 <= n <= 59:
+            return f"*/{n} * * * *"
+    if re.search(r"每(?:隔)?\s*(?:一?小时|1\s*小时)", t):
+        return "0 * * * *"
+    week = re.search(r"每(?:周|星期)([一二三四五六日天])", t)
+    wmap = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "日": 0, "天": 0}
+    hour_min = re.search(r"(\d{1,2}|[一二两三四五六七八九十]+)\s*[点:：]\s*(\d{1,2})?", t)
+    hh, mm = 9, 0
+    if hour_min:
+        hh = _cn_int(hour_min.group(1))
+        mm = int(hour_min.group(2) or 0)
+    if week:
+        wd = wmap.get(week.group(1))
+        if wd is None or not (0 <= hh <= 23):
+            return ""
+        return f"{mm} {hh} * * {wd}"
+    if re.search(r"每天", t) or hour_min:
+        if 0 <= hh <= 23:
+            return f"{mm} {hh} * * *"
+    return ""
+
+
+def rule_create(args: dict, raw: str) -> dict:
+    prompt = str((args or {}).get("prompt") or (args or {}).get("text") or "").strip()
+    if not prompt:
+        # Agent 没给 prompt 时，把「：」后面那段当提示词：人往往就是这么说出来的
+        m = re.search(r"[：:]\s*(.+)$", str(raw or ""))
+        prompt = m.group(1).strip() if m else ""
+    if not prompt:
+        raise FactoryError("rule_no_prompt", "没听出这条自动化任务要干什么",
+                           "例如：每工作日九点检查一次构建失败，有就汇总给我")
+    name = str((args or {}).get("rule") or (args or {}).get("name") or "").strip() \
+        or _auto_rule_name(prompt)
+    data = _read_rules()
+    if any(isinstance(r, dict) and str(r.get("name")) == name for r in data["rules"]):
+        raise FactoryError("rule_exists", f"已经有叫「{name}」的规则了",
+                           "换个名字，或者直接说「跑一下 XX 规则」")
+    cron = str((args or {}).get("cron") or "").strip() or cron_from_text(prompt + " " + raw)
+    when: dict[str, Any] = {"manual": True}
+    if cron:
+        when["cron"] = cron
+    rule = {"name": name, "when": when, "to": "agent", "prompt": prompt, "enabled": True}
+    data["rules"].append(rule)
+    _write_rules(data)
+    trig = _l(f"按 {cron} 定时跑", "scheduled by " + cron) if cron else _l("只在你点/说的时候跑", "manual only")
+    return {"reply": _l(f"自动化规则「{name}」建好了，{trig}。要立刻试一次就说「跑一下 {name}」。",
+                        f"Rule “{name}” created ({'scheduled ' + cron if cron else 'manual only'})."),
+            "actions": [{"op": "rule_create", "ok": True, "rule": name}], "refresh": True}
+
+
+def rule_toggle(args: dict, raw: str, enabled: bool) -> dict:
+    r = _find_rule(args, raw)
+    name = str(r.get("name"))
+    data = _read_rules()
+    for row in data["rules"]:
+        if isinstance(row, dict) and str(row.get("name")) == name:
+            row["enabled"] = bool(enabled)
+            break
+    _write_rules(data)
+    return {"reply": (_l(f"规则「{name}」已启用，下一次到点就会执行。",
+                         f"Rule “{name}” enabled — it will run at the next scheduled time.")
+                      if enabled else
+                      _l(f"规则「{name}」已停用，不再排期，配置和记录都留着。",
+                         f"Rule “{name}” disabled — no more scheduling, config and history kept.")),
+            "actions": [{"op": "rule_toggle", "ok": True}], "refresh": True}
+
+
+def rule_delete(args: dict, raw: str) -> dict:
+    r = _find_rule(args, raw)
+    return delete_rule(str(r.get("name")))
+
+
+def rule_lookup(args: dict, raw: str) -> str:
+    return str(_find_rule(args, raw).get("name"))
+
+
+def delete_rule(name: str) -> dict:
+    data = _read_rules()
+    data["rules"] = [row for row in data["rules"]
+                     if not (isinstance(row, dict) and str(row.get("name")) == name)]
+    _write_rules(data)
+    return {"reply": _l(f"规则「{name}」已删除。", f"Rule “{name}” deleted."),
+            "actions": [{"op": "rule_delete", "ok": True}], "refresh": True}
+
+
+def rule_run(args: dict, raw: str) -> dict:
+    r = _find_rule(args, raw)
+    name = str(r.get("name"))
+    if not bool(r.get("enabled", True)):
+        raise FactoryError("rule_disabled", f"规则「{name}」现在是停用的",
+                           "先启用再跑，否则跑了也不进排期")
+    from flask import current_app, has_app_context
+    if not has_app_context():
+        raise FactoryError("rule_no_kernel", "现在拿不到自动化内核", "等服务起完再试")
+    kernel = getattr(current_app.extensions.get("al_source"), "kernel", None)
+    if kernel is None:
+        raise FactoryError("rule_no_kernel", "现在拿不到自动化内核", "等服务起完再试")
+    job = kernel.trigger_manual(name)
+    return {"reply": _l(f"规则「{name}」已经手动跑起来了（任务 {job}）。",
+                        f"Rule “{name}” started manually (job {job})."),
+            "actions": [{"op": "rule_run", "ok": True}], "refresh": True}
+
+
+# ---------- 给 Agent 的现场 ----------
+
+def context_lines(limit_goals: int = 10, limit_rules: int = 10) -> list[str]:
+    lines = []
+    goals = goals_summary(limit_goals)
+    if goals:
+        lines.append("现有目标（id｜名称｜状态）：")
+        for g in goals:
+            lines.append(f"  目标 {g['id']}｜{g['title']}｜{g['status']}（第 {g['run_no']} 轮）")
+    rules = rules_summary(limit_rules)
+    if rules:
+        lines.append("现有自动化规则（名字｜触发｜状态）：")
+        for r in rules:
+            lines.append(f"  规则 {r['name']}｜{r['cron'] or '仅手动'}｜"
+                         f"{'启用' if r['enabled'] else '停用'}")
+    return lines
+
+
+def dispatch(act: str, args: dict, raw: str, default_cwd: str = "", actor: str = "local") -> dict | None:
+    """执行目标/自动化动作；不是这两类返回 None。"""
+    if act == "goal_list":
+        rows = goals_summary()
+        if not rows:
+            return {"reply": _l("现在一个目标都没有。", "There are no goals yet."),
+                    "actions": [], "refresh": False}
+        body = "\n".join(f"- {g['id']}｜{g['title']}｜{g['status']}（第 {g['run_no']} 轮）"
+                         for g in rows)
+        return {"reply": _l("现在的目标：\n", "Goals:\n") + body, "actions": [], "refresh": False}
+    if act == "goal_create":
+        return goal_create(args, raw, default_cwd, actor)
+    if act == "goal_run":
+        return goal_run(args, raw)
+    if act == "goal_verify":
+        return goal_verify(args, raw)
+    if act == "goal_approve":
+        return goal_decide(args, raw, True)
+    if act == "goal_reject":
+        return goal_decide(args, raw, False)
+    if act == "goal_delete":
+        return goal_delete(args, raw)
+    if act == "rules_list":
+        return rules_list(args, raw)
+    if act == "rule_create":
+        return rule_create(args, raw)
+    if act == "rule_enable":
+        return rule_toggle(args, raw, True)
+    if act == "rule_disable":
+        return rule_toggle(args, raw, False)
+    if act == "rule_run":
+        return rule_run(args, raw)
+    if act == "rule_delete":
+        return rule_delete(args, raw)
+    return None
+
+
+GOAL_RULES_ACTS = {
+    "goal_list", "goal_create", "goal_run", "goal_verify", "goal_approve",
+    "goal_reject", "goal_delete",
+    "rules_list", "rule_create", "rule_enable", "rule_disable", "rule_run",
+    "rule_delete",
+}
