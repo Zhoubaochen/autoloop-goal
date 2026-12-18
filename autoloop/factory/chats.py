@@ -144,6 +144,38 @@ class ChatStore:
             rows = self._conn.execute(sql, args).fetchall()
         return [dict(r) for r in rows]
 
+    def message(self, cid: str, mid: int) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id,role,content,meta,ts FROM messages WHERE chat_id=? AND id=?",
+                (str(cid or ""), int(mid))).fetchone()
+        return dict(row) if row else None
+
+    def update_message(self, cid: str, mid: int, content: str) -> dict | None:
+        """改一句已经发出去的话：编辑用户消息后重发就靠它。"""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE messages SET content=? WHERE chat_id=? AND id=?",
+                (str(content or ""), str(cid or ""), int(mid)))
+            if cur.rowcount:
+                self._conn.execute("UPDATE chats SET updated=? WHERE id=?", (_now(), str(cid or "")))
+            self._conn.commit()
+        return self.message(cid, mid) if cur.rowcount else None
+
+    def truncate_after(self, cid: str, mid: int, include: bool = False) -> int:
+        """从这个位置往后截断：重新生成答复、编辑后重发都要先把旧的删掉。
+
+        include=True 连同这条一起删（重生成时删掉那条旧回答），False 只删它之后的。
+        """
+        op = ">=" if include else ">"
+        with self._lock:
+            cur = self._conn.execute(
+                f"DELETE FROM messages WHERE chat_id=? AND id {op} ?",
+                (str(cid or ""), int(mid)))
+            self._conn.execute("UPDATE chats SET updated=? WHERE id=?", (_now(), str(cid or "")))
+            self._conn.commit()
+        return int(cur.rowcount or 0)
+
     def history(self, cid: str, turns: int = HISTORY_TURNS) -> list[dict]:
         """最近几轮，喂回提示词用。只取一问一答，动作细节不带（那是给页面看的）。"""
         if not cid:

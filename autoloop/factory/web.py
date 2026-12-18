@@ -578,9 +578,73 @@ def api_chat_delete(cid: str):
     return jsonify(_tr_payload({"ok": bool(ok)}))
 
 
+@bp.patch("/api/chats/<cid>/messages/<int:mid>")
+def api_chat_message_edit(cid: str, mid: int):
+    """改一句已经发出去的话。改完页面会从这句往后重发，历史里不留旧版本。"""
+    payload = request.get_json(silent=True) or {}
+    content = str(payload.get("content") or "").strip()
+    if not content:
+        return _error(FactoryError("empty_message", "这句是空的，没改", "", 400))
+    row = _chats().update_message(cid, mid, content)
+    if not row:
+        return _error(FactoryError("message_unknown", "没有这条消息", "刷新一下试试", 404))
+    return jsonify(_tr_payload({"ok": True, "message": row}))
+
+
+@bp.post("/api/chats/<cid>/truncate")
+def api_chat_truncate(cid: str):
+    """从某条消息往后截断：重新生成回答、编辑后重发都先走这一步。"""
+    payload = request.get_json(silent=True) or {}
+    try:
+        mid = int(payload.get("after") or 0)
+    except (TypeError, ValueError):
+        mid = 0
+    if mid <= 0:
+        # after=0 会变成「删掉这段会话的所有消息」，这个动作太容易误伤，直接拒
+        return _error(FactoryError("bad_message_id", "after 得是消息 id", "从哪条往后截断，给个正数", 400))
+    n = _chats().truncate_after(cid, mid, include=bool(payload.get("include")))
+    return jsonify(_tr_payload({"ok": True, "deleted": n}))
+
+
 # 回复已经拿全了，但一次性塞给页面就是「卡三十秒然后哗一下出现」。
 # 这里按小块推下去，页面边收边显示；阶段和 Agent 的原始输出行也一起推。
 _CHUNK = 24
+
+# 消息底下那行小字给人看，不是给日志看：op 名一律翻成人话，认不出来的不显示
+_OP_ZH = {
+    "projects_list": "查了项目清单",
+    "issues_pull": "拉取了 issue",
+    "issues_sync": "同步了 issue",
+    "status": "查了状态",
+    "create": "建了工单",
+    "cancel": "撤了工单",
+    "run": "发起了执行",
+    "pause": "暂停了执行",
+    "resume": "继续了执行",
+    "note": "记了条备注",
+    "rewind": "回退到前一步",
+    "merge": "合并了",
+    "delete": "删了",
+    "approve": "确认了",
+    "reject": "驳回了",
+    "goal_create": "建了目标",
+    "goal_update": "改了目标",
+    "goal_delete": "删了目标",
+    "rule_create": "加了自动化规则",
+    "rule_update": "改了自动化规则",
+    "rule_delete": "删了自动化规则",
+}
+
+
+def _acts_line(acts):
+    out = []
+    for a in acts or []:
+        op = str((a or {}).get("op") or "")
+        name = _OP_ZH.get(op)
+        if not name:
+            continue
+        out.append(name + ("（没成功）" if a.get("ok") is False else ""))
+    return "，".join(out)
 
 
 @bp.post("/api/assistant/stream")
@@ -597,8 +661,11 @@ def api_assistant_stream():
     if not (cid and chats.exists(cid)):
         cid = chats.create(agent=str(payload.get("agent") or ""), actor=_actor())["id"]
     history = chats.history(cid)
-    if text:
-        chats.append(cid, "user", text)
+    # echo=False：这句已经在这段会话里了（编辑后重发、重新生成），别再存一遍
+    echo = payload.get("echo", True) is not False
+    usermid = 0
+    if text and echo:
+        usermid = chats.append(cid, "user", text).get("id") or 0
 
     actor = _actor()
     env_rules = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") in {"1", "true", "yes"}
@@ -641,15 +708,15 @@ def api_assistant_stream():
             return
         reply = str(result.get("reply") or result.get("message") or "(no reply)")
         acts = result.get("actions") or []
-        meta = " · ".join([x for x in [
-            ", ".join(f"{a.get('op')}{'（失败）' if a.get('ok') is False else ''}" for a in acts),
-            str(result.get("ticket") or ""), str(result.get("project") or "")] if x])
-        chats.append(cid, "bot", reply, meta)
+        meta = " · ".join([x for x in [_acts_line(acts),
+                                       str(result.get("ticket") or ""),
+                                       str(result.get("project") or "")] if x])
+        saved = chats.append(cid, "bot", reply, meta)
         # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
         for i in range(0, len(reply), _CHUNK):
             q.put({"type": "delta", "text": reply[i:i + _CHUNK]})
             time.sleep(0.02)
-        q.put({"type": "done", "chat": cid, "meta": meta,
+        q.put({"type": "done", "chat": cid, "meta": meta, "mid": saved.get("id"),
                "ticket": result.get("ticket") or "", "project": result.get("project") or "",
                "actions": acts, "refresh": bool(result.get("refresh")),
                "_via": result.get("_via") or "", "_confirm": bool(result.get("_confirm"))})
@@ -658,7 +725,8 @@ def api_assistant_stream():
     threading.Thread(target=work, daemon=True).start()
 
     def gen():
-        yield "data: " + json.dumps({"type": "chat", "chat": cid}, ensure_ascii=False) + "\n\n"
+        yield "data: " + json.dumps({"type": "chat", "chat": cid, "mid": usermid},
+                                    ensure_ascii=False) + "\n\n"
         while True:
             item = q.get()
             if item is None:

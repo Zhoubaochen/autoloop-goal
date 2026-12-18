@@ -41,6 +41,13 @@
 .ch-room-hd .tt{min-width:0}
 .ch-room-hd h2{font-size:14.5px;margin:0;font-weight:600;color:var(--ink);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tt-wrap{display:flex;align-items:center;gap:6px;min-width:0}
+.tt-edit{border:0;background:transparent;color:var(--faint);cursor:pointer;padding:3px 5px;border-radius:5px;
+  font-size:12.5px;line-height:1;opacity:0;transition:opacity .12s}
+.ch-room-hd:hover .tt-edit{opacity:1}
+.tt-edit:hover{background:var(--surface-2);color:var(--ink)}
+.tt-input{font:inherit;font-size:14.5px;font-weight:600;color:var(--ink);border:1px solid var(--blue);
+  border-radius:6px;padding:3px 8px;background:var(--surface);width:min(420px,58vw);outline:none}
 .ch-room-hd .sub{font-size:12px;color:var(--faint);margin-top:2px}
 .ch-scroll{flex:1;min-height:0;overflow:auto;scroll-behavior:smooth}
 .ch-thread{max-width:760px;margin:0 auto;padding:26px 24px 8px;display:flex;flex-direction:column;gap:20px;min-height:100%;box-sizing:border-box}
@@ -54,6 +61,22 @@
 .m.bot.bad .body{color:#B3231C}
 .m .meta{font-size:11.5px;color:var(--faint);font-family:"Fragment Mono",monospace}
 .m.me .meta{text-align:right}
+/* 每条消息的操作：hover 才露出来，平时不占视线 */
+.m .acts{display:flex;gap:4px;opacity:0;transition:opacity .12s;margin-top:-1px}
+.m:hover .acts,.m:focus-within .acts{opacity:1}
+.m.me .acts{justify-content:flex-end}
+.act{border:0;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;
+  padding:3px 7px;border-radius:5px;cursor:pointer;white-space:nowrap}
+.act:hover{background:var(--surface-2);color:var(--ink)}
+@media (hover:none){.m .acts{opacity:.8}.tt-edit{opacity:.75}}
+.m-edit{width:100%;min-width:280px;box-sizing:border-box;border:1px solid var(--line-strong);
+  border-radius:10px;padding:9px 11px;font:inherit;font-size:13.8px;line-height:1.62;resize:vertical;
+  min-height:64px;max-height:220px;background:var(--surface);color:var(--ink);outline:none}
+.m-edit:focus{border-color:#9DBCF5}
+.m-edit-bar{display:flex;gap:8px;margin-top:7px;justify-content:flex-end}
+.m-edit-bar button{font:inherit;font-size:12px;padding:5px 11px;border-radius:6px;
+  border:1px solid var(--line-strong);background:var(--surface);cursor:pointer;color:var(--ink-2)}
+.m-edit-bar button.pri{background:var(--blue);border-color:var(--blue);color:#fff}
 .caret{display:inline-block;width:7px;height:15px;background:var(--blue);border-radius:1px;
   vertical-align:-3px;margin-left:3px;animation:blink 1s steps(1,end) infinite}
 @keyframes blink{50%{opacity:0}}
@@ -131,7 +154,11 @@
     <section class="ch-room">
       <header class="ch-room-hd">
         <div class="tt">
-          <h2 id="roomTitle">{{ 'New chat' if ui_lang == 'en' else '新对话' }}</h2>
+          <div class="tt-wrap">
+            <h2 id="roomTitle">{{ 'New chat' if ui_lang == 'en' else '新对话' }}</h2>
+            <button class="tt-edit" id="titleEdit" type="button"
+              title="{{ 'Rename this chat' if ui_lang == 'en' else '改标题' }}">✎</button>
+          </div>
           <div class="sub" id="roomSub">{{ 'One sentence, one action. Everything you say here is saved.' if ui_lang == 'en' else '一句话一次操作，说过的都存着。' }}</div>
         </div>
       </header>
@@ -206,19 +233,174 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
 
   // ---------- 渲染一条消息 ----------
-  function msgNode(role, text, meta, bad){
+  function bodyText(el){
+    var b = el.querySelector('.body');
+    return b ? (b.textContent || '') : '';
+  }
+  // 复制：优先剪贴板 API，http 下没有就走 textarea 兜底
+  function copyText(text, btn){
+    var old = EN ? 'Copy' : '复制';
+    function done(){
+      btn.textContent = EN ? 'Copied' : '已复制';
+      setTimeout(function(){ btn.textContent = old; }, 1200);
+    }
+    function fallback(){
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed'; ta.style.top = '-1000px'; ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      if (ok) done();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(fallback);
+    } else fallback();
+  }
+  function actBtn(label, title, fn){
+    var b = document.createElement('button');
+    b.className = 'act';
+    b.type = 'button';
+    b.textContent = label;
+    if (title) b.title = title;
+    b.onclick = function(ev){ ev.stopPropagation(); fn(b); };
+    return b;
+  }
+  // 操作条：用户消息能复制/重发/编辑，助手回答能复制/重新生成
+  function attachActs(el, m){
+    el.dataset.id = m && m.id ? String(m.id) : '';
+    el.dataset.role = el.classList.contains('me') ? 'me' : 'bot';
+    var box = el.querySelector('.acts');
+    if (!box) return;
+    box.innerHTML = '';
+    box.appendChild(actBtn(EN ? 'Copy' : '复制',
+      EN ? 'Copy this message' : '复制这段内容',
+      function(btn){ copyText(bodyText(el), btn); }));
+    if (el.dataset.role === 'me') {
+      box.appendChild(actBtn(EN ? 'Resend' : '重发',
+        EN ? 'Put it back in the box and send again' : '把这句话放回输入框再发一次',
+        function(){
+          if (S.busy) return;
+          input.value = bodyText(el);
+          autoGrow();
+          input.focus();
+        }));
+      box.appendChild(actBtn(EN ? 'Edit' : '编辑',
+        EN ? 'Edit this message and run it again' : '改这句话，从这儿往后重新跑',
+        function(){ editMessage(el, m); }));
+    } else {
+      box.appendChild(actBtn(EN ? 'Regenerate' : '重新生成',
+        EN ? 'Ask again from the same question' : '用同一个问题重新回答一遍',
+        function(){ regenerate(el); }));
+    }
+  }
+  function msgNode(role, text, meta, bad, m){
     var el = document.createElement('div');
     el.className = 'm ' + role + (bad ? ' bad' : '');
-    el.innerHTML = '<div class="body"></div>' + (meta ? '<div class="meta"></div>' : '');
+    el.innerHTML = '<div class="body"></div>' + (meta ? '<div class="meta"></div>' : '') +
+                   '<div class="acts"></div>';
     el.querySelector('.body').textContent = text == null ? '' : String(text);
     if (meta) el.querySelector('.meta').textContent = meta;
+    attachActs(el, m || {});
     return el;
   }
-  function push(role, text, meta, bad){
-    var el = msgNode(role, text, meta, bad);
+  function push(role, text, meta, bad, m){
+    var el = msgNode(role, text, meta, bad, m);
     thread.appendChild(el);
     down();
     return el;
+  }
+
+  // ---------- 编辑一句话：改完从这儿往后重发 ----------
+  function editMessage(el, m){
+    if (S.busy || !m || !m.id) return;
+    var body = el.querySelector('.body');
+    if (!body || body.querySelector('.m-edit')) return;
+    var original = m.content || bodyText(el);
+    var acts = el.querySelector('.acts');
+    if (acts) acts.style.display = 'none';
+    body.textContent = '';
+    var ta = document.createElement('textarea');
+    ta.className = 'm-edit';
+    ta.value = original;
+    var bar = document.createElement('div');
+    bar.className = 'm-edit-bar';
+    var cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = EN ? 'Cancel' : '取消';
+    var saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'pri';
+    saveBtn.textContent = EN ? 'Save and run again' : '保存并重发';
+    bar.appendChild(cancel);
+    bar.appendChild(saveBtn);
+    body.appendChild(ta);
+    body.appendChild(bar);
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+
+    function restore(){
+      body.textContent = original;
+      if (acts) acts.style.display = '';
+    }
+    function save(){
+      var v = ta.value.trim();
+      if (!v) { restore(); return; }
+      if (v === original) { restore(); return; }
+      saveBtn.disabled = true;
+      fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/messages/' + m.id, {
+        method: 'PATCH', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({content: v})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        if (!d.ok) throw new Error(d.message || 'edit failed');
+        return fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/truncate', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({after: m.id})
+        });
+      }).then(function(){
+        // 后面那些回答已经作废，DOM 里也别留着
+        var n = el.nextElementSibling;
+        while (n) { var x = n.nextElementSibling; n.parentNode.removeChild(n); n = x; }
+        body.textContent = v;
+        m.content = v;
+        if (acts) acts.style.display = '';
+        runTurn(v, {echo: false});
+      }).catch(function(){
+        saveBtn.disabled = false;
+        restore();
+      });
+    }
+    cancel.onclick = restore;
+    saveBtn.onclick = save;
+    ta.onkeydown = function(e){
+      if (e.key === 'Escape') { e.preventDefault(); restore(); }
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
+    };
+  }
+
+  // ---------- 重新生成：把上一条问话再跑一遍，旧回答删掉 ----------
+  function regenerate(el){
+    if (S.busy || !S.chat) return;
+    var prev = el.previousElementSibling, ask = null;
+    while (prev) {
+      if (prev.dataset.role === 'me') { ask = prev; break; }
+      prev = prev.previousElementSibling;
+    }
+    if (!ask) return;
+    var text = bodyText(ask);
+    var uid = parseInt(ask.dataset.id || '0', 10);
+    // 没有 id 就不知道从哪截断：宁可不动，也不能把整段会话删了
+    if (!text || !uid) return;
+    fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/truncate', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({after: uid})
+    }).then(function(){
+      var n = ask.nextElementSibling;
+      while (n) { var x = n.nextElementSibling; n.parentNode.removeChild(n); n = x; }
+      runTurn(text, {echo: false});
+    }).catch(function(){});
   }
 
   // ---------- 空状态（欢迎 + 建议） ----------
@@ -326,8 +508,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
       thread.innerHTML = '';
       (d.messages || []).forEach(function(m){
-        if (m.role === 'user') push('me', m.content);
-        else push('bot', m.content, m.meta || '');
+        if (m.role === 'user') push('me', m.content, '', false, m);
+        else push('bot', m.content, m.meta || '', false, m);
       });
       if (!(d.messages || []).length) renderEmpty();
       setHeader(d.chat);
@@ -345,6 +527,51 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     input.focus();
   }
   newBtn.onclick = newChat;
+
+  // ---------- 改标题 ----------
+  var titleBtn = document.getElementById('titleEdit');
+  function editTitle(){
+    if (!S.chat || document.querySelector('.tt-input')) return;
+    var cur = roomTitle.textContent || '';
+    var inp = document.createElement('input');
+    inp.className = 'tt-input';
+    inp.value = cur;
+    inp.maxLength = 60;
+    roomTitle.style.display = 'none';
+    roomTitle.parentNode.insertBefore(inp, titleBtn);
+    inp.focus();
+    inp.select();
+    var closed = false;
+    function close(){
+      if (closed) return;
+      closed = true;
+      inp.onblur = null;
+      if (inp.parentNode) inp.parentNode.removeChild(inp);
+      roomTitle.style.display = '';
+    }
+    function save(){
+      var v = inp.value.trim();
+      if (!v || v === cur) { close(); return; }
+      var cid = S.chat;
+      fetch('/factory/api/chats/' + encodeURIComponent(cid), {
+        method: 'PATCH', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({title: v})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        close();
+        if (d.ok) {
+          roomTitle.textContent = (d.chat && d.chat.title) || v;
+          loadList();
+        }
+      }).catch(close);
+    }
+    inp.onblur = save;
+    inp.onkeydown = function(e){
+      if (e.key === 'Enter') { e.preventDefault(); save(); }
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+    };
+  }
+  if (titleBtn) titleBtn.onclick = editTitle;
+  roomTitle.ondblclick = editTitle;
 
   // ---------- 输入框 ----------
   function autoGrow(){
@@ -387,14 +614,35 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     return el;
   }
 
+  function botNode(){
+    var el = document.createElement('div');
+    el.className = 'm bot';
+    el.innerHTML = '<div class="stage"><span class="dot"></span><span class="txt"></span><span class="log"></span></div>' +
+                   '<div class="body"></div><span class="caret"></span><div class="acts"></div>';
+    thread.appendChild(el);
+    down();
+    return el;
+  }
+
   function send(){
     var text = (input.value || '').trim();
     if (!text || S.busy) return;
     input.value = '';
     autoGrow();
+    runTurn(text, {echo: true});
+  }
+
+  // 一轮对话：echo=true 才把这句话当新消息存下来；编辑后重发、重新生成都走 echo=false
+  function runTurn(text, opts){
+    opts = opts || {};
+    if (!text || S.busy) return;
+    var echo = opts.echo !== false;
     var empty = thread.querySelector('.ch-empty');
     if (empty) thread.innerHTML = '';
-    var me = push('me', text);
+    // 刚发的这句这会儿还没有数据库 id，先占个位，收到 chat 事件再补上——
+    // 不补的话「编辑」「重新生成」不知道从哪条往后截断
+    var meObj = {id: ''};
+    if (echo) push('me', text, '', false, meObj);
     setBusy(true);
     var node = botNode();
     var stageEl = node.querySelector('.stage');
@@ -421,7 +669,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({text: text, project: '', ticket: '', actor: '',
-                            agent: agentValue(), chat: S.chat || ''})
+                            agent: agentValue(), chat: S.chat || '', echo: echo})
     }).then(function(res){
       if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
       var reader = res.body.getReader();
@@ -441,6 +689,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
               try { ev = JSON.parse(line.slice(5).trim()); } catch (e) { return; }
               if (ev.type === 'chat') {
                 S.chat = ev.chat;
+                if (meObj && !meObj.id && ev.mid) {
+                  meObj.id = ev.mid;
+                  var meEl = thread.querySelectorAll('.m.me');
+                  if (meEl.length) meEl[meEl.length - 1].dataset.id = String(ev.mid);
+                }
                 try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
                 loadList().then(function(rows){
                   for (var k = 0; k < rows.length; k++) if (rows[k].id === S.chat) setHeader(rows[k]);
@@ -467,6 +720,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                   m.textContent = ev.meta;
                   node.appendChild(m);
                 }
+                attachActs(node, {id: ev.mid || '', content: got});
                 if (caret) caret.remove();
                 down();
                 loadList();
