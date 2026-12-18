@@ -388,13 +388,13 @@
         <label>标题</label><input id="tTitle" placeholder="例如：修掉 release 页面的空指针">
         <label>说明</label><textarea id="tBrief" placeholder="这个改动要解决什么，边界在哪"></textarea>
         <label>验收条件</label><textarea id="tAc" placeholder="一行一条，由门禁脚本判定"></textarea>
-        <div id="tScopeBox" hidden>
+        <div id="tScopeBox" hidden style="grid-column:1/-1;display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px 14px;align-items:start">
           <label>只改哪个工程</label>
           <select id="tScope"></select>
-          <div style="font-size:12px;color:var(--muted);margin-top:6px">选一个工程，门禁和起服务都只针对它（依赖会自动先装）；知道改哪就别全量编。</div>
+          <div style="grid-column:2;font-size:12px;color:var(--muted)">选一个工程，门禁和起服务都只针对它（依赖会自动先装）；知道改哪就别全量编。</div>
         </div>
-        <label style="display:flex;align-items:flex-start;gap:8px;margin-top:14px;cursor:pointer">
-          <input type="checkbox" id="tOwn" checked style="margin-top:2px">
+        <label style="grid-column:2;display:flex;align-items:flex-start;gap:8px;margin-top:14px;cursor:pointer">
+          <input type="checkbox" id="tOwn" checked style="width:auto;flex:none;margin-top:2px">
           <span><b style="font-size:13px">复制项目目录，这张单自己用一份</b>
             <span style="display:block;font-size:12px;color:var(--muted);margin-top:2px">同项目的其他工单不会改到它的文件和提交；首次复制要点几秒。</span></span>
         </label>
@@ -1821,8 +1821,8 @@ function renderEditSheet(){
       ${((S.project||{}).workspaces||[]).length?`<label>${T('只改哪个工程','Workspace')}</label>
       <select id="eScope" ${ats?'disabled':''}>${wsOptions(t.scope||'')}</select>
       ${ats?`<div style="font-size:12px;color:var(--muted)">${T('跑过就不能换工程','locked after runs')}</div>`:''}`:''}
-      <label style="display:flex;align-items:center;gap:8px;margin-top:14px;cursor:pointer;${ats?'opacity:.5':''}">
-        <input type="checkbox" id="eOwn" ${t.ownWork?'checked':''} ${ats?'disabled':''}>
+      <label style="grid-column:1/-1;display:flex;align-items:flex-start;gap:8px;margin-top:6px;cursor:pointer;${ats?'opacity:.5':''}">
+        <input type="checkbox" id="eOwn" ${t.ownWork?'checked':''} ${ats?'disabled':''} style="width:auto;flex:none;margin-top:2px">
         <span>${T('复制项目目录给这张单单独用','Give this ticket its own copy')}${ats?`<span style="color:var(--muted)"> · ${T('跑过就不能改','locked after runs')}</span>`:''}</span>
       </label>
     </div>
