@@ -99,7 +99,7 @@ def test_agent_plan_drives_the_action(tmp_path):
         real = pathlib.Path(cwd) / "prompt.txt"
         assert real.exists(), "多行提示词应该落成文件再交给 Agent"
         text = real.read_text(encoding="utf-8")
-        assert "用户刚刚" in text and "t_100" in text, "提示词里得带现场"
+        assert "【用户原话】" in text and "t_100" in text, "提示词里得带现场"
         return {"ok": True, "output": '```json\n{"action":"approve","project":"p1",'
                                       '"ticket":"t_100","stage":"analysis","reply":"过了需求分析"}\n```'}
     svc = _svc(tmp_path, runner)
@@ -183,10 +183,46 @@ def test_delete_confirmation_expires(tmp_path):
     from autoloop.factory import assistant as A
     svc = _svc(tmp_path)
     handle(svc, "把演示项目删了")
-    A._PENDING["local"]["at"] -= 400
+    A._PENDING[A._pkey("local")]["at"] -= 400
     res = handle(svc, "确认删除")
     assert svc.store.load_project("p1") is not None
     assert res.get("refresh") is not True
+
+
+def test_answer_with_project_name_continues_previous_request(tmp_path):
+    """问「给导出功能建个工单」没说项目，人接着只回「p1」：要接上那句，别当成听不懂。"""
+    from autoloop.factory import assistant as A
+    svc = _svc(tmp_path)
+    svc.store.save_project({"id": "p2", "name": "另一个", "repo": "", "baseBranch": "main"})
+    with pytest.raises(FactoryError):
+        handle(svc, "给导出功能建个工单，要求能选时间范围", scope="c1")
+    A.remember_pick("local", "c1", "给导出功能建个工单，要求能选时间范围")
+    res = handle(svc, "p1", scope="c1")
+    assert "没认出" not in res["reply"]
+    assert "导出功能" in res["reply"] or "已建" in res["reply"]
+
+
+def test_bare_confirm_without_pending_does_not_guess(tmp_path):
+    """光说「确认删除」但这会儿没有待确认的事（比如服务重启过）：不许拿它去猜着删东西。"""
+    svc = _svc(tmp_path)
+    res = handle(svc, "确认删除")
+    assert "没有等你确认" in res["reply"]
+    assert res.get("_via") == "confirm_none"
+    assert svc.store.load_project("p1") is not None
+
+
+def test_pending_is_scoped_per_chat(tmp_path):
+    """A 会话挂起的「确认删除」，不能被 B 会话的一句「确认删除」代答掉。"""
+    from autoloop.factory import assistant as A
+    svc = _svc(tmp_path)
+    handle(svc, "把演示项目删了", scope="chatA")
+    res = handle(svc, "确认删除", scope="chatB")
+    assert "没有等你确认" in res["reply"]
+    assert svc.store.load_project("p1") is not None
+    # 回到原会话，这句才算数
+    res = handle(svc, "确认删除", scope="chatA")
+    assert "删" in res["reply"]
+    assert svc.store.load_project("p1") is None
 
 
 def test_agent_says_none_on_delete_still_asks(tmp_path):
@@ -231,6 +267,17 @@ def test_display_name_in_text_is_not_guessed(tmp_path):
         handle(svc, "演示项目那单再跑一轮")
     assert e.value.code == "project_ambiguous"
     assert "p1" in e.value.hint and "p2" in e.value.hint
+
+
+def test_unknown_project_name_says_not_found(tmp_path):
+    """说了个不存在的项目：直接说没找到，别含糊成「没说是哪个项目」。"""
+    svc = _svc(tmp_path)
+    svc.store.save_project({"id": "p2", "name": "另一个", "repo": "", "baseBranch": "main"})
+    with pytest.raises(FactoryError) as e:
+        handle(svc, "把 zzz 这个项目删了")
+    assert e.value.code == "project_not_found"
+    assert "zzz" in str(e.value)
+    assert "p1" in e.value.hint
 
 
 def test_concurrent_chat_is_rejected_not_queued(tmp_path):

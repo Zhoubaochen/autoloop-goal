@@ -1,0 +1,791 @@
+<!doctype html>
+<html lang="{{ 'en' if ui_lang == 'en' else 'zh-CN' }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ 'Chat' if ui_lang == 'en' else '会话' }}</title>
+<link rel="stylesheet" href="/static/css/base.css?v={{ version }}">
+<link rel="stylesheet" href="/static/css/mock.css?v=0.19.71">
+<link rel="stylesheet" href="/static/css/ledger.css?v={{ version }}">
+<link rel="stylesheet" href="/static/css/theme-v1.css?v={{ version }}">
+<style>
+/* 整页一屏：左栏会话，右侧对话，输入框钉在底部——跟对话式产品一个手感 */
+.ch-shell{max-width:none;margin:0;padding:0;height:100vh;display:flex;flex-direction:column;overflow:hidden;background:var(--surface)}.ch-shell .topbar{flex:0 0 auto}
+.ch-app{flex:1;min-height:0;display:grid;grid-template-columns:244px minmax(0,1fr)}
+
+/* ---- 左：会话列表 ---- */
+.ch-rail{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--surface)}
+.ch-rail-hd{padding:14px 14px 10px;display:flex;flex-direction:column;gap:10px}
+.ch-new{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;padding:9px 10px;
+  border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);cursor:pointer;
+  font:inherit;font-size:13.5px;color:var(--ink);font-weight:500}
+.ch-new:hover{background:var(--surface-2);border-color:#C9CDD4}
+.ch-new svg{width:14px;height:14px}
+.ch-list{flex:1;min-height:0;overflow:auto;padding:2px 8px 12px}
+.ch-group{font-size:11.5px;color:var(--faint);padding:10px 8px 6px;letter-spacing:.2px}
+.ch-item{position:relative;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;
+  cursor:pointer;color:var(--ink-2);font-size:13.5px;line-height:1.45}
+.ch-item:hover{background:var(--surface-2);color:var(--ink)}
+.ch-item.on{background:var(--blue-soft);color:var(--ink);font-weight:500}
+.ch-item .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-del{flex:0 0 auto;width:20px;height:20px;line-height:18px;text-align:center;border-radius:4px;
+  color:var(--faint);font-size:15px;opacity:0}
+.ch-item:hover .ch-del{opacity:1}
+.ch-del:hover{background:#FDEEEE;color:#C0322B}
+.ch-rail-empty{font-size:12.5px;color:var(--muted);padding:12px 10px;line-height:1.8}
+
+/* ---- 右：对话 ---- */
+.ch-room{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface)}
+.ch-room-hd{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px 20px;border-bottom:1px solid var(--line)}
+.ch-room-hd .tt{min-width:0}
+.ch-room-hd h2{font-size:14.5px;margin:0;font-weight:600;color:var(--ink);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tt-wrap{display:flex;align-items:center;gap:6px;min-width:0}
+.tt-edit{border:0;background:transparent;color:var(--faint);cursor:pointer;padding:3px 5px;border-radius:5px;
+  font-size:12.5px;line-height:1;opacity:0;transition:opacity .12s}
+.ch-room-hd:hover .tt-edit{opacity:1}
+.tt-edit:hover{background:var(--surface-2);color:var(--ink)}
+.tt-input{font:inherit;font-size:14.5px;font-weight:600;color:var(--ink);border:1px solid var(--blue);
+  border-radius:6px;padding:3px 8px;background:var(--surface);width:min(420px,58vw);outline:none}
+.ch-room-hd .sub{font-size:12px;color:var(--faint);margin-top:2px}
+.ch-scroll{flex:1;min-height:0;overflow:auto;scroll-behavior:smooth}
+.ch-thread{max-width:760px;margin:0 auto;padding:26px 24px 8px;display:flex;flex-direction:column;gap:20px;min-height:100%;box-sizing:border-box}
+
+/* 消息：用户的靠右浅蓝气泡，助手的就一段文字（不套壳） */
+.m{display:flex;flex-direction:column;gap:6px;max-width:100%}
+.m.me{align-items:flex-end}
+.m .body{font-size:14px;line-height:1.78;color:var(--ink);white-space:pre-wrap;word-break:break-word}
+.m.me .body{background:var(--blue-soft);color:var(--ink);padding:10px 14px;border-radius:14px 14px 4px 14px;
+  max-width:78%;font-size:13.8px}
+.m.bot.bad .body{color:#B3231C}
+.m .meta{font-size:11.5px;color:var(--faint);font-family:"Fragment Mono",monospace}
+.m.me .meta{text-align:right}
+/* 每条消息的操作：一排灰色小图标，hover 才露出来，平时不占视线 */
+.m .acts{display:flex;gap:2px;opacity:0;transition:opacity .12s;margin-top:1px}
+.m:hover .acts,.m:focus-within .acts{opacity:1}
+.m.me .acts{justify-content:flex-end}
+.act{display:flex;align-items:center;justify-content:center;width:26px;height:25px;
+  border:0;background:transparent;color:var(--faint);border-radius:7px;cursor:pointer;padding:0;
+  transition:background .1s,color .1s}
+.act svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round}
+.act:hover{background:var(--surface-2);color:var(--ink)}
+.act:active{transform:scale(.94)}
+.act.ok{color:#1a7f37}
+@media (hover:none){.m .acts{opacity:.85}.tt-edit{opacity:.75}}
+.m-edit{width:100%;min-width:280px;box-sizing:border-box;border:1px solid var(--line-strong);
+  border-radius:10px;padding:9px 11px;font:inherit;font-size:13.8px;line-height:1.62;resize:vertical;
+  min-height:64px;max-height:220px;background:var(--surface);color:var(--ink);outline:none}
+.m-edit:focus{border-color:#9DBCF5}
+.m-edit-bar{display:flex;gap:8px;margin-top:7px;justify-content:flex-end}
+.m-edit-bar button{font:inherit;font-size:12px;padding:5px 11px;border-radius:6px;
+  border:1px solid var(--line-strong);background:var(--surface);cursor:pointer;color:var(--ink-2)}
+.m-edit-bar button.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+.caret{display:inline-block;width:7px;height:15px;background:var(--blue);border-radius:1px;
+  vertical-align:-3px;margin-left:3px;animation:blink 1s steps(1,end) infinite}
+@keyframes blink{50%{opacity:0}}
+/* 进度：理解中 / Agent 正在打什么 */
+.stage{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+.stage .dot{width:7px;height:7px;border-radius:50%;background:var(--blue);animation:pulse 1.1s ease-in-out infinite;flex:0 0 auto}
+@keyframes pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}
+.stage .log{font-family:"Fragment Mono",monospace;font-size:11.5px;color:var(--faint);
+  max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stage.hide{display:none}
+
+/* 空状态：欢迎语 + 能做什么 + 建议 */
+.ch-empty{max-width:760px;margin:auto;padding:24px;text-align:center;width:100%}
+.ch-empty h1{font-size:22px;font-weight:600;margin:0 0 10px;color:var(--ink);letter-spacing:.2px}
+.ch-empty p{font-size:13.5px;color:var(--muted);line-height:1.8;margin:0 auto 22px;max-width:520px}
+.ch-sugs{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:620px;margin:0 auto;text-align:left}
+.ch-sug{display:flex;align-items:flex-start;gap:9px;padding:12px 14px;border:1px solid var(--line-strong);
+  border-radius:10px;background:var(--surface);cursor:pointer;font:inherit;font-size:13px;color:var(--ink-2);
+  line-height:1.5;text-align:left}
+.ch-sug:hover{background:var(--surface-2);border-color:#C9CDD4;color:var(--ink)}
+.ch-sug .k{color:var(--blue);flex:0 0 auto;font-weight:600}
+
+/* 输入区：钉在底部 */
+.ch-composer{flex:0 0 auto;padding:10px 20px 18px;background:linear-gradient(180deg,rgba(255,255,255,0),var(--surface) 22%)}
+.ch-box{max-width:760px;margin:0 auto;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface);
+  box-shadow:0 2px 10px rgba(31,35,41,.05);padding:10px 10px 8px 14px;transition:border-color .15s,box-shadow .15s}
+.ch-box:focus-within{border-color:#9DBCF5;box-shadow:0 2px 14px rgba(51,112,255,.10)}
+.ch-box textarea{display:block;width:100%;border:0;outline:none;resize:none;font:inherit;font-size:14px;
+  line-height:1.6;color:var(--ink);background:transparent;min-height:24px;max-height:160px;padding:2px 0 4px}
+.ch-box textarea::placeholder{color:var(--faint)}
+.ch-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px}
+.ch-tools select{border:0;background:transparent;font:inherit;font-size:12.5px;color:var(--muted);
+  cursor:pointer;padding:3px 2px;max-width:220px}
+.ch-tools select:focus{outline:none;color:var(--ink)}
+.ch-send{width:32px;height:32px;border:0;border-radius:50%;background:var(--blue);color:#fff;
+  display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto}
+.ch-send:hover{background:var(--blue-deep)}
+.ch-send:disabled{background:#D5D9E0;cursor:default}
+.ch-send svg{width:16px;height:16px}
+.ch-hint{max-width:760px;margin:8px auto 0;font-size:11.5px;color:var(--faint);text-align:center}
+
+@media (max-width:900px){
+  .ch-app{grid-template-columns:1fr}
+  .ch-rail{display:none}
+  .ch-thread,.ch-composer{padding-left:14px;padding-right:14px}
+  .ch-sugs{grid-template-columns:1fr}
+  .ch-empty{padding-top:6vh}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+{% set active = 'chat' %}
+{% include '_sidebar.html' %}
+<div class="main ch-shell">
+  <div class="topbar">
+    <div class="crumb">autoloop / <b>{{ 'Chat' if ui_lang == 'en' else '会话' }}</b></div>
+    <div class="ops-top">
+      <span class="local-pill"><i></i><span>{{ 'Local' if ui_lang == 'en' else '本地' }}</span></span>
+      {% include '_userbox.html' %}
+    </div>
+  </div>
+
+  <div class="ch-app">
+    <aside class="ch-rail">
+      <div class="ch-rail-hd">
+        <button class="ch-new" id="newChat" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+          <span>{{ 'New chat' if ui_lang == 'en' else '新建对话' }}</span>
+        </button>
+      </div>
+      <div class="ch-list" id="chList"></div>
+    </aside>
+
+    <section class="ch-room">
+      <header class="ch-room-hd">
+        <div class="tt">
+          <div class="tt-wrap">
+            <h2 id="roomTitle">{{ 'New chat' if ui_lang == 'en' else '新对话' }}</h2>
+            <button class="tt-edit" id="titleEdit" type="button"
+              title="{{ 'Rename this chat' if ui_lang == 'en' else '改标题' }}">✎</button>
+          </div>
+          <div class="sub" id="roomSub">{{ 'One sentence, one action. Everything you say here is saved.' if ui_lang == 'en' else '一句话一次操作，说过的都存着。' }}</div>
+        </div>
+      </header>
+
+      <div class="ch-scroll" id="scroller">
+        <div class="ch-thread" id="thread"></div>
+      </div>
+
+      <div class="ch-composer">
+        <div class="ch-box">
+          <textarea id="chatInput" rows="1"
+            placeholder="{{ 'Say what you want to do — create a ticket, run a goal, sync issues…' if ui_lang == 'en' else '说一句要干什么：建个工单、跑一下目标、同步 issue…' }}"></textarea>
+          <div class="ch-tools">
+            <select id="chatAgent" title="{{ 'Which agent understands the sentence' if ui_lang == 'en' else '这句话交给谁来理解' }}"></select>
+            <button class="ch-send" id="sendBtn" type="button" title="{{ 'Send (Enter)' if ui_lang == 'en' else '发送（Enter）' }}">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.4M3.6 7.8 8 3.4l4.4 4.4"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="ch-hint">{{ 'Enter sends · Shift+Enter starts a new line. Tickets, goals and automation rules all work here; system settings stay on their own page.' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行。工单、目标、自动化规则都在这儿操作；系统参数仍在各自页面改。' }}</div>
+      </div>
+    </section>
+  </div>
+</div>
+</div>
+<script>
+window.__UI_LANG = {{ ui_lang|tojson }};
+(function(){
+  var EN = window.__UI_LANG === 'en';
+  var thread = document.getElementById('thread');
+  var scroller = document.getElementById('scroller');
+  var input = document.getElementById('chatInput');
+  var btn = document.getElementById('sendBtn');
+  var agentSel = document.getElementById('chatAgent');
+  var listBox = document.getElementById('chList');
+  var newBtn = document.getElementById('newChat');
+  var roomTitle = document.getElementById('roomTitle');
+  var roomSub = document.getElementById('roomSub');
+  var agentPick = null;
+  try { agentPick = localStorage.getItem('autoloop.chatAgent'); } catch (e) {}
+  var S = {chat: null, busy: false, list: [], chats: []};
+
+  function agentValue(){
+    if (agentPick !== null) return agentPick;
+    return agentSel && agentSel.dataset.def !== undefined ? agentSel.dataset.def : '';
+  }
+  if (agentSel) {
+    agentSel.addEventListener('change', function(){
+      agentPick = agentSel.value;
+      try { localStorage.setItem('autoloop.chatAgent', agentPick); } catch (e) {}
+    });
+    fetch('/factory/api/chat-agents').then(function(r){ return r.json(); }).then(function(d){
+      var rows = d.agents || [];
+      agentSel.dataset.def = d.default || '';
+      rows.forEach(function(a){
+        var o = document.createElement('option');
+        o.value = a.id || '';
+        o.textContent = (EN && a.labelEn) ? a.labelEn : (a.label || a.id || '');
+        agentSel.appendChild(o);
+      });
+      agentSel.value = agentValue();
+    }).catch(function(){});
+  }
+
+  function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function nearBottom(){
+    return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+  }
+  function down(force){
+    if (force === false && !nearBottom()) return;
+    scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  // ---------- 渲染一条消息 ----------
+  function bodyText(el){
+    var b = el.querySelector('.body');
+    return b ? (b.textContent || '') : '';
+  }
+  // 操作条用图标，不写字：贴完消息那一排小按钮，鼠标悬停才出来
+  var ICON = {
+    copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.6"/>' +
+          '<path d="M16 5.5A2.5 2.5 0 0 0 13.5 3H5.5A2.5 2.5 0 0 0 3 5.5v8A2.5 2.5 0 0 0 5.5 16"/></svg>',
+    resend: '<svg viewBox="0 0 24 24"><path d="M3.5 12h14"/><path d="M12 5.5 18.5 12 12 18.5"/></svg>',
+    edit: '<svg viewBox="0 0 24 24"><path d="M12.5 20.5H21"/>' +
+          '<path d="M16.6 3.6a2.1 2.1 0 0 1 3 3L7.5 18.7 3 20l1.3-4.5z"/></svg>',
+    regen: '<svg viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/>' +
+           '<path d="M20.5 3.5v5.5H15"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M20 6.5 9.3 17.2 4 12"/></svg>'
+  };
+  // 复制：优先剪贴板 API，http 下没有就走 textarea 兜底
+  function copyText(text, btn){
+    var icon = btn.dataset.icon || 'copy';
+    function done(){
+      btn.innerHTML = ICON.check;
+      btn.classList.add('ok');
+      setTimeout(function(){
+        btn.innerHTML = ICON[icon];
+        btn.classList.remove('ok');
+      }, 1200);
+    }
+    function fallback(){
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed'; ta.style.top = '-1000px'; ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      if (ok) done();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(fallback);
+    } else fallback();
+  }
+  function actBtn(icon, title, fn){
+    var b = document.createElement('button');
+    b.className = 'act';
+    b.type = 'button';
+    b.innerHTML = ICON[icon] || '';
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.dataset.icon = icon;
+    b.onclick = function(ev){ ev.stopPropagation(); fn(b); };
+    return b;
+  }
+  // 操作条：用户消息能复制/重发/编辑，助手回答能复制/重新生成
+  function attachActs(el, m){
+    el.dataset.id = m && m.id ? String(m.id) : '';
+    el.dataset.role = el.classList.contains('me') ? 'me' : 'bot';
+    var box = el.querySelector('.acts');
+    if (!box) return;
+    box.innerHTML = '';
+    box.appendChild(actBtn('copy',
+      EN ? 'Copy this message' : '复制这段内容',
+      function(btn){ copyText(bodyText(el), btn); }));
+    if (el.dataset.role === 'me') {
+      box.appendChild(actBtn('resend',
+        EN ? 'Put it back in the box and send again' : '把这句话放回输入框再发一次',
+        function(){
+          if (S.busy) return;
+          input.value = bodyText(el);
+          autoGrow();
+          input.focus();
+        }));
+      box.appendChild(actBtn('edit',
+        EN ? 'Edit this message and run it again' : '改这句话，从这儿往后重新跑',
+        function(){ editMessage(el, m); }));
+    } else {
+      box.appendChild(actBtn('regen',
+        EN ? 'Ask again from the same question' : '用同一个问题重新回答一遍',
+        function(){ regenerate(el); }));
+    }
+  }
+  // 小字只放人话。老数据里存过 not_understood / project_ambiguous 这种错误码，一律不显示
+  function cleanMeta(s){
+    var t = String(s == null ? '' : s).trim();
+    if (!t) return '';
+    if (/^[a-z][a-z0-9_]*$/i.test(t)) return '';
+    return t;
+  }
+  function msgNode(role, text, meta, bad, m){
+    meta = cleanMeta(meta);
+    var el = document.createElement('div');
+    el.className = 'm ' + role + (bad ? ' bad' : '');
+    // 顺序跟流式那边一致：正文 → 操作图标 → 来源小字，刷新前后位置不跳
+    el.innerHTML = '<div class="body"></div><div class="acts"></div>' +
+                   (meta ? '<div class="meta"></div>' : '');
+    el.querySelector('.body').textContent = text == null ? '' : String(text);
+    if (meta) el.querySelector('.meta').textContent = meta;
+    attachActs(el, m || {});
+    return el;
+  }
+  function push(role, text, meta, bad, m){
+    var el = msgNode(role, text, meta, bad, m);
+    thread.appendChild(el);
+    down();
+    return el;
+  }
+
+  // ---------- 编辑一句话：改完从这儿往后重发 ----------
+  function editMessage(el, m){
+    if (S.busy || !m || !m.id) return;
+    var body = el.querySelector('.body');
+    if (!body || body.querySelector('.m-edit')) return;
+    var original = m.content || bodyText(el);
+    var acts = el.querySelector('.acts');
+    if (acts) acts.style.display = 'none';
+    body.textContent = '';
+    var ta = document.createElement('textarea');
+    ta.className = 'm-edit';
+    ta.value = original;
+    var bar = document.createElement('div');
+    bar.className = 'm-edit-bar';
+    var cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = EN ? 'Cancel' : '取消';
+    var saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'pri';
+    saveBtn.textContent = EN ? 'Save and run again' : '保存并重发';
+    bar.appendChild(cancel);
+    bar.appendChild(saveBtn);
+    body.appendChild(ta);
+    body.appendChild(bar);
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+
+    function restore(){
+      body.textContent = original;
+      if (acts) acts.style.display = '';
+    }
+    function save(){
+      var v = ta.value.trim();
+      if (!v) { restore(); return; }
+      if (v === original) { restore(); return; }
+      saveBtn.disabled = true;
+      fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/messages/' + m.id, {
+        method: 'PATCH', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({content: v})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        if (!d.ok) throw new Error(d.message || 'edit failed');
+        return fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/truncate', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({after: m.id})
+        });
+      }).then(function(){
+        // 后面那些回答已经作废，DOM 里也别留着
+        var n = el.nextElementSibling;
+        while (n) { var x = n.nextElementSibling; n.parentNode.removeChild(n); n = x; }
+        body.textContent = v;
+        m.content = v;
+        if (acts) acts.style.display = '';
+        runTurn(v, {echo: false});
+      }).catch(function(){
+        saveBtn.disabled = false;
+        restore();
+      });
+    }
+    cancel.onclick = restore;
+    saveBtn.onclick = save;
+    ta.onkeydown = function(e){
+      if (e.key === 'Escape') { e.preventDefault(); restore(); }
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
+    };
+  }
+
+  // ---------- 重新生成：把上一条问话再跑一遍，旧回答删掉 ----------
+  function regenerate(el){
+    if (S.busy || !S.chat) return;
+    var prev = el.previousElementSibling, ask = null;
+    while (prev) {
+      if (prev.dataset.role === 'me') { ask = prev; break; }
+      prev = prev.previousElementSibling;
+    }
+    if (!ask) return;
+    var text = bodyText(ask);
+    var uid = parseInt(ask.dataset.id || '0', 10);
+    // 没有 id 就不知道从哪截断：宁可不动，也不能把整段会话删了
+    if (!text || !uid) return;
+    fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/truncate', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({after: uid})
+    }).then(function(){
+      var n = ask.nextElementSibling;
+      while (n) { var x = n.nextElementSibling; n.parentNode.removeChild(n); n = x; }
+      runTurn(text, {echo: false});
+    }).catch(function(){});
+  }
+
+  // ---------- 空状态（欢迎 + 建议） ----------
+  function renderEmpty(){
+    thread.innerHTML =
+      '<div class="ch-empty">' +
+        '<h1>' + (EN ? 'What do you want to get done?' : '想做点什么？') + '</h1>' +
+        '<p>' + (EN
+          ? 'Tickets, goals and automation rules all work here — the reply names what changed. System settings stay on their own page.'
+          : '工单、目标、自动化规则都在这儿说一句就行，回复里会说清动了哪条；系统参数仍在各自页面改。') + '</p>' +
+        '<div class="ch-sugs" id="sugs"></div>' +
+      '</div>';
+    fetch('/factory/api/assistant/prompts').then(function(r){ return r.json(); }).then(function(d){
+      var box = document.getElementById('sugs');
+      if (!box) return;
+      (d.prompts || []).slice(0, 6).forEach(function(p, i){
+        var b = document.createElement('button');
+        b.className = 'ch-sug';
+        b.type = 'button';
+        b.innerHTML = '<span class="k">' + (i + 1) + '</span><span>' + esc(p.label || p.text || '') + '</span>';
+        b.onclick = function(){ input.value = p.text || p.label || ''; input.focus(); autoGrow(); };
+        box.appendChild(b);
+      });
+    }).catch(function(){});
+  }
+
+  // ---------- 会话列表 ----------
+  function when(ts){
+    var s = String(ts || '').replace('T', ' ');
+    return s.slice(5, 16);
+  }
+  // 按天分组：今天 / 昨天 / 更早。列表长了一眼能分出哪些是刚聊的
+  function dayKeyOf(ts){
+    var d = String(ts || '').slice(0, 10);
+    if (!d) return 'older';
+    var now = new Date();
+    var pad = function(n){ return (n < 10 ? '0' : '') + n; };
+    var today = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    var y = new Date(now.getTime() - 86400000);
+    var yest = y.getFullYear() + '-' + pad(y.getMonth() + 1) + '-' + pad(y.getDate());
+    if (d === today) return 'today';
+    if (d === yest) return 'yesterday';
+    return 'older';
+  }
+  function groupLabel(k){
+    if (k === 'today') return EN ? 'Today' : '今天';
+    if (k === 'yesterday') return EN ? 'Yesterday' : '昨天';
+    return EN ? 'Earlier' : '更早';
+  }
+  function renderList(){
+    listBox.innerHTML = '';
+    if (!S.list.length) {
+      listBox.innerHTML = '<div class="ch-rail-empty">' +
+        (EN ? 'No saved chats yet. Your first sentence starts one.' : '还没有记录，说第一句话就会存成一段对话。') + '</div>';
+      return;
+    }
+    var lastKey = '';
+    S.list.forEach(function(c){
+      var key = dayKeyOf(c.updated);
+      if (key !== lastKey) {
+        lastKey = key;
+        var g = document.createElement('div');
+        g.className = 'ch-group';
+        g.textContent = groupLabel(key);
+        listBox.appendChild(g);
+      }
+      var it = document.createElement('div');
+      it.className = 'ch-item' + (c.id === S.chat ? ' on' : '');
+      it.title = when(c.updated) + ' · ' + (c.count || 0) + (EN ? ' messages' : ' 条');
+      it.innerHTML = '<span class="t">' + esc(c.title || (EN ? 'Untitled' : '未命名')) + '</span>' +
+                     '<span class="ch-del" title="' + (EN ? 'Delete' : '删除') + '">×</span>';
+      it.onclick = function(ev){
+        if (ev.target.classList.contains('ch-del')) { delChat(c.id); return; }
+        openChat(c.id);
+      };
+      listBox.appendChild(it);
+    });
+  }
+  function loadList(){
+    return fetch('/factory/api/chats').then(function(r){ return r.json(); }).then(function(d){
+      S.list = d.chats || [];
+      renderList();
+      return S.list;
+    }).catch(function(){});
+  }
+  function delChat(id){
+    if (!confirm(EN ? 'Delete this chat? The messages go with it.' : '删掉这段对话？里面的消息一起没。')) return;
+    fetch('/factory/api/chats/' + encodeURIComponent(id), {method: 'DELETE'}).then(function(){
+      if (S.chat === id) { S.chat = null; renderEmpty(); setHeader(null); }
+      loadList();
+    });
+  }
+  function setHeader(chat){
+    roomTitle.textContent = chat ? (chat.title || (EN ? 'Untitled' : '未命名'))
+                                 : (EN ? 'New chat' : '新对话');
+    roomSub.textContent = chat
+      ? (when(chat.updated) + ' · ' + (EN ? 'saved' : '已保存'))
+      : (EN ? 'One sentence, one action. Everything you say here is saved.'
+            : '一句话一次操作，说过的都存着。');
+  }
+  function openChat(id){
+    fetch('/factory/api/chats/' + encodeURIComponent(id)).then(function(r){ return r.json(); }).then(function(d){
+      if (!d.ok) return;
+      S.chat = d.chat.id;
+      try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
+      thread.innerHTML = '';
+      (d.messages || []).forEach(function(m){
+        if (m.role === 'user') push('me', m.content, '', false, m);
+        else push('bot', m.content, m.meta || '', false, m);
+      });
+      if (!(d.messages || []).length) renderEmpty();
+      setHeader(d.chat);
+      renderList();
+      down();
+      input.focus();
+    }).catch(function(){});
+  }
+  function newChat(){
+    S.chat = null;
+    try { localStorage.removeItem('autoloop.chat'); } catch (e) {}
+    renderEmpty();
+    setHeader(null);
+    renderList();
+    input.focus();
+  }
+  newBtn.onclick = newChat;
+
+  // ---------- 改标题 ----------
+  var titleBtn = document.getElementById('titleEdit');
+  function editTitle(){
+    if (!S.chat || document.querySelector('.tt-input')) return;
+    var cur = roomTitle.textContent || '';
+    var inp = document.createElement('input');
+    inp.className = 'tt-input';
+    inp.value = cur;
+    inp.maxLength = 60;
+    roomTitle.style.display = 'none';
+    roomTitle.parentNode.insertBefore(inp, titleBtn);
+    inp.focus();
+    inp.select();
+    var closed = false;
+    function close(){
+      if (closed) return;
+      closed = true;
+      inp.onblur = null;
+      if (inp.parentNode) inp.parentNode.removeChild(inp);
+      roomTitle.style.display = '';
+    }
+    function save(){
+      var v = inp.value.trim();
+      if (!v || v === cur) { close(); return; }
+      var cid = S.chat;
+      fetch('/factory/api/chats/' + encodeURIComponent(cid), {
+        method: 'PATCH', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({title: v})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        close();
+        if (d.ok) {
+          roomTitle.textContent = (d.chat && d.chat.title) || v;
+          loadList();
+        }
+      }).catch(close);
+    }
+    inp.onblur = save;
+    inp.onkeydown = function(e){
+      if (e.key === 'Enter') { e.preventDefault(); save(); }
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+    };
+  }
+  if (titleBtn) titleBtn.onclick = editTitle;
+  roomTitle.ondblclick = editTitle;
+
+  // ---------- 输入框 ----------
+  function autoGrow(){
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+  }
+  input.addEventListener('input', autoGrow);
+  input.addEventListener('keydown', function(e){
+    // 中文/日文输入法正在选词时，Enter 是「确认候选词」，不是「发送」。
+    // 少了这个判断，打一句中文按 Enter 选字，半句话就被发出去了。
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+    if (e.shiftKey) {
+      // 换行自己插：有的环境 Shift+Enter 默认行为会被输入法或扩展吃掉
+      e.preventDefault();
+      var a = input.selectionStart, b = input.selectionEnd;
+      input.value = input.value.slice(0, a) + '\n' + input.value.slice(b);
+      input.selectionStart = input.selectionEnd = a + 1;
+      autoGrow();
+      return;
+    }
+    e.preventDefault();
+    send();
+  });
+  btn.onclick = function(){ send(); };
+
+  function setBusy(v){
+    S.busy = v;
+    btn.disabled = v;
+  }
+
+  // ---------- 发送（SSE 流式） ----------
+  function botNode(){
+    var el = document.createElement('div');
+    el.className = 'm bot';
+    el.innerHTML = '<div class="stage"><span class="dot"></span><span class="txt"></span><span class="log"></span></div>' +
+                   '<div class="body"></div><span class="caret"></span>';
+    thread.appendChild(el);
+    down();
+    return el;
+  }
+
+  function botNode(){
+    var el = document.createElement('div');
+    el.className = 'm bot';
+    el.innerHTML = '<div class="stage"><span class="dot"></span><span class="txt"></span><span class="log"></span></div>' +
+                   '<div class="body"></div><span class="caret"></span><div class="acts"></div>';
+    thread.appendChild(el);
+    down();
+    return el;
+  }
+
+  function send(){
+    var text = (input.value || '').trim();
+    if (!text || S.busy) return;
+    input.value = '';
+    autoGrow();
+    runTurn(text, {echo: true});
+  }
+
+  // 一轮对话：echo=true 才把这句话当新消息存下来；编辑后重发、重新生成都走 echo=false
+  function runTurn(text, opts){
+    opts = opts || {};
+    if (!text || S.busy) return;
+    var echo = opts.echo !== false;
+    var empty = thread.querySelector('.ch-empty');
+    if (empty) thread.innerHTML = '';
+    // 刚发的这句这会儿还没有数据库 id，先占个位，收到 chat 事件再补上——
+    // 不补的话「编辑」「重新生成」不知道从哪条往后截断
+    var meObj = {id: ''};
+    if (echo) push('me', text, '', false, meObj);
+    setBusy(true);
+    var node = botNode();
+    var stageEl = node.querySelector('.stage');
+    var stageTxt = node.querySelector('.txt');
+    var stageLog = node.querySelector('.log');
+    var bodyEl = node.querySelector('.body');
+    var caret = node.querySelector('.caret');
+    var got = '';
+
+    function fill(t){
+      stageEl.classList.add('hide');
+      bodyEl.textContent = t;
+      down(false);
+    }
+    function fail(msg){
+      stageEl.classList.add('hide');
+      bodyEl.textContent = msg;
+      node.className = 'm bot bad';
+      if (caret) caret.remove();
+      // 报错也是条消息，一样要能复制、能重试，不然出问题只能靠截图
+      attachActs(node, {id: '', content: msg});
+      down();
+    }
+
+    fetch('/factory/api/assistant/stream', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: text, project: '', ticket: '', actor: '',
+                            agent: agentValue(), chat: S.chat || '', echo: echo})
+    }).then(function(res){
+      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      var reader = res.body.getReader();
+      var dec = new TextDecoder();
+      var buf = '';
+      function pump(){
+        return reader.read().then(function(r){
+          if (r.done) return;
+          buf += dec.decode(r.value, {stream: true});
+          var i;
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            var chunk = buf.slice(0, i);
+            buf = buf.slice(i + 2);
+            chunk.split('\n').forEach(function(line){
+              if (line.indexOf('data:') !== 0) return;
+              var ev;
+              try { ev = JSON.parse(line.slice(5).trim()); } catch (e) { return; }
+              if (ev.type === 'chat') {
+                S.chat = ev.chat;
+                if (meObj && !meObj.id && ev.mid) {
+                  meObj.id = ev.mid;
+                  var meEl = thread.querySelectorAll('.m.me');
+                  if (meEl.length) meEl[meEl.length - 1].dataset.id = String(ev.mid);
+                }
+                try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
+                loadList().then(function(rows){
+                  for (var k = 0; k < rows.length; k++) if (rows[k].id === S.chat) setHeader(rows[k]);
+                });
+                return;
+              }
+              if (ev.type === 'stage') { stageTxt.textContent = ev.text || ''; down(false); return; }
+              if (ev.type === 'log') {
+                stageLog.textContent = '· ' + String(ev.line || '').slice(0, 140);
+                down(false);
+                return;
+              }
+              if (ev.type === 'delta') { got += ev.text || ''; fill(got); return; }
+              if (ev.type === 'error') {
+                fail((ev.message || 'request failed') + (ev.hint ? '\n' + ev.hint : ''));
+                loadList();
+                return;
+              }
+              if (ev.type === 'done') {
+                fill(got || (EN ? '(no reply)' : '（没有回复）'));
+                var _meta = cleanMeta(ev.meta);
+                if (_meta) {
+                  var m = document.createElement('div');
+                  m.className = 'meta';
+                  m.textContent = _meta;
+                  node.appendChild(m);
+                }
+                attachActs(node, {id: ev.mid || '', content: got});
+                if (caret) caret.remove();
+                down();
+                loadList();
+              }
+            });
+          }
+          return pump();
+        });
+      }
+      return pump();
+    }).catch(function(e){
+      fail((EN ? 'Request failed: ' : '请求失败：') + e);
+    }).then(function(){
+      if (caret && caret.parentNode) caret.remove();
+      if (stageEl && !stageEl.classList.contains('hide') && !got) stageEl.classList.add('hide');
+      setBusy(false);
+    });
+  }
+
+  // 打开页面：接着上次那段对话
+  var last = null;
+  try { last = localStorage.getItem('autoloop.chat'); } catch (e) {}
+  loadList().then(function(rows){
+    if (!rows || !rows.length) { renderEmpty(); setHeader(null); return; }
+    var pick = null;
+    for (var i = 0; i < rows.length; i++) if (rows[i].id === last) pick = rows[i];
+    openChat((pick || rows[0]).id);
+  });
+
+  window.send = send;
+})();
+</script>
+</body>
+</html>

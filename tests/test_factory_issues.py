@@ -171,3 +171,28 @@ def test_sync_all_reports_conflicts_and_errors(svc: FactoryService):
     assert by_ticket["issue_1"]["conflict"] is True
     assert by_ticket["issue_2"]["fields"] == []  # 没改动就是跳过
     assert result["conflicts"] == 1 and result["updated"] == 0
+
+# ---------- 拉取面板：勾选得能动 ----------
+
+TPL = Path(__file__).resolve().parents[1] / "autoloop" / "templates" / "factory.html"
+
+
+def test_issue_row_passes_number_as_string():
+    """Gitee 的 issue 号是 IL47E8 这种带字母的，塞进 onclick 不加引号就是未定义变量：
+    点一行报 ReferenceError，人只会觉得「选不了」。所以必须走 data 属性传字符串。"""
+    html = TPL.read_text(encoding="utf-8")
+    assert "toggleIssue(this.dataset.n)" in html
+    assert "toggleIssue(${x.number})" not in html
+
+
+def test_picking_issue_repaints_sheet():
+    """勾选后弹层要重绘：选中状态与导入按钮都得变。签名里漏了 issuePick 就一动不动。"""
+    html = TPL.read_text(encoding="utf-8")
+    sig = html.split("function sheetSig()", 1)[1].split("function render()", 1)[0]
+    assert "S.issuePick" in sig
+
+
+def test_disabled_button_looks_disabled():
+    """导入没勾选时是禁用态，样式得看得出来，否则人以为按钮坏了。"""
+    html = TPL.read_text(encoding="utf-8")
+    assert ".fx-sheet .btn:disabled" in html

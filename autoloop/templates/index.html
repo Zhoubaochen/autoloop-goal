@@ -8,11 +8,21 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/mock.css') }}?v=0.19.71">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/ledger.css') }}?v={{ version }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/theme-v1.css') }}?v={{ version }}">
+{% if embed %}<style>
+body.embed .side{display:none}
+body.embed .layout{display:block}
+body.embed .topbar{display:none}
+/* 嵌到系统参数里时，外层已经有标题和操作按钮，这里不要再来一层 */
+body.embed .hd{display:none}
+body.embed .main{margin-left:0;padding:14px 14px 2px}
+body.embed .dash-top .quick{display:none}
+body.embed{background:#fff}
+</style>{% endif %}
 </head>
-<body>
+<body{% if embed %} class="embed"{% endif %}>
 <div class="layout">
 {% set active = request.args.get('panel', 'overview') %}
-  {% include '_sidebar.html' %}
+  {% if not embed %}{% include '_sidebar.html' %}{% endif %}
 
   <main class="main">
     <div class="topbar">

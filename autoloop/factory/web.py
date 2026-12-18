@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
+import queue
+import threading
+import time
 from pathlib import Path
 
-from flask import Blueprint, current_app, jsonify, make_response, render_template, request
+from flask import (Blueprint, Response, current_app, jsonify, make_response,
+                   render_template, request, stream_with_context)
 
 from autoloop import __version__
 from autoloop import i18n
@@ -13,6 +18,7 @@ from autoloop.config import home_dir
 from autoloop.security import role_allows
 
 from . import msg_en
+from .chats import ChatStore
 from .service import FactoryError, FactoryService
 
 bp = Blueprint("factory", __name__, url_prefix="/factory")
@@ -105,7 +111,7 @@ def _error(exc: Exception):
 @bp.before_request
 def _guard():
     role = _role()
-    if request.path in {"/factory", "/factory/"}:
+    if request.path in {"/factory", "/factory/", "/factory/chat", "/factory/chat/"}:
         if role not in ("admin", "operator", "reviewer", "viewer"):
             return _deny()
         return None
@@ -118,6 +124,17 @@ def _guard():
 @bp.get("/")
 def page():
     resp = make_response(render_template("factory.html",
+                                         current_role=_role(),
+                                         version=__version__,
+                                         ui_lang=i18n.get_language()))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
+
+
+@bp.get("/chat")
+def chat_page():
+    """会话：一句话操作全系统的入口页，动作仍走 /factory/api/assistant 白名单。"""
+    resp = make_response(render_template("chat.html",
                                          current_role=_role(),
                                          version=__version__,
                                          ui_lang=i18n.get_language()))
@@ -485,20 +502,275 @@ def api_assistant_prompts():
 
 @bp.post("/api/assistant")
 def api_assistant():
-    """一句话操作：交给 Agent 理解，再由后端按白名单执行。"""
+    """一句话操作：交给 Agent 理解，再由后端按白名单执行。
+
+    payload.agent 指定用哪个 Agent 理解："" 表示不用 Agent、只按关键词识别；
+    不传则沿用老行为（有 chat-agent 就用它，否则用默认 Agent）。
+    """
     import os
 
     from .assistant import handle
     payload = request.get_json(silent=True) or {}
     # AUTOLOOP_ASSISTANT_RULES=1 时强制走关键词识别（排查用）
-    use_agent = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") not in {"1", "true", "yes"}
+    env_rules = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") in {"1", "true", "yes"}
+    picked = payload.get("agent", None)
+    if picked is None:
+        use_agent, agent = (not env_rules), ""
+    else:
+        picked = str(picked).strip()
+        use_agent = bool(picked) and not env_rules
+        agent = picked
     try:
         result = handle(_svc(), payload.get("text") or "",
                         payload.get("project") or "", actor=_actor(),
-                        use_agent=use_agent, ticket_id=payload.get("ticket") or "")
+                        use_agent=use_agent, ticket_id=payload.get("ticket") or "",
+                        agent=agent, scope=str(payload.get("chat") or ""))
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **result}))
+
+
+# ---------------- 会话记忆 ----------------
+# 聊天记录单独一个 sqlite（home/chat.sqlite3）：它跟工单事实没有一致性要求，
+# 混进 facts 只会让重放变慢；但关掉页面再回来，人说的话必须还在。
+def _chats() -> ChatStore:
+    key = "factory_chats"
+    if key not in current_app.extensions:
+        current_app.extensions[key] = ChatStore(home_dir() / "chat.sqlite3")
+    return current_app.extensions[key]
+
+
+@bp.get("/api/chats")
+def api_chats():
+    chats = _chats()
+    return jsonify(_tr_payload({"ok": True, "chats": chats.list(actor=_actor())}))
+
+
+@bp.post("/api/chats")
+def api_chat_create():
+    payload = request.get_json(silent=True) or {}
+    chat = _chats().create(title=str(payload.get("title") or ""),
+                           agent=str(payload.get("agent") or ""), actor=_actor())
+    return jsonify(_tr_payload({"ok": True, "chat": chat}))
+
+
+@bp.get("/api/chats/<cid>")
+def api_chat_get(cid: str):
+    chats = _chats()
+    chat = chats.get(cid)
+    if not chat:
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能是换了机器或已被删掉", 404))
+    return jsonify(_tr_payload({"ok": True, "chat": chat, "messages": chats.messages(cid)}))
+
+
+@bp.patch("/api/chats/<cid>")
+def api_chat_rename(cid: str):
+    payload = request.get_json(silent=True) or {}
+    ok = _chats().rename(cid, str(payload.get("title") or ""))
+    if not ok:
+        return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
+    return jsonify(_tr_payload({"ok": True, "chat": _chats().get(cid)}))
+
+
+@bp.delete("/api/chats/<cid>")
+def api_chat_delete(cid: str):
+    ok = _chats().delete(cid)
+    return jsonify(_tr_payload({"ok": bool(ok)}))
+
+
+@bp.patch("/api/chats/<cid>/messages/<int:mid>")
+def api_chat_message_edit(cid: str, mid: int):
+    """改一句已经发出去的话。改完页面会从这句往后重发，历史里不留旧版本。"""
+    payload = request.get_json(silent=True) or {}
+    content = str(payload.get("content") or "").strip()
+    if not content:
+        return _error(FactoryError("empty_message", "这句是空的，没改", "", 400))
+    row = _chats().update_message(cid, mid, content)
+    if not row:
+        return _error(FactoryError("message_unknown", "没有这条消息", "刷新一下试试", 404))
+    return jsonify(_tr_payload({"ok": True, "message": row}))
+
+
+@bp.post("/api/chats/<cid>/truncate")
+def api_chat_truncate(cid: str):
+    """从某条消息往后截断：重新生成回答、编辑后重发都先走这一步。"""
+    payload = request.get_json(silent=True) or {}
+    try:
+        mid = int(payload.get("after") or 0)
+    except (TypeError, ValueError):
+        mid = 0
+    if mid <= 0:
+        # after=0 会变成「删掉这段会话的所有消息」，这个动作太容易误伤，直接拒
+        return _error(FactoryError("bad_message_id", "after 得是消息 id", "从哪条往后截断，给个正数", 400))
+    n = _chats().truncate_after(cid, mid, include=bool(payload.get("include")))
+    return jsonify(_tr_payload({"ok": True, "deleted": n}))
+
+
+# 回复已经拿全了，但一次性塞给页面就是「卡三十秒然后哗一下出现」。
+# 这里按小块推下去，页面边收边显示；阶段和 Agent 的原始输出行也一起推。
+_CHUNK = 24
+
+# 消息底下那行小字给人看，不是给日志看：op 名一律翻成人话，认不出来的不显示
+_OP_ZH = {
+    "projects_list": "查了项目清单",
+    "issues_pull": "拉取了 issue",
+    "issues_sync": "同步了 issue",
+    "status": "查了状态",
+    "create": "建了工单",
+    "cancel": "撤了工单",
+    "run": "发起了执行",
+    "pause": "暂停了执行",
+    "resume": "继续了执行",
+    "note": "记了条备注",
+    "rewind": "回退到前一步",
+    "merge": "合并了",
+    "delete": "删了",
+    "approve": "确认了",
+    "reject": "驳回了",
+    "goal_create": "建了目标",
+    "goal_update": "改了目标",
+    "goal_delete": "删了目标",
+    "rule_create": "加了自动化规则",
+    "rule_update": "改了自动化规则",
+    "rule_delete": "删了自动化规则",
+}
+
+
+def _acts_line(acts):
+    out = []
+    for a in acts or []:
+        op = str((a or {}).get("op") or "")
+        name = _OP_ZH.get(op)
+        if not name:
+            continue
+        out.append(name + ("（没成功）" if a.get("ok") is False else ""))
+    return "，".join(out)
+
+
+@bp.post("/api/assistant/stream")
+def api_assistant_stream():
+    """一句话操作（流式）：SSE 推进度、推回复分片，同时把这段对话记下来。"""
+    import os
+
+    from .assistant import handle, remember_pick
+
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get("text") or "").strip()
+    chats = _chats()
+    cid = str(payload.get("chat") or "").strip()
+    if not (cid and chats.exists(cid)):
+        cid = chats.create(agent=str(payload.get("agent") or ""), actor=_actor())["id"]
+    history = chats.history(cid)
+    # echo=False：这句已经在这段会话里了（编辑后重发、重新生成），别再存一遍
+    echo = payload.get("echo", True) is not False
+    usermid = 0
+    if text and echo:
+        usermid = chats.append(cid, "user", text).get("id") or 0
+
+    actor = _actor()
+    env_rules = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") in {"1", "true", "yes"}
+    picked = payload.get("agent", None)
+    if picked is None:
+        use_agent, agent = (not env_rules), ""
+    else:
+        picked = str(picked).strip()
+        use_agent = bool(picked) and not env_rules
+        agent = picked
+
+    q: queue.Queue = queue.Queue()
+    app = current_app._get_current_object()
+    svc = _svc()
+
+    def emit(kind: str, data: dict) -> None:
+        item = {"type": kind}
+        item.update(data or {})
+        q.put(item)
+
+    def work() -> None:
+        try:
+            with app.app_context():
+                result = handle(svc, text,
+                                str(payload.get("project") or ""), actor=actor,
+                                use_agent=use_agent,
+                                ticket_id=str(payload.get("ticket") or ""),
+                                agent=agent, history=history, emit=emit, scope=cid)
+        except FactoryError as exc:
+            msg = str(exc)
+            hint = str(getattr(exc, "hint", "") or "")
+            if exc.code in {"project_ambiguous", "project_not_found"}:
+                # 就差一个项目名：把人这句记着，下一句只回项目名也能接着办
+                try:
+                    remember_pick(actor, cid, text)
+                except Exception:  # noqa: BLE001 - 记不住不影响报错本身
+                    pass
+            # 错误码是给日志看的，别当小字挂到消息底下（not_understood 这种没人想看）
+            chats.append(cid, "bot", msg, "")
+            q.put({"type": "error", "message": msg, "hint": hint, "code": exc.code})
+            q.put(None)
+            return
+        except Exception as exc:  # noqa: BLE001
+            chats.append(cid, "bot", f"出错了：{exc}")
+            q.put({"type": "error", "message": f"出错了：{exc}"})
+            q.put(None)
+            return
+        reply = str(result.get("reply") or result.get("message") or "(no reply)")
+        acts = result.get("actions") or []
+        # 底下那行小字只说「做了什么」，不拼工单号/项目 id：那些在回复正文里已经有了
+        meta = _acts_line(acts)
+        saved = chats.append(cid, "bot", reply, meta)
+        # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
+        for i in range(0, len(reply), _CHUNK):
+            q.put({"type": "delta", "text": reply[i:i + _CHUNK]})
+            time.sleep(0.02)
+        q.put({"type": "done", "chat": cid, "meta": meta, "mid": saved.get("id"),
+               "ticket": result.get("ticket") or "", "project": result.get("project") or "",
+               "actions": acts, "refresh": bool(result.get("refresh")),
+               "_via": result.get("_via") or "", "_confirm": bool(result.get("_confirm"))})
+        q.put(None)
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def gen():
+        yield "data: " + json.dumps({"type": "chat", "chat": cid, "mid": usermid},
+                                    ensure_ascii=False) + "\n\n"
+        while True:
+            item = q.get()
+            if item is None:
+                break
+            yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+
+    resp = Response(stream_with_context(gen()), mimetype="text/event-stream")
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Accel-Buffering"] = "no"
+    return resp
+
+
+@bp.get("/api/chat-agents")
+def api_chat_agents():
+    """对话框「由谁理解」的下拉：列出可用的 Agent，外加「不猜，按关键词」。"""
+    svc = _svc()
+    rows = [{"id": "", "label": "不用 Agent（按关键词识别）",
+             "labelEn": "No agent (rule-based)"}]
+    default = str(getattr(svc, "agent_name", "") or "")
+    agents = dict(svc.agents or {})
+    # 只列标了 chat 的；一个都没有就全列（老配置兼容）
+    chatty = {k: v for k, v in agents.items() if (v or {}).get("chat") is True}
+    for name, cfg in sorted((chatty or agents).items()):
+        rows.append({"id": name,
+                     "label": str(cfg.get("label") or name),
+                     "labelEn": str(cfg.get("labelEn") or cfg.get("label") or name),
+                     "use": str(cfg.get("use") or "command")})
+    # 默认谁答：优先真 Agent（use=icode）；其次流水线默认 Agent（如果它也能对话）；
+    # 最后随便挑一个能对话的。mockagent 是「挂起等人手工回一句」的装置，
+    # 拿它当默认等于每次对话都卡到超时，所以排在真 Agent 后面。
+    if chatty:
+        real = [n for n, c in sorted(chatty.items())
+                if str((c or {}).get("use") or "") == "icode"]
+        if real:
+            default = real[0]
+        elif default not in chatty:
+            default = sorted(chatty)[0]
+    return jsonify(_tr_payload({"ok": True, "agents": rows, "default": default}))
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/cancel")

@@ -86,13 +86,21 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
   </div>
 
   <div class="admin-tabs" id="adminTabs">
-    <button class="on" data-asec="params">系统参数</button>
-    <button data-asec="status">运行状态</button>
-    <button data-asec="agents">Agent 管理</button>
-    <button data-asec="notify">通知通道</button>
-    <button data-asec="tokens">访问令牌</button>
-    <button data-asec="backup">备份与日志</button>
+    <button data-asec="overview">{{ 'Overview' if ui_lang == 'en' else '概览' }}</button>
+    <button class="on" data-asec="params">{{ 'Settings' if ui_lang == 'en' else '系统参数' }}</button>
+    <button data-asec="status">{{ 'Runtime' if ui_lang == 'en' else '运行状态' }}</button>
+    <button data-asec="agents">{{ 'Agents' if ui_lang == 'en' else 'Agent 管理' }}</button>
+    <button data-asec="notify">{{ 'Channels' if ui_lang == 'en' else '通知通道' }}</button>
+    <button data-asec="tokens">{{ 'Tokens' if ui_lang == 'en' else '访问令牌' }}</button>
+    <button data-asec="backup">{{ 'Backup & logs' if ui_lang == 'en' else '备份与日志' }}</button>
   </div>
+
+  <section class="admin-sec asec" data-asec="overview">
+    <h2>{{ 'Overview' if ui_lang == 'en' else '概览' }} <span>{{ 'Same dashboard as the home page' if ui_lang == 'en' else '与首页同一张看板' }}</span></h2>
+    <iframe id="overviewFrame" src="/?panel=overview&embed=1" loading="lazy" scrolling="no"
+      title="{{ 'Overview' if ui_lang == 'en' else '概览' }}"
+      style="display:block;width:100%;height:600px;min-height:520px;border:0;background:#fff"></iframe>
+  </section>
 
   <section class="admin-sec asec on" data-asec="params">
     <h2>系统参数 <span>保存后立即生效</span></h2>
@@ -285,6 +293,12 @@ function switchAdminTab(name) {
     sec.classList.toggle('on', sec.dataset.asec === name);
   });
   try { history.replaceState(null, '', location.pathname + (name === 'params' ? '' : '#' + name)); } catch (e) {}
+  // 概览是 iframe：必须等它真正显示出来才有高度，切进来再量一次
+  if (name === 'overview') {
+    fitOverview();
+    setTimeout(fitOverview, 400);
+    setTimeout(fitOverview, 1200);
+  }
 }
 
 $('adminTabs').addEventListener('click', (ev) => {
@@ -456,6 +470,11 @@ $('agSave').onclick = async () => {
       resetAgentForm();
     }
     await Promise.all([loadAgents(), loadOverview()]);
+  const ovFrame = $('overviewFrame');
+  if (ovFrame && !ovFrame.dataset.wired) {
+    ovFrame.dataset.wired = '1';
+    ovFrame.addEventListener('load', () => { fitOverview(); setTimeout(fitOverview, 600); });
+  }
   } catch (e) { $('agHint').textContent = e.message; }
 };
 
@@ -483,6 +502,11 @@ $('agentRows').addEventListener('click', async (ev) => {
     }
     if (editingAgent === name) resetAgentForm();
     await Promise.all([loadAgents(), loadOverview()]);
+  const ovFrame = $('overviewFrame');
+  if (ovFrame && !ovFrame.dataset.wired) {
+    ovFrame.dataset.wired = '1';
+    ovFrame.addEventListener('load', () => { fitOverview(); setTimeout(fitOverview, 600); });
+  }
   }
 });
 
@@ -614,6 +638,22 @@ $('tokenRows').addEventListener('click', async (ev) => {
   try { await api('/api/tokens/' + encodeURIComponent(btn.dataset.revoke) + '/revoke', {method:'POST'}); await loadTokens(); }
   catch (e) { alert(e.message); }
 });
+
+/* ---------- 概览：高度跟着内容走，别把下半截裁掉 ---------- */
+function fitOverview() {
+  const f = $('overviewFrame');
+  if (!f) return;
+  try {
+    const d = f.contentDocument;
+    if (!d) return;
+    const h = Math.max(
+      d.documentElement ? d.documentElement.scrollHeight : 0,
+      d.body ? d.body.scrollHeight : 0
+    );
+    if (h > 0) f.style.height = (h + 8) + 'px';
+  } catch (e) { /* 还没加载好就先用默认高度 */ }
+}
+window.addEventListener('resize', fitOverview);
 
 /* ---------- 概览 / 备份 ---------- */
 async function loadOverview() {
