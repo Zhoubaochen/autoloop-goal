@@ -14,13 +14,13 @@
 .fx-ch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px 10px}
 .fx-ch h2{font-size:15.5px;margin:0;font-weight:500;line-height:1.4}
 .fx-cb{padding:14px 18px 16px}
-.fx-title{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:14px}
+.fx-title{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:14px;flex-wrap:wrap}
 .fx-title>div:first-child{min-width:0;flex:1 1 auto}
 .fx-title h1{font-size:23px;margin:0 0 6px;font-weight:600;letter-spacing:.2px}
 .fx-meta{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted);min-width:0}
 .fx-meta span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
 .fx-meta b{color:var(--ink);font-weight:500}
-.fx-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:4px;flex:none}
+.fx-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:4px;flex:0 1 auto;justify-content:flex-end}
 .fx-tools .btn{white-space:nowrap}
 .fx-net{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .fx-net b{color:var(--ink);font-weight:500}
@@ -748,8 +748,8 @@ function renderDash(){
     </div>
     <div class="fx-tools">
       <span class="fx-sw" onclick="toggleHumanReview()"><span class="track ${p.requireHumanReview?'on':''}"></span>${T('要求他人复核','Others must approve')}</span>
-      <button class="btn" type="button" onclick="openIssueSheet()">${T('拉取','Pull')}</button>
-      <button class="btn" type="button" onclick="syncAllIssues()">${T('同步','Sync')}</button>
+      <button class="btn" type="button" onclick="openIssueSheet()">${T('拉取 issue','Pull issues')}</button>
+      <button class="btn" type="button" onclick="syncAllIssues()">${T('同步 issue','Sync issues')}</button>
       <button class="btn" type="button" onclick="openProjForm()">${T('编辑','Edit')}</button>
       <button class="btn danger" type="button" onclick="delProject('${esc(p.id)}')">${T('删除项目','Delete')}</button>
       <button class="btn primary" type="button" onclick="openTicketForm()">${T('新建工单','New ticket')}</button>
