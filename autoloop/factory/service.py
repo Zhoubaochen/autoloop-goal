@@ -1984,19 +1984,42 @@ class FactoryService:
         for ticket in self.store.list_tickets(pid):
             if str(((ticket.get("source") or {}).get("kind")) or "") != "issue":
                 continue
+            title = str(ticket.get("title") or ticket["id"])
             try:
                 result = self.sync_issue(pid, ticket["id"], force=force, actor=actor)
             except FactoryError as exc:
-                rows.append({"ticket": ticket["id"], "error": exc.code,
-                             "message": exc.message, "conflict": False})
+                # 已合并的工单本来就不该再同步，这不是失败，别混进「N 条失败」里吓人
+                if exc.code == "ticket_merged":
+                    rows.append({"ticket": ticket["id"], "title": title,
+                                 "outcome": "skipped", "error": "",
+                                 "conflict": False, "fields": [],
+                                 "message": exc.message or "已合并，跳过"})
+                else:
+                    rows.append({"ticket": ticket["id"], "title": title,
+                                 "outcome": "failed", "error": exc.code,
+                                 "conflict": False, "fields": [],
+                                 "message": exc.message or exc.code})
                 continue
-            rows.append({"ticket": ticket["id"], "conflict": bool(result.get("conflict")),
-                         "fields": result.get("fields") or [], "error": "",
+            conflict = bool(result.get("conflict"))
+            fields = result.get("fields") or []
+            if conflict:
+                outcome = "conflict"
+            elif fields:
+                outcome = "updated"
+            else:
+                outcome = "unchanged"
+            rows.append({"ticket": ticket["id"], "title": title,
+                         "outcome": outcome, "conflict": conflict,
+                         "fields": fields, "error": "",
                          "message": result.get("message") or ""})
-        return {"results": rows,
-                "conflicts": sum(1 for r in rows if r.get("conflict")),
-                "updated": sum(1 for r in rows if r.get("fields") and not r.get("conflict")),
-                "failed": sum(1 for r in rows if r.get("error"))}
+        def _count(name: str) -> int:
+            return sum(1 for r in rows if r.get("outcome") == name)
+
+        # conflicts 是老字段名（前端与老脚本都在读），新代码看 results[].outcome
+        return {"results": rows, "total": len(rows),
+                "updated": _count("updated"), "unchanged": _count("unchanged"),
+                "conflicts": _count("conflict"), "skipped": _count("skipped"),
+                "failed": _count("failed")}
 
     # ---------------- 尝试 ----------------
     @staticmethod
