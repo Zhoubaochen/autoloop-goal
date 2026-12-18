@@ -48,7 +48,7 @@
   <div class="ch-wrap">
     <div class="ch-title">
       <h1>{{ 'Chat' if ui_lang == 'en' else '会话' }}</h1>
-      <p>{{ 'One sentence, one action. Say what you want done and the reply names the ticket it touched.' if ui_lang == 'en' else '一句话一次操作：说清要干什么，回复里会说明动了哪条工单、结果是什么。' }}</p>
+      <p>{{ 'One sentence, one action. Factory tickets, goals and automation rules all work here — the reply names what changed.' if ui_lang == 'en' else '一句话一次操作：建工单、跑目标、改自动化规则都在这儿说，回复里会说明动了哪条、结果是什么。' }}</p>
     </div>
 
     <div class="ch-note">
@@ -130,7 +130,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
 
   fetch('/factory/api/assistant/prompts').then(function(r){ return r.json(); }).then(function(d){
-    (d.prompts || []).slice(0, 6).forEach(function(p){
+    (d.prompts || []).slice(0, 10).forEach(function(p){
       var b = document.createElement('button');
       b.className = 'ch-chip';
       b.type = 'button';

@@ -506,7 +506,8 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             # 删除要先问人确认：这一句只说明「要删什么」，不能把 Agent 的「我这就删」拼接上去
             return res
         said = _strip_chatter(str(plan.get("reply") or ""))
-        if said and said not in res["reply"]:
+        # 目标和自动化这两类，回复本身就是结论；Agent 那句「我来列出…」只会把结果盖住
+        if said and act not in lab.GOAL_RULES_ACTS and said not in res["reply"]:
             res["reply"] = said + "\n" + res["reply"]
         return res
     act = detect(raw)
