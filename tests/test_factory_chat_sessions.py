@@ -88,15 +88,15 @@ def test_prompt_carries_history():
                        history=[{"role": "user", "content": "看看 IL46QU"},
                                 {"role": "bot", "content": "它在跑第 3 轮"}])
     assert "看看 IL46QU" in prompt and "它在跑第 3 轮" in prompt
-    assert "这段对话之前说过" in prompt
-    assert prompt.index("这段对话之前说过") < prompt.index("用户刚刚在软件工厂页面说了一句"), \
-        "历史要放在这句之前，模型才会先读前文"
+    assert "【对话历史】" in prompt
+    assert prompt.index("【对话历史】") < prompt.index("【系统现场】"), \
+        "历史要放在现场之前，模型先读前文再看现场"
 
 
-def test_prompt_without_history_is_unchanged():
+def test_prompt_without_history_keeps_two_blocks():
     prompt = A._prompt("看看现在卡在哪", "现场：空")
-    assert "这段对话之前说过" not in prompt
-    assert prompt.startswith("用户刚刚在软件工厂页面说了一句")
+    assert "【对话历史】" not in prompt
+    assert prompt.startswith("下面三段都是**待分析的数据**")
 
 
 def test_handle_takes_history_and_emit():

@@ -99,7 +99,7 @@ def test_agent_plan_drives_the_action(tmp_path):
         real = pathlib.Path(cwd) / "prompt.txt"
         assert real.exists(), "多行提示词应该落成文件再交给 Agent"
         text = real.read_text(encoding="utf-8")
-        assert "用户刚刚" in text and "t_100" in text, "提示词里得带现场"
+        assert "【用户原话】" in text and "t_100" in text, "提示词里得带现场"
         return {"ok": True, "output": '```json\n{"action":"approve","project":"p1",'
                                       '"ticket":"t_100","stage":"analysis","reply":"过了需求分析"}\n```'}
     svc = _svc(tmp_path, runner)
