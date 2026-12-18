@@ -636,8 +636,8 @@ function renderList(){
   $('#pageMeta').innerHTML='';
   $('#actions').innerHTML=isArchive||!CAN_EDIT?'':'<button class="btn" onclick="newGoal()">+ 新建目标</button>';
   const body=goalRowsHtml(rows,isArchive
-    ?'还没有已归档目标。目标验收通过并确认归档后会出现在这里。'
-    :'还没有目标。点上方「新建目标」创建第一个。');
+    ?okrT('还没有已归档目标。目标验收通过并确认归档后会出现在这里。','No archived goals yet. Goals show up here once accepted and archived.')
+    :okrT('还没有目标。点上方「新建目标」创建第一个。','No goals yet. Use “New goal” above to create one.'));
   $('#main').innerHTML=`<section class="v3-card v3-list-card">
     <div class="v3-goal-list">${body}</div>
   </section>`;
