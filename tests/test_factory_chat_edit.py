@@ -90,8 +90,12 @@ def test_web_exposes_message_edit_and_truncate():
 
 def test_chat_page_has_message_actions():
     html = (TPL / "chat.html").read_text(encoding="utf-8")
-    for text in ["复制", "重发", "编辑", "重新生成"]:
+    # 按钮是图标不是文字，文字只留在 title/aria-label 里
+    for key in ["copy", "resend", "edit", "regen"]:
+        assert ("%s: '<svg" % key) in html, key
+    for text in ["复制这段内容", "放回输入框", "从这儿往后重新跑", "重新回答一遍"]:
         assert text in html, text
+    assert "b.innerHTML = ICON[icon]" in html
     assert "navigator.clipboard.writeText" in html
     assert "document.execCommand('copy')" in html, "http 下没有剪贴板 API，要留兜底"
     assert "/messages/' + m.id" in html

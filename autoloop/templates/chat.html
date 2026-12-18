@@ -61,14 +61,19 @@
 .m.bot.bad .body{color:#B3231C}
 .m .meta{font-size:11.5px;color:var(--faint);font-family:"Fragment Mono",monospace}
 .m.me .meta{text-align:right}
-/* 每条消息的操作：hover 才露出来，平时不占视线 */
-.m .acts{display:flex;gap:4px;opacity:0;transition:opacity .12s;margin-top:-1px}
+/* 每条消息的操作：一排灰色小图标，hover 才露出来，平时不占视线 */
+.m .acts{display:flex;gap:2px;opacity:0;transition:opacity .12s;margin-top:1px}
 .m:hover .acts,.m:focus-within .acts{opacity:1}
 .m.me .acts{justify-content:flex-end}
-.act{border:0;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;
-  padding:3px 7px;border-radius:5px;cursor:pointer;white-space:nowrap}
+.act{display:flex;align-items:center;justify-content:center;width:26px;height:25px;
+  border:0;background:transparent;color:var(--faint);border-radius:7px;cursor:pointer;padding:0;
+  transition:background .1s,color .1s}
+.act svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round}
 .act:hover{background:var(--surface-2);color:var(--ink)}
-@media (hover:none){.m .acts{opacity:.8}.tt-edit{opacity:.75}}
+.act:active{transform:scale(.94)}
+.act.ok{color:#1a7f37}
+@media (hover:none){.m .acts{opacity:.85}.tt-edit{opacity:.75}}
 .m-edit{width:100%;min-width:280px;box-sizing:border-box;border:1px solid var(--line-strong);
   border-radius:10px;padding:9px 11px;font:inherit;font-size:13.8px;line-height:1.62;resize:vertical;
   min-height:64px;max-height:220px;background:var(--surface);color:var(--ink);outline:none}
@@ -237,12 +242,27 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var b = el.querySelector('.body');
     return b ? (b.textContent || '') : '';
   }
+  // 操作条用图标，不写字：贴完消息那一排小按钮，鼠标悬停才出来
+  var ICON = {
+    copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.6"/>' +
+          '<path d="M16 5.5A2.5 2.5 0 0 0 13.5 3H5.5A2.5 2.5 0 0 0 3 5.5v8A2.5 2.5 0 0 0 5.5 16"/></svg>',
+    resend: '<svg viewBox="0 0 24 24"><path d="M3.5 12h14"/><path d="M12 5.5 18.5 12 12 18.5"/></svg>',
+    edit: '<svg viewBox="0 0 24 24"><path d="M12.5 20.5H21"/>' +
+          '<path d="M16.6 3.6a2.1 2.1 0 0 1 3 3L7.5 18.7 3 20l1.3-4.5z"/></svg>',
+    regen: '<svg viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/>' +
+           '<path d="M20.5 3.5v5.5H15"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M20 6.5 9.3 17.2 4 12"/></svg>'
+  };
   // 复制：优先剪贴板 API，http 下没有就走 textarea 兜底
   function copyText(text, btn){
-    var old = EN ? 'Copy' : '复制';
+    var icon = btn.dataset.icon || 'copy';
     function done(){
-      btn.textContent = EN ? 'Copied' : '已复制';
-      setTimeout(function(){ btn.textContent = old; }, 1200);
+      btn.innerHTML = ICON.check;
+      btn.classList.add('ok');
+      setTimeout(function(){
+        btn.innerHTML = ICON[icon];
+        btn.classList.remove('ok');
+      }, 1200);
     }
     function fallback(){
       var ta = document.createElement('textarea');
@@ -259,12 +279,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       navigator.clipboard.writeText(text).then(done).catch(fallback);
     } else fallback();
   }
-  function actBtn(label, title, fn){
+  function actBtn(icon, title, fn){
     var b = document.createElement('button');
     b.className = 'act';
     b.type = 'button';
-    b.textContent = label;
-    if (title) b.title = title;
+    b.innerHTML = ICON[icon] || '';
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.dataset.icon = icon;
     b.onclick = function(ev){ ev.stopPropagation(); fn(b); };
     return b;
   }
@@ -275,11 +297,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var box = el.querySelector('.acts');
     if (!box) return;
     box.innerHTML = '';
-    box.appendChild(actBtn(EN ? 'Copy' : '复制',
+    box.appendChild(actBtn('copy',
       EN ? 'Copy this message' : '复制这段内容',
       function(btn){ copyText(bodyText(el), btn); }));
     if (el.dataset.role === 'me') {
-      box.appendChild(actBtn(EN ? 'Resend' : '重发',
+      box.appendChild(actBtn('resend',
         EN ? 'Put it back in the box and send again' : '把这句话放回输入框再发一次',
         function(){
           if (S.busy) return;
@@ -287,11 +309,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
           autoGrow();
           input.focus();
         }));
-      box.appendChild(actBtn(EN ? 'Edit' : '编辑',
+      box.appendChild(actBtn('edit',
         EN ? 'Edit this message and run it again' : '改这句话，从这儿往后重新跑',
         function(){ editMessage(el, m); }));
     } else {
-      box.appendChild(actBtn(EN ? 'Regenerate' : '重新生成',
+      box.appendChild(actBtn('regen',
         EN ? 'Ask again from the same question' : '用同一个问题重新回答一遍',
         function(){ regenerate(el); }));
     }
@@ -299,8 +321,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function msgNode(role, text, meta, bad, m){
     var el = document.createElement('div');
     el.className = 'm ' + role + (bad ? ' bad' : '');
-    el.innerHTML = '<div class="body"></div>' + (meta ? '<div class="meta"></div>' : '') +
-                   '<div class="acts"></div>';
+    // 顺序跟流式那边一致：正文 → 操作图标 → 来源小字，刷新前后位置不跳
+    el.innerHTML = '<div class="body"></div><div class="acts"></div>' +
+                   (meta ? '<div class="meta"></div>' : '');
     el.querySelector('.body').textContent = text == null ? '' : String(text);
     if (meta) el.querySelector('.meta').textContent = meta;
     attachActs(el, m || {});
