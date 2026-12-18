@@ -151,7 +151,7 @@
             </button>
           </div>
         </div>
-        <div class="ch-hint">{{ 'Enter to send, Shift+Enter for a new line. Tickets, goals and automation rules all work here; system settings stay on their own page.' if ui_lang == 'en' else 'Enter 发送，Shift+Enter 换行。工单、目标、自动化规则都在这儿操作；系统参数仍在各自页面改。' }}</div>
+        <div class="ch-hint">{{ 'Enter sends · Shift+Enter starts a new line. Tickets, goals and automation rules all work here; system settings stay on their own page.' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行。工单、目标、自动化规则都在这儿操作；系统参数仍在各自页面改。' }}</div>
       </div>
     </section>
   </div>
@@ -353,7 +353,21 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
   input.addEventListener('input', autoGrow);
   input.addEventListener('keydown', function(e){
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+    // 中文/日文输入法正在选词时，Enter 是「确认候选词」，不是「发送」。
+    // 少了这个判断，打一句中文按 Enter 选字，半句话就被发出去了。
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+    if (e.shiftKey) {
+      // 换行自己插：有的环境 Shift+Enter 默认行为会被输入法或扩展吃掉
+      e.preventDefault();
+      var a = input.selectionStart, b = input.selectionEnd;
+      input.value = input.value.slice(0, a) + '\n' + input.value.slice(b);
+      input.selectionStart = input.selectionEnd = a + 1;
+      autoGrow();
+      return;
+    }
+    e.preventDefault();
+    send();
   });
   btn.onclick = function(){ send(); };
 

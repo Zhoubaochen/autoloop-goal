@@ -1,3 +1,8 @@
+## 0.22.46 — 换行不再被吃掉
+
+- Shift+Enter 换行改成自己插（不靠浏览器默认行为），输入框跟着长高；Enter 发送。
+- 顺手修一个真坑：中文输入法正在选词时按 Enter 是「确认候选词」，以前会把半句话直接发出去。现在 `isComposing` / `keyCode 229` 直接放行，交给输入法。
+- 输入框下面的提示改成「Enter 发送 · Shift+Enter 换行」，逗号改间隔号，看着像句提示而不是括号里的备注。
 ## 0.22.45 — 会话页按对话产品的样子重排
 
 之前是「卡片里放消息 + 输入行」，页面还带一段能力说明的大蓝框、底部一排建议按钮，消息区自己滚、整页又滚，看着像管理台里的一个小组件，不像能一直聊下去的地方。
@@ -3392,6 +3397,7 @@ README 里明确写着「Windows 部署（v0.4.0 起支持）」。这一版把�
 - 各版本代码：本机 `agent-autoloop-py`（0.1.0）、`agent-autoloop-py-v0.4.3`（0.4.3）、`agent-autoloop-py-v0.5.1/`（内容为 0.5.2）；云端 `agent-autoloop-py/`（0.4.3）、`agent-autoloop-py-v0.5.2/`（0.5.2）。
 - 访问控制细节：`SECURITY-AUDIT-0.4.8.md` 的「〇、处理状态」表（每项修在哪个版本）+ `security.py` / `sessions.py` / `ratelimit.py` / `visits.py` 的常量。
 - 交付前回归：`bash tests/run_all.sh`（单元 + 14 项冒烟，含真等 cron 到点、真 kill -9 重启）。
+
 
 
 
