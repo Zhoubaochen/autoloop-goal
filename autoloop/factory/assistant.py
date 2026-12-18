@@ -25,6 +25,9 @@ from . import lab
 
 # 认动作：先认动词，动作之间互不吞并（顺序就是优先级）
 _ACTS = [
+    # 「有几个项目」这种问法必须先认：下面 status 的「哪些/有什么」会把它抢成查工单
+    ("projects_list", r"有几个项目|几个项目|哪些项目|什么项目|项目列表|项目清单"
+                      r"|项目.{0,6}(?:有?哪些|有?几个|列表|清单)"),
     # 目标和自动化这两块放在最前面：它们的动词（开工、启用、跑一下）跟工单动作重叠，
     # 放到后面会被工单的「开工」「状态」先吃掉，结果总是操作到工单上。
     ("rule_run", r"(?:试?跑|执行|触发|跑一下).{0,20}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:试?跑|执行|触发|跑一下)"),
@@ -317,6 +320,38 @@ def _strip_chatter(reply: str) -> str:
     return "\n".join(lines)
 
 
+_META_RE = re.compile(
+    r"(?:这句话?|该句|这个?问题|该请求|此句)[^。；;！!\n]{0,24}?"
+    r"(?:不对应(?:任何)?(?:具体)?(?:动作|操作)|不涉及任何(?:动作|操作)"
+    r"|没有(?:对应|匹配)(?:任何)?(?:的)?(?:具体)?(?:动作|操作)"
+    r"|不属于(?:任何)?(?:具体)?(?:动作|操作)|不是(?:一个)?(?:具体)?(?:动作|操作))"
+    r"[，,。；;！!：:\s]*")
+
+_RESTATE_RE = re.compile(
+    r"^(?:这句话|该句|用户(?:这句话)?|你这句话)[^，,。；;\n]{0,26}?"
+    r"(?:在问|问的是|是想问|想问|的意思是|是在问)[^，,。；;\n]{0,26}[，,；;：:]\s*")
+
+_BARE_META_RE = re.compile(
+    r"(?:不对应|不涉及|没有(?:对应|匹配)|不属于|不是)[^。；;！!\n]{0,10}(?:动作|操作)")
+
+
+def _strip_meta(reply: str) -> str:
+    """剥掉 Agent 解释自己「这句话不对应任何动作」的内部话术。
+
+    模型会照着 prompt 里 none 的说明原样复述，人看到的就成了一句自我说明，
+    而不是答案。这类句子先删干净；删空了由调用方兜底。
+    """
+    s = str(reply or "").strip()
+    if not s:
+        return ""
+    s = _META_RE.sub("", s)
+    s = _RESTATE_RE.sub("", s)
+    s = s.strip()
+    if _BARE_META_RE.search(s):  # 整句就是「不对应任何具体动作」，没有可留的内容
+        return ""
+    return s
+
+
 def _l(zh: str, en: str) -> str:
     """回复文案按界面语言给一份：英文界面别把中文句子甩给人看。"""
     try:
@@ -362,6 +397,19 @@ def _reply_status(svc: FactoryService, pid: str) -> str:
                 pos = ""
             lines.append(f"· {label}: {t['id']} \"{t.get('title')}\" ({stage}{pos})")
     return "\n".join(lines)
+
+
+def _reply_projects(svc: FactoryService) -> dict:
+    """「有几个项目」：直接报项目清单，别绕成一句「这句话不对应任何动作」。"""
+    projects = svc.list_projects()
+    if not projects:
+        return {"reply": _l("工厂里还没有项目，先在「软件工厂」页加一个。",
+                            "No projects yet — add one on the Software Factory page."),
+                "actions": [], "refresh": False}
+    head = _l(f"现在有 {len(projects)} 个项目。",
+              f"There are {len(projects)} projects.")
+    return {"reply": head + "\n" + _reply_status_any(svc),
+            "actions": [{"op": "projects_list", "ok": True}], "refresh": False}
 
 
 def _reply_status_any(svc: FactoryService) -> str:
@@ -519,9 +567,12 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             if re.search(r"删|清掉|清理掉", raw):
                 act = "delete"
             else:
-                return {"reply": str(plan.get("reply") or _l(
-                    "这句没对上任何动作，换个说法。",
-                    "That did not match any action — try rewording it.")),
+                said = _strip_meta(str(plan.get("reply") or ""))
+                return {"reply": said or _l(
+                    "这句我没听出要做什么。想查状态、建单、跑一轮、同步 issue，"
+                    "或者问有哪些项目，直接说就行。",
+                    "I could not tell what to do with that. Ask for status, create a ticket, "
+                    "run a round, sync issues, or ask which projects exist."),
                         "actions": [], "refresh": False, "_via": "agent"}
         if act not in _PLAN_ACTIONS:
             raise FactoryError("agent_bad_action", f"Agent 给的动作「{act}」不在白名单里",
@@ -532,7 +583,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
         if res.get("_confirm"):
             # 删除要先问人确认：这一句只说明「要删什么」，不能把 Agent 的「我这就删」拼接上去
             return res
-        said = _strip_chatter(str(plan.get("reply") or ""))
+        said = _strip_meta(_strip_chatter(str(plan.get("reply") or "")))
         # 目标和自动化这两类，回复本身就是结论；Agent 那句「我来列出…」只会把结果盖住
         if said and act not in lab.GOAL_RULES_ACTS and said not in res["reply"]:
             res["reply"] = said + "\n" + res["reply"]
@@ -605,6 +656,9 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
             f"Synced: {res.get('updated', 0)} updated, "
             f"{res.get('conflicts', 0)} local-edit conflicts, {res.get('failed', 0)} failed."),
                 "actions": [{"op": "issues_sync", "ok": True}], "refresh": True}
+
+    if act == "projects_list":
+        return _reply_projects(svc)
 
     if act == "status":
         try:
@@ -756,7 +810,7 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
 _PLAN_ACTIONS = {
     "status", "create", "run", "cancel", "pause", "resume", "delete",
     "approve", "reject", "note", "rewind", "merge",
-    "issues_pull", "issues_sync", "none",
+    "issues_pull", "issues_sync", "none", "projects_list",
     "goal_list", "goal_create", "goal_run", "goal_verify", "goal_approve",
     "goal_reject", "goal_delete",
     "rules_list", "rule_create", "rule_enable", "rule_disable", "rule_run",
@@ -764,6 +818,7 @@ _PLAN_ACTIONS = {
 }
 
 _ACTION_DOC = """- status：查工单状态/进度/有哪些在跑/卡在哪
+- projects_list：问有几个项目/有哪些项目/项目清单，args: {}
 - create：建工单，args: {"project", "title", "brief", "acceptance": ["..."]}
 - run：真的跑一轮/开工/重跑（要花 Agent 成本），args: {"project", "ticket", "resume": true|false}
 - cancel：强制终止当前这一轮，args: {"project", "ticket"}
@@ -789,7 +844,9 @@ _ACTION_DOC = """- status：查工单状态/进度/有哪些在跑/卡在哪
 - rule_enable / rule_disable：启用/停用一条规则，args: {"rule": "规则名"}
 - rule_run：立刻手动跑一次规则，args: {"rule": "规则名"}
 - rule_delete：删规则（不可逆，先问人），args: {"rule": "规则名"}
-- none：这句话不对应任何动作，此时必须给 reply 说明为什么"""
+- none：这句只是询问、闲聊或信息不够，不需要动数据。此时 reply 就按同事的口吻把答案说清楚：
+  能用手上现场（项目、工单、目标、规则）回答就直接答；实在不够就只问缺的那一样。
+  不要在 reply 里解释你的判断过程，不要出现「动作」「执行」「none」「不对应任何动作」这类内部词。"""
 
 
 def _context(svc: FactoryService, pid: str, tid: str) -> str:

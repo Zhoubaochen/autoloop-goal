@@ -1,3 +1,9 @@
+## 0.22.47 — 「这句话不对应任何具体动作」不再往用户脸上怼
+
+- 根因：prompt 里 none 的说明写的就是「这句话不对应任何具体动作」，模型原样复述成了回复。改成「按同事口吻直接答，别提动作/执行/none」。
+- 兜底：加了 `_strip_meta()`，Agent 回复里这类自我解释的句子一律剥掉，剥空了给一句能看懂的人话。
+- 新增 `projects_list`：「有几个项目」「有哪些项目」现在直接报项目清单和每项状态，不再落到 none 上解释自己。
+- 关键词识别也加了一条，排在 status 之前，免得「有关键词就能查」的路径把它抢成查工单。
 ## 0.22.46 — 换行不再被吃掉
 
 - Shift+Enter 换行改成自己插（不靠浏览器默认行为），输入框跟着长高；Enter 发送。
@@ -3397,6 +3403,7 @@ README 里明确写着「Windows 部署（v0.4.0 起支持）」。这一版把�
 - 各版本代码：本机 `agent-autoloop-py`（0.1.0）、`agent-autoloop-py-v0.4.3`（0.4.3）、`agent-autoloop-py-v0.5.1/`（内容为 0.5.2）；云端 `agent-autoloop-py/`（0.4.3）、`agent-autoloop-py-v0.5.2/`（0.5.2）。
 - 访问控制细节：`SECURITY-AUDIT-0.4.8.md` 的「〇、处理状态」表（每项修在哪个版本）+ `security.py` / `sessions.py` / `ratelimit.py` / `visits.py` 的常量。
 - 交付前回归：`bash tests/run_all.sh`（单元 + 14 项冒烟，含真等 cron 到点、真 kill -9 重启）。
+
 
 
 
