@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="{{ 'en' if ui_lang == 'en' else 'zh-CN' }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ 'Chat' if ui_lang == 'en' else '会话' }}</title>
+<link rel="stylesheet" href="/static/css/base.css?v={{ version }}">
+<link rel="stylesheet" href="/static/css/mock.css?v=0.19.71">
+<link rel="stylesheet" href="/static/css/ledger.css?v={{ version }}">
+<link rel="stylesheet" href="/static/css/theme-v1.css?v={{ version }}">
+<style>
+.ch-shell{max-width:none;margin:0;padding:0}
+.ch-wrap{padding:18px 22px 28px;max-width:960px}
+.ch-title h1{font-size:23px;margin:0 0 6px;font-weight:600;letter-spacing:.2px}
+.ch-title p{margin:0 0 14px;font-size:13px;color:var(--muted);line-height:1.7}
+.ch-note{background:#F5F8FC;border:1px solid var(--line);border-radius:2px;padding:10px 14px;font-size:12.5px;color:#4B5A70;line-height:1.7;margin-bottom:14px}
+.ch-note b{color:var(--ink);font-weight:600}
+.ch-card{background:var(--surface);border:1px solid var(--line);border-radius:2px}
+.ch-msgs{padding:16px 18px;display:flex;flex-direction:column;gap:10px;min-height:280px;max-height:52vh;overflow:auto}
+.ch-msg{max-width:80%;padding:9px 12px;border-radius:3px;font-size:13.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.ch-msg.me{align-self:flex-end;background:var(--blue);color:#fff}
+.ch-msg.bot{align-self:flex-start;background:#F4F6FA;color:var(--ink)}
+.ch-msg.bot.bad{background:#FDEEEE;color:#93221B}
+.ch-msg .meta{display:block;margin-top:6px;font-size:11.5px;color:#6B7A90;font-family:"Fragment Mono",monospace}
+.ch-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 18px 10px}
+.ch-chip{font-size:12.5px;padding:5px 11px;border:1px solid var(--line-strong);border-radius:2px;background:var(--surface);cursor:pointer;color:var(--ink)}
+.ch-chip:hover{background:var(--blue-soft);border-color:#C7D8FF;color:var(--blue-deep)}
+.ch-row{display:flex;gap:8px;padding:0 18px 16px;align-items:center}
+.ch-row input{flex:1;padding:9px 11px;border:1px solid var(--line-strong);border-radius:2px;font:inherit;font-size:13.5px}
+.ch-row input:focus{outline:none;border-color:#9DBCF5;box-shadow:0 0 0 2px rgba(29,78,216,.08)}
+.ch-empty{color:var(--muted);font-size:13px;padding:24px 0;text-align:center}
+@media (max-width:760px){.ch-msg{max-width:92%}.ch-wrap{padding:14px 12px 22px}}
+</style>
+</head>
+<body>
+<div class="layout">
+{% set active = 'chat' %}
+{% include '_sidebar.html' %}
+<div class="main ch-shell">
+  <div class="topbar">
+    <div class="crumb">autoloop / <b>{{ 'Chat' if ui_lang == 'en' else '会话' }}</b></div>
+    <div class="ops-top">
+      <span class="local-pill"><i></i><span>{{ 'Local' if ui_lang == 'en' else '本地' }}</span></span>
+      {% include '_userbox.html' %}
+    </div>
+  </div>
+
+  <div class="ch-wrap">
+    <div class="ch-title">
+      <h1>{{ 'Chat' if ui_lang == 'en' else '会话' }}</h1>
+      <p>{{ 'One sentence, one action. Say what you want done and the reply names the ticket it touched.' if ui_lang == 'en' else '一句话一次操作：说清要干什么，回复里会说明动了哪条工单、结果是什么。' }}</p>
+    </div>
+
+    <div class="ch-note">
+      {% if ui_lang == 'en' %}
+      <b>What works here:</b> create a ticket, start or stop a run, approve or send back a stage, merge, sync issues — the same whitelist the factory console uses.<br>
+      <b>Not yet:</b> editing goals, rules or system settings by sentence. Use their own pages for now.
+      {% else %}
+      <b>这里能做的：</b>建工单、开工、停掉、通过或退回某一段、合并、同步 issue —— 和软件工厂页里那套动作是同一份白名单。<br>
+      <b>暂时还不能的：</b>用一句话改目标、改自动化规则、改系统参数。这几件事请到各自页面操作。
+      {% endif %}
+    </div>
+
+    <div class="ch-card">
+      <div class="ch-msgs" id="msgs"><div class="ch-empty">{{ 'Pick a suggestion below or type what you want to do.' if ui_lang == 'en' else '点下面的建议，或直接说要干什么。' }}</div></div>
+      <div class="ch-chips" id="chips"></div>
+      <div class="ch-row">
+        <input id="chatInput" placeholder="{{ 'e.g. what is stuck right now?' if ui_lang == 'en' else '比如：看看现在卡在哪' }}" onkeydown="if(event.key==='Enter'){event.preventDefault();send();}">
+        <button class="btn primary" id="sendBtn" type="button" onclick="send()">{{ 'Send' if ui_lang == 'en' else '发送' }}</button>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+<script>
+window.__UI_LANG = {{ ui_lang|tojson }};
+(function(){
+  var msgs = document.getElementById('msgs');
+  var chips = document.getElementById('chips');
+  var input = document.getElementById('chatInput');
+  var btn = document.getElementById('sendBtn');
+  var busy = false;
+  var n = 0;
+
+  function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function add(role, text, meta, bad){
+    if (n === 0) { msgs.innerHTML = ''; }
+    n++;
+    var d = document.createElement('div');
+    d.className = 'ch-msg ' + role + (bad ? ' bad' : '');
+    d.innerHTML = esc(text) + (meta ? '<span class="meta">' + esc(meta) + '</span>' : '');
+    msgs.appendChild(d);
+    msgs.scrollTop = msgs.scrollHeight;
+  }
+  function setBusy(v){
+    busy = v;
+    btn.disabled = v;
+    btn.textContent = v
+      ? {{ ('Thinking…' if ui_lang == 'en' else '理解中…')|tojson }}
+      : {{ ('Send' if ui_lang == 'en' else '发送')|tojson }};
+  }
+
+  function send(){
+    var text = (input.value || '').trim();
+    if (!text || busy) return;
+    input.value = '';
+    add('me', text);
+    setBusy(true);
+    fetch('/factory/api/assistant', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: text, project: '', ticket: '', actor: ''})
+    }).then(function(r){ return r.json().then(function(d){ return {ok: r.ok, d: d}; }); })
+      .then(function(res){
+        var d = res.d || {};
+        if (!res.ok || d.ok === false) {
+          add('bot', (d.error || d.hint || 'request failed'), '', true);
+          return;
+        }
+        var reply = d.reply || d.message || '';
+        var meta = [];
+        var acts = d.actions || [];
+        if (acts.length) meta.push(acts.map(function(a){ return a.op + (a.ok === false ? '（失败）' : ''); }).join(', '));
+        if (d.ticket) meta.push(d.ticket);
+        if (d.project) meta.push(d.project);
+        add('bot', reply || '(no reply)', meta.join(' · '), false);
+      })
+      .catch(function(e){ add('bot', 'request failed: ' + e, '', true); })
+      .then(function(){ setBusy(false); });
+  }
+
+  fetch('/factory/api/assistant/prompts').then(function(r){ return r.json(); }).then(function(d){
+    (d.prompts || []).slice(0, 6).forEach(function(p){
+      var b = document.createElement('button');
+      b.className = 'ch-chip';
+      b.type = 'button';
+      b.textContent = p.label || p.text || '';
+      b.onclick = function(){ input.value = p.text || p.label || ''; input.focus(); };
+      chips.appendChild(b);
+    });
+  }).catch(function(){});
+
+  window.send = send;
+})();
+</script>
+</body>
+</html>

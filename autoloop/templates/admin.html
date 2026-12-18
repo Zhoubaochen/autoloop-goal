@@ -86,15 +86,22 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
   </div>
 
   <div class="admin-tabs" id="adminTabs">
-    <button class="on" data-asec="params">系统参数</button>
-    <button data-asec="status">运行状态</button>
-    <button data-asec="agents">Agent 管理</button>
-    <button data-asec="notify">通知通道</button>
-    <button data-asec="tokens">访问令牌</button>
-    <button data-asec="backup">备份与日志</button>
+    <button class="on" data-asec="overview">{{ 'Overview' if ui_lang == 'en' else '概览' }}</button>
+    <button data-asec="params">{{ 'Settings' if ui_lang == 'en' else '系统参数' }}</button>
+    <button data-asec="status">{{ 'Runtime' if ui_lang == 'en' else '运行状态' }}</button>
+    <button data-asec="agents">{{ 'Agents' if ui_lang == 'en' else 'Agent 管理' }}</button>
+    <button data-asec="notify">{{ 'Channels' if ui_lang == 'en' else '通知通道' }}</button>
+    <button data-asec="tokens">{{ 'Tokens' if ui_lang == 'en' else '访问令牌' }}</button>
+    <button data-asec="backup">{{ 'Backup & logs' if ui_lang == 'en' else '备份与日志' }}</button>
   </div>
 
-  <section class="admin-sec asec on" data-asec="params">
+  <section class="admin-sec asec on" data-asec="overview">
+    <h2>{{ 'Overview' if ui_lang == 'en' else '概览' }} <span>{{ 'Same dashboard as the home page, without the sidebar' if ui_lang == 'en' else '与首页同一张看板，这里去掉侧栏内嵌' }}</span></h2>
+    <iframe id="overviewFrame" src="/?panel=overview&embed=1" loading="lazy" title="{{ 'Overview' if ui_lang == 'en' else '概览' }}"
+      style="width:100%;height:calc(100vh - 240px);min-height:520px;border:1px solid var(--line);border-radius:2px;background:#fff"></iframe>
+  </section>
+
+  <section class="admin-sec asec" data-asec="params">
     <h2>系统参数 <span>保存后立即生效</span></h2>
     <div class="cfg-grid">
       <div class="cfg-item">

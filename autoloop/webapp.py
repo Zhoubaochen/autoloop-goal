@@ -878,13 +878,18 @@ def create_app(source) -> Flask:
         # 业界标准的一组安全头（OWASP Secure Headers）：挡点击劫持、MIME 嗅探、
         # Referer 泄露口令、以及不让浏览器缓存带凭据的页面
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-        resp.headers.setdefault("X-Frame-Options", "DENY")
+        # 概览页 embed=1 是给系统参数页用 iframe 内嵌的，只有它放开「同站点可框」，
+        # 其余页面照旧禁框，免得整站失去点击劫持防护
+        framed = request.path == "/" and bool(request.args.get("embed"))
+        resp.headers.setdefault("X-Frame-Options",
+                                "SAMEORIGIN" if framed else "DENY")
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
         resp.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; img-src 'self' data:; "
             "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+            "connect-src 'self'; frame-ancestors "
+            + ("'self'" if framed else "'none'") + "; base-uri 'none'; "
             "form-action 'self'")
         resp.headers.setdefault("Cache-Control", "no-store")
         return resp
@@ -1085,9 +1090,11 @@ def create_app(source) -> Flask:
 
     @app.get("/")
     def index():
+        # embed=1：只出内容、不出侧栏，供系统参数页把概览内嵌成一个 tab
+        embed = 1 if request.args.get("embed") else 0
         resp = make_response(render_template("index.html", default_cwd=str(Path.cwd()),
                                current_role=_role(), version=__version__,
-                               ui_lang=i18n.get_language()))
+                               ui_lang=i18n.get_language(), embed=embed))
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         resp.headers["Pragma"] = "no-cache"
         return resp

@@ -72,8 +72,8 @@ def main() -> int:
     html = r.get_data(as_text=True)
     assert_ok(r.status_code == 200 and "autoloop" in html,
               f"GET / 失败: {r.status_code}")
-    for marker in ('data-panel="overview"', 'data-panel="rules"',
-                   'data-panel="jobs"', 'data-panel="cards"',
+    for marker in ('data-panel="chat"', 'data-panel="rules"',
+                   'data-panel="goals"', 'data-panel="factory"',
                    'id="panel-overview"', 'id="panel-rules"', "概览"):
         assert_ok(marker in html, f"页面缺少导航元素: {marker}")
     static_css = ("base.css", "ledger.css", "mock.css")

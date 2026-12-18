@@ -105,7 +105,7 @@ def _error(exc: Exception):
 @bp.before_request
 def _guard():
     role = _role()
-    if request.path in {"/factory", "/factory/"}:
+    if request.path in {"/factory", "/factory/", "/factory/chat", "/factory/chat/"}:
         if role not in ("admin", "operator", "reviewer", "viewer"):
             return _deny()
         return None
@@ -118,6 +118,17 @@ def _guard():
 @bp.get("/")
 def page():
     resp = make_response(render_template("factory.html",
+                                         current_role=_role(),
+                                         version=__version__,
+                                         ui_lang=i18n.get_language()))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
+
+
+@bp.get("/chat")
+def chat_page():
+    """会话：一句话操作全系统的入口页，动作仍走 /factory/api/assistant 白名单。"""
+    resp = make_response(render_template("chat.html",
                                          current_role=_role(),
                                          version=__version__,
                                          ui_lang=i18n.get_language()))
