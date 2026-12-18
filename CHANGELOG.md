@@ -1,3 +1,18 @@
+## 0.22.37 — 本地表格当工单源；会话入口修好；工单地址可填
+
+- 新增 `excel` 工单源（`sources/excel.py`）：一张 `.xlsx` / `.csv` 就是一套工单。
+  项目里 `issueSource=excel`、`issueRepo` 填文件绝对路径；列名认中英文
+  （number/编号、title/标题、body/描述……），状态把「关闭/已完成」归成 closed，
+  编号空着用行号。xlsx 缺 openpyxl 时报 `issue_dependency_missing` 并给安装提示。
+- 项目表单补「工单地址」（`issueRepo`）输入框；「工单源」下拉多了本地 Excel / CSV，
+  选它时令牌框自动禁用、提示换成表头要求。
+- 修会话入口：`FactoryService._agent()` 与 `run_agent` / `_popen_run` 补上 `on_line`
+  回调，Agent 输出可以逐行推到页面，不再报 unexpected keyword argument 'on_line'。
+- 会话新增 `source_add` 动作：说「把 D:\data\tickets.xlsx 接成工单源」就改项目配置
+  并试拉一次，回复里直接列出能拉到几条；认得出 xlsx/csv 路径、gitee/github 仓库地址。
+- 修 0.22.36 的漏存：新建/编辑项目时 `issueSource` / `issueToken` 根本没落盘
+  （表单填了等于白填，工单始终按 gitee 走），现在会校验源名并保存。
+
 ## 0.22.36 — 工单源插件化：Gitee、GitHub，接新源只写一个文件
 
 「工单从哪来」不再写死 Gitee。每个来源一个 `Source` 子类，注册进注册表即可：

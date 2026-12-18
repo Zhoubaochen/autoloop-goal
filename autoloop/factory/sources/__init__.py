@@ -45,6 +45,8 @@ def names() -> list[str]:
 
 from .gitee import GiteeSource  # noqa: E402 - 先定义注册表再注册，避免循环导入
 from .github import GitHubSource  # noqa: E402
+from .excel import ExcelSource  # noqa: E402
 
 register("gitee", GiteeSource())
 register("github", GitHubSource())
+register("excel", ExcelSource())

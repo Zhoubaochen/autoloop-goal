@@ -24,7 +24,7 @@ def test_unknown_source_lists_available():
 
 def test_available_has_gitee_and_github():
     rows = sources.available()
-    assert [r["name"] for r in rows] == ["gitee", "github"]
+    assert [r["name"] for r in rows] == ["gitee", "github", "excel"]
     assert all(r["label"] for r in rows)
 
 

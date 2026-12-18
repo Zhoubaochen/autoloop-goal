@@ -137,6 +137,16 @@ def _err(code: str, message: str, hint: str = "", status: int = 400) -> FactoryE
     return FactoryError(code, message, hint, status)
 
 
+def _normalise_source(value) -> str:
+    """工单源名统一成小写并校验已注册；空值等于 gitee（老项目没有这个字段）。"""
+    name = str(value or "").strip().lower() or "gitee"
+    if name not in sources.names():
+        raise _err("issue_source_unknown",
+                   f"没有这个工单源：{name}",
+                   "可用的是：" + "、".join(sources.names()))
+    return name
+
+
 def _num(value, default: float = 0.0) -> float:
     """盘上的数字字段可能是人手改坏的字符串：算不动就当 0，别让统计整页 500。"""
     try:
@@ -1330,7 +1340,7 @@ class FactoryService:
         return {"prompts": rounds}
 
     def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "",
-               timeout: int = 0) -> dict:
+               timeout: int = 0, on_line=None) -> dict:
         cancel = getattr(_TL, "cancel", None)
         if self._runner is not None:
             try:
@@ -1343,7 +1353,8 @@ class FactoryService:
         receipt = run_agent(cfg, prompt, cwd=cwd, timeout=int(timeout or self.timeout),
                             job_id=job_id, agent_type="Code",
                             cancel=cancel,
-                            capture_session=True, allow_repair=False)
+                            capture_session=True, allow_repair=False,
+                            on_line=on_line)
         return {
             "ok": bool(getattr(receipt, "ok", False)),
             "output": str(getattr(receipt, "output", "") or ""),
@@ -1410,6 +1421,8 @@ class FactoryService:
             # repo_dirty，而且工厂的 checkout/commit 会跟用户自己的操作打架。
             "workCopy": bool(body.get("workCopy", True)),
             "issueRepo": str(body.get("issueRepo") or "").strip(),
+            "issueSource": _normalise_source(body.get("issueSource")),
+            "issueToken": str(body.get("issueToken") or "").strip(),
             "created_at": now, "updated_at": now,
         }
         return self.store.save_project(project)
@@ -1459,6 +1472,10 @@ class FactoryService:
             patch["reviewAgent"] = review_agent
         if "issueRepo" in body:
             patch["issueRepo"] = str(body.get("issueRepo") or "").strip()
+        if "issueSource" in body:
+            patch["issueSource"] = _normalise_source(body.get("issueSource"))
+        if "issueToken" in body:
+            patch["issueToken"] = str(body.get("issueToken") or "").strip()
         if "workCopy" in body:
             if running:
                 raise _err("project_running", "有工单正在跑，不能切工作副本",

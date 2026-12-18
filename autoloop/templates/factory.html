@@ -358,7 +358,10 @@
         <select id="pSrc" onchange="syncSrcHint()">
           <option value="gitee">Gitee issue</option>
           <option value="github">GitHub issue</option>
+          <option value="excel">本地 Excel / CSV</option>
         </select>
+        <label>工单地址</label>
+        <input id="pIssueRepo" placeholder="owner/repo 或仓库地址；Excel/CSV 填文件绝对路径">
         <label id="pTokenLabel">令牌</label>
         <input id="pToken" placeholder="可选：留空则用 remote 里的令牌或环境变量">
         <div id="pTokenHint" style="grid-column:1/-1;font-size:12px;color:var(--muted);margin:-4px 0 6px"></div>
@@ -2088,13 +2091,15 @@ function openProjForm(){
   $('projFormTitle').textContent=p?T('编辑项目','Edit project'):T('新建项目','New project');
   if(p){$('pId').value=p.id;$('pId').disabled=true;$('pName').value=p.name||'';$('pRepo').value=p.repo||'';
     $('pBase').value=p.baseBranch||'';$('pAgent').value=p.agent||'';
-    $('pSrc').value=p.issueSource||'gitee';$('pToken').value=p.issueToken||'';syncSrcHint();
+    $('pSrc').value=p.issueSource||'gitee';$('pToken').value=p.issueToken||'';
+    if($('pIssueRepo'))$('pIssueRepo').value=p.issueRepo||'';syncSrcHint();
     $('pReview').value=p.requireReview===false?'0':'1';$('pHumanReview').value=p.requireHumanReview?'1':'0';
     $('pChecks').value=(p.checks||[]).map(c=>`${c.cmd||''}|${c.target||'退出码 0'}`).join('\n');
     $('pRefPaths').value=(p.refPaths||[]).join(', ');$('pRefNote').value=p.refNote||'';
     S.ws=(p.workspaces||[]).map(w=>({...w,useChecks:(w.checks||[]).length>0}));}
   else {$('pId').value='';$('pId').disabled=false;$('pName').value='';$('pRepo').value='';$('pBase').value='';
-    $('pAgent').value='';$('pSrc').value='gitee';$('pToken').value='';syncSrcHint();
+    $('pAgent').value='';$('pSrc').value='gitee';$('pToken').value='';
+    if($('pIssueRepo'))$('pIssueRepo').value='';syncSrcHint();
     $('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';
     $('pRefPaths').value='';$('pRefNote').value='';
     S.ws=[];}
@@ -2105,10 +2110,19 @@ function closeProjForm(){$('projForm').hidden=true;}
 function syncSrcHint(){
   const src=$('pSrc')?$('pSrc').value:'gitee';
   const hint=$('pTokenHint');if(!hint)return;
-  hint.textContent=src==='github'
-    ?T('公共仓库可不填令牌，匿名 60 次/小时；私有仓库要填有 repo 读权限的 token','Public repos work without a token (60 req/h); private repos need a token with repo read')
-    :T('Gitee 必须有令牌：填在这里，或写进 remote 地址，或设环境变量 GITEE_TOKEN','Gitee requires a token: here, in the remote URL, or GITEE_TOKEN env');
-  const label=$('pTokenLabel');if(label)label.textContent=src==='github'?'Personal Access Token':'授权令牌';
+  const token=$('pToken');const repo=$('pIssueRepo');
+  const isFile=src==='excel';
+  if(token){token.disabled=isFile;token.style.opacity=isFile?'0.5':'';
+    if(isFile)token.value='';}
+  const label=$('pTokenLabel');if(label)label.textContent=isFile?T('令牌（本地文件不需要）','Token (not needed)'):(src==='github'?'Personal Access Token':'授权令牌');
+  if(repo){repo.placeholder=isFile
+    ?T('表格绝对路径，如 D:\\data\\工单.xlsx','absolute path to the sheet, e.g. D:\\data\\tickets.xlsx')
+    :'owner/repo 或仓库地址；留空走 git remote';}
+  hint.textContent=isFile
+    ?T('表头要有 number / title / body / state，中文列名也认；xlsx 需要 openpyxl','Columns: number/title/body/state; Chinese headers also work; xlsx needs openpyxl')
+    :(src==='github'
+      ?T('公共仓库可不填令牌，匿名 60 次/小时；私有仓库要填有 repo 读权限的 token','Public repos work without a token (60 req/h); private repos need a token with repo read')
+      :T('Gitee 必须有令牌：填在这里，或写进 remote 地址，或设环境变量 GITEE_TOKEN','Gitee requires a token: here, in the remote URL, or GITEE_TOKEN env'));
 }
 function saveProject(){
   const checks=$('pChecks').value.split('\n').map(s=>s.trim()).filter(Boolean).map((line,i)=>{
@@ -2119,7 +2133,7 @@ function saveProject(){
     dependsOn:w.dependsOn||[],checks:w.useChecks===false?[]:(w.checks||[]),source:w.source||'user'}));
   const body={name:$('pName').value.trim(),repo:$('pRepo').value.trim(),baseBranch:$('pBase').value.trim(),
     agent:$('pAgent').value.trim(),
-    issueSource:$('pSrc').value||'gitee',issueToken:$('pToken').value.trim(),
+    issueSource:$('pSrc').value||'gitee',issueRepo:($('pIssueRepo')?$('pIssueRepo').value.trim():''),issueToken:$('pToken').value.trim(),
     requireReview:$('pReview').value==='1',requireHumanReview:$('pHumanReview').value==='1',checks,workspaces,
     refPaths:$('pRefPaths').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean),refNote:$('pRefNote').value.trim(),
     actor:S.actor};

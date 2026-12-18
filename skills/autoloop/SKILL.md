@@ -523,13 +523,23 @@ POST /factory/api/assistant            {"text":"...","project":"...","ticket":".
 
 一句话版：
 
+0. **先看有没有现成的**：内置 `gitee`、`github`、`excel`（本地 xlsx/csv）。
+   用户说「把这张表/这个 excel 接成工单源」→ 不用写代码，直接在会话里说一句
+   「把 D:\data\tickets.xlsx 接成工单源」，或到项目设置选「本地 Excel / CSV」、
+   工单地址填绝对路径。会话动作是 `source_add`，会顺手试拉一次并列出条数。
+   只有现成源都不满足（企业迭代平台、测试平台……）才往下走。
 1. 在 `autoloop/factory/sources/` 下新建 `<名字>.py`，继承 `Source`，实现
    `resolve(repo_path, explicit, token)`、`list_issues(ctx, state, page, per_page)`、
    `get_issue(ctx, number)`；
 2. 在 `autoloop/factory/sources/__init__.py` 末尾 `register("<名字>", <类>())`；
-3. 项目设置里选这个源（`issueSource`），需要凭证就填 `issueToken`；
+3. 项目设置里选这个源（`issueSource`），需要凭证就填 `issueToken`，
+   地址类参数（路径 / owner-repo）填工单地址（`issueRepo`）；
 4. 补 `tests/test_factory_sources_<名字>.py`，用假 HTTP 层跑通「列 / 取 / 错误映射」；
 5. 页面实测：拉取弹窗能列出、能导入、能同步。
+
+写文件型源（Excel/CSV/本地台账）就照 `sources/excel.py` 抄：它是完整实现，
+列名别名表 `ALIASES`、状态归一 `_state()`、缺 openpyxl 的报错都在里面，
+`tests/test_factory_sources_excel.py` 是配套用例。
 
 用户说「帮我把 xx 接成工单源」时：先读 `issue-sources.md` 的契约与例子，
 再按上面 5 步直接改代码 + 补测试，不要只给方案。

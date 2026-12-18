@@ -3,10 +3,34 @@
 工单来源是一个注册表，每个来源只回答三个问题：**这是哪个仓库 / 有哪些 issue / 这一条 issue 长什么样**。
 拉取弹窗、导入工单、同步标题与正文、项目设置里的下拉，全都由通用代码处理，新源不用碰它们。
 
+## 零、先别写代码：现成源够不够
+
+内置三个源，能覆盖就不要新写：
+
+| 源 | 什么时候用 | 项目里怎么配 |
+|---|---|---|
+| `gitee` | Gitee 仓库的 issue | 工单地址留空走 remote，或填 `owner/repo`；令牌必填 |
+| `github` | GitHub 仓库的 issue | 同上；令牌可空（匿名 60 次/小时） |
+| `excel` | 本地 `.xlsx` / `.csv` 台账 | 工单源选「本地 Excel / CSV」，工单地址填文件绝对路径 |
+
+用户说「把 D:\data\tickets.xlsx 接成工单源」这种，**一句话就够**：
+
+- 会话入口直接说这句话，助手会走 `source_add` 动作，改好项目配置并试拉一次，
+  回复里列出能拉到的条数；
+- 或者手动在项目设置 → 工单源 → 本地 Excel / CSV → 工单地址填路径 → 保存，
+  然后点「拉取工单」勾选导入。
+
+excel 源认的列（大小写、中英文都行）：`number/编号`、`title/标题`、`body/描述/正文`、
+`state/状态`（关闭、完成、已完成 都归一成 closed，空 = open）、`updated_at/更新时间`、
+`url/链接`、`labels/标签`、`user/负责人`。编号空着用行号。xlsx 需要 `openpyxl`，
+没装会报 `issue_dependency_missing` 并提示 `pip install openpyxl`。
+
+现成源都不满足（企业迭代平台、测试平台、Jira……）再往下写。
+
 ## 一、什么时候需要新源
 
-- 已有的源不够：现在内置 `gitee`、`github`。
-- 企业内部迭代平台的故事、测试平台的问题单、本地 Excel/CSV 台账、Jira、禅道……
+- 已有的源不够：现在内置 `gitee`、`github`、`excel`。
+- 企业内部迭代平台的故事、测试平台的问题单、Jira、禅道……
 - 用户的原话通常是：「把 xx 接成工单源」「能不能直接从 xx 拉工单」。
 
 ## 二、契约
@@ -79,7 +103,11 @@ class XxxSource(Source):
 
 ## 四、文件型源（本地 Excel / CSV）怎么接
 
-文件源不走 git remote，三个要点：
+**excel 已经内置**（`autoloop/factory/sources/excel.py`），本节讲的是「再写一个别的文件型源」
+（比如多维表导出、内部台账系统导出的固定格式）。骨架直接抄 `excel.py` 和
+`tests/test_factory_sources_excel.py`，别从零写。
+
+三个要点：
 
 - `resolve()` 把 `explicit`（项目里的 `issueRepo`）当**文件路径**用，校验存在、扩展名、必填列；
   返回 `ctx = {"provider": "excel", "repo_path": 路径, "path": 路径, "token": ""}`。
