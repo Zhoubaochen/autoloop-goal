@@ -26,7 +26,7 @@ from autoloop.log import error, info, warn
 
 from ..goal_v3.store import GoalStore
 from ..goal_v3.verifier import generate_verify_script
-from . import attach, gitops, issues
+from . import attach, gitops, issues, sources
 from .store import FactoryStore
 
 RUNNING_STATUS = {"implementing", "ci_running", "reviewing"}
@@ -1635,6 +1635,7 @@ class FactoryService:
         issue = src.get("issue") if isinstance(src.get("issue"), dict) else {}
         return {
             "kind": "issue",
+            "provider": str(src.get("provider") or "gitee"),
             "number": str(issue.get("number") or "").strip(),
             "url": str(issue.get("url") or ""),
             "state": str(issue.get("state") or ""),
@@ -1667,7 +1668,9 @@ class FactoryService:
             "synced_title": str(issue.get("synced_title") or issue.get("title") or merged_issue.get("synced_title") or "")[:200],
             "synced_brief_sha": str(issue.get("body_sha") or merged_issue.get("synced_brief_sha") or "")[:40],
         })
-        return {"kind": "issue", "issue": merged_issue}
+        return {"kind": "issue",
+                "provider": str(src.get("provider") or base.get("provider") or "gitee"),
+                "issue": merged_issue}
 
     def create_ticket(self, pid: str, body: dict, actor: str = "local") -> dict:
         project = self.store.load_project(pid)
@@ -1822,13 +1825,26 @@ class FactoryService:
         ticket["work"] = self.work_info(project, ticket)
         return {"ticket": ticket, "attempts": attempts}
 
-    # ---------------- Gitee issue 源 ----------------
-    def _issue_ctx(self, project: dict) -> dict:
+    # ---------------- issue 来源（可插拔） ----------------
+    def _issue_source(self, project: dict, source: str = "") -> str:
+        """认项目用哪个工单源；不填就是 gitee，填了不存在的名字直接报错。"""
+        name = str(source or project.get("issueSource") or "gitee").strip().lower() or "gitee"
+        sources.get(name)  # 未知源在这里抛 issue_source_unknown
+        return name
+
+    def issue_sources(self) -> list:
+        """给前端下拉用。"""
+        return sources.available()
+
+    def _issue_ctx(self, project: dict, source: str = "") -> dict:
+        name = self._issue_source(project, source)
         try:
-            return issues.resolve(project.get("repo") or "", project.get("issueRepo") or "")
+            return sources.get(name).resolve(project.get("repo") or "",
+                                             project.get("issueRepo") or "",
+                                             project.get("issueToken") or "")
         except issues.IssueError as exc:
             raise _err(exc.code, exc.message,
-                       "在这个仓库配一个 gitee remote（带令牌的 https 地址），或在项目里填 issueRepo",
+                       exc.hint or "给这个仓库配一个对应的 remote，或在项目设置里选对工单源",
                        exc.status) from exc
 
     @staticmethod
@@ -1840,16 +1856,17 @@ class FactoryService:
         """远程正文统一成 LF 再落进工单，避免 CRLF 让 sha 对不上。"""
         return str((raw or {}).get("body") or "").replace("\r\n", "\n").replace("\r", "\n").strip()[:4000]
 
-    def gitee_issues(self, pid: str, state: str = "open", page: int = 1) -> dict:
-        """远程 issue 列表；已导入的带上工单 id，前端据此标灰。"""
+    def gitee_issues(self, pid: str, state: str = "open", page: int = 1,
+                     source: str = "") -> dict:
+        """远程 issue 列表；方法名沿用老名，源由项目配置或 source 参数决定。"""
         project = self.store.load_project(pid)
         if not project:
             raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
-        ctx = self._issue_ctx(project)
+        ctx = self._issue_ctx(project, source)
         try:
             items, total = issues.list_issues(ctx, state=state, page=page)
         except issues.IssueError as exc:
-            raise _err(exc.code, exc.message, "", exc.status) from exc
+            raise _err(exc.code, exc.message, exc.hint or "", exc.status) from exc
         imported = {}
         for ticket in self.store.list_tickets(pid):
             number = str((((ticket.get("source") or {}).get("issue") or {}).get("number")) or "").strip()
@@ -1857,15 +1874,16 @@ class FactoryService:
                 imported[number] = ticket["id"]
         for item in items:
             item["ticket"] = imported.get(item["number"], "")
-        return {"repo": ctx["repo_path"], "state": state, "page": page,
-                "count": total, "issues": items}
+        return {"repo": ctx["repo_path"], "source": ctx.get("provider") or "gitee", "state": state,
+                "page": page, "count": total, "issues": items}
 
-    def import_issues(self, pid: str, numbers: list, actor: str = "local") -> dict:
-        """按编号把 issue 导成工单；已存在的跳过，不报错。"""
+    def import_issues(self, pid: str, numbers: list, actor: str = "local",
+                      source: str = "") -> dict:
+        """按编号把 issue 导成工单；同源已存在的跳过，换源同号直接报错。"""
         project = self.store.load_project(pid)
         if not project:
             raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
-        ctx = self._issue_ctx(project)
+        ctx = self._issue_ctx(project, source)
         wanted: list[str] = []
         for raw in numbers or []:
             number = str(raw or "").strip().lstrip("#").strip()
@@ -1881,20 +1899,28 @@ class FactoryService:
             tid = f"issue_{number}"
             dup = next((t for t in self.store.list_tickets(pid)
                         if str((((t.get("source") or {}).get("issue") or {}).get("number")) or "").strip() == number), None)
-            if dup or self.store.load_ticket(pid, tid):
+            existing = dup or self.store.load_ticket(pid, tid)
+            if existing:
+                # 同一个号能从两个源来（GitHub 是纯数字，Gitee 是 IL47E8 这类）：
+                # 已存在但源不同就是撞 id，不能静默跳过，得让人处理
+                old_src = str(((existing.get("source") or {}).get("provider")) or "gitee")
+                if dup is None and old_src != (ctx.get("provider") or "gitee"):
+                    raise _err("issue_id_conflict",
+                               f"工单 {tid} 已存在且来自 {old_src}，{ctx['provider']} 同号会撞",
+                               "换一个 issue，或先把那条老工单归档/改名")
                 skipped.append({"number": number, "reason": "already",
-                                "ticket": (dup or {}).get("id") or tid})
+                                "ticket": existing["id"]})
                 continue
             try:
                 raw = issues.get_issue(ctx, number)
             except issues.IssueError as exc:
-                raise _err(exc.code, exc.message, "", exc.status) from exc
+                raise _err(exc.code, exc.message, exc.hint or "", exc.status) from exc
             ticket = self.create_ticket(pid, {
                 "id": tid,
                 "title": raw["title"] or f"issue #{number}",
                 "brief": self._issue_body(raw),
                 "acceptance": [],
-                "source": {"kind": "issue", "issue": {
+                "source": {"kind": "issue", "provider": ctx.get("provider") or "gitee", "issue": {
                     "number": number,
                     "url": raw["url"],
                     "state": raw["state"],
@@ -1926,11 +1952,13 @@ class FactoryService:
         if status == "merged":
             raise _err("ticket_merged", "已合并的工单只留档，不再同步", "要改就新建一条工单", 409)
         number = str(issue_meta["number"]).strip()
-        ctx = self._issue_ctx(project)
+        # 用工单自己的来源同步：项目后来切了源，也不该把老工单串到新源上去
+        own_source = str(source.get("provider") or "gitee")
+        ctx = self._issue_ctx(project, own_source)
         try:
             raw = issues.get_issue(ctx, number)
         except issues.IssueError as exc:
-            raise _err(exc.code, exc.message, "", exc.status) from exc
+            raise _err(exc.code, exc.message, exc.hint or "", exc.status) from exc
 
         anchor_title = str(issue_meta.get("synced_title") or "")
         anchor_sha = str(issue_meta.get("synced_brief_sha") or "")
@@ -1965,7 +1993,7 @@ class FactoryService:
             meta_patch["synced_brief_sha"] = self._sha_text(local_brief)
         meta_patch["synced_at"] = _now()
         issue_meta.update(meta_patch)
-        ticket["source"] = {"kind": "issue", "issue": issue_meta}
+        ticket["source"] = {"kind": "issue", "provider": own_source, "issue": issue_meta}
         if touched:
             ticket["updated_at"] = _now()
         saved = self.store.save_ticket(ticket)

@@ -1,3 +1,19 @@
+## 0.22.36 — 工单源插件化：Gitee、GitHub，接新源只写一个文件
+
+「工单从哪来」不再写死 Gitee。每个来源一个 `Source` 子类，注册进注册表即可：
+
+- 新增 `autoloop/factory/sources/`：`base.py`（契约 + 统一 issue 字段）、`repo.py`（remote 解析，
+  Gitee / GitHub 共用）、`gitee.py`、`github.py`、`__init__.py`（注册表）。
+- GitHub 源：REST v3，列表自动剔除 PR；令牌走 Authorization 头，可以匿名（60 次/小时，
+  超额单独报「次数用完了，填 token」）；401/403/404/限流各有明确错误码。
+- 项目设置新增「工单源」下拉与令牌输入（`issueSource` / `issueToken`）；
+  令牌优先级：项目配置 > remote 里嵌的 > 环境变量（`GITHUB_TOKEN` / `GITEE_TOKEN`）。
+- 拉取弹窗标题跟着源变，导入与同步都按项目的源走；工单记下 `source.provider`，
+  之后项目切源也不会把老工单同步到新源上。
+- 同号不同源导入会直接报错（`issue_id_conflict`），不静默串号。
+- 新增 `GET /factory/api/issue-sources` 给下拉取可用源；`/issues` 返回 `source` 字段，
+  `/issues/import` 接受 `source`。
+- 接入文档落进 skill：`skills/autoloop/issue-sources.md`，含本地 Excel/CSV 源的完整示例。
 ## 0.22.35 — 同步失败要说清是哪条、为什么
 
 项目页点「同步」以前只弹一句「1 条失败」，看不出是哪张工单、什么原因。现在：

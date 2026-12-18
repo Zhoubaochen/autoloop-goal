@@ -514,3 +514,22 @@ POST /factory/api/assistant            {"text":"...","project":"...","ticket":".
 - 别在页面里改门禁命令：工厂只从项目定义读，改定义走 API。
 - 别手写/手改 `attempts/<n>/prompts/*.md`：那是证据，不是配置；要看直接查接口。
 - 别按「轮次预算」跟用户解释停机原因：没有这条拦截，`blocked` 只会是环境或 Agent 输出的问题。
+
+## 3.5 接一个新的工单数据源（插件化）
+
+工单从哪来是可插拔的：每个来源一个 `Source` 子类，注册进注册表就接上了，
+拉取弹窗、导入、同步、项目下拉全都复用。详细步骤与对照表见
+`skills/autoloop/issue-sources.md`，接到一半先读它，别凭记忆写。
+
+一句话版：
+
+1. 在 `autoloop/factory/sources/` 下新建 `<名字>.py`，继承 `Source`，实现
+   `resolve(repo_path, explicit, token)`、`list_issues(ctx, state, page, per_page)`、
+   `get_issue(ctx, number)`；
+2. 在 `autoloop/factory/sources/__init__.py` 末尾 `register("<名字>", <类>())`；
+3. 项目设置里选这个源（`issueSource`），需要凭证就填 `issueToken`；
+4. 补 `tests/test_factory_sources_<名字>.py`，用假 HTTP 层跑通「列 / 取 / 错误映射」；
+5. 页面实测：拉取弹窗能列出、能导入、能同步。
+
+用户说「帮我把 xx 接成工单源」时：先读 `issue-sources.md` 的契约与例子，
+再按上面 5 步直接改代码 + 补测试，不要只给方案。

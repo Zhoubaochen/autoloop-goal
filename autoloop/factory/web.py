@@ -553,12 +553,19 @@ def api_merge(pid: str, tid: str):
     return jsonify(_tr_payload({"ok": True, **payload}))
 
 
+@bp.get("/api/issue-sources")
+def api_issue_sources():
+    """项目编辑里的「工单源」下拉：注册了哪些源就返回哪些。"""
+    return jsonify(_tr_payload({"ok": True, "sources": _svc().issue_sources()}))
+
+
 @bp.get("/api/projects/<pid>/issues")
 def api_issues(pid: str):
     """远程 issue 列表（只读）；已导入的带 ticket 字段。"""
     try:
         payload = _svc().gitee_issues(pid, request.args.get("state") or "open",
-                                      int(request.args.get("page") or 1))
+                                      int(request.args.get("page") or 1),
+                                      source=request.args.get("source") or "")
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **payload}))
@@ -568,7 +575,8 @@ def api_issues(pid: str):
 def api_import_issues(pid: str):
     payload = request.get_json(silent=True) or {}
     try:
-        result = _svc().import_issues(pid, payload.get("numbers") or [], actor=_actor())
+        result = _svc().import_issues(pid, payload.get("numbers") or [],
+                                      source=payload.get("source") or "", actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **result}))
