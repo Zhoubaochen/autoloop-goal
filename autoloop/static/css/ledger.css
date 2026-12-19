@@ -65,7 +65,15 @@ h1,h2{font-family:"Barlow","Source Han Sans SC VF",sans-serif}
 .badge{min-width:19px;height:19px;padding:0 6px;border-radius:2px;background:var(--rail-line);
   color:#C9CFC1;font-family:"Fragment Mono",monospace;font-size:9px;display:inline-flex;align-items:center;justify-content:center}
 .badge.warn,.badge.blue{background:var(--blue);color:#fff}
-.rail-runtime{margin-top:auto;padding:18px 4px 0;border-top:1px solid var(--rail-line);font-family:"Fragment Mono",monospace;font-size:8.5px;color:#7F887A;line-height:1.8}
+/* 左下角设置入口：一级菜单不再放「系统参数」，收到侧栏底部齿轮 */
+.rail-settings{margin-top:auto;display:flex;align-items:center;gap:10px;
+  padding:10px 11px;border-radius:8px;color:#B9BFB2;
+  font-size:13px;line-height:1.2;text-decoration:none;transition:background .15s,color .15s}
+.rail-settings svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.rail-settings span{white-space:nowrap}
+.rail-settings:hover{background:var(--rail-2);color:#F3F0E5}
+.rail-settings.on{background:rgba(79,107,255,.13);color:#F3F0E5}
+.rail-runtime{padding:18px 4px 0;border-top:1px solid var(--rail-line);font-family:"Fragment Mono",monospace;font-size:8.5px;color:#7F887A;line-height:1.8}
 .rail-runtime:before{content:"RUNTIME";display:block;color:#626B5F;letter-spacing:.16em;margin-bottom:9px}
 .rail-live{display:flex;align-items:center;justify-content:space-between;color:#DCE2D6;font-size:9px}
 .rail-live span{display:flex;align-items:center;gap:6px}
@@ -103,6 +111,14 @@ h1,h2{font-family:"Barlow","Source Han Sans SC VF",sans-serif}
 .topbar .lang-seg{height:32px;border:1px solid var(--line);background:var(--surface);border-radius:2px;padding:2px;box-shadow:none;gap:0}
 .topbar .lang-seg button{height:26px;min-width:31px;padding:0 7px;border-radius:1px;font-family:"Fragment Mono",monospace;font-size:8px;letter-spacing:.08em;color:var(--muted)}
 .topbar .lang-seg button.on{background:var(--ink);color:#F5F2E8}
+/* 右上角操作区统一外壳：同一套高度 / 圆角 / 字号，只作用于 .ops-top，不碰全局 .btn */
+.topbar .ops-top .icon-btn{border-radius:8px}
+.topbar .ops-top .icon-btn svg{width:15px;height:15px}
+.topbar .ops-top .local-pill,.topbar .ops-top .lang-seg,.topbar .ops-top .searchbox{border-radius:8px}
+.topbar .ops-top .lang-seg{padding:2px}
+.topbar .ops-top .lang-seg button{height:26px;border-radius:6px}
+.topbar .ops-top .btn,.topbar .ops-top .primary,.topbar .ops-top .ghost{height:32px;padding:0 12px;border-radius:8px;font-size:11px}
+.topbar .ops-top .userbox{border-radius:8px}
 .hd{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:28px 0 18px;margin:0;border-bottom:1px solid var(--line)}
 .hd h1{font-size:38px;line-height:.98;margin:0 0 8px;font-weight:600;letter-spacing:-.035em}
 .hd .sub{display:block;font-size:11px;color:var(--muted);line-height:1.6;max-width:560px}
@@ -288,6 +304,8 @@ body.guest .ruletable col.admin-only{visibility:collapse}
   .bname{font-size:16px}
   .menu{flex-direction:row;overflow-x:auto;gap:3px}
   .menu:before,.rail-runtime,.rail-user{display:none}
+  .rail-settings{margin-top:0;align-self:flex-start;padding:7px 9px}
+  .rail-settings span{display:none}
   .nav{padding:7px 9px;border-left:0;border-bottom:2px solid transparent;white-space:nowrap}
   .nav.on{border-bottom-color:var(--blue)}
   .topbar{position:static;height:auto;padding:8px 0;flex-wrap:wrap;gap:8px}
