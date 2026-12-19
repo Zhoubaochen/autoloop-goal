@@ -17,8 +17,11 @@
 
 - 会话入口直接说这句话，助手会走 `source_add` 动作，改好项目配置并试拉一次，
   回复里列出能拉到的条数；
-- 或者手动在项目设置 → 工单源 → 本地 Excel / CSV → 工单地址填路径 → 保存，
-  然后点「拉取工单」勾选导入。
+- 或者手动在项目设置里加一条源：工单源选「本地 Excel / CSV」，地址填文件绝对路径，保存后点「拉取工单」勾选导入。
+
+**一个项目可以配多个源**（见第六节）：项目字段是 `issueSources: [{source, repo, token, label}]`，
+一个 Gitee 仓库加一张本地表、或者两张不同的表，都行。老的单源字段
+`issueSource/issueRepo/issueToken` 继续可读，读时自动当成唯一一条。
 
 excel 源认的列（大小写、中英文都行）：`number/编号`、`title/标题`、`body/描述/正文`、
 `state/状态`（关闭、完成、已完成 都归一成 closed，空 = open）、`updated_at/更新时间`、
@@ -93,8 +96,8 @@ class XxxSource(Source):
    网络型源把 HTTP 请求包一层 try，HTTP 错误映射到上面的错误码（参考 `gitee.py` / `github.py`）。
 2. **注册**：在 `autoloop/factory/sources/__init__.py` 末尾加一行
    `register("<名字>", XxxSource())`。项目设置的下拉会立刻出现它。
-3. **项目配置**：`issueSource` 选这个源；需要凭证填 `issueToken`；
-   地址类的参数填 `issueRepo`（Excel 这类文件源就填文件绝对路径）。
+3. **项目配置**：在项目的工单源列表里加一条 `{source: "<名字>", repo: <地址>, token: <凭证>, label: <备注名>}`。
+   同一源可以加多条（两张表、两个仓库都行）。老的单源字段仍兼容，但新代码一律走列表。
 4. **补测试**：新建 `tests/test_factory_sources_<名字>.py`，不要打真网络。
    把模块里的 HTTP 函数换成假函数（`monkeypatch.setattr(module, "http_json", fake)`），
    至少覆盖：列、取、认证失败、找不到、数据格式异常。
@@ -190,7 +193,7 @@ class ExcelSource(Source):
         raise IssueError("issue_not_found", f"表格里没有编号 {number}", 404)
 ```
 
-注册后，项目里 `issueSource=excel`、`issueRepo=C:\data\工单.xlsx`，
+注册后，项目里加一条 `{source: "excel", repo: "C:\\data\\工单.xlsx", label: "产品台账"}`，
 就能在拉取弹窗里看到表格里的每一行，导入后是普通工单（后续流水线一样跑）。
 
 ## 五、容易踩的坑
@@ -201,4 +204,34 @@ class ExcelSource(Source):
 - **异常只抛 `IssueError`**：其它异常会被当成 500 直接甩给用户，没有可执行提示。
 - **凭证不要进 URL / 日志**：Gitee 用 query token 是它的接口要求，其它源尽量放 header。
 - **同步靠 `get_issue`**：远程改了标题/正文，同步时调的就是这个方法，别让 `list_issues` 和数据源不一致。
-- **换源不串号**：工单 `source.provider` 记着它是从哪来的，同步按它走；同号不同源导入会报 `issue_id_conflict`。
+- **换源不串号**：工单 `source.key`（源指纹）和 `source.source_label` 一起落盘，同步按 key 走；
+  两个源都有 #12 也不会串，同批导入同号跨源会报 `issue_id_conflict`。
+
+## 六、多源：一个项目配多个源
+
+一个项目可以同时接几个源（Gitee 仓库 + 本地台账，或者两张不同的表）。配置存在项目上：
+
+```json
+"issueSources": [
+  {"key": "a1b2c3d4", "source": "gitee", "repo": "",        "token": "", "label": "主仓库"},
+  {"key": "e5f6a7b8", "source": "excel", "repo": "C:\\data\\工单.xlsx", "token": "", "label": "产品台账"}
+]
+```
+
+- `key` = `sha1("源名|地址")[:8]`，由 `service._source_key()` 算；前端不用自己算，后端
+  `_normalise_sources()` 会补齐。**改配置、调顺序都不会变**，因此工单能一直找到自己的源。
+- `label` 是界面上显示的名字（拉取列表每条前面的标签、同步结果里的源列）。不填就显示
+  「源名 · 位置」，文件源显示文件名。
+- 读的方向只有两个函数：`project_sources(project)` 拿全部，`_pick_source(project, source, key)`
+  拿一条（`key` 精确，`source` 按类型取第一条，都没给就第一条）。两者都会回落到老的单源字段。
+- 拉取：`source="all"` 逐源各拉第一页后合并，按 `updated_at` 倒序；返回里 `sources` 是每源条数，
+  `errors` 是坏掉的源（比如表格被移走），一条坏不影响其它条。
+- 导入：`items: [{key, number}]`，每条按自己的 key 落到对应的源；老的 `numbers: [...]` 仍可用，
+  表示全用请求里的 `source`/`key`（都不给就是第一条源）。
+- 同步：`sync_all_issues(source="all")` 全部刷一遍；给 `key` 就只刷这个源来的工单。
+- 判定「已导入」用 `(key, number)`：两个源都有 12 号，是两条不同工单，不冲突也不算重复。
+- 会话侧：`source_add` 是「追加或更新一条」，同一个 `key` 再说不覆盖 token 以外的东西；
+  用户说「去掉某个源」目前要手动在项目设置里删，没有对话动作。
+
+写测试照 `tests/test_factory_sources_multi.py`：一个 gitee（假 list/get）+ 一个真 CSV，
+覆盖合并拉取、坏源隔离、按 key 导入、同号冲突、按 key 同步。

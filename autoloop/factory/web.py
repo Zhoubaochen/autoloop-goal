@@ -833,11 +833,15 @@ def api_issue_sources():
 
 @bp.get("/api/projects/<pid>/issues")
 def api_issues(pid: str):
-    """远程 issue 列表（只读）；已导入的带 ticket 字段。"""
+    """远程 issue 列表（只读）；已导入的带 ticket 字段。
+
+    source=all 表示把这个项目配的每个源都拉一遍，合并返回（每条带 source_key）。
+    """
     try:
         payload = _svc().gitee_issues(pid, request.args.get("state") or "open",
                                       int(request.args.get("page") or 1),
-                                      source=request.args.get("source") or "")
+                                      source=request.args.get("source") or "",
+                                      key=request.args.get("key") or "")
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **payload}))
@@ -847,8 +851,11 @@ def api_issues(pid: str):
 def api_import_issues(pid: str):
     payload = request.get_json(silent=True) or {}
     try:
-        result = _svc().import_issues(pid, payload.get("numbers") or [],
-                                      source=payload.get("source") or "", actor=_actor())
+        numbers = payload.get("items") or payload.get("numbers") or []
+        result = _svc().import_issues(pid, numbers,
+                                      source=payload.get("source") or "",
+                                      key=payload.get("key") or "",
+                                      actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **result}))
@@ -858,7 +865,10 @@ def api_import_issues(pid: str):
 def api_sync_issues(pid: str):
     payload = request.get_json(silent=True) or {}
     try:
-        result = _svc().sync_all_issues(pid, force=bool(payload.get("force")), actor=_actor())
+        result = _svc().sync_all_issues(pid, force=bool(payload.get("force")),
+                                        source=payload.get("source") or "",
+                                        key=payload.get("key") or "",
+                                        actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **result}))

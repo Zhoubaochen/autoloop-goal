@@ -56,8 +56,15 @@ def svc(tmp_path: Path, repo: Path, monkeypatch) -> FactoryService:
                         lambda ctx, state="open", page=1, per_page=20: (
                             [dict(v) for v in sorted(REMOTE.values(), key=lambda x: str(x["number"]), reverse=True)],
                             len(REMOTE)))
+    # 多源之后 _issue_ctx 多了一个 key 参数，假 ctx 也要收得住
     monkeypatch.setattr(FactoryService, "_issue_ctx",
-                        lambda self, project, source="": dict(CTX))
+                        lambda self, project, source="", key="": dict(CTX))
+    # 拉列表改成按源列表走（_issue_ctxs），假源同样给一条
+    monkeypatch.setattr(FactoryService, "_issue_ctxs",
+                        lambda self, project, source="", key="": [
+                            {"cfg": {"key": "k1", "source": "gitee", "repo": "",
+                                     "token": "", "label": ""},
+                             "ctx": {**CTX, "key": "k1", "label": "gitee"}}])
     service = FactoryService(tmp_path / "factory", python_venv="")
     service.create_project({"id": "demo", "name": "demo", "repo": str(repo)}, actor="local")
     return service
@@ -94,13 +101,16 @@ def test_import_creates_issue_ticket_and_skips_duplicate(svc: FactoryService):
     assert ticket["brief"] == "点登录报 500\n抓包看是 userId 为空"
     assert ticket["source"]["kind"] == "issue"
     assert ticket["source"]["issue"]["number"] == "1"
-    # 摘要里也要带来源，列表页靠它标 Gitee #1
+    # 摘要里也要带来源，列表页靠它标「源名 #1」；多源之后还要带 key 与源备注名
     summary = next(t for t in svc.get_project("demo")["tickets"] if t["id"] == "issue_1")
     assert summary["source"] == {"kind": "issue", "provider": "gitee", "number": "1",
+                                 "key": summary["source"]["key"],
+                                 "source_label": "",
                                  "url": "https://gitee.com/autoloop_goal/autoloop/issues/1",
                                  "state": "open",
                                  "issue_updated_at": "2026-12-01T10:00:00+08:00",
                                  "synced_at": summary["source"]["synced_at"]}
+    assert summary["source"]["key"], "摘要要带源 key，否则列表分不清两个同类型源"
 
     again = svc.import_issues("demo", [1], actor="local")
     assert again["created"] == [] and again["skipped"][0]["reason"] == "already"

@@ -525,17 +525,38 @@ POST /factory/api/assistant            {"text":"...","project":"...","ticket":".
 
 0. **先看有没有现成的**：内置 `gitee`、`github`、`excel`（本地 xlsx/csv）。
    用户说「把这张表/这个 excel 接成工单源」→ 不用写代码，直接在会话里说一句
-   「把 D:\data\tickets.xlsx 接成工单源」，或到项目设置选「本地 Excel / CSV」、
-   工单地址填绝对路径。会话动作是 `source_add`，会顺手试拉一次并列出条数。
+   「把 D:\data\tickets.xlsx 接成工单源」，或到项目设置「工单源」点「＋ 添加一个源」、
+   选「本地 Excel / CSV」、地址填绝对路径。会话动作是 `source_add`，会顺手试拉一次并列出条数。
    只有现成源都不满足（企业迭代平台、测试平台……）才往下走。
 1. 在 `autoloop/factory/sources/` 下新建 `<名字>.py`，继承 `Source`，实现
    `resolve(repo_path, explicit, token)`、`list_issues(ctx, state, page, per_page)`、
    `get_issue(ctx, number)`；
 2. 在 `autoloop/factory/sources/__init__.py` 末尾 `register("<名字>", <类>())`；
-3. 项目设置里选这个源（`issueSource`），需要凭证就填 `issueToken`，
-   地址类参数（路径 / owner-repo）填工单地址（`issueRepo`）；
+3. **一个项目可以配多个源**：项目字段是列表 `issueSources: [{source, repo, token, label}]`。
+   新源注册后就能在项目设置的「工单源」里加一条（同一源可以加多条，比如两张表），
+   需要凭证填 `token`，地址类参数（路径 / owner-repo）填 `repo`，备注名填 `label`。
+   `label` 会显示在拉取列表和工单上；不填就显示「源名 · 位置」。
+   老的单源字段 `issueSource/issueRepo/issueToken` 仍然可读（当成唯一一条），不用迁移。
 4. 补 `tests/test_factory_sources_<名字>.py`，用假 HTTP 层跑通「列 / 取 / 错误映射」；
-5. 页面实测：拉取弹窗能列出、能导入、能同步。
+   多源相关改动抄 `tests/test_factory_sources_multi.py`（合并拉取、按源导入、按源同步）；
+5. 页面实测：拉取弹窗顶部能切「全部源 / 单个源」、勾选能导入、同步下拉能只同步一个源。
+
+### 多源口径（写代码前先记住）
+
+- **稳定 key**：每个源有 `key = sha1("源名|地址")[:8]`，由 `_source_key()` 算，
+  不按顺序编号。工单落盘时把 `source.key` 和 `source.source_label` 一起存下来，
+  所以后来加源、删源、调顺序，老工单同步时还找得回自己那个源。
+- **批量 vs 单个**：`source="all"` 表示遍历项目全部源；`key=...` 表示只认这一个源。
+  `gitee_issues(source="all")` 会每源取第一页再合并、按 `updated_at` 倒序，
+  每条带 `source_key`/`source_label`，并返回 `sources`（每源条数）与 `errors`（坏源单列）。
+  单个源坏了不能挡住其它源——只有「项目只配了一个源且它坏了」才直接抛。
+- **导入去重**：按 `(key, number)` 判定已导入；老工单没 key 时回落到按 provider 比。
+  同批里同号不同源直接 `issue_id_conflict`，不能静默并成一条。
+- **同步**：`sync_issue` 先按工单自己的 `source.key` 找源，找不到再按 provider 回落；
+  `sync_all_issues(key=...)` 只跑这个源来的工单，`source="all"` 跑全部。
+- **接口**：`GET /issues?source=all|源名&key=...`、`POST /issues/import {"items":[{key,number}]}`
+  （老的 `{"numbers":[...]}` 照旧）、`POST /issues/sync {"source":"all"}` 或 `{"key":"..."}`。
+- **别在前端硬编码源名**：显示一律走 `source_label`，判断走 `source_key`。
 
 写文件型源（Excel/CSV/本地台账）就照 `sources/excel.py` 抄：它是完整实现，
 列名别名表 `ALIASES`、状态归一 `_state()`、缺 openpyxl 的报错都在里面，

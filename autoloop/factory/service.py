@@ -147,6 +147,41 @@ def _normalise_source(value) -> str:
     return name
 
 
+def _source_key(name: str, repo: str) -> str:
+    """一个项目能配多个源，每个源要有个稳定名字。
+
+    key 由「源名 + 地址」算出来，不按顺序编号：改配置、调顺序都不会让老工单
+    找不到自己的源（工单里记着这个 key）。
+    """
+    raw = f"{str(name or '').strip().lower()}|{str(repo or '').strip().lower()}"
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+
+
+def _normalise_sources(value) -> list:
+    """项目的多源配置：`[{source, repo, token, label}]`，同一源可以配多条（比如两张表）。
+
+    返回去重后的列表，每项带稳定 key；空列表表示没配过，读的时候回落到老字段。
+    """
+    if isinstance(value, dict):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    out, seen = [], set()
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        source = _normalise_source(item.get("source"))
+        repo = str(item.get("repo") or "").strip()
+        token = str(item.get("token") or "").strip()
+        key = str(item.get("key") or "").strip() or _source_key(source, repo)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"key": key, "source": source, "repo": repo, "token": token,
+                    "label": str(item.get("label") or "").strip()[:40]})
+    return out
+
+
 def _num(value, default: float = 0.0) -> float:
     """盘上的数字字段可能是人手改坏的字符串：算不动就当 0，别让统计整页 500。"""
     try:
@@ -1406,6 +1441,12 @@ class FactoryService:
             raise _err("agent_unknown", f"没有这个复核 Agent：{review_agent}",
                        "复核 Agent 要在系统里配过；留空表示跟实现用同一个")
         now = _now()
+        # 多源配置：新前端提交 issueSources；老前端只提交单源三个字段，这里统一成一条
+        src_rows = _normalise_sources(body.get("issueSources"))
+        if not src_rows and (body.get("issueRepo") or body.get("issueSource") or body.get("issueToken")):
+            src_rows = _normalise_sources([{"source": body.get("issueSource"),
+                                            "repo": body.get("issueRepo"),
+                                            "token": body.get("issueToken")}])
         project = {
             "id": pid, "name": name, "repo": repo_abs, "baseBranch": base,
             "checks": checks,
@@ -1420,9 +1461,11 @@ class FactoryService:
             # 默认在工作副本里干活：直接动用户仓库的话，任何未提交改动都会把工单卡死在
             # repo_dirty，而且工厂的 checkout/commit 会跟用户自己的操作打架。
             "workCopy": bool(body.get("workCopy", True)),
-            "issueRepo": str(body.get("issueRepo") or "").strip(),
-            "issueSource": _normalise_source(body.get("issueSource")),
-            "issueToken": str(body.get("issueToken") or "").strip(),
+            # 一个项目能配多个工单源；单源的老字段留着，agent 提示词和老脚本还在读
+            "issueSources": src_rows,
+            "issueRepo": src_rows[0]["repo"] if src_rows else "",
+            "issueSource": src_rows[0]["source"] if src_rows else "gitee",
+            "issueToken": src_rows[0]["token"] if src_rows else "",
             "created_at": now, "updated_at": now,
         }
         return self.store.save_project(project)
@@ -1470,12 +1513,18 @@ class FactoryService:
                 raise _err("agent_unknown", f"没有这个复核 Agent：{review_agent}",
                            "复核 Agent 要在系统里配过；留空表示跟实现用同一个")
             patch["reviewAgent"] = review_agent
-        if "issueRepo" in body:
-            patch["issueRepo"] = str(body.get("issueRepo") or "").strip()
-        if "issueSource" in body:
-            patch["issueSource"] = _normalise_source(body.get("issueSource"))
-        if "issueToken" in body:
-            patch["issueToken"] = str(body.get("issueToken") or "").strip()
+        if any(k in body for k in ("issueSources", "issueSource", "issueRepo", "issueToken")):
+            if "issueSources" in body:
+                rows = _normalise_sources(body.get("issueSources"))
+            else:
+                # 老前端只改单源三个字段：当成「只留这一条」处理
+                rows = _normalise_sources([{"source": body.get("issueSource"),
+                                            "repo": body.get("issueRepo"),
+                                            "token": body.get("issueToken")}])
+            patch["issueSources"] = rows
+            patch["issueSource"] = rows[0]["source"] if rows else "gitee"
+            patch["issueRepo"] = rows[0]["repo"] if rows else ""
+            patch["issueToken"] = rows[0]["token"] if rows else ""
         if "workCopy" in body:
             if running:
                 raise _err("project_running", "有工单正在跑，不能切工作副本",
@@ -1653,6 +1702,9 @@ class FactoryService:
         return {
             "kind": "issue",
             "provider": str(src.get("provider") or "gitee"),
+            # 列表里要能看出这条是从哪个源来的（同类型两个源要区分）
+            "key": str(src.get("key") or ""),
+            "source_label": str(src.get("source_label") or ""),
             "number": str(issue.get("number") or "").strip(),
             "url": str(issue.get("url") or ""),
             "state": str(issue.get("state") or ""),
@@ -1685,9 +1737,18 @@ class FactoryService:
             "synced_title": str(issue.get("synced_title") or issue.get("title") or merged_issue.get("synced_title") or "")[:200],
             "synced_brief_sha": str(issue.get("body_sha") or merged_issue.get("synced_brief_sha") or "")[:40],
         })
-        return {"kind": "issue",
-                "provider": str(src.get("provider") or base.get("provider") or "gitee"),
-                "issue": merged_issue}
+        # 一个项目能配多个源：工单要记住自己来自哪个源（key 稳定）+ 那个源在人眼里的名字，
+        # 否则同类型两个源（两张表）就没法区分，同步也会串源
+        out = {"kind": "issue",
+               "provider": str(src.get("provider") or base.get("provider") or "gitee"),
+               "issue": merged_issue}
+        key = str(src.get("key") or base.get("key") or "")[:16]
+        label = str(src.get("source_label") or base.get("source_label") or "")[:60]
+        if key:
+            out["key"] = key
+        if label:
+            out["source_label"] = label
+        return out
 
     def create_ticket(self, pid: str, body: dict, actor: str = "local") -> dict:
         project = self.store.load_project(pid)
@@ -1853,16 +1914,101 @@ class FactoryService:
         """给前端下拉用。"""
         return sources.available()
 
-    def _issue_ctx(self, project: dict, source: str = "") -> dict:
-        name = self._issue_source(project, source)
+    def project_sources(self, project: dict) -> list:
+        """项目配了哪些工单源（一个项目可以配多个）。
+
+        新配置读 `issueSources`；老项目只有 `issueSource`/`issueRepo`/`issueToken`，
+        当成唯一一条读，key 现算——升级后不用手改项目，老工单也能对上自己的源。
+        """
+        stored = _normalise_sources(project.get("issueSources"))
+        if stored:
+            return stored
+        source = _normalise_source(project.get("issueSource"))
+        repo = str(project.get("issueRepo") or "").strip()
+        token = str(project.get("issueToken") or "").strip()
+        return [{"key": _source_key(source, repo), "source": source, "repo": repo,
+                 "token": token, "label": ""}]
+
+    def _pick_source(self, project: dict, source: str = "", key: str = "") -> dict:
+        """按 key（优先）或源名挑一条配置；都没给就用第一条。"""
+        rows = self.project_sources(project)
+        key = str(key or "").strip()
+        if key:
+            hit = next((r for r in rows if r["key"] == key), None)
+            if not hit:
+                raise _err("issue_source_missing", f"项目里已经没有这个工单源（{key}）",
+                           "在项目设置里重新加一个源，或者改这条工单的来源")
+            return hit
+        name = str(source or "").strip().lower()
+        if name and name != "all":
+            hit = next((r for r in rows if r["source"] == name), None)
+            if not hit:
+                raise _err("issue_source_missing", f"项目没配 {name} 源",
+                           "在项目设置的「工单源」里加一条")
+            return hit
+        if not rows:
+            raise _err("issue_source_missing", "项目还没配工单源", "先在项目设置里加一个源")
+        return rows[0]
+
+    def _issue_ctx(self, project: dict, source: str = "", key: str = "") -> dict:
+        cfg = self._pick_source(project, source, key)
+        name = cfg["source"]
         try:
-            return sources.get(name).resolve(project.get("repo") or "",
-                                             project.get("issueRepo") or "",
-                                             project.get("issueToken") or "")
+            ctx = sources.get(name).resolve(project.get("repo") or "",
+                                            cfg.get("repo") or "",
+                                            cfg.get("token") or "")
         except issues.IssueError as exc:
             raise _err(exc.code, exc.message,
-                       exc.hint or "给这个仓库配一个对应的 remote，或在项目设置里选对工单源",
+                       exc.hint or "给这个仓库配一个对应的 remote，或在项目设置里给这个源填上地址",
                        exc.status) from exc
+        ctx["key"] = cfg["key"]
+        ctx["label"] = self._source_label(cfg, ctx)
+        return ctx
+
+    @staticmethod
+    def _source_label(cfg: dict, ctx: dict | None = None) -> str:
+        """源在界面上的名字：项目里起了名就用名字，否则「源名 · 位置」。"""
+        if str(cfg.get("label") or "").strip():
+            return cfg["label"]
+        ctx = ctx or {}
+        provider = str(ctx.get("provider") or cfg.get("source") or "")
+        where = str(ctx.get("repo_path") or cfg.get("repo") or "")
+        suffix = Path(where).suffix.lower() if where else ""
+        if provider == "excel" or suffix in {".xlsx", ".xlsm", ".csv"}:
+            where = Path(where).name if where else ""
+        return f"{provider} · {where}" if where else provider
+
+    def _issue_ctxs(self, project: dict, source: str = "", key: str = "") -> list:
+        """要扫哪些源：指定了就是一条，选 all 就是项目里全部。
+
+        单个源坏了不挡住别的源：每条带 error 字段，拉列表时一并报给前端。
+        """
+        selector = str(source or "").strip().lower()
+        if selector == "all":
+            rows = self.project_sources(project)
+            if not rows:
+                raise _err("issue_source_missing", "项目还没配工单源", "先在项目设置里加一个源")
+        else:
+            rows = [self._pick_source(project, source, key)]
+        out = []
+        for cfg in rows:
+            item = {"cfg": cfg}
+            try:
+                ctx = sources.get(cfg["source"]).resolve(
+                    project.get("repo") or "", cfg.get("repo") or "", cfg.get("token") or "")
+                ctx["key"] = cfg["key"]
+                ctx["label"] = self._source_label(cfg, ctx)
+                item["ctx"] = ctx
+            except issues.IssueError as exc:
+                item["error"] = {"key": cfg["key"], "source": cfg["source"],
+                                 "label": self._source_label(cfg),
+                                 "code": exc.code, "message": exc.message, "hint": exc.hint or ""}
+            out.append(item)
+        if len(out) == 1 and "error" in out[0]:
+            err = out[0]["error"]
+            raise _err(err["code"], err["message"],
+                       err.get("hint") or "给这个源填对地址再试", 400)
+        return out
 
     @staticmethod
     def _sha_text(text: str) -> str:
@@ -1874,58 +2020,115 @@ class FactoryService:
         return str((raw or {}).get("body") or "").replace("\r\n", "\n").replace("\r", "\n").strip()[:4000]
 
     def gitee_issues(self, pid: str, state: str = "open", page: int = 1,
-                     source: str = "") -> dict:
-        """远程 issue 列表；方法名沿用老名，源由项目配置或 source 参数决定。"""
+                     source: str = "", key: str = "") -> dict:
+        """远程 issue 列表；方法名沿用老名。
+
+        source 传 "all" 就把项目里配的每个源都扫一遍，合并成一个列表
+        （每条带 source_key / source_label，方便勾选和导入时分清来自哪个源）。
+        """
         project = self.store.load_project(pid)
         if not project:
             raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
-        ctx = self._issue_ctx(project, source)
-        try:
-            items, total = issues.list_issues(ctx, state=state, page=page)
-        except issues.IssueError as exc:
-            raise _err(exc.code, exc.message, exc.hint or "", exc.status) from exc
+        ctxs = self._issue_ctxs(project, source, key)
         imported = {}
         for ticket in self.store.list_tickets(pid):
-            number = str((((ticket.get("source") or {}).get("issue") or {}).get("number")) or "").strip()
+            meta = (((ticket.get("source") or {}).get("issue")) or {})
+            number = str(meta.get("number") or "").strip()
             if number:
-                imported[number] = ticket["id"]
-        for item in items:
-            item["ticket"] = imported.get(item["number"], "")
-        return {"repo": ctx["repo_path"], "source": ctx.get("provider") or "gitee", "state": state,
-                "page": page, "count": total, "issues": items}
+                imported[(str(meta.get("key") or ""), number)] = ticket["id"]
+                imported.setdefault(("*", number), ticket["id"])
+
+        items, errors, per_source = [], [], []
+        all_mode = str(source or "").strip().lower() == "all"
+        for item in ctxs:
+            if "error" in item:
+                errors.append(item["error"])
+                continue
+            ctx = item["ctx"]
+            try:
+                rows, total = issues.list_issues(ctx, state=state, page=1 if all_mode else page)
+            except issues.IssueError as exc:
+                errors.append({"key": ctx["key"], "source": ctx.get("provider") or "",
+                               "label": ctx.get("label") or "", "code": exc.code,
+                               "message": exc.message, "hint": exc.hint or ""})
+                continue
+            for row in rows:
+                row["source_key"] = ctx["key"]
+                row["source_label"] = ctx.get("label") or ""
+                row["ticket"] = (imported.get((ctx["key"], row["number"]))
+                                 or imported.get(("*", row["number"]), ""))
+            items.extend(rows)
+            per_source.append({"key": ctx["key"], "source": ctx.get("provider") or "",
+                               "label": ctx.get("label") or "", "count": total,
+                               "repo": ctx.get("repo_path") or ""})
+        if all_mode:
+            items.sort(key=lambda x: (x.get("updated_at") or ""), reverse=True)
+        first = ctxs[0].get("ctx") or {}
+        return {"repo": first.get("repo_path") or "", "source": first.get("provider") or "gitee",
+                "state": state, "page": page, "count": sum(x["count"] for x in per_source),
+                "issues": items, "sources": per_source, "errors": errors,
+                "all": all_mode, "key": first.get("key") or ""}
 
     def import_issues(self, pid: str, numbers: list, actor: str = "local",
-                      source: str = "") -> dict:
-        """按编号把 issue 导成工单；同源已存在的跳过，换源同号直接报错。"""
+                      source: str = "", key: str = "") -> dict:
+        """按编号把 issue 导成工单；同源已存在的跳过，换源同号直接报错。
+
+        numbers 里每项可以是编号字符串，也可以是 `{"number", "key"|"source"}`——
+        「全部源」一起拉的时候，勾中的每条都得带上它自己的源，否则会导到错的源上。
+        """
         project = self.store.load_project(pid)
         if not project:
             raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
-        ctx = self._issue_ctx(project, source)
-        wanted: list[str] = []
+        wanted: list[dict] = []
         for raw in numbers or []:
-            number = str(raw or "").strip().lstrip("#").strip()
+            if isinstance(raw, dict):
+                number = str(raw.get("number") or "").strip().lstrip("#").strip()
+                cfg = self._pick_source(project, raw.get("source") or source,
+                                        raw.get("key") or key)
+            else:
+                number = str(raw or "").strip().lstrip("#").strip()
+                cfg = self._pick_source(project, source, key)
             if not number:
                 raise _err("issue_number_invalid", f"「{raw}」不是 issue 编号",
                            "填 # 后面的编号")
-            if number not in wanted:
-                wanted.append(number)
+            same = [w for w in wanted if w["number"] == number]
+            if same:
+                if same[0]["key"] != cfg["key"]:
+                    raise _err("issue_id_conflict",
+                               f"编号 {number} 在两个源里都有，会撞成同一条工单",
+                               "先只导一个源里的这条")
+                continue
+            wanted.append({"number": number, "key": cfg["key"], "cfg": cfg})
         if not wanted:
             raise _err("issue_numbers_empty", "没选要导入的 issue", "在列表里勾一条")
         created, skipped = [], []
-        for number in wanted:
+        for item in wanted:
+            number = item["number"]
+            ctx = self._issue_ctx(project, key=item["key"])
+            # ctx 里没写 provider（老源/自定义源）就按配置里的源名算，别让同源重复导入误判成撞号
+            provider = ctx.get("provider") or item["cfg"].get("source") or ""
+            label = ctx.get("label") or ""
             tid = f"issue_{number}"
-            dup = next((t for t in self.store.list_tickets(pid)
-                        if str((((t.get("source") or {}).get("issue") or {}).get("number")) or "").strip() == number), None)
-            existing = dup or self.store.load_ticket(pid, tid)
+            existing = None
+            for t in self.store.list_tickets(pid):
+                meta = (((t.get("source") or {}).get("issue")) or {})
+                if str(meta.get("number") or "").strip() == number:
+                    existing = t
+                    break
+            existing = existing or self.store.load_ticket(pid, tid)
             if existing:
+                old_src = existing.get("source") if isinstance(existing.get("source"), dict) else {}
+                old_key = str(old_src.get("key") or "")
+                old_provider = str(old_src.get("provider") or "")
+                # 有 key 就比 key；老工单没 key 就比源名，源名也空当同源（不清空重建，免得重复导入报错）
+                same = (old_key == item["key"]) if old_key else (not old_provider or old_provider == provider)
                 # 同一个号能从两个源来（GitHub 是纯数字，Gitee 是 IL47E8 这类）：
                 # 已存在但源不同就是撞 id，不能静默跳过，得让人处理
-                old_src = str(((existing.get("source") or {}).get("provider")) or "gitee")
-                if dup is None and old_src != (ctx.get("provider") or "gitee"):
+                if not same:
                     raise _err("issue_id_conflict",
-                               f"工单 {tid} 已存在且来自 {old_src}，{ctx['provider']} 同号会撞",
+                               f"工单 {tid} 已存在且来自 {old_provider}，{provider} 同号会撞",
                                "换一个 issue，或先把那条老工单归档/改名")
-                skipped.append({"number": number, "reason": "already",
+                skipped.append({"number": number, "key": item["key"], "reason": "already",
                                 "ticket": existing["id"]})
                 continue
             try:
@@ -1937,14 +2140,16 @@ class FactoryService:
                 "title": raw["title"] or f"issue #{number}",
                 "brief": self._issue_body(raw),
                 "acceptance": [],
-                "source": {"kind": "issue", "provider": ctx.get("provider") or "gitee", "issue": {
-                    "number": number,
-                    "url": raw["url"],
-                    "state": raw["state"],
-                    "updated_at": raw["updated_at"],
-                    "synced_title": raw["title"],
-                    "body_sha": self._sha_text(self._issue_body(raw)),
-                }},
+                "source": {"kind": "issue", "provider": provider,
+                           "key": item["key"], "source_label": label,
+                           "issue": {
+                               "number": number,
+                               "url": raw["url"],
+                               "state": raw["state"],
+                               "updated_at": raw["updated_at"],
+                               "synced_title": raw["title"],
+                               "body_sha": self._sha_text(self._issue_body(raw)),
+                           }},
             }, actor=actor)
             created.append(ticket["id"])
         info("factory", "导入 issue", project=pid, created=",".join(created) or "-",
@@ -1969,9 +2174,17 @@ class FactoryService:
         if status == "merged":
             raise _err("ticket_merged", "已合并的工单只留档，不再同步", "要改就新建一条工单", 409)
         number = str(issue_meta["number"]).strip()
-        # 用工单自己的来源同步：项目后来切了源，也不该把老工单串到新源上去
+        # 用工单自己的来源同步：项目后来加/换了源，也不该把老工单串到别的源上去。
+        # 先按工单记的 key 找；项目改过配置导致 key 对不上时，再按源名找第一条（老工单没 key）。
         own_source = str(source.get("provider") or "gitee")
-        ctx = self._issue_ctx(project, own_source)
+        own_key = str(source.get("key") or "")
+        try:
+            ctx = self._issue_ctx(project, own_source, own_key)
+        except FactoryError as exc:
+            if exc.code == "issue_source_missing" and own_key:
+                ctx = self._issue_ctx(project, own_source)
+            else:
+                raise
         try:
             raw = issues.get_issue(ctx, number)
         except issues.IssueError as exc:
@@ -2010,7 +2223,10 @@ class FactoryService:
             meta_patch["synced_brief_sha"] = self._sha_text(local_brief)
         meta_patch["synced_at"] = _now()
         issue_meta.update(meta_patch)
-        ticket["source"] = {"kind": "issue", "provider": own_source, "issue": issue_meta}
+        ticket["source"] = {"kind": "issue", "provider": own_source,
+                            "key": ctx.get("key") or own_key,
+                            "source_label": ctx.get("label") or str(source.get("source_label") or ""),
+                            "issue": issue_meta}
         if touched:
             ticket["updated_at"] = _now()
         saved = self.store.save_ticket(ticket)
@@ -2020,27 +2236,44 @@ class FactoryService:
         return {"ticket": saved, "conflict": False, "skipped": not touched,
                 "fields": touched, "issue": raw}
 
-    def sync_all_issues(self, pid: str, force: bool = False, actor: str = "local") -> dict:
-        """把所有 issue 来源工单刷一遍；单条失败不影响其它条。"""
+    def sync_all_issues(self, pid: str, force: bool = False, actor: str = "local",
+                        source: str = "", key: str = "") -> dict:
+        """把 issue 来源的工单刷一遍；单条失败不影响其它条。
+
+        source 传 "all"（或不传）就按项目里所有源各同步自己那些工单；
+        传了某个源（key 或源名）就只同步这个源来的工单。
+        """
         project = self.store.load_project(pid)
         if not project:
             raise _err("project_missing", f"项目「{pid}」不存在", "刷新列表后再选", 404)
+        want_key = want_provider = ""
+        if str(source or "").strip().lower() != "all" and (key or source):
+            cfg = self._pick_source(project, source, key)
+            want_key, want_provider = cfg["key"], cfg["source"]
         rows = []
         for ticket in self.store.list_tickets(pid):
-            if str(((ticket.get("source") or {}).get("kind")) or "") != "issue":
+            src = ticket.get("source") if isinstance(ticket.get("source"), dict) else {}
+            if str(src.get("kind") or "") != "issue":
                 continue
+            if want_key:
+                t_key = str(src.get("key") or "")
+                t_provider = str(src.get("provider") or "")
+                if (t_key != want_key) if t_key else (t_provider != want_provider):
+                    continue
             title = str(ticket.get("title") or ticket["id"])
+            skey = str(src.get("key") or "")
+            slabel = str(src.get("source_label") or src.get("provider") or "")
             try:
                 result = self.sync_issue(pid, ticket["id"], force=force, actor=actor)
             except FactoryError as exc:
                 # 已合并的工单本来就不该再同步，这不是失败，别混进「N 条失败」里吓人
                 if exc.code == "ticket_merged":
-                    rows.append({"ticket": ticket["id"], "title": title,
+                    rows.append({"ticket": ticket["id"], "title": title, "key": skey, "source_label": slabel,
                                  "outcome": "skipped", "error": "",
                                  "conflict": False, "fields": [],
                                  "message": exc.message or "已合并，跳过"})
                 else:
-                    rows.append({"ticket": ticket["id"], "title": title,
+                    rows.append({"ticket": ticket["id"], "title": title, "key": skey, "source_label": slabel,
                                  "outcome": "failed", "error": exc.code,
                                  "conflict": False, "fields": [],
                                  "message": exc.message or exc.code})
@@ -2053,7 +2286,7 @@ class FactoryService:
                 outcome = "updated"
             else:
                 outcome = "unchanged"
-            rows.append({"ticket": ticket["id"], "title": title,
+            rows.append({"ticket": ticket["id"], "title": title, "key": skey, "source_label": slabel,
                          "outcome": outcome, "conflict": conflict,
                          "fields": fields, "error": "",
                          "message": result.get("message") or ""})

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .msg_en import STAGE_EN as EN_STAGE
-from .service import RUNNING_STATUS, STAGE_LABEL, FactoryError, FactoryService
+from .service import RUNNING_STATUS, STAGE_LABEL, FactoryError, FactoryService, _source_key
 from . import lab
 
 # 认动作：先认动词，动作之间互不吞并（顺序就是优先级）
@@ -880,33 +880,39 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
     if act == "source_add":
         target = _pick_project(svc, pid, args, raw)
         src, repo = _guess_source(args, raw)
-        patch = {"issueSource": src}
-        if repo:
-            patch["issueRepo"] = repo
         token = str(args.get("token") or "").strip()
-        if token:
-            patch["issueToken"] = token
-        svc.update_project(target, patch)
+        # 项目能配多个源：「接入」= 往列表里加一条，同源同地址的就算更新
+        project = svc.get_project(target) or {}
+        rows = list(svc.project_sources(project))
+        key = _source_key(src, repo)
+        hit = next((r for r in rows if r["key"] == key), None)
+        if hit:
+            if token:
+                hit["token"] = token
+        else:
+            rows.append({"key": key, "source": src, "repo": repo,
+                         "token": token, "label": ""})
+        svc.update_project(target, {"issueSources": rows})
         try:
-            res = svc.gitee_issues(target, "open", source=src)
+            res = svc.gitee_issues(target, "open", key=key)
         except FactoryError as exc:
             return {"reply": _l(
-                f"项目「{target}」的工单源已经切成 {src}"
-                + (f"，地址记成 {repo}" if repo else "")
-                + f"，但试拉失败：{exc.message}" + (f"\n{exc.hint}" if exc.hint else ""),
-                f"Switched project {target} to source {src}"
+                f"已经把「{src}」加进项目「{target}」的工单源"
+                + (f"（地址 {repo}）" if repo else "")
+                + f"，但它现在还拉不动：{exc.message}" + (f"\n{exc.hint}" if exc.hint else ""),
+                f"Added {src} to project {target}"
                 + (f" ({repo})" if repo else "")
                 + f", but the test pull failed: {exc.message}"),
                 "actions": [{"op": "source_add", "ok": False}], "refresh": True}
         rows = res.get("issues") or []
         preview = "\n".join(f"#{x.get('number')} {x.get('title')}" for x in rows[:5])
         return {"reply": _l(
-            f"接上了：项目「{target}」的工单源 = {src}"
-            + (f"，地址 = {repo}" if repo else "")
-            + f"，现在能列出 {len(rows)} 条待拉取的工单。"
+            f"接上了：项目「{target}」多了一个工单源 {src}"
+            + (f"（地址 {repo}）" if repo else "")
+            + f"，这个源现在能列出 {len(rows)} 条待拉取的工单。"
             + ("\n" + preview if preview else "")
             + "\n到项目页点「拉取工单」勾选导入，或者说「导入 #编号」。",
-            f"Connected: project {target} now pulls tickets from {src}"
+            f"Connected: project {target} now also pulls tickets from {src}"
             + (f" ({repo})" if repo else "")
             + f"; {len(rows)} open items listed."),
             "actions": [{"op": "source_add", "ok": True, "source": src}],
