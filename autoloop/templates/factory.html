@@ -218,7 +218,8 @@
 .fx-pcard .rp{margin:0 0 14px;font:12px "Fragment Mono",monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fx-pcard .k{display:flex;gap:14px;font-size:13px;color:var(--muted)}
 .fx-pcard .k div b{display:block;font-size:20px;color:var(--ink);font-weight:600}
-.fx-pcard.new{display:grid;place-items:center;border-style:dashed;color:var(--muted);min-height:132px;font-size:13px}
+.fx-pcard.new{grid-column:1/-1;display:inline-flex;align-items:center;gap:8px;justify-self:start;
+  border-style:dashed;color:var(--muted);padding:12px 18px;font-size:13px;min-height:0}
 .fx-form{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px 14px;align-items:start}
 .fx-form>*{min-width:0}
 .fx-form label{font-size:12.5px;color:var(--muted);padding-top:8px;overflow-wrap:anywhere}
@@ -354,8 +355,7 @@
         <input id="factorySearch" placeholder="搜索工单" aria-label="搜索工单" oninput="filterTickets(this.value)">
         <kbd>⌘K</kbd>
       </div>
-      <span class="local-pill"><i></i><span data-i18n="本地">本地</span></span>
-      <div class="fx-actor"><i id="actorAvatar">本</i><select id="actorSelect" onchange="setActor(this.value)"></select></div>
+      <div class="fx-actor" title="当前身份"><i id="actorAvatar">本</i><select id="actorSelect" aria-label="当前身份" onchange="setActor(this.value)"></select></div>
       {% include '_userbox.html' %}
     </div>
   </div>

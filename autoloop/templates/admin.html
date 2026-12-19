@@ -17,7 +17,9 @@
   padding:8px 16px;border-radius:7px;cursor:pointer;white-space:nowrap}
 .admin-tabs button:hover{background:#f8fafc;color:#334155}
 .admin-tabs button.on{background:#eff6ff;color:#1d4ed8;font-weight:700;box-shadow:inset 0 0 0 1px #dbeafe}
-.cfg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.cfg-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:1100px){.cfg-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.cfg-grid{grid-template-columns:minmax(0,1fr)}}
 .cfg-item label{display:block;margin:0 0 4px;font-size:12px;color:#334155;font-weight:600}
 .cfg-item input,.cfg-item select{width:100%;box-sizing:border-box;border:1px solid #dbe3ec;
   border-radius:7px;padding:7px 9px;font:inherit;font-size:13px;background:#fff}
@@ -80,7 +82,7 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
   </div>
   <div class="hd">
     <div>
-      <div class="eyebrow">系统 / <b>运行与权限</b></div>
+      
       <h1>系统</h1>
     </div>
   </div>
@@ -149,7 +151,7 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
         </select>
         <small>排查问题切 debug，查完记得切回 info。</small>
       </div>
-      <div class="cfg-item" style="grid-column:1/-1">
+      <div class="cfg-item" style="grid-column:span 2">
         <label for="negativeOptions">自定义否定词</label>
         <input id="negativeOptions" type="text" placeholder="例如：先不做, 下次再说">
         <small>逗号分隔；留空只用内置词表。</small>

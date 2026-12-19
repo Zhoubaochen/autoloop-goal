@@ -485,3 +485,38 @@ thead th,table th{font-size:var(--fs-label)!important}
 .ruletable td.ops .btn{font-size:var(--fs-label)!important}
 .goalprog-meta,.reject-meta,.anspct{font-size:var(--fs-note)!important}
 .dash-card svg text,.v3-card svg text{font-size:var(--fs-label)!important}
+
+/* 规则表行内「更多」菜单：把复制/试跑/停用/删除收进一个入口 */
+.ruletable td.ops{white-space:nowrap}
+.ruletable td.ops .opsrow{display:inline-flex;align-items:center;gap:6px}
+.opsmenu{position:relative;display:inline-block}
+.opsmenu>summary{list-style:none;cursor:pointer}
+.opsmenu>summary::-webkit-details-marker{display:none}
+.opsmenu[open]>summary{background:var(--blue-soft,#eef2ff)}
+.opsmenu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:104px;
+  background:#fff;border:1px solid var(--line,#e2e8f0);border-radius:2px;
+  box-shadow:0 6px 18px rgba(15,23,42,.08);padding:4px 0}
+.opsmenu-pop button{display:block;width:100%;text-align:left;background:none;border:0;
+  font:inherit;font-size:var(--fs-label,11.5px);color:var(--ink,#0f172a);padding:7px 12px;cursor:pointer}
+.opsmenu-pop button:hover{background:var(--blue-soft,#eef2ff)}
+.opsmenu-pop button.danger{color:#b91c1c}
+
+/* 目标行：一个主操作 + 一个「更多」，其余进菜单 */
+.v3-goal-id{font-family:"Fragment Mono",monospace;font-size:var(--fs-label,11.5px);color:var(--muted,#646A73);font-weight:400;margin-left:6px}
+.v3-goal-ops{gap:10px!important}
+.v3-open{background:transparent;border:1px solid var(--line,#e2e8f0);border-radius:2px;
+  font-size:12px;color:var(--ink,#0f172a);padding:5px 12px;cursor:pointer;line-height:1.4}
+.v3-goal-row:hover .v3-open,.v3-goal-row:focus .v3-open{border-color:var(--blue,#4f6bff);color:var(--blue-deep,#2f49d1)}
+.v3-more{border:1px solid transparent;border-radius:2px;padding:3px 8px;cursor:pointer;
+  color:var(--muted,#646A73);font-size:14px;line-height:1;list-style:none}
+.v3-more::-webkit-details-marker{display:none}
+.v3-more:hover{background:#f1f5f9;color:var(--ink,#0f172a)}
+.v3-goal-ops .opsmenu-pop{right:0;left:auto;min-width:96px}
+
+/* 概览空态：不占大块高度，给下一步 */
+.dash-empty-inline{padding:16px 0;color:var(--muted,#646A73);font-size:12px}
+.dash-empty-inline a{color:var(--blue-deep,#2f49d1);text-decoration:none;margin-left:2px}
+.dash-empty-inline a:hover{text-decoration:underline}
+/* 进度条 0% 也要看得见轨道与起点 */
+.goalprog-bar{background:#eef1f5;height:4px;border-radius:2px;overflow:hidden}
+.goalprog-bar i{display:block;height:100%;min-width:3px;background:var(--blue,#4f6bff);border-radius:2px}

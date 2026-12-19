@@ -364,7 +364,7 @@
   </div>
   <header class="v3-top">
     <div>
-      <div class="eyebrow">目标 / <b>验收台账</b></div>
+      
       <h1 id="pageTitle">目标列表</h1>
       <div class="v3-meta" id="pageMeta"></div>
     </div>
@@ -579,18 +579,22 @@ function goalRowsHtml(rows,emptyText){
     const archived=g.status==='archived'&&g.archived_at?`<span>归档 ${esc(fmtTime(g.archived_at))}</span>`:'';
     return `<div class="v3-goal-row" role="button" tabindex="0" onclick="openGoal('${esc(g.id)}')" onkeydown="if(event.key==='Enter'){event.preventDefault();openGoal('${esc(g.id)}')}">
       <div class="v3-goal-main">
-        <div class="v3-goal-title">${esc(g.title||g.id)}</div>
+        <div class="v3-goal-title">${esc(g.title||g.id)} <span class="v3-goal-id">${esc(g.id)}</span></div>
         <div class="v3-goal-sub">
           <span class="v3-tag ${statusTone(g.status)}">${esc(STATUS_TEXT[g.status]||g.status||'—')}</span>
-          <span class="v3-mono">${esc(g.id)}</span>
           <span>${g.run_no?`第 ${esc(g.run_no)} 轮`:'未运行'}</span>
-          ${rej?`<span class="v3-tag red">打回 ${rej} 次</span>`:'<span>未打回</span>'}
+          ${rej?`<span class="v3-tag red">打回 ${rej} 次</span>`:''}
           ${last}${archived}
         </div>
       </div>
       <div class="v3-goal-ops" onclick="event.stopPropagation()">
-        <button class="v3-link" type="button" onclick="copyGoal('${esc(g.id)}',event)">复制</button>
-        <button class="v3-link danger" type="button" onclick="deleteGoal('${esc(g.id)}',event)">删除</button>
+        <button class="v3-open" type="button" onclick="openGoal('${esc(g.id)}')">打开</button>
+        <details class="opsmenu"><summary class="v3-more" title="更多操作" aria-label="更多操作">⋯</summary>
+          <div class="opsmenu-pop">
+            <button type="button" onclick="copyGoal('${esc(g.id)}',event)">复制</button>
+            <button type="button" class="danger" onclick="deleteGoal('${esc(g.id)}',event)">删除</button>
+          </div>
+        </details>
       </div>
     </div>`;
   }).join(''):`<div class="v3-goal-empty">${emptyText}</div>`;

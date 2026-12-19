@@ -186,6 +186,13 @@
     '关闭': 'Close',
     '删除': 'Delete',
     '编辑': 'Edit',
+    '更多': 'More',
+    '打开': 'Open',
+    '至': 'to',
+    '导出': 'Export',
+    '导出对话记录': 'Export transcript',
+    '标题关键词，可不填': 'Title keyword, optional',
+    '靠事件触发': 'Event-driven',
     '复制': 'Copy',
     '刷新': 'Refresh',
     '展开': 'Expand',
@@ -708,6 +715,7 @@
   };
 
   var PATTERNS = [
+    [/^今日错过 (\d+) 次 · 补跑$/, function (m) { return 'Missed ' + m[1] + ' today · run now'; }],
     [/^(\d+) 条检查$/, function (m) { return m[1] + ' checks'; }],
     [/^第 (\d+) 次$/, function (m) { return 'Attempt ' + m[1]; }],
     [/^(\d+) \/ (\d+) 条$/, function (m) { return m[1] + ' / ' + m[2] + ' tickets'; }],

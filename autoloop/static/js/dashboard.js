@@ -1,6 +1,9 @@
 // 概览、规则、执行记录与任务配置：从原 index.html 拆分，保持原始执行顺序
 // ---------------- 概览仪表盘 ----------------
 function dashTrendSvg(daily){
+  // 全是 0 的时候不画 180px 的空坐标轴，压成一行提示 + 下一步
+  if(!daily.some(function(d){ return Number(d.total) > 0; }))
+    return '<div class="dash-empty-inline">这段时间还没有执行。<a href="javascript:openForm()">新建自动化任务</a></div>';
   const W = 720, H = 180, PL = 30, PB = 26, PT = 16;
   const n = daily.length || 1;
   const GAP = n > 14 ? 2 : 12;
@@ -47,7 +50,8 @@ function dashStatusBars(c){
   const rows = [['done','完成','#2EA121'],['failed','失败','#F54A45'],
                 ['cancelled','已停止','#C9CDD4'],['running','运行中','#3370FF'],
                 ['queued','排队','#8F959E'],['waiting','等拍板','#D97706']];
-  const total = rows.reduce(function(a, r){ return a + (c[r[0]] || 0); }, 0) || 1;
+  const total = rows.reduce(function(a, r){ return a + (c[r[0]] || 0); }, 0);
+  if(!total) return '<div class="dash-empty-inline">本周期没有任务记录。</div>';
   return rows.map(function(r){
     const v = c[r[0]] || 0;
     return '<div class="barrow"><span class="nm">' + r[1] + '</span>'
@@ -87,7 +91,7 @@ function dashAnswerers(d){
   const rows = d.byAnswerer || [];
   const total = rows.reduce(function(a, r){ return a + (r.count || 0); }, 0);
   if(!rows.length)
-    return '<div class="muted" style="font-size:12px;padding:18px 0">本周期还没有拍板记录</div>';
+    return '<div class="dash-empty-inline">本周期还没有拍板记录，有待拍板的会出现在<a href="/?panel=cards">待拍板</a>。</div>';
   // 排行顺序直接决定颜色，4 个人不会撞成同色；拍板记录表沿用这张映射
   ANSWERER_COLOR_MAP = {};
   rows.forEach(function(r, i){
@@ -182,7 +186,7 @@ function setDashDays(days){
 
 function dashGoalProgress(rows){
   if(!rows || !rows.length)
-    return '<div class="empty" style="padding:18px 0">还没有目标，去「目标」页创建一个。</div>';
+    return '<div class="dash-empty-inline">还没有目标。<a href="/v3/">去建一个</a></div>';
   return rows.slice(0, 4).map(function(g){
     const pct = Math.max(0, Math.min(100, Number(g.progress) || 0));
     const state = GOAL_STATUS_TEXT[g.status] || g.status || '—';
@@ -229,6 +233,8 @@ async function loadDashboard(){
         + (gs.rejectToday || 0) + '</b></div>';
     const trend = document.getElementById('dashTrend');
     if(trend) trend.innerHTML = dashTrendSvg(d.daily || []);
+    const legend = document.getElementById('dashTrendLegend');
+    if(legend) legend.style.display = (d.daily || []).some(function(x){ return Number(x.total) > 0; }) ? '' : 'none';
     const st = document.getElementById('dashStatus');
     if(st) st.innerHTML = dashStatusBars(d.statusCounts || {});
     const rt = document.getElementById('dashRules');
@@ -739,10 +745,8 @@ async function loadRules(){
       const off = !r.enabled;
       const avg = (r.ratingAvg === null || r.ratingAvg === undefined) ? null : Number(r.ratingAvg);
       const cnt = parseInt(r.ratingCount || 0, 10) || 0;
-      const rateCell = avg == null
-        ? '<span class="scoreavg na">暂无</span>'
-        : '<span class="scoreavg">'+avg.toFixed(1)+'</span> <span class="muted">/ 5</span>'
-          + '<span class="scorecount">· '+cnt+' 次</span>';
+      const scoreTag = avg == null ? ''
+        : ' <span class="tag gray" title="平均评分 '+avg.toFixed(1)+' / 5，共 '+cnt+' 次">'+avg.toFixed(1)+'</span>';
       const scope = r.visibility === 'public'
         ? '<span class="tag blue">公开</span>'
         : '<span class="tag gray">私有</span>';
@@ -751,15 +755,17 @@ async function loadRules(){
       const missedTip = missedN
         ? '今天已到点但没有执行：' + (r.missedTimes || []).map(fmtNext).join('、')
         : '';
-      const adminOps = '<span class="admin-only">'
-      + ' <button class="btn sm" onclick="pinRule(\''+esc(r.name)+'\', '+(r.pinned?'false':'true')+')"'
+      const adminOps = '<span class="admin-only opsrow">'
+      + '<button class="btn sm" onclick="pinRule(\''+esc(r.name)+'\', '+(r.pinned?'false':'true')+')"'
           + ' title="'+(r.pinned?'取消置顶，回到普通分组':'置顶，排在最前面')+'">'+(r.pinned?'取消置顶':'置顶')+'</button>'
       + ' <button class="btn sm" onclick="editRule(\''+esc(r.name)+'\')">编辑</button>'
-      + ' <button class="btn sm" onclick="copyRule(\''+esc(r.name)+'\')">复制</button>'
-      + ' <button class="btn sm" onclick="toggleRule(\''+esc(r.name)+'\', '
+      + ' <details class="opsmenu"><summary class="btn sm">更多</summary><div class="opsmenu-pop">'
+      + '<button type="button" onclick="tryRule(\''+esc(r.name)+'\')"'+(manual?'':' title="这条规则没开「允许手动触发」，点试跑会提示去勾上"')+'>试跑</button>'
+      + '<button type="button" onclick="copyRule(\''+esc(r.name)+'\')">复制</button>'
+      + '<button type="button" onclick="toggleRule(\''+esc(r.name)+'\', '
           + (off?'true':'false')+')">'+(off?'启用':'停用')+'</button>'
-      + ' <button class="btn sm" onclick="tryRule(\''+esc(r.name)+'\')"'+(manual?'':' title="这条规则没开「允许手动触发」，点试跑会提示去勾上"')+'>试跑</button>'
-      + ' <button class="btn sm danger" onclick="delRule(\''+esc(r.name)+'\')">删除</button>'
+      + '<button type="button" class="danger" onclick="delRule(\''+esc(r.name)+'\')">删除</button>'
+      + '</div></details>'
       + '</span>';
       const dragHandle = '<span class="dragh admin-only" title="按住拖动排序"'
           + ' onmousedown="rulesDragArm(event)" onmouseup="rulesDragDisarm(event)">⋮⋮</span>';
@@ -775,22 +781,20 @@ async function loadRules(){
               + (sugN ? ' <span class="tag warn">'+sugN+' 条建议</span>' : '')
               + (missedN ? ' <span class="tag red link" title="'+esc(missedTip)+'" onclick="makeupRule(\''
                   + esc(r.name)+'\')">今日错过 '+missedN+' 次 · 补跑</span>' : '')
+              + scoreTag
               + '</td>'
           + '<td title="'+esc(trigPlain)+'">'+trigText(r)+'</td>'
           + '<td title="'+esc(r.nextRun||'')+'">'+ruleStateCell(r)+'</td>'
           + '<td title="'+esc(scope.replace(/<[^>]*>/g,''))+'">'+scope+'</td>'
           + '<td class="mono" title="'+esc((r.agent||'默认')+(r.agentType?' -a '+r.agentType:''))+'">'+agentTxt+'</td>'
-          + '<td title="'+(avg==null?'暂无评分':'平均评分 '+avg.toFixed(1)+' / 5，共 '+cnt+' 次')+'">'+rateCell+'</td>'
-          + '<td title="'+esc(prompt)+'">'+esc(prompt)+'</td>'
           + '<td class="ops">'+adminOps+'</td></tr>';
     }).join('');
     document.getElementById('rulesBox').innerHTML =
       '<div class="ruletable-scroll"><table class="ruletable">'
-      + '<colgroup><col style="width:16%"><col style="width:13%"><col style="width:10%">'
-      + '<col style="width:7%"><col style="width:8%"><col style="width:8%"><col>'
-      + '<col class="admin-only" style="width:372px"></colgroup>'
+      + '<colgroup><col style="width:34%"><col style="width:20%"><col style="width:16%">'
+      + '<col style="width:7%"><col style="width:9%">'
+      + '<col class="admin-only" style="width:196px"></colgroup>'
       + '<thead><tr><th>名称</th><th>触发</th><th>下次执行</th><th>范围</th><th>Agent</th>'
-      + '<th>评分</th><th>提示词</th>'
       + '<th class="admin-only">操作</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
   }catch(e){ document.getElementById('rulesBox').innerHTML =
     '<div class="empty">加载失败：'+esc(e.message)+'</div>'; }
@@ -1922,3 +1926,10 @@ function syncAgentFields(){
 
 document.addEventListener('DOMContentLoaded', function(){ loadAgentChoices(); });
 
+
+/* 「更多」菜单：点菜单项后收起；点页面其他地方也收起 */
+document.addEventListener('click', function(e){
+  const menu = e.target.closest && e.target.closest('.opsmenu');
+  document.querySelectorAll('.opsmenu[open]').forEach(function(d){ if(d !== menu) d.open = false; });
+  if(menu && e.target.closest('.opsmenu-pop button')) menu.open = false;
+});
