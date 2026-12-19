@@ -988,27 +988,26 @@ function renderTicket(){
       ${waiting?`<button class="btn danger" type="button" onclick="cancelRun()">${T('撤出排队','Leave queue')}</button>`:''}
       <button class="btn primary" type="button" onclick="openSheet()" ${(te.status==='merged'||te.status==='awaiting_gate'||running||te.status!=='ready_to_merge')?'disabled':''}>${T('合并到','Merge to')} ${esc(pr.base||p.baseBranch||'main')}</button>
     </div></div>
+  <div class="fx-card" id="brief" style="margin-top:14px"><div class="fx-ch"><h2>${T('说明','Brief')}</h2><span style="font-size:12px;color:var(--muted)">${(t.acceptance||[]).length} ${T('条验收','checks')}</span></div>
+    <div class="fx-cb">${t.brief?`<p style="margin:0">${esc(t.brief)}</p>${(t.acceptance||[]).length?'<div class="sep"></div>':''}`:''}
+      ${(t.acceptance||[]).length?'<ol class="fx-acc">'+t.acceptance.map((x,i)=>`<li><b>${i+1}</b>${esc(x)}</li>`).join('')+'</ol>':`<p style="margin:0">${T('这条工单还没写验收条件','No acceptance yet')}</p>`}
+      ${(t.addendum||[]).length?`<div class="sep"></div>
+        <div style="font-size:12px;color:var(--muted)">${T('人工补充的需求点','Added requirements')} · ${(t.addendum||[]).length}</div>
+        ${(t.addendum||[]).map(r=>`<p style="margin:6px 0 0">· ${esc(r.text)} <span style="font-size:11.5px;color:var(--muted)">${esc(fmt(r.at))}${r.by?' · '+esc(who(r.by)):''}</span></p>`).join('')}`:''}
+      <div class="sep"></div>
+      ${attachBlock()}
+    </div></div>
   ${renderFlow(te,p)}
-  ${codeBlock(te,ats,scope)}
-  <div class="fx-cols">
-    <div class="fx-card" id="rounds"><div class="fx-ch"><h2>${T('轮次','Attempts')}${scope==='*'?'':` · ${esc(stageName(scope))}`}</h2>
-      <span style="font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:center">
-        <span>${rows.length}/${ats.length}${K(' 次','')}</span>
-        ${ats.length?`<a href="#" onclick="toggleScope('${esc(scope)}');return false;" style="font-size:12px;color:var(--blue);text-decoration:none">${scope==='*'?T('只看本段','This stage'):T('看全部','All')}</a>`:''}</span></div>
-      ${rows.length?rows.slice().reverse().map(a=>renderAttempt(a,t,p,ats)).join(''):`<div class="fx-empty">${ats.length?T('这一段还没跑过。','Nothing in this stage yet.'):T('还没跑过。','Not run yet.')}
-        ${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="runAttempt('${esc(t.id)}',this)">${T('从'+stageName(t.stage||'analysis',false)+'开始跑','Start '+stageName(t.stage||'analysis',true))}</button>`:''}</div>`}
-    </div>
-    <div class="fx-card"><div class="fx-ch"><h2>${T('说明','Brief')}</h2><span style="font-size:12px;color:var(--muted)">${(t.acceptance||[]).length} ${T('条验收','checks')}</span></div>
-      <div class="fx-cb fx-side">${t.brief?`<p style="margin:0">${esc(t.brief)}</p>${(t.acceptance||[]).length?'<div class="sep"></div>':''}`:''}
-        ${(t.acceptance||[]).length?'<ol class="fx-acc">'+t.acceptance.map((x,i)=>`<li><b>${i+1}</b>${esc(x)}</li>`).join('')+'</ol>':`<p style="margin:0">${T('这条工单还没写验收条件','No acceptance yet')}</p>`}
-        ${(t.addendum||[]).length?`<div class="sep"></div>
-          <div style="font-size:12px;color:var(--muted)">${T('人工补充的需求点','Added requirements')} · ${(t.addendum||[]).length}</div>
-          ${(t.addendum||[]).map(r=>`<p style="margin:6px 0 0">· ${esc(r.text)} <span style="font-size:11.5px;color:var(--muted)">${esc(fmt(r.at))}${r.by?' · '+esc(who(r.by)):''}</span></p>`).join('')}`:''}
-        <div class="sep"></div>
-        ${attachBlock()}
-      </div></div>
-  </div>`;
-  setTimeout(()=>ensureTree(codeAttempt(ats,scope)),0);
+  <div class="fx-card" id="rounds" style="margin-top:14px"><div class="fx-ch"><h2>${T('轮次','Attempts')}${scope==='*'?'':` · ${esc(stageName(scope))}`}</h2>
+    <span style="font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:center">
+      <span>${rows.length}/${ats.length}${K(' 次','')}</span>
+      ${ats.length?`<a href="#" onclick="toggleScope('${esc(scope)}');return false;" style="font-size:12px;color:var(--blue);text-decoration:none">${scope==='*'?T('只看本段','This stage'):T('看全部','All')}</a>`:''}</span></div>
+    ${rows.length?rows.slice().reverse().map(a=>renderAttempt(a,t,p,ats)).join(''):`<div class="fx-empty">${ats.length?T('这一段还没跑过。','Nothing in this stage yet.'):T('还没跑过。','Not run yet.')}
+      ${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="runAttempt('${esc(t.id)}',this)">${T('从'+stageName(t.stage||'analysis',false)+'开始跑','Start '+stageName(t.stage||'analysis',true))}</button>`:''}</div>`}
+  </div>
+  ${codeBlock(te,ats,scope)}`;
+  S.codeN=codeAttempt(ats,scope);
+  if(S.codeOpen)setTimeout(()=>ensureTree(S.codeN),0);
 }
 /* 工单附件：资料落在工单目录、不进仓库；开工前会随提示词一起交给 Agent */
 
@@ -1092,20 +1091,30 @@ function codeAttempt(ats,scope){
 }
 function codeBlock(t,ats,scope){
   const n=codeAttempt(ats,scope);
+  const open=!!S.codeOpen;
   const files=(S.tree&&S.treeAt===n&&S.tree.files)||[];
   const count=files.length;
+  // 代码改动默认收起：多数时候人先看说明和轮次，diff 只在要查的时候展开
+  const meta=(n&&S.tree&&S.treeAt===n)?codeMeta(n):'';
   return `<div class="fx-card" id="code" style="margin-top:14px">
-    <div class="fx-ch"><h2>${T('代码','Code')}
-      ${n?`<span id="codeMeta" style="font-size:12px;color:var(--muted);font-weight:400;margin-left:6px">${codeMeta(n)}</span>`:''}
+    <div class="fx-ch"><h2>${T('代码变动','Code changes')}
+      ${meta?`<span id="codeMeta" style="font-size:12px;color:var(--muted);font-weight:400;margin-left:6px">${meta}</span>`:''}
     </h2>
     <div class="fx-code-tools">
-      ${count?`<span class="seg"><button type="button" class="${S.codeMode==='diff'?'on':''}" onclick="setCodeMode('diff')">diff</button>
+      ${open&&count?`<span class="seg"><button type="button" class="${S.codeMode==='diff'?'on':''}" onclick="setCodeMode('diff')">diff</button>
       <button type="button" class="${S.codeMode==='file'?'on':''}" onclick="setCodeMode('file')">${T('全文','Full file')}</button></span>`:''}
-      ${S.tree&&S.treeAt===n&&S.tree.stat?`<span style="font-size:11.5px">${esc(String(S.tree.stat).split('\n')[0])}</span>`:''}
+      ${open&&S.tree&&S.treeAt===n&&S.tree.stat?`<span style="font-size:11.5px">${esc(String(S.tree.stat).split('\n')[0])}</span>`:''}
+      <button class="btn" type="button" onclick="toggleCode()">${open?T('收起','Collapse'):T('展开','Expand')}</button>
     </div></div>
-    <div class="fx-code ${count?'':'solo'}" id="codeBody">${codeInner(t,ats,n)}</div>
-    <div class="fx-runbar" id="runBar">${runInner()}</div>
+    ${open?`<div class="fx-code ${count?'':'solo'}" id="codeBody">${codeInner(t,ats,n)}</div>
+    <div class="fx-runbar" id="runBar">${runInner()}</div>`
+    :`<div class="fx-empty">${n?T('这一轮的改动已收起，点右上角「展开」看 diff。','Collapsed. Use Expand to see the diff.'):T('还没跑过，没有代码可看。','Nothing to show yet.')}</div>`}
   </div>`;
+}
+function toggleCode(){
+  S.codeOpen=!S.codeOpen;
+  render();
+  if(S.codeOpen)setTimeout(()=>ensureTree(S.codeN),0);
 }
 function codeMeta(n){
   const tree=(S.tree&&S.treeAt===n)?S.tree:null;
@@ -1723,7 +1732,7 @@ function errorBlock(code,msg,hint){
     ${body}${next?`<p class="nx">${T('下一步：','Next: ')}${esc(next)}</p>`:''}
     ${acts?`<div class="acts">${acts}</div>`:''}</div>`;
 }
-function jumpDiff(){const el=$('diff');if(el)el.scrollIntoView({block:'center',behavior:'smooth'});}
+function jumpDiff(){if(!S.codeOpen){S.codeOpen=true;render();setTimeout(()=>ensureTree(S.codeN),0);}const el=$('diff');if(el)el.scrollIntoView({block:'center',behavior:'smooth'});}
 
 /* ---------- Gitee issue 来源 ---------- */
 /* 列表拿到的是摘要（number 在顶层），详情拿到的是落盘结构（number 在 issue 里） */
@@ -2109,6 +2118,7 @@ function dashSig(){
 }
 function openTicket(tid){
   S.tid=tid;S.view='ticket';S.attach=[];S._tsig='';S.flowPick=null;S.run=null;
+  S.codeOpen=false;S.codeMode='diff';S.pick='';S.codeText='';
   syncHash();
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(tid)}`)
     .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];S._tsig=JSON.stringify([d.ticket,d.attempts||[]]);
