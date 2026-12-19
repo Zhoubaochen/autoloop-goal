@@ -44,14 +44,19 @@ MAX_PROMPT_DIFF = 20000
 DEFAULT_BUDGET = 10
 
 # 流水线阶段：前两段只出文档、必须人工复核；开发段自动带 Agent 代码复核；
-# 测试段跑项目门禁脚本；合并段由人拍板。GATE_STAGES 里的阶段过了不自动往下走。
-STAGES = ("analysis", "design", "dev", "test", "merge")
+# 测试段跑项目门禁脚本；文档保鲜段在测试通过后按本轮 diff 同步文档与注释；
+# 合并段由人拍板。GATE_STAGES 里的阶段过了不自动往下走。
+STAGES = ("analysis", "design", "dev", "test", "docs", "merge")
 STAGE_LABEL = {
     "analysis": "需求分析", "design": "方案设计",
-    "dev": "开发", "test": "测试", "merge": "合并",
+    "dev": "开发", "test": "测试", "docs": "文档保鲜", "merge": "合并",
 }
 GATE_STAGES = {"analysis", "design"}
+# 只出文档、不开分支的两段。文档保鲜段要真改文件，不能算进来。
 DOC_STAGES = {"analysis", "design"}
+DOC_FRESH_STAGE = "docs"
+# 没配 docPaths 时，默认认为 docs/ 与 README 需要保鲜
+DEFAULT_DOC_PATHS = ["docs", "README.md"]
 
 
 def next_stage(stage: str) -> str:
@@ -261,6 +266,11 @@ def _normalise_refs(raw) -> list[str]:
         if path not in out:
             out.append(path)
     return out[:20]
+
+
+def _normalise_doc_paths(raw) -> list[str]:
+    """文档保鲜目录：仓库内相对路径，规则同参考材料；空值回落到默认的 docs + README。"""
+    return _normalise_refs(raw) or list(DEFAULT_DOC_PATHS)
 
 
 def _normalise_workspaces(raw) -> list[dict]:
@@ -1452,6 +1462,8 @@ class FactoryService:
             "checks": checks,
             "workspaces": workspaces,
             "refPaths": refs, "refNote": ref_note,
+            # 文档保鲜段只允许改这些目录/文件；空值回落到 docs + README
+            "docPaths": _normalise_doc_paths(body.get("docPaths")),
             # requireReview 是「Agent 复核」（机器复核），requireHumanReview 是「他人复核」（第二个人）
             "requireReview": bool(body.get("requireReview", True)),
             "requireHumanReview": bool(body.get("requireHumanReview", False)),
@@ -1539,6 +1551,9 @@ class FactoryService:
             patch["refPaths"] = _normalise_refs(body.get("refPaths"))
         if "refNote" in body:
             patch["refNote"] = str(body.get("refNote") or "").strip()[:4000]
+        if "docPaths" in body:
+            # 传空等于「回到默认」，不然前端没带这个字段就把配置清了
+            patch["docPaths"] = _normalise_doc_paths(body.get("docPaths"))
         project.update(patch)
         project["updated_at"] = _now()
         info("factory", "项目已更新", project=pid, fields=",".join(sorted(patch)))
@@ -2640,6 +2655,13 @@ class FactoryService:
                 else:
                     status = "changes_requested"
                     ticket_stage = "dev"  # 测试戳穿了实现，下一轮回开发段重做
+            elif stage == DOC_FRESH_STAGE:
+                # 测试已过、还没合并：按本轮 diff 同步文档与注释，越界就退回开发段
+                if self._docs_stage(pid, tid, n, project, ticket, attempt, repo, base) == "passed":
+                    status = "ready_to_merge"
+                else:
+                    status = "changes_requested"
+                    ticket_stage = "dev"
             else:
                 if self._dev_stage(pid, tid, n, project, ticket, attempt, repo, base) == "passed":
                     status = "passed"
@@ -2930,6 +2952,179 @@ class FactoryService:
             return "passed"
         attempt["blocked_reason"] = f"测试未通过：{ci.get('verdict') or ci.get('status')}"
         return "changes_requested"
+
+    # ---------------- 文档保鲜 ----------------
+    DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
+    COMMENT_PREFIXES = ("#", "//", "/*", "*", "<!--", "-->", '"""', "'''")
+
+    @staticmethod
+    def _is_doc_file(path: str, doc_paths: list[str]) -> bool:
+        p = str(path or "").replace("\\", "/").lstrip("./")
+        for d in doc_paths:
+            d = str(d or "").replace("\\", "/").strip("/")
+            if d and (p == d or p.startswith(d + "/")):
+                return True
+        return p.lower().endswith(FactoryService.DOC_SUFFIXES)
+
+    @staticmethod
+    def _patch_chunks(patch: str) -> dict[str, list[str]]:
+        """把一整份 diff 按文件切开，键是 b 侧路径。"""
+        chunks: dict[str, list[str]] = {}
+        cur = ""
+        for line in (patch or "").splitlines():
+            if line.startswith("diff --git "):
+                parts = line.split()
+                cur = parts[-1][2:] if len(parts) >= 4 and parts[-1].startswith("b/") else ""
+                if cur:
+                    chunks[cur] = []
+            elif cur:
+                chunks[cur].append(line)
+        return chunks
+
+    def _docs_scope_check(self, files: list[str], doc_paths: list[str],
+                          patch: str) -> tuple[bool, str, list[str]]:
+        """只看这一轮会不会把业务代码改了：文档文件放行，其余文件只允许动注释。"""
+        chunks = self._patch_chunks(patch)
+        bad: list[str] = []
+        for path in files:
+            if self._is_doc_file(path, doc_paths):
+                continue
+            lines = chunks.get(str(path).replace("\\", "/"), [])
+            if not lines:
+                # 拿不到 diff 就不敢放行：宁可退回让人看一眼
+                bad.append(f"{path}（没有可核对的 diff）")
+                continue
+            for line in lines:
+                if line.startswith(("+++", "---", "@@")):
+                    continue
+                if not line or line[0] not in "+-":
+                    continue
+                body = line[1:].strip()
+                if not body or body.startswith(self.COMMENT_PREFIXES):
+                    continue
+                bad.append(f"{path}: {body[:120]}")
+                break
+        if bad:
+            return False, "这些改动不是文档，也不是注释", bad[:20]
+        return True, "", []
+
+    def _docs_prompt(self, ticket: dict, project: dict, n: int, patch: str,
+                     repo_dir: str = "") -> str:
+        doc_paths = _normalise_doc_paths(project.get("docPaths"))
+        allowed = "\n".join(f"- {p}" for p in doc_paths)
+        if len(patch) > MAX_PROMPT_DIFF:
+            patch = patch[:MAX_PROMPT_DIFF] + "\n…（diff 过长已截断）"
+        design = self._stage_doc(ticket, "design")
+        design_block = f"\n已通过人工复核的方案设计：\n{design[:3000]}\n" if design else ""
+        work_dir = repo_dir or project["repo"]
+        where = f"仓库：{work_dir}（分支上已经有这一轮做好的改动）。\n"
+        if os.path.abspath(work_dir) != os.path.abspath(str(project["repo"])):
+            where += (f"这是工厂的工作副本（主仓库 {project['repo']} 的一份克隆），"
+                      "只在这个目录里改。\n")
+        return (
+            f"你在一个软件工厂里做「文档保鲜」，这是本段第 "
+            f"{self._stage_round(ticket['project'], ticket['id'], DOC_FRESH_STAGE, n)} 轮"
+            f"（工单累计第 {n} 次）。代码已经改完、门禁已通过，"
+            "现在只做一件事：让文档和注释跟上这次改动。\n"
+            f"{where}\n"
+            f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
+            f"允许改的路径（只能改这些）：\n{allowed}\n"
+            "其余位置只允许改注释和 docstring，不许动任何一行逻辑。\n"
+            "禁止：改业务逻辑、改测试、改门禁脚本、动依赖和配置、执行 git 命令、"
+            "把没做的事写成已完成。\n"
+            f"{self._ref_block(project)}{self._addendum_block(ticket)}{design_block}\n"
+            f"本轮代码改动：\n```diff\n{patch}\n```\n\n"
+            "先按上面的 diff 判断哪些文档真的被这次改动影响，再改文件；"
+            "判断没影响就一个文件都别改。改完用固定几节说明：\n"
+            "## 改了哪些文档\n每条写路径与改了什么。\n"
+            "## 每条改动的依据\n对应 diff 里的哪处改动。\n"
+            "## 顺手改的注释\n改了哪些文件的注释；没有就写「无」。\n"
+            "## 判断为不需要改的地方及理由\n避免下一轮重复判断。\n"
+            "## 遗留问题\n文档里已经对不上、但本轮不适合改的点；没有就写「无」。"
+        )
+
+    def _docs_stage(self, pid: str, tid: str, n: int, project: dict, ticket: dict,
+                    attempt: dict, repo: str, base: str) -> str:
+        prev = None
+        for a in reversed(self.store.list_attempts(pid, tid)):
+            if _int(a.get("attempt") or 0) < n and a.get("commit") and a.get("branch"):
+                prev = a
+                break
+        if not prev:
+            raise _err("no_dev_commit", "还没有可保鲜的提交",
+                       "先在「开发」段跑一轮，产出提交再做文档保鲜")
+        if not gitops.is_clean(repo):
+            raise _err("repo_dirty", "仓库有未提交改动，工厂不会覆盖你的工作区",
+                       "先在仓库里 git commit 或 git stash，再重跑文档保鲜")
+        branch = str(prev.get("branch") or "")
+        gitops.checkout(repo, branch)
+        attempt["branch"] = branch
+        attempt["commit"] = str(prev.get("commit") or "")
+        attempt["base_sha"] = str(prev.get("base_sha") or "")
+        attempt["docs_from"] = _int(prev.get("attempt") or 0)
+        with self._lock:
+            ticket = self.store.load_ticket(pid, tid) or ticket
+            ticket["status"] = "implementing"
+            ticket["stage"] = DOC_FRESH_STAGE
+            self.store.save_ticket(ticket)
+
+        before = gitops.head_sha(repo, branch)
+        attempt["docs_before"] = before
+        # 给 Agent 看的是「这一轮已经改了什么」，不是全部历史
+        try:
+            code_patch = gitops.diff_patch(repo, str(attempt["base_sha"] or before))
+        except Exception:  # noqa: BLE001 - 拿不到 diff 也要让这段能跑，提示词里会说明
+            code_patch = ""
+        prompt = (self._docs_prompt(ticket, project, n, code_patch, repo)
+                  + self._attach_note(pid, tid))
+        self._save_prompt(pid, tid, n, DOC_FRESH_STAGE, prompt,
+                          project.get("agent") or "", repo)
+        result = self._agent(prompt, repo, f"factory_{tid}_{DOC_FRESH_STAGE}_{n}",
+                             agent=project.get("agent") or "")
+        attempt["agent_ok"] = bool(result.get("ok"))
+        attempt["agent_error"] = result.get("error") or ""
+        attempt["agent_output"] = str(result.get("output") or "")[:2000]
+        note = self._artifact_text(str(result.get("output") or ""))
+
+        files = gitops.changed_files(repo)
+        attempt["changes"] = files
+        doc_paths = _normalise_doc_paths(project.get("docPaths"))
+        folder = self.store.attempt_dir(pid, tid, n)
+        if not files:
+            # 没有文档需要改不算失败：但要说清为什么，别让「啥也没干」混过去
+            attempt["artifact"] = ("本轮没有文档需要更新（Agent 未改动任何文件）\n\n"
+                                   + note)[:20000]
+            self.store.write_text(folder / "docs.md", attempt["artifact"])
+            self.store.save_attempt(pid, tid, n, attempt)
+            return "passed"
+
+        check_patch = gitops.diff_worktree(repo, before)
+        ok, reason, bad = self._docs_scope_check(files, doc_paths, check_patch)
+        if not ok:
+            attempt["docs_patch"] = bad
+            attempt["blocked_reason"] = f"文档保鲜越界：{reason}"
+            attempt["artifact"] = (
+                f"{reason}\n" + "\n".join(f"- {x}" for x in bad)
+                + f"\n\n允许改的路径：{', '.join(doc_paths)}\n\n" + note
+            )[:20000]
+            self.store.write_text(folder / "docs.md", attempt["artifact"])
+            self.store.write_text(folder / "docs_scope.patch", check_patch[:400_000])
+            self.store.save_attempt(pid, tid, n, attempt)
+            return "changes_requested"
+
+        attempt["commit"] = gitops.add_all_commit(
+            repo, f"factory: docs refresh (#{tid} r{n})")
+        patch, stat = gitops.collect_changes(repo, str(attempt["base_sha"] or before))
+        self.store.write_text(folder / "docs.patch", patch[:400_000])
+        attempt["diffstat"] = stat[:2000]
+        attempt["artifact"] = (
+            f"文档保鲜提交 {str(attempt['commit'])[:7]} · {len(files)} 个文件\n"
+            + "\n".join(f"- {f}" for f in files[:40])
+            + "\n\n" + note
+        )[:20000]
+        self.store.write_text(folder / "docs.md", attempt["artifact"])
+        self.store.save_attempt(pid, tid, n, attempt)
+        return "passed"
 
     # ---------------- 人工复核（分析与设计段的闸门） ----------------
     @staticmethod
