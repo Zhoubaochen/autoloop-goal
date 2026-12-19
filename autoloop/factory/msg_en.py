@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import re
 
+# 只翻带中文的句子；纯英文/数字原样返回
+CJK = re.compile(r"[\u4e00-\u9fff]")
+
 STAGE_EN = {
     "analysis": "Analysis",
     "design": "Design",
@@ -230,7 +233,19 @@ EXACT = {
     "纳入基线": "In base branch",
     "等待中": "waiting",
     "未开工": "Not started",
-    # 首页对话框的快捷提示词（点一下就是发出去的话）
+    # 首页对话框的快捷提示词（点一下就是发出去的话）：目标 / 自动化 / 工厂 各两条
+    "目标 · 跑到哪了": "Goal · Where is it?",
+    "现在目标都有哪些，各自跑到哪了": "What goals do I have, and where is each one?",
+    "目标 · 开工一个": "Goal · Start one",
+    "把「AutoLoop 官网 UV 做到 200」这个目标开工":
+        "Start the goal \"Get AutoLoop site to 200 UV\"",
+    "自动化 · 建一条": "Automation · New rule",
+    "新建一条自动化规则：每天早上九点检查昨天的构建失败并汇总":
+        "Create an automation rule: every day at 9am check yesterday's failed builds and summarise them",
+    "自动化 · 看规则清单": "Automation · List rules",
+    "看看现在的自动化规则，标出哪些是开着的":
+        "List the current automation rules and mark which ones are enabled",    "工厂 · 建工单并开工": "Factory · New ticket and start",
+    "工厂 · 看卡在哪": "Factory · What is stuck",
     "建工单并开工": "New ticket + run",
     "给导出功能建个工单，要求能选时间范围":
         "Create a ticket for the export feature; it must let me pick a date range",

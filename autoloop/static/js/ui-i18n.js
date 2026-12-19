@@ -786,6 +786,12 @@
   /* 工厂首页快速提示词与看板碎片：英文部署里这些是动态拼出来的，补在这张表里
    */
   Object.assign(EN, {
+    '目标 · 跑到哪了': 'Goal · Where is it?',
+    '目标 · 开工一个': 'Goal · Start one',
+    '自动化 · 建一条': 'Automation · New rule',
+    '自动化 · 看规则清单': 'Automation · List rules',
+    '工厂 · 建工单并开工': 'Factory · New ticket and start',
+    '工厂 · 看卡在哪': 'Factory · What is stuck',
     '建工单并开工': 'New ticket and start',
     '看看现在卡在哪': 'What is stuck',
     '重跑卡住的单': 'Re-run stuck tickets',
