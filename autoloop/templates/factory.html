@@ -780,13 +780,16 @@ function fxbTag(t,p){
 function fxbCard(t,p){
   const look=fxbLook(t,p), tag=fxbTag(t,p);
   const cls='fxb-av'+(look.work?' work':'')+(look.idle?' idle':'');
+  // 同一列里可能是几个源来的工单，卡片上标一下来自哪个源（截图验收时也方便对）
+  const src=srcOf(t);
+  const srcBit=src?`<span class="fxb-tag">${esc(srcKindName(t))} #${esc(src.number)}</span>`:'';
   // 排队的位次已经写在标签里，右下角再放「前面几个」就是同一件事说两遍
   const right=t.status==='waiting'?'':(t.attempts?t.attempts+' '+T('轮','x'):'');
   return `<div class="fxb-tk ${look.tone}" onclick="openTicket('${esc(t.id)}')">
     <svg class="${cls}" viewBox="0 0 16 16"><use href="#fxb-${look.ico}"/></svg>
     <div style="min-width:0;flex:1">
       <div class="fxb-tt">${esc(t.title)}</div>
-      <div class="fxb-tags"><span class="fxb-tag ${look.tone==='run'||look.tone==='gate'||look.tone==='bad'||look.tone==='ok'?look.tone:''}">${esc(tag.txt)}</span><span class="fxb-id">${esc(t.id)}</span></div>
+      <div class="fxb-tags"><span class="fxb-tag ${look.tone==='run'||look.tone==='gate'||look.tone==='bad'||look.tone==='ok'?look.tone:''}">${esc(tag.txt)}</span><span class="fxb-id">${esc(t.id)}</span>${srcBit}</div>
       <div class="fxb-aux"><span>${esc(who(t.author))}</span><span>${esc(right)}</span></div>
     </div></div>`;
 }
