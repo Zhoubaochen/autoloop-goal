@@ -1730,10 +1730,11 @@ function openForm(rule){
   document.getElementById('f_visibility').value = (rule && rule.visibility) || 'private';
   document.getElementById('f_cron').value = w.cron || '';
   document.getElementById('f_prompt').value = (rule && rule.prompt) || '';
-  document.getElementById('f_agent').value = (rule && rule.agent) || '';
+  setAgentChoice((rule && rule.agent) || '');
   document.getElementById('f_cwd').value = (rule && rule.cwd) || (!rule ? rememberedCwd() : '');
   document.getElementById('f_agentType').value =
     (rule && (rule.agentType || rule.agent_type)) || '';
+  syncAgentFields();
   document.getElementById('f_skill').value = (rule && rule.skill) || '';
   document.getElementById('f_parallel').value = (rule && rule.parallel) || 1;
   document.getElementById('f_retry').value = (rule && rule.retry) || 0;
@@ -1873,9 +1874,57 @@ function copyCurl(){
 
 function closeForm(){
   document.getElementById('formMask').classList.remove('on');
-  const list = document.getElementById('f_attachList');
-  if(list) list.innerHTML = '';      // 下次打开重新按磁盘列，不留上一条规则的附件
+  const list = document.getElementById('f_attachList');  if(list) list.innerHTML = '';      // 下次打开重新按磁盘列，不留上一条规则的附件
   const hint = document.getElementById('f_attachHint');
   if(hint) hint.textContent = '没有附件';
 }
+
+/* ---------- 规则表单：Agent 下拉 + 按 Agent 类型显示字段 ---------- */
+let agentAdapters = {};
+const tA = function(zh, en){ return window.t ? window.t(zh, en) : zh; };
+
+async function loadAgentChoices(){
+  const sel = document.getElementById('f_agent');
+  if(!sel) return;
+  try{
+    const d = await api('/api/about');
+    agentAdapters = d.agentAdapters || {};
+    const keep = sel.value;
+    sel.innerHTML = '<option value="">' + tA('默认（第一个可用 Agent）', 'Default (first available agent)') + '</option>'
+      + (d.agents || []).map(function(n){
+          const a = agentAdapters[n];
+          const suffix = (a && a !== n) ? ' · ' + a : '';
+          return '<option value="' + esc(n) + '">' + esc(n) + esc(suffix) + '</option>';
+        }).join('');
+    if(keep) setAgentChoice(keep);
+  }catch(e){ /* 拿不到就只留「默认」，不挡着建规则 */ }
+}
+
+// 选中的 Agent 可能已经不在配置里（老规则），先补一个同名选项再选中，别把值丢掉
+function setAgentChoice(name){
+  const sel = document.getElementById('f_agent');
+  if(!sel) return;
+  if(name && !Array.prototype.some.call(sel.options, function(o){ return o.value === name; })){
+    const opt = document.createElement('option');
+    opt.value = name; opt.textContent = name + tA('（已不在配置里）', ' (not configured)');
+    sel.appendChild(opt);
+  }
+  sel.value = name || '';
+  syncAgentFields();
+}
+
+// iCode 角色只有选 icode 类型的 Agent 才有意义，其它 Agent 不显示这个字段
+function syncAgentFields(){
+  const sel = document.getElementById('f_agent');
+  const field = document.getElementById('f_agentTypeField');
+  if(!sel || !field) return;
+  const isIcode = (agentAdapters[sel.value] === 'icode');
+  field.style.display = isIcode ? '' : 'none';
+  if(!isIcode){
+    const t = document.getElementById('f_agentType');
+    if(t) t.value = '';
+  }
+}
+
+document.addEventListener('DOMContentLoaded', function(){ loadAgentChoices(); });
 

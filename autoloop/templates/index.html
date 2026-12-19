@@ -667,13 +667,15 @@ body.embed{background:#fff}
       <div class="row2">
         <div class="field">
           <label for="f_agent">Agent</label>
-          <input id="f_agent" placeholder="留空 = 第一个可用 Agent">
+          <select id="f_agent" onchange="syncAgentFields()">
+            <option value="">默认（第一个可用 Agent）</option>
+          </select>
         </div>
         <div class="field">
           <label for="f_cwd">工作目录</label>
           <input id="f_cwd" placeholder="留空 = Agent 默认目录" onchange="loadAttachments()">
         </div>
-        <div class="field">
+        <div class="field" id="f_agentTypeField" style="display:none">
           <label for="f_agentType">iCode 角色 -a</label>
           <select id="f_agentType">
             <option value="">默认（用 Agent 配置里的角色）</option>

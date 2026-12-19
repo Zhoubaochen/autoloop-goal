@@ -1512,6 +1512,9 @@ def create_app(source) -> Flask:
             "version": __version__,
             "home": str(home_dir()),
             "agents": list(getattr(source.kernel.config, "agents", {}) or {}),
+            # 规则表单的 Agent 下拉与「按类型显示字段」都靠这张表
+            "agentAdapters": {name: str((conf or {}).get("adapter") or (conf or {}).get("use") or "")
+                              for name, conf in (getattr(source.kernel.config, "agents", {}) or {}).items()},
         })
 
     # ---------------- API：运行参数 ----------------
@@ -1618,6 +1621,9 @@ def create_app(source) -> Flask:
             "version": __version__,
             "home": str(home_dir()),
             "agents": list(getattr(cfg, "agents", {}) or {}),
+            # 规则表单要按 Agent 类型决定显示哪些字段（比如只有 icode 才有 -a 角色）
+            "agentAdapters": {name: str((conf or {}).get("adapter") or (conf or {}).get("use") or "")
+                              for name, conf in (getattr(cfg, "agents", {}) or {}).items()},
             # 页面直接看得到现在有几个在跑，改并发数时心里有数
             "running": sum(1 for j in source.kernel.jobs.values()
                            if j.status == "running"),
