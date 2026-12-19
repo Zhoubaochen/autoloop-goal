@@ -393,6 +393,11 @@
           <textarea id="pRefNote" rows="3" style="margin-top:8px;width:100%"></textarea>
           <div id="pRefHint" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
         </div>
+        <label style="grid-column:1/-1;margin-top:6px" id="pDocPathsTitle"></label>
+        <div style="grid-column:1/-1">
+          <input id="pDocPaths">
+          <div id="pDocPathsHint" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
+        </div>
         <label style="grid-column:1/-1;margin-top:6px" id="pWsTitle"></label>
         <div style="grid-column:1/-1">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
@@ -462,10 +467,11 @@ const LABEL_EN={queued:'Not started',waiting:'Queued',implementing:'Running',ci_
   failed:'Interrupted',
   changes_requested:'Changes requested',ready_to_merge:'Ready to merge',merged:'Merged',blocked:'Blocked',
   held:'Paused'};
-/* 流水线五段：前两段只出文档，必须人工复核才往下走 */
+/* 流水线六段：前两段只出文档，必须人工复核才往下走；测试通过后做一轮文档保鲜 */
 const STAGES=[{k:'analysis',zh:'需求分析',en:'Analysis'},{k:'design',zh:'方案设计',en:'Design'},
-  {k:'dev',zh:'开发',en:'Build'},{k:'test',zh:'测试',en:'Test'},{k:'merge',zh:'合并',en:'Merge'}];
-const STAGE_ZH={analysis:'需求分析',design:'方案设计',dev:'开发',test:'测试',merge:'合并'};
+  {k:'dev',zh:'开发',en:'Build'},{k:'test',zh:'测试',en:'Test'},
+  {k:'docs',zh:'文档保鲜',en:'Docs'},{k:'merge',zh:'合并',en:'Merge'}];
+const STAGE_ZH={analysis:'需求分析',design:'方案设计',dev:'开发',test:'测试',docs:'文档保鲜',merge:'合并'};
 /* 这几种状态可以直接再开一轮；跑动中、待复核、已合并的只给「查看」 */
 const CANRUN=['queued','blocked','changes_requested'];
 
@@ -484,8 +490,10 @@ function paintProjForm(){
   ph('pRefPaths',T('仓内目录或文件，逗号分隔，如 docs/design, api/spec','paths inside the repo, comma separated, e.g. docs/design, api/spec'));
   ph('pRefNote',T('给 Agent 的提示：这些材料怎么用、重点看哪部分','Tell the agent how to use them'));
   txt('pRefHint',T('给了就只读这些，不全仓扫；留空由 Agent 自己判断','If set, the agent reads only these instead of scanning the repo'));
-  txt('pWsTitle',T('工程','Workspaces'));
-  txt('pWsHint',T('一个仓里多个工程时，每个工程有自己的启动命令、端口和检查；工单按工程跑','Multiple projects in one repo: each keeps its own start command, port and checks; a ticket runs against one of them'));
+  txt('pDocPathsTitle',T('文档保鲜目录（可选）','Doc freshness paths (optional)'));
+  ph('pDocPaths',T('留空默认 docs, README.md','default: docs, README.md'));
+  txt('pDocPathsHint',T('测试通过后，Agent 只允许改这些目录里的文档，外加源文件的注释；填仓内相对路径，逗号分隔','After tests pass, the agent may only touch docs under these paths plus comments in source files; repo-relative, comma separated'));
+  txt('pWsTitle',T('工程','Workspaces'));  txt('pWsHint',T('一个仓里多个工程时，每个工程有自己的启动命令、端口和检查；工单按工程跑','Multiple projects in one repo: each keeps its own start command, port and checks; a ticket runs against one of them'));
   txt('pWsScan',T('识别工程','Scan workspaces'));
 }
 paintProjForm();
@@ -2250,12 +2258,14 @@ function openProjForm(){
     $('pReview').value=p.requireReview===false?'0':'1';$('pHumanReview').value=p.requireHumanReview?'1':'0';
     $('pChecks').value=(p.checks||[]).map(c=>`${c.cmd||''}|${c.target||'退出码 0'}`).join('\n');
     $('pRefPaths').value=(p.refPaths||[]).join(', ');$('pRefNote').value=p.refNote||'';
+    $('pDocPaths').value=(p.docPaths||[]).join(', ');
     S.ws=(p.workspaces||[]).map(w=>({...w,useChecks:(w.checks||[]).length>0}));S.wsNote='';}
   else {$('pId').value='';$('pId').disabled=false;$('pName').value='';$('pRepo').value='';$('pBase').value='';
     $('pAgent').value='';
     S.srcRows=[{source:'gitee',repo:'',token:''}];
     $('pReview').value='1';$('pHumanReview').value='0';$('pChecks').value='';
     $('pRefPaths').value='';$('pRefNote').value='';
+    $('pDocPaths').value='';
     S.ws=[];}
   renderSrcRows();
   renderWsBox();
@@ -2343,6 +2353,7 @@ function saveProject(){
     issueSources:srcRows,
     requireReview:$('pReview').value==='1',requireHumanReview:$('pHumanReview').value==='1',checks,workspaces,
     refPaths:$('pRefPaths').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean),refNote:$('pRefNote').value.trim(),
+    docPaths:$('pDocPaths').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean),
     actor:S.actor};
   const editing=!!S.project;
   if(!editing)body.id=$('pId').value.trim();

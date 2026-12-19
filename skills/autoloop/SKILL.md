@@ -346,13 +346,14 @@ curl -s -X POST http://127.0.0.1:4198/api/requests/<id>/respond \
 
 目标管「做到没做到」，工厂管「把工单做成一次可合并的改动」。两边共用 Agent 协议、门禁脚本（verify.py）、evidence.json 和角色权限，工厂有自己的状态机与存储。
 
-## 3.1 五段流水线与状态
+## 3.1 六段流水线与状态
 
-`analysis → design → dev → test → merge`，前两段是文档、第三段才动代码，`merge` 由人拍板。
+`analysis → design → dev → test → docs → merge`，前两段是文档、第三段才动代码，`docs` 是测试通过后的文档保鲜，`merge` 由人拍板。
 
 - `analysis` / `design`：Agent 只读仓库，产出一份 Markdown（`attempts/<n>/analysis.md`、`design.md`），跑完停在 `awaiting_gate` 等人放行。
 - `dev`：开分支 `factory/<tid>-<n>`、让 Agent 改代码、`add_all_commit`、跑门禁、再让 Agent 复核一次。
-- `test`：不调 Agent，直接拿当前提交重跑项目门禁；过了进 `ready_to_merge`，没过打回 `dev`。
+- `test`：不调 Agent，直接拿当前提交重跑项目门禁；过了进 `docs`，没过打回 `dev`。
+- `docs`：拿本轮 diff 让 Agent 只做「文档保鲜」——只允许改 `docPaths`（项目字段，默认 `docs`、`README.md`）里的文档和源文件注释，产物 `attempts/<n>/docs.md`；文档和注释之外动了逻辑就判 `docs_scope_violation` 打回 `dev`（`docs_scope.patch` 留着核对）。没文档可改也算通过，但要在 `docs.md` 里写清理由。
 - `merge`：`git merge --no-ff`；冲突就 `merge --abort` 报错，不改工作区。
 
 工单状态：

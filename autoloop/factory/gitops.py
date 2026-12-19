@@ -174,6 +174,16 @@ def collect_changes(repo: str, base: str) -> tuple[str, str]:
     return patch, stat
 
 
+def diff_worktree(repo: str, base: str) -> str:
+    """工作区相对 base 的全部改动，含新建文件（先 stage 再 diff --cached，不动 HEAD）。
+
+    文档保鲜段要在提交前就看清 Agent 到底碰了哪些文件，`git diff base` 看不到
+    未跟踪的新文件，所以先把工作区 stage 一遍再比。
+    """
+    _out(repo, ["add", "-A"])
+    return _out(repo, ["diff", "--cached", base])
+
+
 def make_shared_copy(main_repo: str, dest: str, base: str) -> str:
     """给工厂建专用工作副本：对象库共享主仓库，不复制历史。
 
