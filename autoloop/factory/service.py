@@ -2208,12 +2208,9 @@ class FactoryService:
         if status in RUNNING_STATUS:
             raise _err("ticket_running", "这条工单正在跑，不能改内容",
                        "等本轮出结果再同步", 409)
-        if status == "merged":
-            # 已合并的单标题正文只留档，但源头负责人/状态还在变（比如 issue 被重新打开），
-            # 那两个字段是只读镜像，照样刷，不然归档单在列表里永远是「—」
-            archived = True
-        else:
-            archived = False
+        # 已合并的单也要跟着源更新：源上补了描述、改了标题，这里留档的内容就是过期的。
+        # 归档单没人再改（update_ticket 拒改），所以不用做本地改动保护。
+        archived = status == "merged"
         number = str(issue_meta["number"]).strip()
         # 用工单自己的来源同步：项目后来加/换了源，也不该把老工单串到别的源上去。
         # 先按工单记的 key 找；项目改过配置导致 key 对不上时，再按源名找第一条（老工单没 key）。
@@ -2237,14 +2234,15 @@ class FactoryService:
         local_brief = str(ticket.get("brief") or "")
         edited = ((anchor_title and local_title != anchor_title)
                   or (anchor_sha and self._sha_text(local_brief) != anchor_sha))
+        if archived:
+            edited = False          # 归档单没人能改，本地差异不算冲突
         remote_title = raw["title"] or local_title
         remote_brief = self._issue_body(raw)
         touched = []
-        if not archived:
-            if remote_title != local_title:
-                touched.append("title")
-            if remote_brief != local_brief:
-                touched.append("brief")
+        if remote_title != local_title:
+            touched.append("title")
+        if remote_brief != local_brief:
+            touched.append("brief")
         meta_patch = {
             "number": number,
             "url": raw["url"] or str(issue_meta.get("url") or ""),
@@ -2279,7 +2277,7 @@ class FactoryService:
             ticket["brief"] = remote_brief
             meta_patch["synced_title"] = remote_title[:200]
             meta_patch["synced_brief_sha"] = self._sha_text(remote_brief)
-        elif not touched and not archived:
+        elif not touched:
             meta_patch["synced_title"] = remote_title[:200]
             meta_patch["synced_brief_sha"] = self._sha_text(local_brief)
         meta_patch["synced_at"] = _now()

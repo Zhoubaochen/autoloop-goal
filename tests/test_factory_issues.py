@@ -176,21 +176,25 @@ def test_sync_updates_assignee_and_state_even_after_local_edit(svc: FactoryServi
     assert again["conflict"] is True and again["source_fields"] == []
 
 
-def test_merged_ticket_only_refreshes_source_fields(svc: FactoryService):
-    """已合并的单标题正文留档，但源头的负责人/状态还要跟着走。"""
+def test_merged_ticket_still_syncs_source_content(svc: FactoryService):
+    """已合并的单也要跟源更新：源上补了描述、改了标题，归档内容不能停在旧版。"""
     REMOTE["6"] = _issue("6", "归档单", "老单", state="closed")
     svc.import_issues("demo", ["6"], actor="local")
     ticket = svc.store.load_ticket("demo", "issue_6")
     ticket["status"] = "merged"
     svc.store.save_ticket(ticket)
-    REMOTE["6"] = _issue("6", "归档单（远程改名了）", "老单", state="closed")
+    REMOTE["6"] = _issue("6", "归档单（远程改名了）", "老单补了复现步骤", state="closed")
     REMOTE["6"]["assignee"] = {"login": "lixin"}
     result = svc.sync_issue("demo", "issue_6", actor="local")
     assert result["conflict"] is False
-    assert result["fields"] == ["assignee"]
+    assert sorted(result["fields"]) == ["assignee", "brief", "title"]
     saved = svc.get_ticket("demo", "issue_6")["ticket"]
-    assert saved["title"] == "归档单"          # 归档单的标题不动
+    assert saved["title"] == "归档单（远程改名了）"
+    assert saved["brief"] == "老单补了复现步骤"
     assert saved["assignee"] == "lixin" and saved["issueState"] == "closed"
+    # 再同步一次：源没变就该判没变化，别每次都算更新
+    again = svc.sync_issue("demo", "issue_6", actor="local")
+    assert again["skipped"] is True and again["fields"] == []
 
 
 def test_manual_ticket_assignee_is_editable(svc: FactoryService):
