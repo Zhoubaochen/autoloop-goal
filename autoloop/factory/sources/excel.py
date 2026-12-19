@@ -10,13 +10,15 @@
 | 编号 | number / id / 编号 |
 | 标题 | title / 标题 / 名称 |
 | 正文 | body / 描述 / 正文 / 内容 |
-| 状态 | state / 状态（open/closed；关闭、完成、已完成、已关闭 也算 closed） |
+| 状态 | state / status / 状态（open/closed；关闭、完成、已完成、已关闭 也算 closed） |
 | 更新时间 | updated_at / updated / 更新时间 |
 | 链接 | url / html_url / 链接 |
 | 标签 | labels / 标签（逗号或分号分隔） |
-| 负责人 | user / 负责人 / 处理人 |
+| 提单人 | user / reporter / 提出人 / 提单人 |
+| 负责人 | assignee / owner / 负责人 / 处理人 / 经办人 / 指派给 |
 
-编号为空时用行号（从 1 开始）。state 为空按 open。
+编号为空时用行号（从 1 开始）。state 为空按 open；状态列写「进行中」「待评审」这类
+中文时，open/closed 用于筛选，原文会原样进工单的「issue 状态」。
 """
 
 from __future__ import annotations
@@ -36,7 +38,8 @@ ALIASES = {
     "updated_at": ("updated_at", "updated", "更新时间", "更新日期", "修改时间"),
     "url": ("url", "html_url", "link", "链接", "地址"),
     "labels": ("labels", "tags", "标签"),
-    "user": ("user", "owner", "assignee", "负责人", "处理人"),
+    "user": ("user", "reporter", "提出人", "提单人", "owner", "负责人", "处理人"),
+    "assignee": ("assignee", "owner", "负责人", "处理人", "经办人", "指派给"),
 }
 
 CLOSED_WORDS = {"closed", "close", "done", "已关闭", "关闭", "已完成", "完成", "已解决", "已修复"}
@@ -63,7 +66,9 @@ def _state(text: str) -> str:
         return "closed"
     if raw in OPEN_WORDS:
         return "open"
-    return raw[:12]
+    # 认不出的状态（自定义流程里的「待评审」之类）按 open 算，否则在「开放」筛选里整批消失；
+    # 原文由 normalise 的 state_text 原样带出去
+    return "open"
 
 
 class ExcelSource(Source):
@@ -134,15 +139,19 @@ class ExcelSource(Source):
         items = []
         for index, row in enumerate(self._rows(ctx), start=1):
             number = _pick(row, "number", str(index))
+            state_raw = _pick(row, "state")
             items.append(normalise(self.name, {
                 "number": number,
                 "title": _pick(row, "title", f"第 {index} 行"),
                 "body": _pick(row, "body"),
-                "state": _state(_pick(row, "state")),
+                "state": _state(state_raw),
+                # 表里写「进行中」「待评审」这种就别只当 open/closed 用，原文留给工单展示
+                "state_name": state_raw,
                 "updated_at": _pick(row, "updated_at"),
                 "html_url": _pick(row, "url"),
                 "labels": [x for x in str(row.get("labels") or row.get("标签") or "").replace(";", ",").split(",") if x.strip()],
                 "user": _pick(row, "user"),
+                "assignee": _pick(row, "assignee"),
             }))
         return items
 

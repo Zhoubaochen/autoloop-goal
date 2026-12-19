@@ -27,6 +27,7 @@ from autoloop.log import error, info, warn
 from ..goal_v3.store import GoalStore
 from ..goal_v3.verifier import generate_verify_script
 from . import attach, gitops, issues, sources
+from .sources.base import person_name
 from .store import FactoryStore
 
 RUNNING_STATUS = {"implementing", "ci_running", "reviewing"}
@@ -1692,6 +1693,9 @@ class FactoryService:
             "gate": ticket.get("gate") or {},
             "stages": ticket.get("stages") or [],
             "author": ticket.get("author") or "local",
+            # 负责人 / 源头 issue 状态：issue 工单由同步写入，人工工单可手填
+            "assignee": str(ticket.get("assignee") or ""),
+            "issueState": str(ticket.get("issueState") or ""),
             "attempts": len(attempts),
             "pr": ticket.get("pr") or {},
             "ci": (last.get("ci") or {}),
@@ -1723,6 +1727,8 @@ class FactoryService:
             "number": str(issue.get("number") or "").strip(),
             "url": str(issue.get("url") or ""),
             "state": str(issue.get("state") or ""),
+            "state_text": str(issue.get("state_text") or issue.get("state") or ""),
+            "assignee": str(issue.get("assignee") or ""),
             "issue_updated_at": str(issue.get("issue_updated_at") or ""),
             "synced_at": str(issue.get("synced_at") or ""),
         }
@@ -1747,6 +1753,9 @@ class FactoryService:
             "number": number,
             "url": str(issue.get("url") or merged_issue.get("url") or "")[:300],
             "state": str(issue.get("state") or merged_issue.get("state") or "")[:12],
+            "state_text": str(issue.get("state_text") or issue.get("state")
+                               or merged_issue.get("state_text") or "")[:24],
+            "assignee": person_name(issue.get("assignee") or merged_issue.get("assignee") or "")[:120],
             "issue_updated_at": str(issue.get("updated_at") or merged_issue.get("issue_updated_at") or "")[:40],
             "synced_at": str(issue.get("synced_at") or _now())[:40],
             "synced_title": str(issue.get("synced_title") or issue.get("title") or merged_issue.get("synced_title") or "")[:200],
@@ -1797,6 +1806,8 @@ class FactoryService:
         brief = str(body.get("brief") or "").strip()[:4000]
         scope, scope_auto = self._resolve_scope(project, body.get("scope"),
                                                 f"{title} {brief}")
+        # 负责人 / issue 状态：来源同步来的两个只读字段，人工工单留空
+        src_issue = (source.get("issue") or {}) if source.get("kind") == "issue" else {}
         ticket = {
             "id": tid, "project": pid, "title": title[:200],
             "brief": brief,
@@ -1804,6 +1815,9 @@ class FactoryService:
             "status": "queued", "attempts": [], "pr": {}, "blocked": "",
             "stage": "analysis", "gate": {}, "stages": [],
             "author": actor, "human_review": {}, "merge": {}, "source": source,
+            "assignee": person_name(body.get("assignee") or src_issue.get("assignee") or "")[:120],
+            "issueState": str(body.get("issueState") or src_issue.get("state_text")
+                              or src_issue.get("state") or "").strip()[:24],
             "ownWork": bool(body.get("ownWork", False)),
             # 只改哪个工程：空 = 整个仓库；自动认出来的标 scopeAuto
             "scope": scope, "scopeAuto": scope_auto,
@@ -1840,6 +1854,12 @@ class FactoryService:
                 raise _err("ticket_has_runs", "这单已经跑过，不能再切目录",
                            "换目录等于把历史轮次留在旧地方；要隔离就新建一条工单")
             ticket["ownWork"] = bool(body.get("ownWork"))
+        # issue 工单的负责人/状态跟着源站走，手改会被下次同步覆盖，所以只让改人工单
+        manual = str((ticket.get("source") or {}).get("kind") or "") != "issue"
+        if manual and "assignee" in body:
+            ticket["assignee"] = person_name(body.get("assignee") or "")[:120]
+        if manual and "issueState" in body:
+            ticket["issueState"] = str(body.get("issueState") or "").strip()[:24]
         if "scope" in body:
             if ticket.get("attempts"):
                 raise _err("ticket_has_runs", "这单已经跑过，不能再换工程",
@@ -2161,6 +2181,8 @@ class FactoryService:
                                "number": number,
                                "url": raw["url"],
                                "state": raw["state"],
+                               "state_text": raw.get("state_text") or raw["state"],
+                               "assignee": raw.get("assignee") or "",
                                "updated_at": raw["updated_at"],
                                "synced_title": raw["title"],
                                "body_sha": self._sha_text(self._issue_body(raw)),
@@ -2187,7 +2209,11 @@ class FactoryService:
             raise _err("ticket_running", "这条工单正在跑，不能改内容",
                        "等本轮出结果再同步", 409)
         if status == "merged":
-            raise _err("ticket_merged", "已合并的工单只留档，不再同步", "要改就新建一条工单", 409)
+            # 已合并的单标题正文只留档，但源头负责人/状态还在变（比如 issue 被重新打开），
+            # 那两个字段是只读镜像，照样刷，不然归档单在列表里永远是「—」
+            archived = True
+        else:
+            archived = False
         number = str(issue_meta["number"]).strip()
         # 用工单自己的来源同步：项目后来加/换了源，也不该把老工单串到别的源上去。
         # 先按工单记的 key 找；项目改过配置导致 key 对不上时，再按源名找第一条（老工单没 key）。
@@ -2214,26 +2240,46 @@ class FactoryService:
         remote_title = raw["title"] or local_title
         remote_brief = self._issue_body(raw)
         touched = []
-        if remote_title != local_title:
-            touched.append("title")
-        if remote_brief != local_brief:
-            touched.append("brief")
+        if not archived:
+            if remote_title != local_title:
+                touched.append("title")
+            if remote_brief != local_brief:
+                touched.append("brief")
         meta_patch = {
             "number": number,
             "url": raw["url"] or str(issue_meta.get("url") or ""),
             "state": raw["state"],
+            "state_text": str(raw.get("state_text") or raw["state"])[:24],
+            "assignee": person_name(raw.get("assignee") or "")[:120],
             "issue_updated_at": raw["updated_at"],
         }
+        # 负责人 / issue 状态跟源站走，不受本地改过标题的影响：它们不在工单里编辑，
+        # 覆盖了也不会冲掉人的改动，所以不参与冲突判定。
+        src_fields = []
+        if meta_patch["assignee"] != str(ticket.get("assignee") or ""):
+            ticket["assignee"] = meta_patch["assignee"]
+            src_fields.append("assignee")
+        if meta_patch["state_text"] and meta_patch["state_text"] != str(ticket.get("issueState") or ""):
+            ticket["issueState"] = meta_patch["state_text"]
+            src_fields.append("issueState")
         if touched and edited and not force:
-            return {"ticket": ticket, "skipped": True, "conflict": True,
-                    "fields": touched, "issue": raw,
+            # 标题/正文有本地改动就不覆盖，但负责人与状态是源的字段，照样落盘
+            meta_patch["synced_at"] = _now()
+            issue_meta.update(meta_patch)
+            ticket["source"] = {"kind": "issue", "provider": own_source,
+                                "key": ctx.get("key") or own_key,
+                                "source_label": ctx.get("label") or str(source.get("source_label") or ""),
+                                "issue": issue_meta}
+            saved = self.store.save_ticket(ticket)
+            return {"ticket": saved, "skipped": True, "conflict": True,
+                    "fields": touched, "source_fields": src_fields, "issue": raw,
                     "message": "工单标题或说明被本地改过，没有覆盖"}
         if touched and (force or not edited):
             ticket["title"] = remote_title[:200]
             ticket["brief"] = remote_brief
             meta_patch["synced_title"] = remote_title[:200]
             meta_patch["synced_brief_sha"] = self._sha_text(remote_brief)
-        elif not touched:
+        elif not touched and not archived:
             meta_patch["synced_title"] = remote_title[:200]
             meta_patch["synced_brief_sha"] = self._sha_text(local_brief)
         meta_patch["synced_at"] = _now()
@@ -2242,14 +2288,15 @@ class FactoryService:
                             "key": ctx.get("key") or own_key,
                             "source_label": ctx.get("label") or str(source.get("source_label") or ""),
                             "issue": issue_meta}
-        if touched:
+        changed = touched + src_fields
+        if changed:
             ticket["updated_at"] = _now()
         saved = self.store.save_ticket(ticket)
-        if touched:
+        if changed:
             info("factory", "同步 issue", project=pid, ticket=tid, number=number,
-                 fields=",".join(touched), actor=actor)
-        return {"ticket": saved, "conflict": False, "skipped": not touched,
-                "fields": touched, "issue": raw}
+                 fields=",".join(changed), actor=actor)
+        return {"ticket": saved, "conflict": False, "skipped": not changed,
+                "fields": changed, "issue": raw}
 
     def sync_all_issues(self, pid: str, force: bool = False, actor: str = "local",
                         source: str = "", key: str = "") -> dict:

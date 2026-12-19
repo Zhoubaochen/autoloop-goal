@@ -46,6 +46,9 @@
 .fx-run:hover{border-color:var(--ink)}
 .fx-tmain{font-size:13.5px;font-weight:500}
 .fx-tid{display:block;margin-top:2px;font-size:12px;color:var(--muted);font-family:"Fragment Mono",monospace}
+/* 负责人可能是一长串人名：不换行，靠列宽和 title 兜住 */
+.fx-table td.own{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fx-dim{color:var(--muted)}
 .fx-src{font:11.5px "Fragment Mono",monospace;color:var(--muted);white-space:nowrap}
 .fx-src.issue{color:var(--blue-deep)}
 .fx-iss{padding:0;overflow-x:hidden}
@@ -57,6 +60,8 @@
 .fx-iss .t{min-width:0}
 .fx-iss .t b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fx-iss .t .m{display:block;margin-top:3px;font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-iss .t .m .fx-tag{margin-right:6px;vertical-align:1px}
+.fx-iss .fi-own{color:var(--ink);margin-right:8px}
 .fx-iss .r{display:flex;justify-content:flex-end;padding-top:1px}
 .fx-iss .box{width:16px;height:16px;border:1px solid var(--line-strong);border-radius:3px;background:#fff;display:flex;align-items:center;justify-content:center;color:transparent;font-size:11px;line-height:1}
 .fx-iss .box svg{display:block}
@@ -809,11 +814,15 @@ function renderDash(){
     </div>
   </div>
   ${flow?fxbDefs()+renderBoard(rows,p,S.metrics):`<div class="fx-card">${rows.length?`<table class="fx-table">
-    <tr><th style="width:34%">${T('工单','Ticket')}</th><th>${T('作者','Author')}</th><th>${T('状态','Status')}</th>
+    <tr><th style="width:28%">${T('工单','Ticket')}</th><th style="width:9%">${T('作者','Author')}</th>
+      <th style="width:11%">${T('负责人','Owner')}</th><th style="width:11%">${T('issue 状态','Issue state')}</th>
+      <th>${T('状态','Status')}</th>
       <th>${T('改动','Changes')}</th><th>${T('尝试','Attempts')}</th><th style="width:88px">${T('操作','Action')}</th></tr>
     ${rows.map(t=>`<tr class="click" onclick="openTicket('${esc(t.id)}')">
       <td><span class="fx-tmain">${esc(t.title)}</span><span class="fx-tid">${esc(t.id)}<span style="margin:0 6px">·</span>${srcTag(t)}</span></td>
       <td>${esc(who(t.author))}</td>
+      <td class="${assigneeOf(t)?'own':'fx-dim'}" title="${esc(assigneeOf(t))}">${assigneeOf(t)?esc(assigneeOf(t)):'—'}</td>
+      <td>${stateTextOf(t)?`<span class="fx-tag ${stateToneOf(t)}">${esc(stateTextOf(t))}</span>`:'<span class="fx-dim">—</span>'}</td>
       <td><span class="fx-tag ${statusOf(t,p).c}">${statusOf(t,p).t}</span></td>
       <td style="font-family:'Fragment Mono',monospace;color:var(--muted)">${t.pr&&t.pr.files?t.pr.files+' '+T('文件','files'):'—'}</td>
       <td>${t.attempts?t.attempts+' '+T('次','x'):'—'}</td>
@@ -1732,6 +1741,32 @@ function srcKindName(t){
   const p=String(s.provider||'gitee');
   return {gitee:'Gitee',github:'GitHub',excel:T('本地表格','Local sheet')}[p]||p;
 }
+/* 负责人：issue 工单由同步写入，人工工单可手填；没有就留空由调用方决定显示什么 */
+function assigneeOf(t){
+  const s=srcOf(t)||{};
+  return String((t&&t.assignee)||s.assignee||'').trim();
+}
+/* 源头 issue 的原始状态：Gitee 有 progressing/rejected，表格里可能是「待评审」这种中文 */
+const STATE_WORDS={
+  open:['开放','Open'],opened:['开放','Open'],new:['新建','New'],
+  progressing:['处理中','In progress'],
+  closed:['已关闭','Closed'],close:['已关闭','Closed'],
+  rejected:['已拒绝','Rejected'],merged:['已合并','Merged'],draft:['草稿','Draft'],
+  accepted:['已接受','Accepted'],done:['已完成','Done']
+};
+function stateTextOf(t){
+  const s=srcOf(t)||{};
+  const raw=String((t&&t.issueState)||s.state_text||s.state||'').trim();
+  if(!raw)return '';
+  const w=STATE_WORDS[raw.toLowerCase()];
+  return w?T(w[0],w[1]):raw;
+}
+function stateToneOf(t){
+  const raw=String(((srcOf(t)||{}).state)||'').toLowerCase();
+  if(['closed','rejected','merged','accepted','done'].includes(raw))return 'green';
+  if(raw&&raw!=='open')return 'amber';
+  return '';
+}
 function srcTag(t){
   const s=srcOf(t);
   if(!s)return `<span class="fx-src">${T('人工','Manual')}</span>`;
@@ -1741,9 +1776,10 @@ function issueLine(t){
   const s=srcOf(t);
   if(!s)return `<span>· ${T('人工添加','Manual')}</span>`;
   const link=s.url?`<a href="${esc(s.url)}" target="_blank" rel="noopener">#${s.number}</a>`:`#${s.number}`;
-  const st=s.state==='open'?T('开放','open'):(s.state?T('已关闭','closed'):'');
+  const st=stateTextOf(t);
+  const owner=assigneeOf(t);
   const at=s.synced_at?` · ${T('同步于','synced')} ${fmt(s.synced_at).slice(5)}`:'';
-  return `<span>· ${esc(srcKindName(t))} ${link}${st?' · '+st:''}${at}</span>`;
+  return `<span>· ${esc(srcKindName(t))} ${link}${st?' · '+esc(st):''}${owner?' · '+T('负责人 ','owner ')+esc(owner):''}${at}</span>`;
 }
 function openIssueSheet(){
   rememberFocus();
@@ -1799,9 +1835,13 @@ function renderIssueSheet(){
       const pid=pickId(x),done=!!x.ticket,on=S.issuePick.includes(pid);
       const first=String(x.body||'').split('\n').find(l=>l.trim())||'—';
       const tag=multi?`<span class="fx-tag">${esc(x.source_label||x.source||'')}</span>`:'';
+      const stw=STATE_WORDS[String(x.state||'').toLowerCase()];
+      const stateChip=stw?`<span class="fx-tag">${esc(T(stw[0],stw[1]))}</span>`:'';
+      const owner=String(x.assignee||'').trim();
+      const ownerChip=owner?`<span class="fi-own">${T('负责人','Owner')} ${esc(owner)}</span>`:'';
       return `<div class="row ${done?'done':''} ${on?'on':''}" data-n="${esc(pid)}" ${done?'':`onclick="toggleIssue(this.dataset.n)"`}>
         <div class="n">#${esc(String(x.number==null?'':x.number))}</div>
-        <div class="t"><b>${esc(x.title)}</b><span class="m">${tag}${esc(first.slice(0,96))}</span></div>
+        <div class="t"><b>${esc(x.title)}</b><span class="m">${tag}${stateChip}${ownerChip}${esc(first.slice(0,96))}</span></div>
         <div class="r ${done?'done':''}">${done?T('已导入','imported'):`<span class="box">${on?'<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>':''}</span>`}</div></div>`;
     }).join('')+`</div>`
     :`<div class="fx-empty">${T('这里没有 issue','No issues here')}</div>`;
@@ -1982,6 +2022,10 @@ function renderEditSheet(){
       <textarea id="eBrief" style="min-height:88px">${esc(t.brief||'')}</textarea>
       <label>${T('验收条件','Acceptance')}</label>
       <textarea id="eAc" style="min-height:66px">${esc((t.acceptance||[]).join('\n'))}</textarea>
+      <label>${T('负责人','Owner')}</label>
+      ${srcOf(t)
+        ? `<input value="${esc(assigneeOf(t)||T('未指派','Unassigned'))}" disabled title="${T('issue 工单的负责人跟着源站走，改请到 issue 上改','Owner follows the issue; change it there')}">`
+        : `<input id="eAssignee" value="${esc(assigneeOf(t))}" placeholder="${T('谁来做，可留空','Who does it; optional')}">`}
       ${((S.project||{}).workspaces||[]).length?`<label>${T('只改哪个工程','Workspace')}</label>
       <select id="eScope" ${ats?'disabled':''}>${wsOptions(t.scope||'',!!t.scopeAuto)}</select>
       ${ats?`<div style="font-size:12px;color:var(--muted)">${T('跑过就不能换工程','locked after runs')}</div>`:''}`:''}
@@ -2014,9 +2058,11 @@ function saveTicketEdit(){
   el.style.borderColor='';
   const ac=$('eAc').value.split('\n').map(s=>s.trim()).filter(Boolean);
   const btn=$('eSave');if(btn)btn.disabled=true;
+  const ownEl=$('eAssignee');
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}`,
       {method:'PATCH',body:JSON.stringify({
         title:$('eTitle').value.trim(),brief:$('eBrief').value.trim(),acceptance:ac,actor:S.actor,
+        assignee:ownEl?ownEl.value.trim():undefined,
         ownWork:!!($('eOwn')&&$('eOwn').checked),
         scope:($('eScope')?$('eScope').value:(S.detail||{}).scope||'')})})
     .then(()=>{S.sheet=false;S.errcode='';toast(T('工单已保存','Saved'));

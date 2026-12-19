@@ -102,6 +102,24 @@ def test_chinese_headers(tmp_path):
     assert items[0]["state"] == "open"
 
 
+def test_assignee_column_and_raw_state(tmp_path):
+    """负责人单独成列；状态列写中文时筛选按 open 算，原文留给工单展示。"""
+    path = _write_csv(tmp_path / "own.csv", [
+        {"编号": "A-1", "标题": "对账", "状态": "待评审", "负责人": "李欣", "提出人": "周宝臣"},
+        {"编号": "A-2", "标题": "导出", "状态": "已完成", "负责人": "", "提出人": ""},
+    ])
+    src = sources.get("excel")
+    ctx = src.resolve("", str(path))
+    items, _ = src.list_issues(ctx, state="all")
+    by_no = {x["number"]: x for x in items}
+    assert by_no["A-1"]["assignee"] == "李欣"
+    assert by_no["A-1"]["user"] == "周宝臣"
+    # 认不出的中文状态（待评审）当 open 处理，原文留在 state_text 给工单展示
+    assert by_no["A-1"]["state"] == "open" and by_no["A-1"]["state_text"] == "待评审"
+    assert by_no["A-2"]["assignee"] == ""
+    assert by_no["A-2"]["state"] == "closed" and by_no["A-2"]["state_text"] == "已完成"
+
+
 def test_xlsx_roundtrip(tmp_path):
     openpyxl = pytest.importorskip("openpyxl")
     path = tmp_path / "t.xlsx"

@@ -27,6 +27,27 @@ class IssueError(RuntimeError):
         self.hint = hint
 
 
+def person_name(value) -> str:
+    """把 assignee 的几种写法（dict / list[dict] / 字符串）统一成人名。"""
+    names: list[str] = []
+
+    def push(item) -> None:
+        if isinstance(item, dict):
+            name = str(item.get("login") or item.get("name") or item.get("username")
+                       or item.get("nickname") or "").strip()
+        else:
+            name = str(item or "").strip()
+        if name and name not in names:
+            names.append(name[:40])
+
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            push(item)
+    else:
+        push(value)
+    return ", ".join(names[:3])
+
+
 def normalise(source: str, raw: dict) -> dict:
     """远程 issue 统一成工单用得上的字段；字段名保持不变，前端不用改。"""
     raw = raw if isinstance(raw, dict) else {}
@@ -39,20 +60,28 @@ def normalise(source: str, raw: dict) -> dict:
             name = str(item or "").strip()
         if name:
             names.append(name[:24])
-    user = raw.get("user") if isinstance(raw.get("user"), dict) else {}
+    user = raw.get("user")
     number = raw.get("number")
     if number is None:
         number = raw.get("iid") or raw.get("id")
+    # 源头原始状态文字：GitHub 只有 open/closed，Gitee 还有 progressing/rejected，
+    # 本地表格写的是中文。state 仍保留归一后的值给筛选用，state_text 给人看。
+    state_text = str(raw.get("state_name") or raw.get("state") or "").strip()[:24]
     return {
         # Gitee 的编号是 IL32YO 这类字母数字串，GitHub 是整数，统一成字符串
         "number": str(number if number is not None else "").strip()[:32],
         "title": str(raw.get("title") or "").strip()[:200],
         "body": str(raw.get("body") or "").replace("\r\n", "\n").strip(),
         "state": str(raw.get("state") or "").strip().lower()[:12],
+        "state_text": state_text,
         "updated_at": str(raw.get("updated_at") or raw.get("created_at") or "").strip()[:40],
         "url": str(raw.get("html_url") or "").strip()[:300],
         "labels": names[:6],
-        "user": str(user.get("login") or user.get("name") or "").strip()[:60],
+        # 表格式来源可能直接给一列人名，不一定是 Gitee 那种 {"login": ...} 对象
+        "user": person_name(user)[:60],
+        # 负责人：Gitee 单值 assignee，GitHub 多值 assignees，表格源直接给一列
+        "assignee": person_name(raw.get("assignee") or raw.get("assignees")
+                                 or raw.get("owner") or ""),
         "comments": int(raw.get("comments") or 0),
         "source": source,
     }

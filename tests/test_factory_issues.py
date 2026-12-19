@@ -108,6 +108,8 @@ def test_import_creates_issue_ticket_and_skips_duplicate(svc: FactoryService):
                                  "source_label": "",
                                  "url": "https://gitee.com/autoloop_goal/autoloop/issues/1",
                                  "state": "open",
+                                 "state_text": "open",
+                                 "assignee": "",
                                  "issue_updated_at": "2026-12-01T10:00:00+08:00",
                                  "synced_at": summary["source"]["synced_at"]}
     assert summary["source"]["key"], "摘要要带源 key，否则列表分不清两个同类型源"
@@ -127,6 +129,75 @@ def test_letter_number_issue_imports_and_syncs(svc: FactoryService):
     pulled = svc.sync_issue("demo", tid, actor="local")
     assert pulled["conflict"] is False and pulled["fields"] == ["brief"]
     assert svc.get_ticket("demo", tid)["ticket"]["brief"] == "按钮只弹 toast（远程补充验收）"
+
+
+def test_import_carries_assignee_and_source_state(svc: FactoryService):
+    """负责人和源头状态要跟 issue 一起进工单，列表才有「谁在管、源头什么状态」。"""
+    REMOTE["3"] = {**_issue("3", "退款对账错行", "差一分钱", state="progressing"),
+                   "assignee": {"login": "lixin", "name": "李欣"}}
+    svc.import_issues("demo", [3], actor="local")
+    ticket = svc.get_ticket("demo", "issue_3")["ticket"]
+    assert ticket["assignee"] == "lixin"
+    assert ticket["issueState"] == "progressing"
+    summary = next(t for t in svc.get_project("demo")["tickets"] if t["id"] == "issue_3")
+    assert summary["assignee"] == "lixin" and summary["issueState"] == "progressing"
+    assert summary["source"]["assignee"] == "lixin"
+    assert summary["source"]["state_text"] == "progressing"
+
+
+def test_sync_reports_assignee_and_state_in_fields(svc: FactoryService):
+    """源站换了负责人、关了单：同步要认出来，第二次不再重复报。"""
+    REMOTE["5"] = _issue("5", "对账差一分", "差一分钱")
+    svc.import_issues("demo", ["5"], actor="local")
+    REMOTE["5"] = {**_issue("5", "对账差一分", "差一分钱", state="closed"),
+                   "assignee": {"login": "lixin"}}
+    first = svc.sync_issue("demo", "issue_5", actor="local")
+    assert first["conflict"] is False
+    assert sorted(first["fields"]) == ["assignee", "issueState"]
+    again = svc.sync_issue("demo", "issue_5", actor="local")
+    assert again["skipped"] is True and again["fields"] == []
+
+
+def test_sync_updates_assignee_and_state_even_after_local_edit(svc: FactoryService):
+    """负责人/状态是源的字段：本地改过标题也要跟着源走，但不许顺带覆盖本地标题。"""
+    REMOTE["4"] = {**_issue("4", "导出超时", "十万行导出就断", state="open"),
+                   "assignee": {"login": "lixin"}}
+    svc.import_issues("demo", [4], actor="local")
+    svc.update_ticket("demo", "issue_4", {"title": "导出超时（本地补充）"})
+    REMOTE["4"] = {**_issue("4", "导出超时", "十万行导出就断", state="closed"),
+                   "assignee": {"login": "wangfang"}}
+    result = svc.sync_issue("demo", "issue_4", actor="local")
+    assert result["conflict"] is True           # 标题冲突照旧拦住
+    ticket = svc.get_ticket("demo", "issue_4")["ticket"]
+    assert ticket["title"] == "导出超时（本地补充）"
+    assert ticket["assignee"] == "wangfang" and ticket["issueState"] == "closed"
+    # 再同步一次：源没变，不该再报源字段有变化
+    again = svc.sync_issue("demo", "issue_4", actor="local")
+    assert again["conflict"] is True and again["source_fields"] == []
+
+
+def test_merged_ticket_only_refreshes_source_fields(svc: FactoryService):
+    """已合并的单标题正文留档，但源头的负责人/状态还要跟着走。"""
+    REMOTE["6"] = _issue("6", "归档单", "老单", state="closed")
+    svc.import_issues("demo", ["6"], actor="local")
+    ticket = svc.store.load_ticket("demo", "issue_6")
+    ticket["status"] = "merged"
+    svc.store.save_ticket(ticket)
+    REMOTE["6"] = _issue("6", "归档单（远程改名了）", "老单", state="closed")
+    REMOTE["6"]["assignee"] = {"login": "lixin"}
+    result = svc.sync_issue("demo", "issue_6", actor="local")
+    assert result["conflict"] is False
+    assert result["fields"] == ["assignee"]
+    saved = svc.get_ticket("demo", "issue_6")["ticket"]
+    assert saved["title"] == "归档单"          # 归档单的标题不动
+    assert saved["assignee"] == "lixin" and saved["issueState"] == "closed"
+
+
+def test_manual_ticket_assignee_is_editable(svc: FactoryService):
+    ticket = svc.create_ticket("demo", {"title": "手写一条", "acceptance": ["能跑"]}, actor="local")
+    assert ticket["assignee"] == "" and ticket["issueState"] == ""
+    svc.update_ticket("demo", ticket["id"], {"assignee": "lixin"})
+    assert svc.get_ticket("demo", ticket["id"])["ticket"]["assignee"] == "lixin"
 
 
 def test_manual_ticket_has_manual_source_and_cannot_sync(svc: FactoryService):
