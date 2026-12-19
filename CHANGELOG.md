@@ -1,3 +1,11 @@
+## 未发布 — 设置入口下沉侧栏底部，右上角按钮区统一外壳
+
+- 一级菜单只留会话 / 目标 / 自动化 / 软件工厂四项，「系统参数」改为侧栏底部的齿轮入口
+  （`.rail-settings`，`href="/admin"`，仍受 `current_role == 'admin'` 约束），窄屏只留齿轮图标。
+- 顶部右上角操作区统一在 `.topbar .ops-top` 作用域内：搜索框、本地 pill、语言段、图标按钮、
+  用户块、工厂页执行人选择器统一 32px 高、8px 圆角、11–12px 字号；全局 `.btn` 不动。
+- 新增 `tests/test_sidebar_settings.py` 锁住「一级菜单没有 /admin」「底部入口指向 /admin」
+  「英文文案为 Settings」三条。
 ## 0.22.58 — 语言切换以服务端为准，界面英文全量复检
 
 - 修「切回中文左侧菜单还是英文」：语言有两套来源，服务端按 `config.json` 渲染、前端读
@@ -3518,6 +3526,7 @@ README 里明确写着「Windows 部署（v0.4.0 起支持）」。这一版把�
 - 各版本代码：本机 `agent-autoloop-py`（0.1.0）、`agent-autoloop-py-v0.4.3`（0.4.3）、`agent-autoloop-py-v0.5.1/`（内容为 0.5.2）；云端 `agent-autoloop-py/`（0.4.3）、`agent-autoloop-py-v0.5.2/`（0.5.2）。
 - 访问控制细节：`SECURITY-AUDIT-0.4.8.md` 的「〇、处理状态」表（每项修在哪个版本）+ `security.py` / `sessions.py` / `ratelimit.py` / `visits.py` 的常量。
 - 交付前回归：`bash tests/run_all.sh`（单元 + 14 项冒烟，含真等 cron 到点、真 kill -9 重启）。
+
 
 
 
