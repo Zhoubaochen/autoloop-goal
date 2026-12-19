@@ -119,6 +119,10 @@ h1,h2{font-family:"Barlow","Source Han Sans SC VF",sans-serif}
 .topbar .ops-top .lang-seg button{height:26px;border-radius:6px}
 .topbar .ops-top .btn,.topbar .ops-top .primary,.topbar .ops-top .ghost{height:32px;padding:0 12px;border-radius:8px;font-size:11px}
 .topbar .ops-top .userbox{border-radius:8px}
+/* 软件工厂页多一个「当前执行人」选择器，同样收进这套外壳 */
+.topbar .ops-top .fx-actor{height:32px;border-radius:8px;padding:0 8px}
+.topbar .ops-top .fx-actor i{border-radius:6px}
+.topbar .ops-top .fx-actor select{font-size:12px}
 .hd{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:28px 0 18px;margin:0;border-bottom:1px solid var(--line)}
 .hd h1{font-size:38px;line-height:.98;margin:0 0 8px;font-weight:600;letter-spacing:-.035em}
 .hd .sub{display:block;font-size:11px;color:var(--muted);line-height:1.6;max-width:560px}
