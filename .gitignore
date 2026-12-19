@@ -46,3 +46,4 @@ coverage.json
 _svc*
 _mock*
 _p*.json
+logs/

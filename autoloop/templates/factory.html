@@ -2289,11 +2289,11 @@ function renderSrcRows(){
       '<select data-i="'+i+'" data-k="source">'+
         '<option value="gitee">Gitee issue</option>'+
         '<option value="github">GitHub issue</option>'+
-        '<option value="excel">本地 Excel / CSV</option>'+
+        '<option value="excel">'+T('本地 Excel / CSV','Local Excel / CSV')+'</option>'+
       '</select>'+
-      '<input data-i="'+i+'" data-k="repo" placeholder="owner/repo 或仓库地址；Excel/CSV 填文件绝对路径">'+
-      '<input data-i="'+i+'" data-k="token" placeholder="令牌（可留空）">'+
-      '<input data-i="'+i+'" data-k="label" placeholder="备注名（可留空）" style="max-width:150px">'+
+      '<input data-i="'+i+'" data-k="repo" placeholder="'+T('owner/repo 或仓库地址；Excel/CSV 填文件绝对路径','owner/repo or repo URL; for Excel/CSV use the file path')+'">'+
+      '<input data-i="'+i+'" data-k="token" placeholder="'+T('令牌（可留空）','Token (optional)')+'">'+
+      '<input data-i="'+i+'" data-k="label" placeholder="'+T('备注名（可留空）','Label (optional)')+'" style="max-width:150px">'+
       '<button type="button" class="src-del" title="'+T('删掉这个源','Remove this source')+'">×</button>';
     box.appendChild(line);
     line.querySelector('select').value=row.source||'gitee';

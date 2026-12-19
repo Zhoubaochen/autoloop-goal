@@ -17,6 +17,7 @@ STAGE_EN = {
     "design": "Design",
     "dev": "Build",
     "test": "Test",
+    "docs": "Docs",
     "merge": "Merge",
 }
 

@@ -114,3 +114,12 @@ def test_diff_worktree_sees_untracked_files(tmp_path: Path):
     (repo / "docs" / "new.md").write_text("doc\n", encoding="utf-8")
     patch = diff_worktree(str(repo), "HEAD")
     assert "docs/new.md" in patch
+
+
+def test_every_stage_has_an_english_name():
+    """新增阶段必须同时给英文名：assistant 拼回复时直接按 key 取，漏了会 KeyError。"""
+    from autoloop.factory.msg_en import STAGE_EN
+
+    for stage in STAGES:
+        assert STAGE_EN.get(stage), f"{stage} 没有英文名"
+    assert STAGE_EN[DOC_FRESH_STAGE] == "Docs"

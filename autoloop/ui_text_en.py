@@ -556,3 +556,24 @@ EN.update({
     "在工单目录里手工 git merge 解掉冲突，再点同步":
         "Resolve the conflict with git merge in the ticket dir, then sync again",
 })
+
+# ── 工单源（一个项目配多个源）────────────────────────────────────────────
+EN.update({
+    "工单源": "Ticket sources",
+    "＋ 添加一个源": "+ Add a source",
+    "只改哪个工程": "Which workspace to build",
+    "默认按标题和说明自己认：认出来就只编那个工程（依赖自动先装），认不准就整仓跑。想指定就自己选。":
+        "By default it's inferred from the title and description: if it's clear, only that "
+        "workspace is built (its dependencies install first); if not, the whole repo is built. "
+        "Pick one here to force it.",
+})
+
+# ── 文档保鲜（测试通过后自动补文档）──────────────────────────────────────
+EN.update({
+    "文档保鲜": "Docs",
+    "文档保鲜目录（可选）": "Doc freshness paths (optional)",
+    "本轮没有文档需要更新（Agent 未改动任何文件）":
+        "No docs needed updating this round (the agent changed no files)",
+    "文档保鲜越界": "Doc freshness touched code",
+})
+

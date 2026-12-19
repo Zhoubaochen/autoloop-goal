@@ -106,6 +106,9 @@ def _scan_lines(port: int, pages: list[str], limit: int = 0) -> list[str]:
         kwargs = {"headless": True}
         if Path(CHROMIUM).exists():
             kwargs["executable_path"] = CHROMIUM
+        else:
+            # 没装 playwright 自带的 chromium 时借系统 Edge，别让巡检直接跑不了
+            kwargs["channel"] = os.environ.get("AL_I18N_CHANNEL", "msedge")
         browser = p.chromium.launch(**kwargs)
         page = browser.new_page(viewport={"width": 1600, "height": 1200})
         try:
