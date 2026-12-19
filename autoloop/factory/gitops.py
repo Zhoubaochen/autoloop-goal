@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 GIT_CONFIG = [
@@ -22,19 +24,47 @@ class GitError(RuntimeError):
     pass
 
 
+_REPO_LOCKS: dict[str, threading.Lock] = {}
+_REPO_LOCKS_GUARD = threading.Lock()
+
+
+def _repo_lock(repo: str) -> threading.Lock:
+    """同一个仓库的 git 命令串行跑：一轮收尾 checkout 和下一轮开工可能同时动它。"""
+    key = os.path.normcase(os.path.abspath(str(repo)))
+    with _REPO_LOCKS_GUARD:
+        lock = _REPO_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _REPO_LOCKS[key] = lock
+        return lock
+
+
+def _lock_file_busy(proc: subprocess.CompletedProcess) -> bool:
+    text = f"{proc.stderr or ''}{proc.stdout or ''}"
+    return "index.lock" in text and "File exists" in text
+
+
 def _run(repo: str, args: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     env.setdefault("GIT_TERMINAL_PROMPT", "0")
-    try:
-        return subprocess.run(
-            ["git", "-C", str(repo), *GIT_CONFIG, *args],
-            capture_output=True, text=True, timeout=timeout, env=env,
-            encoding="utf-8", errors="replace",
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise GitError(f"git {args[0]} 超时（{timeout}s）") from exc
-    except OSError as exc:
-        raise GitError(f"git 不可用：{exc}") from exc
+    with _repo_lock(repo):
+        for attempt in range(3):
+            try:
+                proc = subprocess.run(
+                    ["git", "-C", str(repo), *GIT_CONFIG, *args],
+                    capture_output=True, text=True, timeout=timeout, env=env,
+                    encoding="utf-8", errors="replace",
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise GitError(f"git {args[0]} 超时（{timeout}s）") from exc
+            except OSError as exc:
+                raise GitError(f"git 不可用：{exc}") from exc
+            # 别的进程（或上一次没收干净）留下的 index.lock：等一下再试，别直接把整轮打成 blocked
+            if proc.returncode != 0 and _lock_file_busy(proc) and attempt < 2:
+                time.sleep(0.4 * (attempt + 1))
+                continue
+            return proc
+    return proc
 
 
 def _out(repo: str, args: list[str], timeout: int = 120) -> str:

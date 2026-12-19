@@ -3488,7 +3488,14 @@ class FactoryService:
             row("running", "当前轮", "没有在跑的轮次")
 
         # 1 门禁
-        ci = last.get("ci") or {}
+        # 门禁结论只挂在跑检查的那一轮上，文档保鲜段不跑检查也没提交检查结果，
+        # 所以要回过头找最近一次真正出了门禁结论的轮次，不能只看最后一轮
+        gate_round = {}
+        for a in reversed(attempts):
+            if (a.get("ci") or {}).get("status") in {"pass", "fail", "error"}:
+                gate_round = a
+                break
+        ci = gate_round.get("ci") or {}
         if not attempts:
             row("gate", "门禁", "还没有跑过任何一轮", False, "gate_failed")
         elif ci.get("status") == "pass":
