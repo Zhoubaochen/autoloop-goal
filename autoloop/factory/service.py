@@ -2651,7 +2651,9 @@ class FactoryService:
                 status = "awaiting_gate"
             elif stage == "test":
                 if self._test_stage(pid, tid, n, project, ticket, attempt, repo, base) == "passed":
-                    status = "ready_to_merge"
+                    # 测试过了不直接进合并：先让文档保鲜段把文档补齐
+                    status = "passed"
+                    auto_next = DOC_FRESH_STAGE
                 else:
                     status = "changes_requested"
                     ticket_stage = "dev"  # 测试戳穿了实现，下一轮回开发段重做
