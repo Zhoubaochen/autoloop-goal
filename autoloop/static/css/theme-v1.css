@@ -49,10 +49,15 @@ html,body{background:var(--paper)}
 .nav{padding:7px 9px;border-radius:4px;border-left:0;color:var(--ink-2);font-size:13px;line-height:1.4}
 .nav:hover{background:var(--rail-2);color:var(--ink)}
 .nav.on{background:var(--blue-soft);border-left:0;color:var(--ink);font-weight:500}
+/* 浅色主题下的左下角设置入口：跟随菜单配色，不能沿用深色 rail 的浅灰文字 */
+.rail-settings{padding:7px 9px;border-radius:4px;color:var(--ink-2);font-size:13px}
+.rail-settings svg{width:15px;height:15px}
+.rail-settings:hover{background:var(--rail-2);color:var(--ink)}
+.rail-settings.on{background:var(--blue-soft);color:var(--ink);font-weight:500}
 .badge{min-width:18px;height:18px;border-radius:4px;background:var(--surface-2);color:var(--muted);
   font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;border:1px solid var(--line)}
 .badge.warn,.badge.blue{background:var(--blue);border-color:var(--blue);color:#fff}
-.rail-runtime{margin-top:auto;padding:14px 8px 0;border-top:1px solid var(--line);
+.rail-runtime{padding:14px 8px 0;border-top:1px solid var(--line);
   font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--faint);line-height:1.9}
 .rail-runtime:before{content:"运行状态";font-size:12px;color:var(--faint);letter-spacing:0;margin-bottom:4px}
 .rail-live{font-size:11px;color:var(--ink-2)}

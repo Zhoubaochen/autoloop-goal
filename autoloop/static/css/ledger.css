@@ -118,7 +118,7 @@ h1,h2{font-family:"Barlow","Source Han Sans SC VF",sans-serif}
 .topbar .ops-top .lang-seg{padding:2px}
 .topbar .ops-top .lang-seg button{height:26px;border-radius:6px}
 .topbar .ops-top .btn,.topbar .ops-top .primary,.topbar .ops-top .ghost{height:32px;padding:0 12px;border-radius:8px;font-size:11px}
-.topbar .ops-top .userbox{border-radius:8px}
+.topbar .ops-top .userbox{border-radius:8px;height:32px}
 /* 软件工厂页多一个「当前执行人」选择器，同样收进这套外壳 */
 .topbar .ops-top .fx-actor{height:32px;border-radius:8px;padding:0 8px}
 .topbar .ops-top .fx-actor i{border-radius:6px}
