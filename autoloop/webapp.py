@@ -187,15 +187,35 @@ def _rule_visible_to(rule: dict, role: str) -> bool:
     return role == "admin" or _rule_visibility(rule) == "public"
 
 
+def _is_en() -> bool:
+    """当前界面语言是不是英文；取不到就当中文。"""
+    try:
+        return str(i18n.get_language()).lower().startswith("en")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _login_page(next_path: str, err: str) -> str:
     """没口令就只看得到这一页：不暴露任务内容，也不暴露口令本身。"""
     import html as _h
     nxt = _h.escape(safe_next(next_path), quote=True)
     msg = f'<p class="err">{_h.escape(err)}</p>' if err else ""
+    en = _is_en()
+    if en:
+        hint = ('config.json only keeps a hash of the token '
+                '(<code>hub.accessTokenHash</code>); the plaintext was printed once when it was '
+                'created. To reset it: <code>python -m autoloop key token</code>.<br>'
+                'If you were given an invite link, just open it — no need to type anything here. '
+                'Single-use links last 5 minutes; multi-use links can be reused for 30 minutes.')
+    else:
+        hint = ('口令在 config.json 里只有哈希（<code>hub.accessTokenHash</code>），'
+                '明文只在生成时打印过一次；忘了就重设：<code>python -m autoloop key token</code>。<br>'
+                '拿到的是「邀请链接」就直接点开，不用在这里输入；单人链接 5 分钟有效、只能用一次，'
+                '多人链接 30 分钟内可反复用。')
     return f"""<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
+<html lang="{'en' if en else 'zh-CN'}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>agent-autoloop · 需要口令</title>
+<title>{'agent-autoloop · Access token required' if en else 'agent-autoloop · 需要口令'}</title>
 <style>
   body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
     background:#f1f5f9;font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
@@ -214,17 +234,14 @@ def _login_page(next_path: str, err: str) -> str:
 </style></head>
 <body><div class="box">
   <h1>agent-autoloop</h1>
-  <p class="sub">这个管理台开了访问口令，输入后即可进入</p>
+  <p class="sub">{'This console is protected by an access token. Enter it to continue.' if en else '这个管理台开了访问口令，输入后即可进入'}</p>
   <form method="post" action="/login">
     <input type="hidden" name="next" value="{nxt}">
-    <input name="token" autofocus autocomplete="off" spellcheck="false" placeholder="访问口令">
-    <button type="submit">进入</button>
+    <input name="token" autofocus autocomplete="off" spellcheck="false" placeholder="{'Access token' if en else '访问口令'}">
+    <button type="submit">{'Enter' if en else '进入'}</button>
   </form>
   {msg}
-  <p class="hint">口令在 config.json 里只有哈希（<code>hub.accessTokenHash</code>），
-    明文只在生成时打印过一次；忘了就重设：<code>python -m autoloop key token</code>。<br>
-    拿到的是「邀请链接」就直接点开，不用在这里输入；单人链接 5 分钟有效、只能用一次，
-    多人链接 30 分钟内可反复用。</p>
+  <p class="hint">{hint}</p>
 </div></body></html>"""
 
 
@@ -241,9 +258,10 @@ def _login_response(body, status=200):
 
 def _deny_page() -> str:
     """临时令牌想进管理员页面时看到的提示（不是登录页，他已经登录了）。"""
-    return """<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<title>agent-autoloop · 需要主口令</title>
+    en = _is_en()
+    tpl = """<!doctype html>
+<html lang="__LANG__"><head><meta charset="utf-8">
+<title>__TITLE__</title>
 <style>
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
     background:#f1f5f9;font:14px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
@@ -255,11 +273,22 @@ def _deny_page() -> str:
   a{display:inline-block;padding:8px 16px;border-radius:8px;background:#2563eb;
     color:#fff;font-size:13px;text-decoration:none}
 </style></head><body><div class="box">
-  <h1>这一页需要主口令</h1>
-  <p>你现在用的是临时令牌，只能查看任务和回答拍板。<br>
-     要改参数、发令牌，请换用主机主口令登录。</p>
-  <a href="/">回到概览</a>
+  <h1>__H1__</h1>
+  <p>__P__</p>
+  <a href="/">__LINK__</a>
 </div></body></html>"""
+    if en:
+        vals = ("en", "agent-autoloop · Main token required", "This page needs the main token",
+                "You are signed in with a temporary token, which can only view tasks and answer prompts.<br>"
+                "To change settings or issue tokens, sign in with the main token.",
+                "Back to overview")
+    else:
+        vals = ("zh-CN", "agent-autoloop · 需要主口令", "这一页需要主口令",
+                "你现在用的是临时令牌，只能查看任务和回答拍板。<br>要改参数、发令牌，请换用主机主口令登录。",
+                "回到概览")
+    for key, val in zip(("__LANG__", "__TITLE__", "__H1__", "__P__", "__LINK__"), vals):
+        tpl = tpl.replace(key, val)
+    return tpl
 
 
 def _agent_timeout(cfg) -> int:

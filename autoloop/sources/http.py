@@ -32,17 +32,25 @@ MAX_BODY = 1 << 20
 def render_reply_page(kernel) -> str:
     """本地回复页：待拍板卡片 + 选项按钮 / 文本回答（标准库与 Flask 共用）。"""
     cards = kernel.open_cards()
-    title = "agent-autoloop · 待拍板"
+    try:
+        from .. import i18n as _i18n
+        en = str(_i18n.get_language()).lower().startswith("en")
+    except Exception:  # noqa: BLE001
+        en = False
+    title = "agent-autoloop · Waiting for your call" if en else "agent-autoloop · 待拍板"
+    reply_label = "Reply" if en else "回复"
 
     def esc(s) -> str:
         return _html_mod.escape(str(s), quote=True)
 
     items = []
     if not cards:
+        empty = ("No card is waiting for your call. All clear."
+                 if en else "没有待拍板的卡片，一切正常。")
         items.append(
             '<div style="padding:14px;color:#52606d;background:#f8fafc;'
             'border:1px dashed #cbd5e1;border-radius:8px;">'
-            '没有待拍板的卡片，一切正常。</div>')
+            + empty + '</div>')
     for c in cards:
         rows = [f'<div style="font-size:16px;font-weight:700;color:#1f2933;">'
                 f'{esc(c.get("title"))}</div>']
@@ -63,7 +71,7 @@ def render_reply_page(kernel) -> str:
         # 有选项也留一个自由输入：选项只是常见答案，用户想写别的照样能发
         # 变量先算好再拼：f-string 里套同种引号在 Python 3.11 及更早是语法错误，
         # 现网 Windows 那台的 python 版本不能假定，别在这里踩坑
-        ph = "或输入其它描述作为回复…" if opts else "输入回复内容…"
+        ph = ("Or type another answer…" if opts else "Type your answer…") if en else ("或输入其它描述作为回复…" if opts else "输入回复内容…")
         w = 300 if opts else 240
         form = (
             f'<form action="/v1/answer" method="get" '
@@ -73,16 +81,16 @@ def render_reply_page(kernel) -> str:
             f'style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;'
             f'width:{w}px;">'
             f'<button type="submit" style="margin-left:6px;padding:8px 16px;'
-            f'background:#2563eb;color:#fff;border:none;border-radius:8px;">回复</button>'
+            f'background:#2563eb;color:#fff;border:none;border-radius:8px;">{reply_label}</button>'
             f'</form>')
         if opts:
             btns.append('<div style="width:100%;margin-top:6px;font-size:12px;'
-                        'color:#64748b;">不在选项里就直接写：</div>')
+                        'color:#64748b;">' + ("None of these — just write it:" if en else "不在选项里就直接写：") + '</div>')
         btns.append(form)
         btns.append(
             f'<a href="/reply" style="margin:4px 8px 4px 0;padding:8px 16px;'
             f'background:#fff;color:#2563eb;border:1px solid #dbeafe;border-radius:8px;'
-            f'text-decoration:none;font-size:14px;">刷新</a>')
+            f'text-decoration:none;font-size:14px;">{"Refresh" if en else "刷新"}</a>')
         rows.append(f'<div style="margin-top:10px;">{"".join(btns)}</div>')
         items.append(
             '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;'
@@ -98,7 +106,7 @@ def render_reply_page(kernel) -> str:
         '</style></head><body><div class="wrap">'
         '<div style="display:flex;justify-content:space-between;align-items:center;'
         f'margin-bottom:12px;"><div style="font-size:20px;font-weight:700;">{title}</div>'
-        '<a href="/reply" style="font-size:13px;color:#2563eb;text-decoration:none;">刷新</a></div>'
+        '<a href="/reply" style="font-size:13px;color:#2563eb;text-decoration:none;">' + ("Refresh" if en else "刷新") + '</a></div>'
         + "".join(items) +
         '<script>'
         'function answer(el){'

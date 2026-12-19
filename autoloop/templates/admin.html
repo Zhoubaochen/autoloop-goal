@@ -256,14 +256,14 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
     <h2>备份与日志</h2>
     <div class="admin-actions">
       <button class="btn primary" id="btnBackup">创建备份并下载</button>
-      <button class="btn" id="btnRestoreUpload">从文件恢复</button>
+      <button class="btn" id="btnRestoreUpload">{{ 'Restore from file' if ui_lang == 'en' else '从文件恢复' }}</button>
       <input id="restoreFile" type="file" accept=".zip" hidden>
       <button class="btn" id="btnLogs">导出日志</button>
       <button class="btn" id="btnRefresh">刷新</button>
     </div>
     <div id="restoreBanner" class="admin-hint" hidden></div>
     <ul class="admin-list" id="backups"><li class="empty">正在读取…</li></ul>
-    <p class="admin-hint">备份含 config、rules、数据库（含 WAL 里的最新数据）、令牌表、目标与软件工厂数据；不含 .venv 和工厂工作副本。恢复会先自动备份当前状态，重启服务后生效。</p>
+    <p class="admin-hint">{{ 'A backup contains config, rules, the database (including the latest data in WAL), the token table, goals and factory data. It does not include .venv or factory work copies. Restoring backs up the current state first and takes effect after the service restarts.' if ui_lang == 'en' else '备份含 config、rules、数据库（含 WAL 里的最新数据）、令牌表、目标与软件工厂数据；不含 .venv 和工厂工作副本。恢复会先自动备份当前状态，重启服务后生效。' }}</p>
   </section>
 </main>
 </div>
@@ -271,6 +271,8 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const EN = {{ 'true' if ui_lang == 'en' else 'false' }};
+const T = (zh, en) => (EN ? en : zh);
 
 async function api(url, opts) {
   const res = await fetch(url, Object.assign({credentials:'same-origin',headers:{'Accept':'application/json'}}, opts||{}));
@@ -677,12 +679,14 @@ function renderBackups(list, pending) {
     const info = pending.info || {};
     const name = (pending.path || '').split(/[\\/]/).pop();
     banner.hidden = false;
-    banner.innerHTML = '已登记恢复：<b>' + esc(name) + '</b>（版本 ' + esc(info.version || '未知')
-      + '，' + esc(String(info.files || 0)) + ' 个文件）。重启服务后生效，重启前不动现有数据。'
-      + ' <button class="btn" id="btnCancelRestore" style="margin-left:8px">取消恢复</button>';
+    banner.innerHTML = T('已登记恢复：', 'Restore queued: ') + '<b>' + esc(name) + '</b>'
+      + T('（版本 ', ' (version ') + esc(info.version || T('未知', 'unknown'))
+      + '，' + esc(String(info.files || 0)) + T(' 个文件）。重启服务后生效，重启前不动现有数据。',
+        ' files). It takes effect after the service restarts; current data is untouched until then.')
+      + ' <button class="btn" id="btnCancelRestore" style="margin-left:8px">' + T('取消恢复', 'Cancel restore') + '</button>';
     const c = $('btnCancelRestore');
     if (c) c.onclick = async () => {
-      if (!confirm('取消这次待恢复？')) return;
+      if (!confirm(T('取消这次待恢复？', 'Cancel this pending restore?'))) return;
       await fetch('/api/admin/restore', { method: 'DELETE' });
       loadBackups();
     };
@@ -692,18 +696,18 @@ function renderBackups(list, pending) {
   }
 
   if (!list.length) {
-    box.innerHTML = '<li class="empty">还没有备份，点「创建备份并下载」生成一份</li>';
+    box.innerHTML = '<li class="empty">' + T('还没有备份，点「创建备份并下载」生成一份', 'No backups yet. Use "Create a backup and download" to make one.') + '</li>';
     return;
   }
   box.innerHTML = list.map((b) => {
     const bits = [];
-    if (b.version) bits.push('版本 ' + b.version);
+    if (b.version) bits.push(T('版本 ', 'version ') + b.version);
     if (b.created_at) bits.push(String(b.created_at).replace('T', ' '));
     if (b.size) bits.push((b.size / 1024).toFixed(0) + ' KB');
-    if (b.files) bits.push(b.files + ' 个文件');
-    if (b.has_db) bits.push('含数据库');
-    if (b.has_factory) bits.push('含工厂数据');
-    if (b.error) bits.push('读不出清单：' + b.error);
+    if (b.files) bits.push(b.files + T(' 个文件', ' files'));
+    if (b.has_db) bits.push(T('含数据库', 'with DB'));
+    if (b.has_factory) bits.push(T('含工厂数据', 'with factory data'));
+    if (b.error) bits.push(T('读不出清单：', 'Cannot read manifest: ') + b.error);
     return '<li><span>' + esc(b.name) + '</span><small>' + esc(bits.join(' · '))
       + '</small><span class="acts"><button class="btn" data-restore="' + esc(b.name) + '">恢复</button>'
       + '<a class="btn" href="/api/admin/backups/' + encodeURIComponent(b.name) + '">下载</a></span></li>';
@@ -719,25 +723,25 @@ async function loadBackups() {
     const d = await r.json();
     renderBackups(d.backups || [], d.pending);
   } catch (e) {
-    $('backups').innerHTML = '<li class="empty">读取失败：' + esc(e.message) + '</li>';
+    $('backups').innerHTML = '<li class="empty">' + T('读取失败：', 'Load failed: ') + esc(e.message) + '</li>';
   }
 }
 
 async function restoreFrom(name, btn) {
-  if (!confirm('用「' + name + '」覆盖当前数据？\n\n恢复不会立即执行：会登记下来，重启服务后才落地，'
-    + '落地前会自动备份当前状态。')) return;
+  if (!confirm(T('用「', 'Overwrite current data with "') + name + T('」覆盖当前数据？', '"?') + '\n\n'
+    + T('恢复不会立即执行：会登记下来，重启服务后才落地，落地前会自动备份当前状态。', 'The restore is queued and applied after the service restarts; the current state is backed up first.'))) return;
   const old = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = '登记中…'; }
+  if (btn) { btn.disabled = true; btn.textContent = T('登记中…', 'Queuing…'); }
   try {
     const fd = new FormData();
     fd.append('name', name);
     const r = await fetch('/api/admin/restore', { method: 'POST', body: fd });
     const d = await r.json();
     if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
-    alert(d.message || '已登记恢复，重启服务后生效。');
+    alert(d.message || T('已登记恢复，重启服务后生效。', 'Restore queued; it applies after the service restarts.'));
     loadBackups();
   } catch (e) {
-    alert('恢复登记失败：' + e.message);
+    alert(T('恢复登记失败：', 'Failed to queue the restore: ') + e.message);
     if (btn) { btn.disabled = false; btn.textContent = old; }
   }
 }
@@ -746,7 +750,7 @@ $('btnRestoreUpload').onclick = () => $('restoreFile').click();
 $('restoreFile').onchange = async (ev) => {
   const f = ev.target.files && ev.target.files[0];
   if (!f) return;
-  if (!confirm('用「' + f.name + '」覆盖当前数据？\n\n会先校验包，登记后重启服务生效。')) {
+  if (!confirm(T('用「', 'Overwrite current data with "') + f.name + T('」覆盖当前数据？', '"?') + '\n\n' + T('会先校验包，登记后重启服务生效。', 'The package is validated first; after it is queued, the service restarts to apply it.'))) {
     ev.target.value = '';
     return;
   }
@@ -756,9 +760,9 @@ $('restoreFile').onchange = async (ev) => {
     const r = await fetch('/api/admin/restore', { method: 'POST', body: fd });
     const d = await r.json();
     if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
-    alert(d.message || '已登记恢复，重启服务后生效。');
+    alert(d.message || T('已登记恢复，重启服务后生效。', 'Restore queued; it applies after the service restarts.'));
   } catch (e) {
-    alert('这个包不能用：' + e.message);
+    alert(T('这个包不能用：', 'This package cannot be used: ') + e.message);
   }
   ev.target.value = '';
   loadBackups();

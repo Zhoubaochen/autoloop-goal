@@ -1,4 +1,10 @@
 /* Mock 请求页：轮询 mock-agent 请求，展示请求/响应，填写响应并提交。 */
+const MOCK_EN = (() => {
+  const l = (window.__UI_LANG || (window.AutoLoopI18n && AutoLoopI18n.lang) || '');
+  return String(l).toLowerCase().startsWith('en');
+})();
+const T = (zh, en) => (MOCK_EN ? en : zh);
+
 const mockCards = new Map();
 let mockLoading = false;
 let mockTimer = null;
@@ -92,7 +98,7 @@ function mockMore(label, item) {
 function mockBlockHead(label, item, moreLabel) {
   const head = mockEl('div', 'mock-block-h');
   head.append(mockEl('div', 'mock-label', label));
-  if (item) head.append(mockMore(moreLabel || '查看完整内容', item));
+  if (item) head.append(mockMore(moreLabel || T('查看完整内容', 'View full content'), item));
   return head;
 }
 
@@ -103,7 +109,7 @@ function mockViewer() {
   modal.id = 'mockViewer';
   modal.hidden = true;
   modal.innerHTML = `<div class="mock-viewer" role="dialog" aria-modal="true" aria-labelledby="mockViewerTitle">
-    <div class="mock-viewer-h"><b id="mockViewerTitle"></b><button class="btn" type="button" id="mockViewerClose">关闭</button></div>
+    <div class="mock-viewer-h"><b id="mockViewerTitle"></b><button class="btn" type="button" id="mockViewerClose">${T('关闭', 'Close')}</button></div>
     <div class="mock-viewer-body" id="mockViewerBody"></div>
   </div>`;
   document.body.appendChild(modal);
@@ -120,7 +126,7 @@ function mockViewerSection(label, text, emptyText) {
   const section = mockEl('div', 'mock-viewer-section');
   section.append(mockEl('h4', null, label));
   const body = mockEl('div', 'mock-md mock-md-full');
-  body.innerHTML = mockMarkdown(String(text || '').trim() ? text : (emptyText || '（无内容）'));
+  body.innerHTML = mockMarkdown(String(text || '').trim() ? text : (emptyText || T('（无内容）', '(no content)')));
   section.append(body);
   return section;
 }
@@ -130,13 +136,13 @@ function mockOpenViewer(item) {
   const modal = mockViewer();
   const title = document.getElementById('mockViewerTitle');
   const body = document.getElementById('mockViewerBody');
-  title.textContent = `${item.id || '请求'} · ${item.agent || 'Code'}`;
+  title.textContent = `${item.id || T('请求', 'Request')} · ${item.agent || 'Code'}`;
   body.replaceChildren();
   body.append(mockEl('div', 'mock-viewer-meta',
     `${item.status || '—'} · session ${item.session_id || '—'} · ${item.created_at || ''}`));
-  body.append(mockViewerSection('请求内容', item.prompt, '（无请求内容）'));
+  body.append(mockViewerSection(T('请求内容', 'Request'), item.prompt, T('（无请求内容）', '(no request body)')));
   if (item.status && item.status !== 'waiting') {
-    body.append(mockViewerSection('响应内容', item.response, '（空响应）'));
+    body.append(mockViewerSection(T('响应内容', 'Response'), item.response, T('（空响应）', '(empty response)')));
   }
   modal.hidden = false;
 }
@@ -152,20 +158,20 @@ function mockCard(item) {
   card.dataset.id = item.id;
   const head = mockEl('div', 'mock-card-h');
   const rid = mockEl('span', 'mock-rid', item.id);
-  const tag = mockEl('span', 'mock-wait', '等待中');
+  const tag = mockEl('span', 'mock-wait', T('等待中', 'Waiting'));
   const meta = mockEl('span', 'mock-meta');
   head.append(rid, tag, meta);
 
-  const promptHead = mockBlockHead('请求内容', item, '查看完整请求');
+  const promptHead = mockBlockHead(T('请求内容', 'Request'), item, T('查看完整请求', 'View full request'));
   const prompt = mockEl('div', 'mock-md mock-md-prompt');
-  const respLabel = mockEl('label', 'mock-label', '响应文本（调用方会按块流式收到）');
+  const respLabel = mockEl('label', 'mock-label', T('响应文本（调用方会按块流式收到）', 'Response text (streamed to the caller in chunks)'));
   const resp = mockEl('textarea', 'resp');
-  resp.placeholder = '例如：已完成：报告写到 out.txt，p95 为 112ms。';
-  const mutLabel = mockEl('label', 'mock-label', 'mutations（可选，JSON 数组）');
+  resp.placeholder = T('例如：已完成：报告写到 out.txt，p95 为 112ms。', 'e.g. Done: report written to out.txt, p95 is 112ms.');
+  const mutLabel = mockEl('label', 'mock-label', T('mutations（可选，JSON 数组）', 'mutations (optional, JSON array)'));
   const mut = mockEl('textarea', 'mut');
   mut.placeholder = '[{"path":"out.txt","operation":"create","source":"write_file"}]';
   const actions = mockEl('div', 'mock-actions');
-  const send = mockEl('button', 'btn primary', '发送响应');
+  const send = mockEl('button', 'btn primary', T('发送响应', 'Send response'));
   const msg = mockEl('span', 'mock-msg');
   actions.append(send, msg);
   card.append(head, promptHead, prompt, respLabel, resp, mutLabel, mut, actions);
@@ -178,38 +184,38 @@ function mockCard(item) {
 
 function mockUpdateCard(card, item) {
   card._item = item;
-  mockText(card._refs.meta, `${item.agent || 'Code'} · session ${item.session_id || '—'} · 已等待 ${item.age_s}s`);
+  mockText(card._refs.meta, `${item.agent || 'Code'} · session ${item.session_id || '—'} · ${T('已等待', 'waiting')} ${item.age_s}s`);
   const promptText = String(item.prompt || '');
   if (card._promptText !== promptText) {
     card._promptText = promptText;
-    card._refs.prompt.innerHTML = mockMarkdown(promptText || '（无请求内容）');
+    card._refs.prompt.innerHTML = mockMarkdown(promptText || T('（无请求内容）', '(no request body)'));
   }
 }
 
 async function mockRespond(id, card) {
   const r = card._refs;
   if (!r.resp.value.trim()) {
-    r.msg.className = 'mock-msg err'; r.msg.textContent = '响应文本不能为空'; r.resp.focus(); return;
+    r.msg.className = 'mock-msg err'; r.msg.textContent = T('响应文本不能为空', 'Response text cannot be empty'); r.resp.focus(); return;
   }
   let mutations = [];
   const raw = r.mut.value.trim();
   if (raw) {
     try {
       mutations = JSON.parse(raw);
-      if (!Array.isArray(mutations)) throw new Error('mutations 必须是数组');
+      if (!Array.isArray(mutations)) throw new Error(T('mutations 必须是数组', 'mutations must be an array'));
     } catch (err) {
-      r.msg.className = 'mock-msg err'; r.msg.textContent = 'mutations JSON 无效：' + err.message; return;
+      r.msg.className = 'mock-msg err'; r.msg.textContent = T('mutations JSON 无效：', 'Invalid mutations JSON: ') + err.message; return;
     }
   }
   r.send.disabled = true;
-  r.msg.className = 'mock-msg'; r.msg.textContent = '发送中…';
+  r.msg.className = 'mock-msg'; r.msg.textContent = T('发送中…', 'Sending…');
   try {
     await api(`/api/mock/requests/${encodeURIComponent(id)}/respond`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: r.resp.value, mutations })
     });
-    r.msg.className = 'mock-msg ok'; r.msg.textContent = '已发送，调用方正在接收流式内容';
+    r.msg.className = 'mock-msg ok'; r.msg.textContent = T('已发送，调用方正在接收流式内容', 'Sent; the caller is receiving the stream');
     loadMockRequests();
   } catch (err) {
     r.msg.className = 'mock-msg err'; r.msg.textContent = err.message;
@@ -222,7 +228,7 @@ function mockHistoryCol(label, text, item, emptyText, moreLabel) {
   const col = mockEl('div', 'mock-history-col');
   col.append(mockBlockHead(label, item, moreLabel));
   const body = mockEl('div', 'mock-md mock-md-preview');
-  body.innerHTML = mockMarkdown(String(text || '').trim() ? text : (emptyText || '（无内容）'));
+  body.innerHTML = mockMarkdown(String(text || '').trim() ? text : (emptyText || T('（无内容）', '(no content)')));
   col.append(body);
   return col;
 }
@@ -233,13 +239,13 @@ function mockHistoryRow(item) {
   const head = mockEl('div', 'mock-card-h');
   head.append(
     mockEl('span', 'mock-rid', item.id),
-    mockEl('span', 'mock-wait', item.status === 'done' ? '已完成' : '流式中'),
+    mockEl('span', 'mock-wait', item.status === 'done' ? T('已完成', 'Done') : T('流式中', 'Streaming')),
     mockEl('span', 'mock-meta', `${item.agent || 'Code'} · session ${item.session_id || '—'}`)
   );
   const cols = mockEl('div', 'mock-history-cols');
   cols.append(
-    mockHistoryCol('请求内容', item.prompt, item, '（无请求内容）', '查看完整请求'),
-    mockHistoryCol('响应内容', item.response, item, '（空响应）', '查看完整内容')
+    mockHistoryCol(T('请求内容', 'Request'), item.prompt, item, T('（无请求内容）', '(no request body)'), T('查看完整请求', 'View full request')),
+    mockHistoryCol(T('响应内容', 'Response'), item.response, item, T('（空响应）', '(empty response)'), T('查看完整内容', 'View full content'))
   );
   row.append(head, cols);
   return row;
@@ -272,14 +278,14 @@ async function loadMockRequests() {
       nav.textContent = waiting.length;
       nav.hidden = waiting.length === 0;
     }
-    if (hint) hint.textContent = `mock-agent 已连接${waiting.length ? ` · ${waiting.length} 个待处理` : ' · 当前没有待处理请求'}`;
+    if (hint) hint.textContent = T(`mock-agent 已连接${waiting.length ? ` · ${waiting.length} 个待处理` : ' · 当前没有待处理请求'}`, `mock-agent connected${waiting.length ? ` · ${waiting.length} pending` : ' · nothing pending'}`);
 
     const historyH = document.getElementById('mockHistoryH');
     const history = document.getElementById('mockHistory');
     history.replaceChildren(...done.map(mockHistoryRow));
     historyH.hidden = done.length === 0;
   } catch (err) {
-    if (hint) hint.textContent = 'mock-agent 未连接：' + err.message;
+    if (hint) hint.textContent = T('mock-agent 未连接：', 'mock-agent not connected: ') + err.message;
     const nav = document.getElementById('navMock');
     if (nav) nav.hidden = true;
   } finally {

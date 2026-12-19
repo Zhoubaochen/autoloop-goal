@@ -430,6 +430,7 @@
 
 <div class="v3-toast" id="toast"></div>
 <script>
+const UI_EN = {{ 'true' if ui_lang == 'en' else 'false' }};
 const ROLE = {{ current_role|tojson }};
 const CAN_EDIT = ROLE === 'admin' || ROLE === 'operator';
 const CAN_APPROVE = ROLE === 'admin' || ROLE === 'reviewer';
@@ -723,15 +724,15 @@ function renderCreate(g){
       <aside class="goal-side">
         <div class="goal-contract">
           <div class="gc-head"><span>CONTRACT / <b id="gcId">G-NEW</b></span><em>DRAFT</em></div>
-          <div class="gc-title" id="gcTitle">还没有目标名称</div>
-          <div class="gc-kv"><span>OUTCOME</span><i id="gcOutcome">等待填写可核对的结果</i></div>
-          <div class="gc-kv"><span>CWD</span><i class="mono" id="gcCwd">未选择工作目录</i></div>
-          <div class="gc-kv"><span>CHECKS</span><i id="gcChecks">1 条检查</i></div>
+          <div class="gc-title" id="gcTitle">{{ "No goal name yet" if ui_lang == "en" else "还没有目标名称" }}</div>
+          <div class="gc-kv"><span>OUTCOME</span><i id="gcOutcome">{{ "Waiting for a checkable outcome" if ui_lang == "en" else "等待填写可核对的结果" }}</i></div>
+          <div class="gc-kv"><span>CWD</span><i class="mono" id="gcCwd">{{ "No working directory" if ui_lang == "en" else "未选择工作目录" }}</i></div>
+          <div class="gc-kv"><span>CHECKS</span><i id="gcChecks">{{ "1 check" if ui_lang == "en" else "1 条检查" }}</i></div>
           <div class="gc-kv"><span>交付物</span><i>执行后写入证据包</i></div>
           <div class="gc-score"><b id="gcScore">0/6</b><div><span>DEFINITION COMPLETE</span><small>保存后手动触发第一轮</small></div></div>
         </div>
         <div class="goal-checkcard">
-          <div class="gcc-head"><b>定义检查</b><span id="gccReady">2 项待补</span></div>
+          <div class="gcc-head"><b>{{ "Definition check" if ui_lang == "en" else "定义检查" }}</b><span id="gccReady">{{ "2 missing" if ui_lang == "en" else "2 项待补" }}</span></div>
           <div class="gcc-row" id="gcc1"><i></i><b>目标说明可判定</b><em>OUTCOME</em></div>
           <div class="gcc-row" id="gcc2"><i></i><b>工作目录已选择</b><em>SCOPE</em></div>
           <div class="gcc-row" id="gcc3"><i></i><b>至少一条检查</b><em>CHECKS</em></div>
@@ -759,8 +760,8 @@ function renderCreate(g){
 function syncGoalPreview(){
   if(!$('#gcTitle')) return;
   const id=($('#f-id')?.value||'').trim() || 'G-NEW';
-  const title=($('#f-title')?.value||'').trim() || '还没有目标名称';
-  const outcome=($('#f-outcome')?.value||'').trim() || '等待填写可核对的结果';
+  const title=($('#f-title')?.value||'').trim() || (UI_EN ? 'No goal name yet' : '还没有目标名称');
+  const outcome=($('#f-outcome')?.value||'').trim() || (UI_EN ? 'Waiting for a checkable outcome' : '等待填写可核对的结果');
   const cwdRaw=($('#f-cwd')?.value||'').trim();
   const cwd=cwdRaw || okrT('未选择工作目录','No working directory');
   let checks=[];
@@ -781,7 +782,7 @@ function syncGoalPreview(){
     row.classList.toggle('ok',pass[k]); row.classList.toggle('todo',!pass[k]);
   });
   const need = Math.max(0, 4-score);
-  $('#gccReady').textContent = need ? ('还差 '+need+' 项') : 'READY TO SAVE';
+  $('#gccReady').textContent = need ? ((UI_EN ? 'Missing ' : '还差 ') + need + (UI_EN ? ' item(s)' : ' 项')) : 'READY TO SAVE';
 }
 let templateCache=[];
 async function loadTemplates(){
