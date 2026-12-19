@@ -1886,12 +1886,16 @@ function syncAllIssues(){
     .then(d=>{
       // 明细留在页面上，别只给个「N 条失败」让人猜是哪条、为什么
       S.syncRows=d.results||[];S.syncCounts={updated:d.updated||0,conflict:d.conflicts||0,
-        skipped:d.skipped||0,failed:d.failed||0,total:d.total||0};
+        skipped:d.skipped||0,failed:d.failed||0,total:d.total||0,unchanged:d.unchanged||0};
       const c=S.syncCounts;
-      toast([`${c.updated} ${T('条已更新','updated')}`,
-        c.conflict?`${c.conflict} ${T('条有本地改动','local edits')}`:'',
-        c.skipped?`${c.skipped} ${T('条跳过','skipped')}`:'',
-        c.failed?`${c.failed} ${T('条失败','failed')}`:''].filter(Boolean).join(' · '));
+      // 「0 条已更新」容易被读成同步失败：分开说有变化的和已经是最新的
+      const parts=[];
+      if(c.updated)parts.push(`${c.updated} ${T('条有变化','changed')}`);
+      if(c.unchanged)parts.push(`${c.unchanged} ${T('条已是最新','up to date')}`);
+      if(c.conflict)parts.push(`${c.conflict} ${T('条有本地改动','local edits')}`);
+      if(c.skipped)parts.push(`${c.skipped} ${T('条跳过','skipped')}`);
+      if(c.failed)parts.push(`${c.failed} ${T('条失败','failed')}`);
+      toast(parts.length?parts.join(' · '):T('没有可同步的 issue 工单','No issue tickets to sync'));
       render();loadProject();})
     .catch(e=>sayErr(e));
 }
@@ -1900,6 +1904,7 @@ function syncRowsHtml(){
   const rows=S.syncRows||[];if(!rows.length)return '';
   const c=S.syncCounts||{};
   const bad=rows.filter(r=>r.outcome==='failed').length;
+  const unchanged=rows.filter(r=>r.outcome==='unchanged').length;
   const color=bad?'#D83931':((c.conflict||c.skipped)?'#9C6B1F':'#2A7A4B');
   const label={updated:T('已更新','updated'),unchanged:T('没变化','unchanged'),
     conflict:T('本地改过，没覆盖','local edits kept'),skipped:T('跳过','skipped'),
@@ -1907,7 +1912,7 @@ function syncRowsHtml(){
   return `<div class="fx-card" style="margin:12px 0;border-left:3px solid ${color}">
     <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;flex-wrap:wrap">
       <b style="color:${color}">${T('同步结果','Sync result')}</b>
-      <span style="color:var(--muted);font-size:12px">${c.total||rows.length} ${T('条 issue 工单','issue tickets')} · ${c.updated||0} ${T('更新','updated')} · ${c.conflict||0} ${T('本地改过','local edits')} · ${c.skipped||0} ${T('跳过','skipped')} · ${bad} ${T('失败','failed')}</span>
+      <span style="color:var(--muted);font-size:12px">${c.total||rows.length} ${T('条 issue 工单','issue tickets')} · ${c.updated||0} ${T('更新','updated')} · ${unchanged} ${T('没变化','unchanged')} · ${c.conflict||0} ${T('本地改过','local edits')} · ${c.skipped||0} ${T('跳过','skipped')} · ${bad} ${T('失败','failed')}</span>
       <a href="#" onclick="closeSyncRows();return false;" style="margin-left:auto;font-size:12px;color:var(--muted);text-decoration:none">${T('收起','Hide')}</a>
     </div>
     ${rows.filter(r=>r.outcome!=='updated'&&r.outcome!=='unchanged').map(r=>
@@ -1927,7 +1932,11 @@ function syncTicket(force){
         if(confirm(T('工单标题或说明被本地改过，仍用源上的覆盖？','Local edits found. Overwrite from the source?')))return syncTicket(true);
         return;
       }
-      toast(d.fields&&d.fields.length?T('已同步','Synced'):T('没有变化','No change'));
+      toast(d.fields&&d.fields.length
+        ?T('已更新','Updated')+'：'+(d.fields||[]).map(x=>({
+            title:T('标题','title'),brief:T('说明','brief'),
+            assignee:T('负责人','owner'),issueState:T('issue 状态','issue state')}[x]||x)).join('、')
+        :T('没有变化','No change'));
       loadTicket();
     })
     .catch(e=>sayErr(e));
