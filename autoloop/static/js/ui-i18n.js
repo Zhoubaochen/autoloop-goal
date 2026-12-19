@@ -11,6 +11,12 @@
   var DEFAULT_LANG = window.__UI_LANG === 'en' ? 'en' : 'zh';
   var stored = '';
   try { stored = localStorage.getItem(KEY) || ''; } catch (e) {}
+  // 服务端渲染的语言是准绳：本地记忆跟服务端不一致就丢掉，否则会出现
+  // 「菜单被前端翻成英文、正文还是服务端渲染的中文」这种半中半英。
+  if (stored && stored !== DEFAULT_LANG) {
+    stored = '';
+    try { localStorage.removeItem(KEY); } catch (e0) {}
+  }
   // ?lang=en / ?lang=zh 是深链与验收用的显式覆盖，优先级高于本地记忆
   try {
     var qs = new URLSearchParams(location.search).get('lang');
@@ -1426,15 +1432,27 @@
   function setLang(next, persist) {
     next = next === 'en' ? 'en' : 'zh';
     if (next === lang) return;
-    if (lang === 'en') restore(document.body);
-    lang = next;
-    if (persist !== false) {
-      try { localStorage.setItem(KEY, lang); } catch (e) {}
-    }
-    if (lang === 'en') translate(document.body);
-    updateSwitch();
-    setDocumentTitle();
-    document.documentElement.setAttribute('lang', lang === 'en' ? 'en' : 'zh-CN');
+    try { localStorage.setItem(KEY, next); } catch (e) {}
+    // 语言写进 config.json，再由服务端整页重渲染：这样菜单、正文、弹层一次性对齐，
+    // 不会出现「前端翻了一半、服务端那半还是另一种语言」。落盘失败就退回纯前端切换。
+    fetch('/api/ui/lang', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang: next })
+    }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (d && d.ok === false) throw new Error(d.error || 'save failed');
+        location.reload();
+      })
+      .catch(function () {
+        try { localStorage.removeItem(KEY); } catch (e2) {}
+        if (lang === 'en') restore(document.body);
+        lang = next;
+        if (lang === 'en') translate(document.body);
+        updateSwitch();
+        setDocumentTitle();
+        document.documentElement.setAttribute('lang', lang === 'en' ? 'en' : 'zh-CN');
+      });
   }
 
   window.t = function (zh, en) {

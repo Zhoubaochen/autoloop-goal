@@ -39,6 +39,17 @@ def configure(value: Any = None) -> str:
     return _language
 
 
+def set_language(value: Any, source: str = "ui") -> str:
+    """界面里手动切语言：直接改进程内状态，不再看环境变量（人点过就算数）。
+
+    调用方负责同时把选择落盘到 config.json，否则重启会回到配置里的值。
+    """
+    global _language, _source
+    _language = normalize_language(value)
+    _source = source
+    return _language
+
+
 def get_language() -> str:
     return _language
 

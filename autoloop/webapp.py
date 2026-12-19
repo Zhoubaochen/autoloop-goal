@@ -1623,6 +1623,24 @@ def create_app(source) -> Flask:
                            if j.status == "running"),
         })
 
+    @app.post("/api/ui/lang")
+    def api_ui_lang():
+        """右上角 ZH / EN：直接切进程语言并落盘，页面重载后整站一起变。
+
+        语言是服务端渲染的一部分，只靠前端替换文本会留下「菜单英文、正文中文」
+        这种混合态，所以这里一律重启一次渲染（前端拿到 ok 后 reload）。
+        """
+        body = request.get_json(silent=True) or {}
+        lang = i18n.normalize_language(body.get("lang"), default="")
+        if lang not in i18n.SUPPORTED:
+            return jsonify({"ok": False, "error": "lang 只能是 zh 或 en"}), 400
+        try:
+            save_config_value(home_dir(), "language", lang)
+        except Exception as exc:  # noqa: BLE001
+            return jsonify({"ok": False, "error": f"写入 config.json 失败：{exc}"}), 500
+        i18n.set_language(lang)
+        return jsonify({"ok": True, "lang": lang})
+
     @app.post("/api/config")
     def api_config_update():
         body = request.get_json(silent=True) or {}
