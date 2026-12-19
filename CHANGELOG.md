@@ -1,3 +1,18 @@
+## 0.22.58 — 语言切换以服务端为准，界面英文全量复检
+
+- 修「切回中文左侧菜单还是英文」：语言有两套来源，服务端按 `config.json` 渲染、前端读
+  `localStorage['autoloop.lang']`，本地记忆赢了就出现「菜单英文、正文中文」的半中半英。
+  现在右上角 ZH / EN 一律 `POST /api/ui/lang`，写 `config.json` + 切进程语言 + 整页重载；
+  启动时本地记忆与服务端渲染的语言不一致就丢弃，服务端是唯一准绳。
+- 新增 `POST /api/ui/lang`（只认 `zh`/`en`，其它返回 400 不写盘），带 3 条接口回归
+  `tests/test_ui_lang_switch.py`：落盘、页面真的变英文、非法语言拒绝。
+- 英文界面逐页复检补齐：管理端 7 个页签（含备份与日志）、目标页 6 个页签、工厂页与项目页、
+  工单详情、登录页与临时令牌拦截页、待拍板回复页、回收站，以及新建目标 / 新建项目 /
+  新建工单 / 编辑工单 / 拉取 issue 五个弹层和 mock-agent 请求面板。
+- 复查工具留在 `scripts/`：`scan_all_pages_en.py`（整页 + 逐页签）、`scan_modals_en.py`
+  （弹层与冷门路由）、`scan_admin_tabs.py`（管理端页签）、`probe_lang_switch.py`（切换实测）。
+- 版本号沿用 0.3.23 → 0.22.58 的线。
+
 ## 0.22.57 — 测试通过后加一段「文档保鲜」：Agent 按本轮 diff 同步文档和注释
 
 - 流水线从五段变六段：`analysis → design → dev → test → docs → merge`。测试通过后不再直接进合并，
