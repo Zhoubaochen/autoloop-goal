@@ -656,77 +656,8 @@ function renderProjects(){
     <div class="fx-skel fx-skel-row" style="width:70%"></div>
     <div class="fx-skel fx-skel-row" style="width:88%"></div></div>`).join('');
   $('view').innerHTML=`<div class="fx-title"><div><h1>${T('软件工厂','Software factory')}</h1></div></div>
-    ${chatCard()}
     <div class="fx-cards">${S.projects.length?cards:(S.loading.projects?skel:`<div class="fx-empty">${T('还没有项目，先建一个','No projects yet')}</div>`)}<div class="fx-pcard new" onclick="openProjForm()">+ ${T('新建项目','New project')}</div></div>`;
 }
-
-/* ---------- 首页对话框：一句话操作 ---------- */
-function chatCard(){
-  const msgs=(S.chat||[]).map(m=>{
-    const acts=m.confirm?`<div class="fx-chips" style="margin-top:8px"><button class="fx-chip" type="button" onclick="chatChip('确认删除')">${T('确认删除','Delete it')}</button><button class="fx-chip" type="button" onclick="chatChip('算了')">${T('算了','Cancel')}</button></div>`:'';
-    return `<div class="fx-msg ${m.role==='me'?'me':(m.bad?'bot bad':'bot')}"><div class="b">${esc(m.text)}</div>${acts}</div>`;
-  }).join('');
-  const chips=(S.chatChips||[]).map(c=>`<button class="fx-chip" type="button" data-t="${esc(c.text)}" onclick="chatChip(this.dataset.t)">${esc(c.label)}</button>`).join('');
-  const cur=S.chatPid||'';
-  const opts=`<option value=""${cur?'':' selected'}>${T('全部项目（按说法判断）','All projects')}</option>`+
-    (S.projects||[]).map(p=>`<option value="${esc(p.id)}"${cur===p.id?' selected':''}>${esc(p.name||p.id)}</option>`).join('');
-  const curAgent=S.chatAgent===null?(S.chatAgentDefault||''):S.chatAgent;
-  const agentOpts=(S.chatAgents||[]).map(a=>`<option value="${esc(a.id)}"${curAgent===a.id?' selected':''}>${esc(en()&&a.labelEn?a.labelEn:a.label)}</option>`).join('');
-  const intro=(S.chat||[]).length?'':`<div class="fx-msg bot"><div class="b">${T('先在上面选项目，再说一句要干什么：建单、开工、停掉、通过或退回、合并、同步 issue。','Pick a project above, then say what to do: create, run, stop, approve or reject, merge, sync issues.')}</div></div>`;
-  return `<div class="fx-card" style="margin-bottom:16px">
-    <div class="fx-ch"><h2>${T('对话操作','Ask to act')}</h2>
-      <span style="font-size:12px;color:var(--muted)">${T('一句话一次操作，回复里会说清动了哪条工单','One sentence, one action - the reply names the ticket')}</span></div>
-    <div class="fx-cb">
-      <div class="fx-msgs" id="chatMsgs">${intro}${msgs}</div>
-      <div class="fx-chips">${chips}</div>
-      <div class="fx-chat-row">
-        <select id="chatProj" title="${T('这次操作作用到哪个项目','Which project this applies to')}" onchange="chatPickProj(this.value)">${opts}</select>
-        <select id="chatAgent" title="${T('这句话交给谁来理解','Which agent understands the sentence')}" onchange="chatPickAgent(this.value)">${agentOpts}</select>
-        <input id="chatInput" placeholder="${T('比如：给导出功能建个工单，要求能选时间范围','e.g. create a ticket for exporting with a date range')}"
-          onkeydown="if(event.key==='Enter'){event.preventDefault();chatSend();}">
-        <button class="btn primary" type="button" onclick="chatSend()" ${S.chatBusy?'disabled':''}>${S.chatBusy?T('Agent 在理解…','Agent thinking…'):T('发送','Send')}</button>
-      </div>
-    </div></div>`;
-}
-function chatPickProj(pid){S.chatPid=pid||'';}
-function chatPickAgent(a){S.chatAgent=a||'';try{localStorage.setItem('autoloop.chatAgent',S.chatAgent);}catch(e){}}
-function chatChip(text){
-  const el=$('chatInput');if(el)el.value=text;
-  chatSend();
-}
-function chatSend(){
-  const el=$('chatInput');
-  const text=el?(el.value||'').trim():'';
-  if(!text||S.chatBusy)return;
-  if(el)el.value='';
-  S.chat.push({role:'me',text});
-  S.chatBusy=true;
-  const slot={role:'bot',text:T('理解中…','Thinking…')};
-  S.chat.push(slot);render();
-  // 首页也走同一个流式接口：边跑边显示，跟会话页共用一段聊天记录
-  let home='';
-  try{home=localStorage.getItem('autoloop.homechat')||'';}catch(e){}
-  let pending=false;
-  const paint=()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;render();
-    const box=$('chatMsgs');if(box)box.scrollTop=box.scrollHeight;});};
-  let got='';
-  streamAssistant({text,project:S.chatPid||'',ticket:S.tid||'',actor:S.actor,
-                   agent:(S.chatAgent===null?(S.chatAgentDefault||''):S.chatAgent),
-                   chat:home},ev=>{
-    if(ev.type==='chat'){try{localStorage.setItem('autoloop.homechat',ev.chat);}catch(e){}return;}
-    if(ev.type==='stage'){if(!got)slot.text=ev.text||slot.text;paint();return;}
-    if(ev.type==='delta'){got+=ev.text||'';slot.text=got;slot.confirm=false;paint();return;}
-    if(ev.type==='error'){slot.bad=true;slot.text=(ev.message||'request failed')+(ev.hint?'\n'+ev.hint:'');paint();return;}
-    if(ev.type==='done'){
-      slot.text=got||T('已处理','Done');
-      slot.confirm=ev._confirm===true;
-      if(ev.refresh)reloadProjects();
-      paint();
-    }
-  }).catch(e=>{slot.bad=true;slot.text=e.message+(e.hint?'\n'+e.hint:'');paint();})
-    .then(()=>{S.chatBusy=false;render();});
-}
-
 
 /* ---------- 流水线看板 ---------- */
 function fxbDefs(){
@@ -2563,3 +2494,4 @@ boot();
 </script>
 </body>
 </html>
+
