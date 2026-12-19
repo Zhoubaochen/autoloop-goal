@@ -275,7 +275,11 @@ const EN = {{ 'true' if ui_lang == 'en' else 'false' }};
 const T = (zh, en) => (EN ? en : zh);
 
 async function api(url, opts) {
-  const res = await fetch(url, Object.assign({credentials:'same-origin',headers:{'Accept':'application/json'}}, opts||{}));
+  opts = opts || {};
+  const headers = Object.assign({'Accept':'application/json'}, opts.headers || {});
+  /* 有 body 就必须声明 JSON，否则 flask 的 get_json 拿到 None，接口静默不生效 */
+  if (typeof opts.body === 'string' && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  const res = await fetch(url, Object.assign({credentials:'same-origin'}, opts, {headers}));
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.ok === false) throw new Error(body.error || ('HTTP ' + res.status));
   return body;
