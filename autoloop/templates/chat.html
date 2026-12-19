@@ -787,5 +787,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   window.send = send;
 })();
 </script>
+{# 顶栏右侧的语言开关由 ui-i18n.js 挂进 .ops-top，跟其它页面保持一致 #}
+<script src="/static/js/ui-i18n.js?v={{ version }}"></script>
+<script src="/static/js/userbox.js?v={{ version }}"></script>
 </body>
 </html>

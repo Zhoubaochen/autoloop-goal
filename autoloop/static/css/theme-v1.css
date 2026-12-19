@@ -42,9 +42,8 @@ html,body{background:var(--paper)}
   letter-spacing:0;color:var(--ink)}
 .bver{font-family:"Source Han Sans SC VF",sans-serif;font-size:11px;color:var(--faint);
   letter-spacing:0;text-transform:none;margin-top:2px}
-/* 原来这里是 8px 大写 WORKSPACE，v1 改成正常的 12px 分组标签 */
-.menu:before{content:"工作区";font-family:"Source Han Sans SC VF",sans-serif;font-size:12px;
-  color:var(--faint);letter-spacing:0;padding:0 8px;margin:6px 0 6px}
+/* 侧栏不再挂分组标题（原来这里是「工作区」/WORKSPACE），菜单直接开始 */
+.menu:before{display:none}
 .menu{gap:1px}
 .nav{padding:7px 9px;border-radius:4px;border-left:0;color:var(--ink-2);font-size:13px;line-height:1.4}
 .nav:hover{background:var(--rail-2);color:var(--ink)}
