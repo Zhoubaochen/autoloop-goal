@@ -10,7 +10,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/theme-v1.css') }}?v={{ version }}">
 {% if embed %}<style>
 body.embed .side{display:none}
-body.embed .layout{display:block}
+/* 侧栏已经藏了，别再把它的 208px 位置留着 */
+body.embed .layout{display:block;padding-left:0}
 body.embed .topbar{display:none}
 /* 嵌到系统参数里时，外层已经有标题和操作按钮，这里不要再来一层 */
 body.embed .hd{display:none}
