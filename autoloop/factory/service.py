@@ -2326,20 +2326,14 @@ class FactoryService:
             try:
                 result = self.sync_issue(pid, ticket["id"], force=force, actor=actor)
             except FactoryError as exc:
-                # 已合并的工单本来就不该再同步，这不是失败，别混进「N 条失败」里吓人
-                if exc.code == "ticket_merged":
-                    rows.append({"ticket": ticket["id"], "title": title, "key": skey, "source_label": slabel,
-                                 "outcome": "skipped", "error": "",
-                                 "conflict": False, "fields": [],
-                                 "message": exc.message or "已合并，跳过"})
-                else:
-                    rows.append({"ticket": ticket["id"], "title": title, "key": skey, "source_label": slabel,
-                                 "outcome": "failed", "error": exc.code,
-                                 "conflict": False, "fields": [],
-                                 "message": exc.message or exc.code})
+                rows.append({"ticket": ticket["id"], "title": title, "key": skey, "source_label": slabel,
+                             "outcome": "failed", "error": exc.code,
+                             "conflict": False, "fields": [],
+                             "message": exc.message or exc.code})
                 continue
             conflict = bool(result.get("conflict"))
-            fields = result.get("fields") or []
+            # 负责人/issue 状态也是源字段，算进「变了什么」里，不然只刷这两个字段的单会被报成没变化
+            fields = list(result.get("fields") or []) + list(result.get("source_fields") or [])
             if conflict:
                 outcome = "conflict"
             elif fields:
