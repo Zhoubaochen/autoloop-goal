@@ -220,17 +220,13 @@ async function loadDashboard(){
     const ans = d.answerStats || {};
     const gs = d.goalStats || {};
     const kpi = document.getElementById('dashKpi');
+    // KPI 只放数值：拆开写的成功/失败、本周/累计都已在下方图表里，重复一遍就是碎字
     if(kpi) kpi.innerHTML =
-      '<div class="kpi"><span>今日执行任务</span><b>' + (t.total || 0) + '</b>'
-        + '<em>成功 ' + (t.done || 0) + ' · 失败 ' + (t.failed || 0)
-        + ' · 运行中 ' + (sm.running || 0) + ' · 等拍板 ' + (sm.waiting || 0) + '</em></div>'
-    + '<div class="kpi"><span>今日拍板</span><b>' + (ans.today || 0) + '</b>'
-        + '<em>本周 ' + (ans.week || 0) + ' 次 · 近 ' + DASH_DAYS + ' 天 ' + (d.answerTotal || 0) + ' 次</em></div>'
-    + '<div class="kpi"><span>目标平均达成</span><b>' + (gs.avgProgress || 0) + '%</b>'
-        + '<em>' + (gs.total || 0) + ' 个目标 · 进行中 ' + (gs.active || 0) + '</em></div>'
+      '<div class="kpi"><span>今日执行任务</span><b>' + (t.total || 0) + '</b></div>'
+    + '<div class="kpi"><span>今日拍板</span><b>' + (ans.today || 0) + '</b></div>'
+    + '<div class="kpi"><span>目标平均达成</span><b>' + (gs.avgProgress || 0) + '%</b></div>'
     + '<div class="kpi' + ((gs.rejectToday || 0) ? ' warn' : '') + '"><span>今日退回</span><b>'
-        + (gs.rejectToday || 0) + '</b><em>本周 ' + (gs.rejectWeek || 0)
-        + ' 次 · 累计 ' + (gs.rejectTotal || 0) + ' 次</em></div>';
+        + (gs.rejectToday || 0) + '</b></div>';
     const trend = document.getElementById('dashTrend');
     if(trend) trend.innerHTML = dashTrendSvg(d.daily || []);
     const st = document.getElementById('dashStatus');
@@ -240,13 +236,11 @@ async function loadDashboard(){
     const an = document.getElementById('dashAnswerers');
     if(an) an.innerHTML = dashAnswerers(d);
     const ansSub = document.getElementById('dashAnswererSub');
-    if(ansSub) ansSub.textContent = '近 ' + DASH_DAYS + ' 天 · 共 ' + (d.answerTotal || 0) + ' 次';
+    if(ansSub) ansSub.textContent = '近 ' + DASH_DAYS + ' 天';
     const gp = document.getElementById('dashGoalProgress');
     if(gp) gp.innerHTML = dashGoalProgress(d.goals || []);
     const rj = document.getElementById('dashRejects');
     if(rj) rj.innerHTML = dashRejects(d.rejects || []);
-    const rjSub = document.getElementById('dashRejectSub');
-    if(rjSub) rjSub.textContent = '累计 ' + (gs.rejectTotal || 0) + ' 次';
   }catch(e){}
 }
 

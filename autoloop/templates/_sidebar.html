@@ -4,7 +4,6 @@
     <div class="brandmark" aria-hidden="true"></div>
     <div>
       <div class="bname">autoloop</div>
-      <div class="bver">Goal / Evidence Desk</div>
     </div>
   </div>
   <nav class="menu">
@@ -22,7 +21,6 @@
   <div class="rail-runtime">
     <div class="rail-live"><span><i></i>本地服务在线</span><b id="railClock">--:--</b></div>
     <div class="rail-meta">{{ version }} · {{ request.host }}</div>
-    <div class="rail-meta">evidence store · local</div>
   </div>
   <div class="rail-user">
     <div class="rail-avatar">{% if current_role == 'admin' %}管{% elif current_role == 'operator' %}执{% elif current_role == 'reviewer' %}验{% elif current_role == 'viewer' %}只{% else %}访{% endif %}</div>

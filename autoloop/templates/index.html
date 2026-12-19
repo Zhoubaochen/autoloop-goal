@@ -91,9 +91,7 @@ body.embed{background:#fff}
       </div>
       <div class="dash-grid">
         <div class="dash-card">
-          <div class="dash-h">目标达成进度
-            <span class="dash-legend">按最近一轮验收检查计算</span>
-          </div>
+          <div class="dash-h">目标达成进度</div>
           <div id="dashGoalProgress"></div>
         </div>
         <div class="dash-card">
@@ -109,9 +107,7 @@ body.embed{background:#fff}
           <div id="dashStatus"></div>
         </div>
         <div class="dash-card">
-          <div class="dash-h">按任务
-            <span class="dash-legend">成功率 = 完成 / 已结束</span>
-          </div>
+          <div class="dash-h">按任务</div>
           <div id="dashRules"></div>
         </div>
       </div>
@@ -127,14 +123,12 @@ body.embed{background:#fff}
         <button class="btn" onclick="pickImport()" title="同名任务自动跳过，不会覆盖本机已有任务">导入任务</button>
         <input type="file" id="importFile" accept=".json,application/json"
           style="display:none" onchange="doImport(this)">
-        <span class="muted" style="font-size:12px">
-          每次启动会自动备份一份到 ~/.agent-autoloop/state/backups/（留最近 30 份）
-        </span>
       </div>
       <div class="quick admin-only" style="margin-bottom:10px">
         <span class="muted" style="font-size:12px">导出对话记录</span>
-        <input type="date" id="expStart" title="起始日期（含当天）">
-        <input type="date" id="expEnd" title="结束日期（含当天）">
+        <input type="date" id="expStart" title="起始日期（含当天）" aria-label="起始日期">
+        <span class="muted" style="font-size:12px">至</span>
+        <input type="date" id="expEnd" title="结束日期（含当天）" aria-label="结束日期">
         <input id="expTitle" placeholder="标题关键词，可不填" style="width:150px">
         <button class="btn" onclick="exportConversations()">导出</button>
         <span class="muted" id="expHint" style="font-size:12px"></span>
@@ -149,7 +143,6 @@ body.embed{background:#fff}
         </select>
         <input id="ruleNameFilter" placeholder="任务名（模糊匹配）" oninput="ruleFilterChanged()">
         <span class="muted" id="ruleFilterCount" style="font-size:12px"></span>
-        <span class="muted admin-only" style="font-size:12px">按住左侧 ⋮⋮ 拖动排序，点「置顶」固定到最前面</span>
       </div>
       <div id="rulesBox"></div>
     </div>
@@ -546,14 +539,6 @@ body.embed{background:#fff}
         也可以在文件里直接改。并发数、单任务超时、日志级别、否定词、访问鉴权保存后马上生效；
         保留天数和备份份数在下一次启动时生效；提示词模板和系统提示词只影响之后新建的任务。
       </div>
-    </div>
-
-    <div class="foot" id="pageFoot">
-      <span>agent-autoloop <span class="v" id="footVer">-</span></span>
-      <span>·</span>
-      <span>数据目录 <span class="v" id="footHome">-</span></span>
-      <span>·</span>
-      <span>可用 Agent <span class="v" id="footAgents">-</span></span>
     </div>
   </main>
 </div>

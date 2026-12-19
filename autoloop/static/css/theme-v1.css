@@ -462,3 +462,26 @@ details.sub .subnote{color:var(--faint);margin-left:8px}
 /* ---------- 英文态：CSS 生成的分组标签（它们不是文本节点，词典翻不到） ---------- */
 html[lang="en"] .menu:before{content:"Workspace"}
 html[lang="en"] .rail-runtime:before{content:"Status"}
+
+/* ---------- uki 字号地板：正文 ≥13 / 辅助 ≥12 / 标签 ≥11.5，禁止 7-10px ---------- */
+:root{--fs-label:11.5px;--fs-note:12px}
+
+/* 大写 mono 小标签：这类是「标签」，下限 11.5 */
+.eyebrow,.crumb,.dash-h,.sub-h,.sect-h,.kpi span,.stat span,.dash-legend,
+.tag,.v3-tag,.badge,.chainnote,.mono,.v3-mono,.pager .muted,
+.field label,.cfg-item label,.editor label,.v3-form label,.v3-check-head,
+.admin-tabs button,.admin-sec h2,.rule-modal-note,.rule-modal .fsec,.modal-eyebrow,
+.autotab,.jtab,.autotab .cnt,.jtab-sum,.local-pill,.topbar .lang-seg button,
+.searchbox kbd,.who,.who .ucaret,.dash-range button,
+.jd-kpi span,.jd-kpi em,.dstat span,.v3-meta,.v3-goal-sub,.v3-link,
+.jd-id,.btn.sm,.gc-head em,.gc-foot,.rs-head,.rs-sub,.rs-row,.rs-empty,.rs-foot small,
+.gcc-row em,.gcc-head span,.gc-score small{font-size:var(--fs-label)!important;letter-spacing:.02em}
+
+/* 说明性文字：下限 12，但能删的已删，这里只兜底字号 */
+.fhint,.set-hint,.admin-hint,.hint,.goal-side-note,.rail-meta,.rail-user small,.bver{font-size:var(--fs-note)!important}
+
+/* 表格表头与正文 */
+thead th,table th{font-size:var(--fs-label)!important}
+.ruletable td.ops .btn{font-size:var(--fs-label)!important}
+.goalprog-meta,.reject-meta,.anspct{font-size:var(--fs-note)!important}
+.dash-card svg text,.v3-card svg text{font-size:var(--fs-label)!important}
