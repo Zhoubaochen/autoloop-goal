@@ -28,6 +28,21 @@ def _stopped(exc: BaseException) -> bool:
     """人点了「终止」：这轮要原样往上报，别被下面「Agent 没接上就退回关键词」的兜底吞掉。"""
     return type(exc).__name__ == "AgentCancelled"
 
+
+def _brief_reason(exc: BaseException) -> str:
+    """Agent 挂掉的原因只留一句人话。
+
+    底层异常里常带一整串 PATH / 环境变量，直接贴进对话就是一屏乱码；
+    这里砍掉括号里的环境细节，只留「找不到可执行文件 opencode」这种能看懂的结论。
+    """
+    s = str(exc or "").strip()
+    s = re.split(r"[（(]\s*(?:PATH|env|环境变量|which|where)\b", s, maxsplit=1)[0]
+    s = re.sub(r"\s+", " ", s).strip(" （(，,；;：:")
+    if len(s) > 40:
+        # 留前半段：一般「找不到可执行文件 xxx」「退出码 103」都在最前面
+        s = s[:40].rstrip(" （(，,；;：:") + "…"
+    return s or "原因见服务日志"
+
 # 认动作：先认动词，动作之间互不吞并（顺序就是优先级）
 _ACTS = [
     # 「有几个项目」这种问法必须先认：下面 status 的「哪些/有什么」会把它抢成查工单
@@ -745,14 +760,14 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 # 人选了个不存在的 Agent：说清楚，别悄悄退回关键词
                 raise
             hint = str(getattr(exc, "hint", "") or "").strip()
-            via = _l(f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）",
-                     f"agent unavailable ({exc}" + (f"; {hint}" if hint else "") + ")")
+            via = _l(f"Agent 没接上：{_brief_reason(exc)}",
+                     f"agent unavailable: {_brief_reason(exc)}")
         except Exception as exc:  # noqa: BLE001 - Agent 挂了不该让对话整条死掉
             if _stopped(exc):
                 raise
             hint = str(getattr(exc, "hint", "") or "").strip()
-            via = _l(f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）",
-                     f"agent unavailable ({exc}" + (f"; {hint}" if hint else "") + ")")
+            via = _l(f"Agent 没接上：{_brief_reason(exc)}",
+                     f"agent unavailable: {_brief_reason(exc)}")
     if plan:
         plan = _fix_project_id(svc, plan, raw, pid, ticket_id, actor, agent=agent,
                                history=history, emit=emit)
@@ -815,8 +830,14 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 "The round budget is gone: run as many rounds as you want, "
                 'and hit "Force stop" when you are done.'), "actions": [], "refresh": False}
         else:
+            # Agent 挂了的时候，别一口咬定「没认出你要干什么」——先说清是谁没接上，
+            # 再给两个能直接照抄的说法，让人知道下一步怎么办。
+            if via:
+                raise FactoryError("not_understood", "这句没接住",
+                                   f"{via}\n换个 Agent 再发一次，或直接说清对象，比如："
+                                   + "；".join(_EXAMPLES[:3]))
             raise FactoryError("not_understood", "这句话我没认出要做什么",
-                               (via + "\n" if via else "") + "能这么写：" + "；".join(_EXAMPLES[:4]))
+                               "能这么写：" + "；".join(_EXAMPLES[:4]))
     res = _exec(svc, act, raw, {}, pid, actor, ticket_id, scope)
     if via:
         res["reply"] += _l(f"\n（{via}，这句是按关键词认出来的）",

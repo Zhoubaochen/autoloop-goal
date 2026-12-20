@@ -47,3 +47,5 @@ _svc*
 _mock*
 _p*.json
 logs/
+
+home.path

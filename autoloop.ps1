@@ -11,17 +11,23 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
-if ($env:AGENT_AUTOLOOP_HOME) {
-  $Home_ = $env:AGENT_AUTOLOOP_HOME
-} else {
-  $Home_ = Join-Path $env:USERPROFILE ".agent-autoloop"
-  # 环境变量在新开的终端里可能还没生效：优先读脚本旁的 home.path，避免把服务指到别的数据目录
-  $HomePathFile = Join-Path $Root "home.path"
-  if (Test-Path $HomePathFile) {
-    $hp = (Get-Content $HomePathFile -Raw -Encoding UTF8).Trim()
-    if ($hp -and (Test-Path $hp)) { $Home_ = $hp }
-  }
+# 数据目录优先级：脚本旁 home.path（这台机器装在哪份数据上）> 环境变量（且目录存在）> 用户目录默认值。
+# 环境变量常被上层进程带进来一份过期路径，所以让 home.path 优先——只要这个文件在，就以它为准。
+$Home_ = $null
+$HomePathFile = Join-Path $Root "home.path"
+if (Test-Path $HomePathFile) {
+  $hp = (Get-Content $HomePathFile -Raw -Encoding UTF8).Trim()
+  if ($hp -and (Test-Path -LiteralPath $hp)) { $Home_ = $hp }
 }
+if (-not $Home_ -and $env:AGENT_AUTOLOOP_HOME -and (Test-Path -LiteralPath $env:AGENT_AUTOLOOP_HOME)) {
+  $Home_ = $env:AGENT_AUTOLOOP_HOME
+}
+if (-not $Home_) {
+  $Home_ = Join-Path $env:USERPROFILE ".agent-autoloop"
+}
+# 把定下来的目录写回环境变量：后面起的 python 进程要靠它认数据目录，
+# 否则上层带进来的一份过期路径会被子进程继承，服务跑到别的目录上。
+$env:AGENT_AUTOLOOP_HOME = $Home_
 
 $PidFile = Join-Path $Home_ "state\hub.pid"
 $LogFile = Join-Path $Home_ "hub.log"
