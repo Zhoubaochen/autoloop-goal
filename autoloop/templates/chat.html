@@ -52,13 +52,16 @@
 .ch-scroll{flex:1;min-height:0;overflow:auto;scroll-behavior:smooth}
 .ch-thread{max-width:760px;margin:0 auto;padding:22px 24px 8px;display:flex;flex-direction:column;gap:13px;min-height:100%;box-sizing:border-box}
 
-/* 消息：用户的靠右浅蓝气泡，助手的就一段文字（不套壳） */
+/* 消息：用户的靠右浅蓝气泡，助手的靠左浅灰底纹（不套壳就跟背景糊成一片） */
 .m{display:flex;flex-direction:column;gap:6px;max-width:100%}
 .m.me{align-items:flex-end}
 .m .body{font-size:14px;line-height:1.78;color:var(--ink);white-space:pre-wrap;word-break:break-word}
 .m.me .body{background:var(--blue-soft);color:var(--ink);padding:10px 14px;border-radius:14px 14px 4px 14px;
   max-width:78%;font-size:13.8px}
-.m.bot.bad .body{color:#B3231C}
+.m.bot{align-items:flex-start}
+.m.bot .body{background:#F4F5F7;color:var(--ink);padding:10px 14px;border-radius:14px 14px 14px 4px;
+  max-width:88%;font-size:13.8px}
+.m.bot.bad .body{color:#B3231C;background:#FDF3F2}
 .m .meta{font-size:11.5px;color:var(--faint);font-family:"Fragment Mono",monospace}
 .m.me .meta{text-align:right}
 /* 时间戳和耗时：看历史时一眼知道这句是什么时候问的、Agent 想了多久 */
