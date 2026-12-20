@@ -112,7 +112,7 @@
 
 /* 输入区：钉在底部 */
 .ch-composer{flex:0 0 auto;padding:10px 20px 18px;background:linear-gradient(180deg,rgba(255,255,255,0),var(--surface) 22%)}
-.ch-box{max-width:760px;margin:0 auto;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface);
+.ch-box{position:relative;max-width:760px;margin:0 auto;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface);
   box-shadow:0 2px 10px rgba(31,35,41,.05);padding:10px 10px 8px 14px;transition:border-color .15s,box-shadow .15s}
 .ch-box:focus-within{border-color:#9DBCF5;box-shadow:0 2px 14px rgba(51,112,255,.10)}
 .ch-box textarea{display:block;width:100%;border:0;outline:none;resize:none;font:inherit;font-size:14px;
@@ -131,6 +131,19 @@
 .ch-send.stop:hover{background:#8E1B16}
 .ch-send.stop svg{width:11px;height:11px}
 .ch-hint{max-width:760px;margin:8px auto 0;font-size:12px;color:var(--faint);text-align:center}
+
+/* 输入 @ 弹出的引用清单 */
+.ch-ment{position:absolute;left:8px;right:8px;bottom:calc(100% + 8px);max-height:288px;overflow:auto;display:none;
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:10px;
+  box-shadow:0 10px 28px rgba(31,35,41,.14);padding:5px;z-index:20}
+.ch-ment.on{display:block}
+.ch-ment .hd{font-size:11.5px;color:var(--faint);padding:6px 8px 3px}
+.ch-ment .it{display:flex;align-items:baseline;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;
+  font-size:13px;line-height:1.45;color:var(--ink-2)}
+.ch-ment .it.on{background:var(--surface-2);color:var(--ink)}
+.ch-ment .it .t{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-ment .it .d{flex:0 0 auto;font-size:11.5px;color:var(--faint);max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-ment .emp{padding:8px;font-size:12px;color:var(--faint)}
 
 @media (max-width:900px){
   .ch-app{grid-template-columns:1fr}
@@ -183,6 +196,7 @@
 
       <div class="ch-composer">
         <div class="ch-box">
+          <div class="ch-ment" id="mention"></div>
           <textarea id="chatInput" rows="1"
             placeholder="{{ 'Say what you want to do — create a ticket, run a goal, sync issues…' if ui_lang == 'en' else '说一句要干什么：建个工单、跑一下目标、同步 issue…' }}"></textarea>
           <div class="ch-tools">
@@ -192,7 +206,7 @@
             </button>
           </div>
         </div>
-        <div class="ch-hint">{{ 'Enter to send · Shift+Enter for a new line' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行' }}</div>
+        <div class="ch-hint">{{ 'Enter to send · Shift+Enter for a new line · @ to reference a goal, task or project' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行 · @ 引用目标 / 任务 / 项目' }}</div>
       </div>
     </section>
   </div>
@@ -651,11 +665,178 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 160) + 'px';
   }
-  input.addEventListener('input', autoGrow);
+  input.addEventListener('input', function(){ autoGrow(); updateMent(); });
+
+  // ---------- @ 引用：目标 / 任务 / 项目 / 工单 ----------
+  // 打 @ 就列类别，选类别接着列条目；选项目还能再下一层挑这个项目的工单。
+  var mentEl = document.getElementById('mention');
+  var TOK = EN ? {goal:'goals', task:'tasks', project:'projects', ticket:'tickets'}
+               : {goal:'目标', task:'任务', project:'项目', ticket:'工单'};
+  var TOK2KIND = {};
+  Object.keys(TOK).forEach(function(k){ TOK2KIND[TOK[k]] = k; });
+  var DATAKEY = {goal:'goals', task:'tasks', project:'projects'};
+  var CATS = [
+    {kind:'goal', zh:'目标', en:'Goals'},
+    {kind:'task', zh:'任务', en:'Tasks'},
+    {kind:'project', zh:'项目', en:'Projects'}
+  ];
+  var MENT = {data:null, tickets:{}, rows:[], idx:0, start:0, open:false, proj:''};
+
+  function catName(kind){
+    for (var i = 0; i < CATS.length; i++) if (CATS[i].kind === kind) return EN ? CATS[i].en : CATS[i].zh;
+    return EN ? 'Tickets' : '工单';
+  }
+  function loadMent(){
+    if (MENT.data) return Promise.resolve(MENT.data);
+    return fetch('/factory/api/chat-mentions').then(function(r){ return r.json(); })
+      .then(function(d){ MENT.data = d || {}; return MENT.data; })
+      .catch(function(){ MENT.data = {}; return MENT.data; });
+  }
+  function loadTickets(pid){
+    if (MENT.tickets[pid]) return Promise.resolve(MENT.tickets[pid]);
+    return fetch('/factory/api/chat-mentions?project=' + encodeURIComponent(pid))
+      .then(function(r){ return r.json(); })
+      .then(function(d){ MENT.tickets[pid] = (d && d.tickets) || []; return MENT.tickets[pid]; })
+      .catch(function(){ MENT.tickets[pid] = []; return []; });
+  }
+  function tokenAt(){
+    var pos = input.selectionStart;
+    if (pos !== input.selectionEnd) return null;
+    var before = input.value.slice(0, pos), m;
+    var tks = [TOK.project, EN ? 'projects' : '', TOK.ticket, EN ? 'tickets' : ''].filter(Boolean);
+    m = before.match(new RegExp('@(?:' + tks.join('|') + '):([^\\s:]+):([^\\s]*)$'));
+    if (m && TOK2KIND[m[0].split(':')[0].slice(1)] === 'project')
+      return {mode:'ticket', project:m[1], q:m[2], start:pos - m[0].length};
+    m = before.match(/@([^\s@:]+):([^\s]*)$/);
+    if (m && TOK2KIND[m[1]]) return {mode:'item', kind:TOK2KIND[m[1]], q:m[2], start:pos - m[0].length};
+    m = before.match(/@([^\s@:]*)$/);
+    if (m) return {mode:'cat', q:m[1], start:pos - m[0].length};
+    return null;
+  }
+  function showMent(rows, q, extra){
+    var ql = String(q || '').toLowerCase();
+    MENT.rows = (rows || []).filter(function(r){
+      if (!ql) return true;
+      var hay = (r.label + ' ' + (r.desc || '') + ' ' + (r.alias || '')).toLowerCase();
+      return hay.indexOf(ql) >= 0;
+    });
+    MENT.idx = 0;
+    if (extra) { MENT.proj = extra.proj || MENT.proj; } else { MENT.proj = ''; }
+    if (!MENT.rows.length) {
+      mentEl.innerHTML = '<div class="emp">' + (EN ? 'Nothing matched' : '没有匹配的') + '</div>';
+      mentEl.classList.add('on');
+      MENT.open = true;
+      return;
+    }
+    var html = '';
+    MENT.rows.forEach(function(r, i){
+      html += '<div class="it' + (i === MENT.idx ? ' on' : '') + '" data-i="' + i + '">' +
+                '<span class="t">' + esc(r.label) + '</span>' +
+                (r.desc ? '<span class="d">' + esc(r.desc) + '</span>' : '') +
+              '</div>';
+    });
+    mentEl.innerHTML = html;
+    mentEl.classList.add('on');
+    MENT.open = true;
+    var cur = mentEl.querySelector('.it.on');
+    if (cur) cur.scrollIntoView({block:'nearest'});
+  }
+  function closeMent(){
+    MENT.open = false;
+    MENT.rows = [];
+    mentEl.classList.remove('on');
+    mentEl.innerHTML = '';
+  }
+  function updateMent(){
+    var t = tokenAt();
+    if (!t) { closeMent(); return; }
+    MENT.start = t.start;
+    if (t.mode === 'ticket') {
+      loadTickets(t.project).then(function(rows){
+        var all = [{label: t.project, desc: EN ? 'reference only' : '只引用项目',
+                    text: '@' + TOK.project + ':' + t.project + ' '}];
+        rows.forEach(function(r){
+          all.push({label: r.label, desc: r.desc || r.id, text: '@' + TOK.ticket + ':' + r.id});
+        });
+        showMent(all, t.q, {proj:t.project});
+      });
+      return;
+    }
+    loadMent().then(function(d){
+      if (t.mode === 'cat') {
+        var cats = CATS.map(function(c){
+          var n = (d[DATAKEY[c.kind]] || []).length;
+          return {label: catName(c.kind), desc: n ? n + (EN ? '' : ' 个') : (EN ? 'none' : '暂无'),
+                  text: '@' + TOK[c.kind] + ':', keep: true,
+                  alias: c.zh + ' ' + c.en + ' ' + c.kind};   // 中英文都能筛
+        });
+        showMent(cats, t.q, null);
+        return;
+      }
+      var items = d[DATAKEY[t.kind]] || [];
+      var rows = items.map(function(it){
+        var row = {label: it.label || it.id, desc: it.desc || it.status || '',
+                   text: '@' + TOK[t.kind] + ':' + (it.label || it.id),
+                   alias: String(it.id || '')};
+        if (t.kind === 'project') {           // 选项目：接着列这个项目的工单
+          row.text = '@' + TOK.project + ':' + it.id + ':';
+          row.keep = true;
+          row.desc = it.id;
+        }
+        return row;
+      });
+      showMent(rows, t.q, null);
+    });
+  }
+  function moveMent(d){
+    if (!MENT.open || !MENT.rows.length) return;
+    MENT.idx = (MENT.idx + d + MENT.rows.length) % MENT.rows.length;
+    var its = mentEl.querySelectorAll('.it');
+    for (var i = 0; i < its.length; i++) its[i].classList.toggle('on', i === MENT.idx);
+    if (its[MENT.idx]) its[MENT.idx].scrollIntoView({block:'nearest'});
+  }
+  function chooseMent(i){
+    var r = MENT.rows[i];
+    if (!r) return;
+    var pos = input.selectionStart;
+    var head = input.value.slice(0, MENT.start);
+    var tail = input.value.slice(pos);
+    input.value = head + r.text + tail;
+    var caret = head.length + r.text.length;
+    input.focus();
+    input.selectionStart = input.selectionEnd = caret;
+    autoGrow();
+    if (r.keep) { updateMent(); return; }
+    closeMent();
+  }
+  mentEl.addEventListener('mousedown', function(e){
+    var el = e.target;
+    while (el && el !== mentEl && !el.classList.contains('it')) el = el.parentNode;
+    if (!el || el === mentEl) return;
+    e.preventDefault();   // 别把输入框里的光标抢走
+    chooseMent(parseInt(el.getAttribute('data-i'), 10));
+  });
+  document.addEventListener('mousedown', function(e){
+    if (MENT.open && !mentEl.contains(e.target)) closeMent();
+  });
+  input.addEventListener('click', updateMent);
+  input.addEventListener('blur', function(){ setTimeout(closeMent, 120); });
+
   input.addEventListener('keydown', function(e){
     // 中文/日文输入法正在选词时，Enter 是「确认候选词」，不是「发送」。
     // 少了这个判断，打一句中文按 Enter 选字，半句话就被发出去了。
     if (e.isComposing || e.keyCode === 229) return;
+    if (MENT.open) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); moveMent(1); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); moveMent(-1); return; }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        // 一条都没筛出来就只收菜单，别把半截 @xxx 当消息发出去
+        if (MENT.rows.length) chooseMent(MENT.idx); else closeMent();
+        return;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); closeMent(); return; }
+    }
     if (e.key !== 'Enter') return;
     if (e.shiftKey) {
       // 换行自己插：有的环境 Shift+Enter 默认行为会被输入法或扩展吃掉
@@ -732,6 +913,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var text = (input.value || '').trim();
     if (!text || S.busy) return;
     input.value = '';
+    closeMent();
     autoGrow();
     runTurn(text, {echo: true});
   }

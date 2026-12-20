@@ -845,6 +845,83 @@ def api_chat_agents():
     return jsonify(_tr_payload({"ok": True, "agents": rows, "default": default}))
 
 
+def _goals_brief() -> list[dict]:
+    """会话里 @目标 用的清单：只给编号、标题、状态，不带宽重字段。"""
+    try:
+        from autoloop.goal_v3.web import _svc as _goal_svc
+        rows = _goal_svc().list()
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for g in rows or []:
+        if not isinstance(g, dict):
+            continue
+        if str(g.get("status") or "") == "archived":
+            continue
+        out.append({"id": str(g.get("id") or ""),
+                    "label": str(g.get("title") or g.get("id") or ""),
+                    "status": str(g.get("status") or "")})
+    return out
+
+
+def _tasks_brief() -> list[dict]:
+    """会话里 @任务 用的清单：规则名 + 下次执行时间。"""
+    path = home_dir() / "rules.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return []
+    rules = raw.get("rules") if isinstance(raw, dict) else None
+    if isinstance(rules, dict):
+        rules = [{"name": n, **(v or {})} for n, v in rules.items()]
+    out = []
+    for r in rules or []:
+        if not isinstance(r, dict):
+            continue
+        name = str(r.get("name") or "").strip()
+        if not name:
+            continue
+        when = r.get("when") if isinstance(r.get("when"), dict) else {}
+        out.append({"id": name, "label": name,
+                    "status": "" if r.get("enabled", True) else "停用",
+                    "desc": str(when.get("cron") or "")})
+    return out
+
+
+@bp.get("/api/chat-mentions")
+def api_chat_mentions():
+    """输入框里 @ 一下能引用的东西：目标、任务、项目；带 project 时给这个项目的工单。"""
+    pid = (request.args.get("project") or "").strip()
+    svc = _svc()
+    if pid:
+        try:
+            project = svc.store.load_project(pid)
+        except Exception:  # noqa: BLE001
+            project = None
+        if not project:
+            return jsonify({"ok": False, "error": "project_missing", "tickets": []})
+        tickets = []
+        for t in svc.store.list_tickets(pid) or []:
+            tid = str(t.get("id") or "")
+            if not tid:
+                continue
+            tickets.append({"id": tid,
+                            "label": str(t.get("title") or tid),
+                            "status": str(t.get("status") or ""),
+                            "desc": tid})
+        return jsonify(_tr_payload({"ok": True, "tickets": tickets}))
+
+    projects = []
+    for p in svc.store.list_projects() or []:
+        projects.append({"id": str(p.get("id") or ""),
+                         "label": str(p.get("name") or p.get("id") or ""),
+                         "desc": str(p.get("agent") or "")})
+    return jsonify(_tr_payload({"ok": True,
+                                "goals": _goals_brief(),
+                                "tasks": _tasks_brief(),
+                                "projects": projects}))
+
+
 @bp.post("/api/projects/<pid>/tickets/<tid>/cancel")
 def api_cancel(pid: str, tid: str):
     """强制终止正在跑的这一轮：Agent 进程被收掉，这轮作废。"""
