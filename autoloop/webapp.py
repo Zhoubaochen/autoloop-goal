@@ -2906,6 +2906,11 @@ def create_app(source) -> Flask:
             jobs = [j for j in jobs if j.status == status]
         if rule:
             jobs = [j for j in jobs if j.rule == rule]
+        # q：顶栏搜索 / 列表筛选用的模糊词，编号或规则名命中都算
+        q = request.args.get("q", "").strip().lower()
+        if q:
+            jobs = [j for j in jobs
+                    if q in str(j.id).lower() or q in str(j.rule).lower()]
         trigger = request.args.get("trigger", "").strip()
         if trigger:
             jobs = [j for j in jobs if j.trigger == trigger]

@@ -1123,7 +1123,7 @@ async function loadJobs(page){
   const tg = document.getElementById('jobTriggerFilter').value;
   const q = new URLSearchParams();
   if(st) q.set('status', st);
-  if(rule) q.set('rule', rule);
+  if(rule) q.set('q', rule);
   if(tg) q.set('trigger', tg);
   const flat = document.getElementById('jobFlat');
   if(flat && flat.checked) q.set('chain', 'flat');
@@ -1135,7 +1135,8 @@ async function loadJobs(page){
     if(d.answers_total !== undefined) ANSWER_TOTAL = d.answers_total || 0;
     updateJobTabMeta();
     if(!d.jobs.length){ document.getElementById('jobsBox').innerHTML =
-      '<div class="empty">还没有执行记录。</div>'; return; }
+      '<div class="empty">' + (rule ? '没有匹配「' + esc(rule) + '」的执行记录，换个编号或任务名。'
+                                    : '还没有执行记录。') + '</div>'; return; }
     const rows = d.jobs.map(j=>'<tr>'
       + '<td class="mono"><a href="javascript:viewJob(\''+esc(j.id)+'\')" style="color:#2563eb">'+esc(j.id)+'</a></td>'
       + '<td>'+esc(j.rule)

@@ -185,13 +185,37 @@ function switchPanel(name){
 function switchTab(el){
   switchPanel(el.dataset.panel);
 }
-// 顶栏全局搜索：先落到执行记录，再按规则名筛；空串恢复全部。
-function globalSearch(q){
+// 顶栏全局搜索：先看有没有匹配的规则名，再看有没有匹配的执行编号/规则名，
+// 两边都按「包含」算，别再拿整串去精确比对（那样基本永远是 0 条）。
+async function globalSearch(q){
   q = String(q || '').trim();
-  switchPanel('jobs');
+  if(!q) return;
+  const low = q.toLowerCase();
+  let rules = [];
+  try{
+    const d = await api('/api/rules');
+    rules = (d.rules || []).filter(function(r){
+      return String(r.name || '').toLowerCase().indexOf(low) >= 0;
+    });
+  }catch(e){}
+  let jobHits = 0;
+  try{
+    const d = await api('/api/jobs?q=' + encodeURIComponent(q) + '&size=1');
+    jobHits = Number(d.total || 0);
+  }catch(e){}
+  // 执行记录里有就直接给记录；只有规则命中就落规则页；都没有也给个明说没搜到的空态
+  if(jobHits > 0 || !rules.length){
+    switchPanel('jobs');
+    setTimeout(function(){
+      const f = document.getElementById('jobRuleFilter');
+      if(f){ f.value = q; jobFilterChanged(); }
+    }, 0);
+    return;
+  }
+  switchPanel('rules');
   setTimeout(function(){
-    const f = document.getElementById('jobRuleFilter');
-    if(f){ f.value = q; jobFilterChanged(); }
+    const f = document.getElementById('ruleNameFilter');
+    if(f){ f.value = q; ruleFilterChanged(); }
   }, 0);
 }
 // 刷新当前面板；保存、删除后和页面“刷新”按钮共用。
@@ -619,3 +643,19 @@ function pollTick(){
   if(p === 'cards'){ loadCards(); }
 }
 if(!window.__AUTOLOOP_POLL){ window.__AUTOLOOP_POLL = setInterval(pollTick, 10000); }
+
+// ⌘K / Ctrl+K 直接跳到搜索框，Esc 收手：kbd 上写了快捷键就得真能用
+document.addEventListener('keydown', function(e){
+  const box = document.getElementById('globalSearch');
+  if(!box) return;
+  if((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')){
+    e.preventDefault();
+    box.focus();
+    box.select();
+    return;
+  }
+  if(e.key === 'Escape' && document.activeElement === box){
+    box.value = '';
+    box.blur();
+  }
+});
