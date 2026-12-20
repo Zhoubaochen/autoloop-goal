@@ -565,3 +565,24 @@ POST /factory/api/assistant            {"text":"...","project":"...","ticket":".
 
 用户说「帮我把 xx 接成工单源」时：先读 `issue-sources.md` 的契约与例子，
 再按上面 5 步直接改代码 + 补测试，不要只给方案。
+
+## 3.6 看外部对象和本项目库（连接器）
+
+会话里 `@` 到的东西，跟 CLI 取的是同一套：一个连接器实例（`@` 的第一层）、几类对象
+（第二层，如 Gitee 的 `p/i/mr`、SQLite 的 `t/v`）、一个具体 key（第三层，如 issue 号、表名）。
+
+- 先看有哪些：`python -m autoloop.cli connector list`
+- 再取正文：`python -m autoloop.cli connector get "@<id>:<kind>:<key>"`
+
+回的是人/Agent 都能直接读的东西：标题、状态、标签、正文；SQLite 是列清单、建表语句、
+前 5 行样例。**别自己拼 SQL 去猜结构**，先 `connector get` 一次看清楚再说。
+
+SQLite 连接器只认一个 `.db` 文件，只读打开（`mode=ro`），只跑 SELECT：
+
+- kind `t` 表、`v` 视图，key 就是表名，例如 `@sqlite:t:messages`
+- 写语句一定被拒——这不是权限没配好，是设计如此；要改数据得换文件或用别的工具
+- 新增库不用改代码：系统参数 → 连接器 → 类型选 SQLite，把文件路径填在「数据库文件」
+
+新接一个类型的活，看代码不看文档：`autoloop/connectors.py` 里 `TYPES`（界面元数据、
+`fields` 可改表单标签/隐藏字段）和 `_ADAPTERS`（probe/search/resolve/detail 四个函数），
+照 `sqlite` 或 `gitee` 抄一份即可，`tests/test_connectors.py` 是配套用例。
