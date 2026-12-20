@@ -23,6 +23,11 @@ from .msg_en import STAGE_EN as EN_STAGE
 from .service import RUNNING_STATUS, STAGE_LABEL, FactoryError, FactoryService, _source_key
 from . import lab
 
+
+def _stopped(exc: BaseException) -> bool:
+    """人点了「终止」：这轮要原样往上报，别被下面「Agent 没接上就退回关键词」的兜底吞掉。"""
+    return type(exc).__name__ == "AgentCancelled"
+
 # 认动作：先认动词，动作之间互不吞并（顺序就是优先级）
 _ACTS = [
     # 「有几个项目」这种问法必须先认：下面 status 的「哪些/有什么」会把它抢成查工单
@@ -615,7 +620,9 @@ def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
             raise
         raise FactoryError("project_id_unknown", f"Agent 把项目写成了「{want}」，本机没有这个 id",
                            f"现场的项目 id 是：{ids}；要不要在下拉框里先选项目再问？")
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        if _stopped(exc):
+            raise
         raise FactoryError("project_id_unknown", f"Agent 把项目写成了「{want}」，本机没有这个 id",
                            f"现场的项目 id 是：{ids}；要不要在下拉框里先选项目再问？")
     still = str(fixed.get("project") or "").strip()
@@ -741,6 +748,8 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             via = _l(f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）",
                      f"agent unavailable ({exc}" + (f"; {hint}" if hint else "") + ")")
         except Exception as exc:  # noqa: BLE001 - Agent 挂了不该让对话整条死掉
+            if _stopped(exc):
+                raise
             hint = str(getattr(exc, "hint", "") or "").strip()
             via = _l(f"Agent 没接上（{exc}" + (f"；{hint}" if hint else "") + "）",
                      f"agent unavailable ({exc}" + (f"; {hint}" if hint else "") + ")")
@@ -760,7 +769,9 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 if exc.code == "chat_busy":
                     raise
                 act = ""
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                if _stopped(exc):
+                    raise
                 act = ""
             if act not in _PLAN_ACTIONS:
                 raise FactoryError("agent_bad_action", f"Agent 给的动作「{act or '空'}」不在白名单里",

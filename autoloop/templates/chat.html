@@ -127,6 +127,9 @@
 .ch-send:hover{background:var(--blue-deep)}
 .ch-send:disabled{background:#D5D9E0;cursor:default}
 .ch-send svg{width:16px;height:16px}
+.ch-send.stop{background:var(--red,#B3231C)}
+.ch-send.stop:hover{background:#8E1B16}
+.ch-send.stop svg{width:11px;height:11px}
 .ch-hint{max-width:760px;margin:8px auto 0;font-size:12px;color:var(--faint);text-align:center}
 
 @media (max-width:900px){
@@ -210,7 +213,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var roomSub = document.getElementById('roomSub');
   var agentPick = null;
   try { agentPick = localStorage.getItem('autoloop.chatAgent'); } catch (e) {}
-  var S = {chat: null, busy: false, list: [], chats: []};
+  var S = {chat: null, busy: false, list: [], chats: [], turn: '', stopping: false};
 
   function agentValue(){
     if (agentPick !== null) return agentPick;
@@ -666,11 +669,42 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     e.preventDefault();
     send();
   });
-  btn.onclick = function(){ send(); };
+  btn.onclick = function(){ if (S.busy) return stopTurn(); send(); };
+
+  var ICON_SEND = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.4M3.6 7.8 8 3.4l4.4 4.4"/></svg>';
+  var ICON_STOP = '<svg viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>';
 
   function setBusy(v){
     S.busy = v;
-    btn.disabled = v;
+    btn.disabled = v && S.stopping;
+    btn.classList.toggle('stop', !!v);
+    btn.innerHTML = v ? ICON_STOP : ICON_SEND;
+    btn.title = v ? (EN ? 'Stop this turn' : '终止这一轮')
+                  : (EN ? 'Send (Enter)' : '发送（Enter）');
+  }
+
+  // 终止正在跑的这一轮：开关举起来后 Agent 进程会被收掉，页面等 stopped 事件收尾
+  function stopTurn(){
+    if (!S.busy || S.stopping) return;
+    S.stopping = true;
+    btn.disabled = true;
+    // 收进程要一两秒：当场给一句状态，别让人对着不动的按钮等
+    var bots = thread.querySelectorAll('.m.bot');
+    var cur = bots.length ? bots[bots.length - 1] : null;
+    var st = cur ? cur.querySelector('.stage') : null;
+    if (st && !st.classList.contains('hide')) {
+      st.querySelector('.txt').textContent = EN ? 'Stopping…' : '正在终止…';
+      down(false);
+    }
+    var turn = S.turn;
+    fetch('/factory/api/assistant/stop', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({turn: turn || ''})
+    }).catch(function(){}).then(function(){
+      // 后端十秒还没收干净（Agent 卡在系统调用里）就把等待还回去，别让按钮一直灰着
+      setTimeout(function(){ S.stopping = false; btn.disabled = false; }, 10000);
+    });
   }
 
   // ---------- 发送（SSE 流式） ----------
@@ -717,14 +751,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     meObj.ts = nw.getFullYear() + '-' + pad2(nw.getMonth() + 1) + '-' + pad2(nw.getDate())
              + 'T' + pad2(nw.getHours()) + ':' + pad2(nw.getMinutes()) + ':' + pad2(nw.getSeconds());
     if (echo) push('me', text, '', false, meObj);
-    setBusy(true);
-    var node = botNode();
+    setBusy(true);    var node = botNode();
     var stageEl = node.querySelector('.stage');
     var stageTxt = node.querySelector('.txt');
     var stageLog = node.querySelector('.log');
     var bodyEl = node.querySelector('.body');
     var caret = node.querySelector('.caret');
     var got = '';
+    // 这一轮的号：点「终止」时按这个号让服务端收掉 Agent 进程
+    S.turn = 't' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    S.stopping = false;
 
     function fill(t){
       stageEl.classList.add('hide');
@@ -746,7 +782,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({text: text, project: '', ticket: '', actor: '',
-                            agent: agentValue(), chat: S.chat || '', echo: echo})
+                            agent: agentValue(), chat: S.chat || '', echo: echo,
+                            turn: S.turn})
     }).then(function(res){
       if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
       var reader = res.body.getReader();
@@ -790,6 +827,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 loadList();
                 return;
               }
+              if (ev.type === 'stopped') {
+                fill(ev.message || (EN ? 'Stopped.' : '已终止这一轮。'));
+                appendStamp(node, {ts: ev.ts || '', dur: ev.dur});
+                if (caret) caret.remove();
+                down();
+                loadList();
+                return;
+              }
               if (ev.type === 'done') {
                 fill(got || (EN ? '(no reply)' : '（没有回复）'));
                 var _meta = cleanMeta(ev.meta);
@@ -817,6 +862,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }).then(function(){
       if (caret && caret.parentNode) caret.remove();
       if (stageEl && !stageEl.classList.contains('hide') && !got) stageEl.classList.add('hide');
+      S.stopping = false;
+      S.turn = '';
       setBusy(false);
     });
   }

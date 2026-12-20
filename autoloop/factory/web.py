@@ -19,9 +19,13 @@ from autoloop.security import role_allows
 
 from . import msg_en
 from .chats import ChatStore
-from .service import FactoryError, FactoryService
+from .service import FactoryError, FactoryService, _TL
 
 bp = Blueprint("factory", __name__, url_prefix="/factory")
+
+# 正在跑的对话轮次：轮次号 → 取消开关。页面上点「终止」就 set 一下，Agent 进程会被收掉
+_CHAT_CANCEL: dict[str, threading.Event] = {}
+_CHAT_LOCK = threading.Lock()
 
 
 def _en() -> bool:
@@ -673,6 +677,7 @@ def api_assistant_stream():
     """一句话操作（流式）：SSE 推进度、推回复分片，同时把这段对话记下来。"""
     import os
 
+    from ..agent import AgentCancelled
     from .assistant import handle, remember_pick
 
     payload = request.get_json(silent=True) or {}
@@ -701,15 +706,29 @@ def api_assistant_stream():
     q: queue.Queue = queue.Queue()
     app = current_app._get_current_object()
     svc = _svc()
+    # 页面每轮带一个轮次号；点了「终止」就等于把这个号对应的开关举起来
+    turn = str(payload.get("turn") or "").strip()
+    cancel = threading.Event()
+    if turn:
+        with _CHAT_LOCK:
+            _CHAT_CANCEL[turn] = cancel
 
     def emit(kind: str, data: dict) -> None:
         item = {"type": kind}
         item.update(data or {})
         q.put(item)
 
+    def drop_turn() -> None:
+        _TL.cancel = None
+        if turn:
+            with _CHAT_LOCK:
+                _CHAT_CANCEL.pop(turn, None)
+
     def work() -> None:
         # 这一轮从进来到出答案用了多久：历史里要能看到当时花了多长时间
         started = time.time()
+        # Agent 那层认的是线程局部的取消开关，这里挂上，终止才收得掉进程
+        _TL.cancel = cancel
         try:
             with app.app_context():
                 result = handle(svc, text,
@@ -717,6 +736,15 @@ def api_assistant_stream():
                                 use_agent=use_agent,
                                 ticket_id=str(payload.get("ticket") or ""),
                                 agent=agent, history=history, emit=emit, scope=cid)
+        except AgentCancelled as exc:
+            # 人点了终止：这轮不算回答，历史里只留一句「已终止」
+            msg = "已终止这一轮。" + ("" if exc.confirmed else "（Agent 进程可能还没退干净）")
+            stopped = chats.append(cid, "bot", msg, "", dur=time.time() - started)
+            q.put({"type": "stopped", "message": msg, "mid": stopped.get("id"),
+                   "ts": stopped.get("ts"), "dur": stopped.get("dur")})
+            drop_turn()
+            q.put(None)
+            return
         except FactoryError as exc:
             msg = str(exc)
             hint = str(getattr(exc, "hint", "") or "")
@@ -730,12 +758,14 @@ def api_assistant_stream():
             failed = chats.append(cid, "bot", msg, "", dur=time.time() - started)
             q.put({"type": "error", "message": msg, "hint": hint, "code": exc.code,
                    "mid": failed.get("id"), "ts": failed.get("ts"), "dur": failed.get("dur")})
+            drop_turn()
             q.put(None)
             return
         except Exception as exc:  # noqa: BLE001
             failed = chats.append(cid, "bot", f"出错了：{exc}", dur=time.time() - started)
             q.put({"type": "error", "message": f"出错了：{exc}",
                    "mid": failed.get("id"), "ts": failed.get("ts"), "dur": failed.get("dur")})
+            drop_turn()
             q.put(None)
             return
         reply = str(result.get("reply") or result.get("message") or "(no reply)")
@@ -753,6 +783,7 @@ def api_assistant_stream():
                "ticket": result.get("ticket") or "", "project": result.get("project") or "",
                "actions": acts, "refresh": bool(result.get("refresh")),
                "_via": result.get("_via") or "", "_confirm": bool(result.get("_confirm"))})
+        drop_turn()
         q.put(None)
 
     threading.Thread(target=work, daemon=True).start()
@@ -770,6 +801,20 @@ def api_assistant_stream():
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["X-Accel-Buffering"] = "no"
     return resp
+
+
+@bp.post("/api/assistant/stop")
+def api_assistant_stop():
+    """终止正在跑的这一轮对话：把开关举起来，Agent 进程会被收掉，页面收到 stopped。"""
+    payload = request.get_json(silent=True) or {}
+    turn = str(payload.get("turn") or "").strip()
+    with _CHAT_LOCK:
+        ev = _CHAT_CANCEL.get(turn) if turn else None
+    if ev is None:
+        # 已经跑完或页面重开过：不当错误，页面自己会把按钮复位
+        return jsonify({"ok": True, "running": False})
+    ev.set()
+    return jsonify({"ok": True, "running": True})
 
 
 @bp.get("/api/chat-agents")
