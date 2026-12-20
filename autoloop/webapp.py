@@ -1278,7 +1278,8 @@ def create_app(source) -> Flask:
         from . import connectors as conn
         types = [{"id": tid, "label": meta["label"], "baseUrl": meta["baseUrl"],
                   "auth": meta["auth"], "kinds": meta["kinds"],
-                  "tokenHint": meta.get("tokenHint", "")}
+                  "tokenHint": meta.get("tokenHint", ""),
+                  "fields": meta.get("fields") or {}}
                  for tid, meta in conn.TYPES.items()]
         return jsonify({"ok": True, "connectors": conn.list_connectors(), "types": types,
                         "cache": conn.cache_stats()})

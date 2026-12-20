@@ -154,3 +154,74 @@ def test_context_lines_carry_body_so_agent_need_not_guess(home, monkeypatch):
     joined = "\n".join(lines)
     assert "希望直接在页面看到 git 目录和 diff" in joined
     assert "autoloop.cli connector get" in joined
+
+
+# ---------------------------------------------------------------- SQLite
+#
+# 拿真库做，不用假连接：只读、取表、取行数、写被拒，这几条必须是真的。
+
+def _make_db(path):
+    import sqlite3
+    conn = sqlite3.connect(str(path))
+    conn.execute("create table notes(id integer primary key, title text, body text)")
+    conn.executemany("insert into notes(title, body) values(?, ?)",
+                     [("一", "第一条"), ("二", "第二条"), ("三", None)])
+    conn.execute("create table tags(name text)")
+    conn.commit()
+    conn.close()
+    return path
+
+
+def test_sqlite_probe_search_resolve_detail(home):
+    db = _make_db(home / "proj.db")
+    item = c.save_connector({"name": "本项目库", "type": "sqlite", "baseUrl": str(db)})
+    assert item["auth"] == "none"
+
+    steps = c.probe_connector(item["id"])["steps"]
+    assert all(s["ok"] is not False for s in steps), steps
+    by = {s["key"]: s for s in steps}
+    assert by["read"]["ok"] is True and "2 张表" in by["read"]["detail"]
+    assert by["write"]["ok"] is True          # 写入被拒才算过
+
+    refs = c.search_objects(item["id"], "t", "", 20)
+    assert {r["key"] for r in refs} == {"notes", "tags"}
+    assert [r for r in refs if r["key"] == "notes"][0]["desc"] == "3 行"
+
+    one = c.resolve_ref(f"{item['id']}:t:notes")
+    assert one["label"] == "notes"
+    assert "3 行" in one["desc"] and "3 列" in one["desc"]
+    assert one["params"]["columns"] == ["id", "title", "body"]
+
+    det = c.detail_ref(f"{item['id']}:t:notes")
+    assert "create table notes" in det["body"].lower()
+    assert "title=一" in det["body"]
+    assert "body=NULL" in det["body"]
+
+
+def test_sqlite_is_read_only_and_missing_table_fails(home):
+    db = _make_db(home / "proj.db")
+    item = c.save_connector({"name": "库", "type": "sqlite", "baseUrl": str(db)})
+
+    with pytest.raises(c.ConnectorError) as err:
+        c.resolve_ref(f"{item['id']}:t:根本没有")
+    assert err.value.code == "connector_not_found"
+
+    # 写语句也进不去：连接是 mode=ro
+    with pytest.raises(Exception):
+        conn = c._sqlite_open(c.get_connector(item["id"], with_secret=True))
+        try:
+            conn.execute("insert into tags values('x')")
+        finally:
+            conn.close()
+
+
+def test_sqlite_empty_path_and_missing_file(home):
+    item = c.save_connector({"name": "空", "type": "sqlite"})
+    with pytest.raises(c.ConnectorError) as err:
+        c.search_objects(item["id"], "t", "", 10)
+    assert err.value.code == "connector_path_empty"
+
+    ghost = c.save_connector({"name": "鬼", "type": "sqlite", "baseUrl": str(home / "no.db")})
+    with pytest.raises(c.ConnectorError) as err:
+        c.search_objects(ghost["id"], "t", "", 10)
+    assert err.value.code == "connector_not_found"
