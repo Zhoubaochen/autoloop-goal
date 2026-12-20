@@ -62,6 +62,38 @@
 .m.bot .body{background:#F4F5F7;color:var(--ink);padding:10px 14px;border-radius:14px 14px 14px 4px;
   max-width:88%;font-size:13.8px}
 .m.bot.bad .body{color:#B3231C;background:#FDF3F2}
+/* 回答渲染成 md 富文本：白空格交给标签管，别再用 pre-wrap 把缩进原样摊开 */
+.m .body.md{white-space:normal}
+.m .body.md>*:first-child{margin-top:0}
+.m .body.md>*:last-child{margin-bottom:0}
+.m .body.md p{margin:0 0 8px}
+.m .body.md h1,.m .body.md h2,.m .body.md h3,.m .body.md h4,.m .body.md h5,.m .body.md h6{
+  margin:14px 0 6px;line-height:1.4;font-weight:600}
+.m .body.md h1{font-size:18px}
+.m .body.md h2{font-size:16px}
+.m .body.md h3{font-size:14.6px}
+.m .body.md h4,.m .body.md h5,.m .body.md h6{font-size:13.8px;color:var(--ink-2)}
+.m .body.md ul,.m .body.md ol{margin:0 0 8px;padding-left:20px}
+.m .body.md li{margin:2px 0}
+.m .body.md li>p{margin:0}
+.m .body.md code{font-family:"Fragment Mono",ui-monospace,monospace;font-size:12.6px;
+  background:rgba(17,17,17,.06);border-radius:4px;padding:1px 4px}
+.m .body.md pre{margin:8px 0;padding:10px 12px;background:#1E1F22;border-radius:8px;overflow:auto;
+  max-height:420px;position:relative}
+.m .body.md pre code{background:none;color:#E6E6E6;padding:0;font-size:12.4px;line-height:1.6;
+  white-space:pre;display:block}
+.m .body.md pre[data-lang]::before{content:attr(data-lang);display:block;font-size:10.5px;color:#8A8D93;
+  font-family:"Fragment Mono",monospace;margin-bottom:6px;letter-spacing:.04em}
+.m .body.md blockquote{margin:8px 0;padding:2px 0 2px 10px;border-left:2px solid var(--line-strong);
+  color:var(--ink-2)}
+.m .body.md hr{border:0;border-top:1px solid var(--line-strong);margin:12px 0}
+.m .body.md a{color:var(--blue,#2B6CF6);text-decoration:none;border-bottom:1px solid rgba(43,108,246,.28)}
+.m .body.md a:hover{border-bottom-color:currentColor}
+.m .body.md table{border-collapse:collapse;margin:8px 0;font-size:13px;display:block;overflow-x:auto}
+.m .body.md th,.m .body.md td{border:1px solid var(--line-strong);padding:5px 9px;text-align:left;
+  white-space:nowrap}
+.m .body.md th{background:rgba(17,17,17,.04);font-weight:600}
+.m .body.md img{max-width:100%;border-radius:6px}
 .m .meta{font-size:11.5px;color:var(--faint);font-family:"Fragment Mono",monospace}
 .m.me .meta{text-align:right}
 /* 时间戳和耗时：看历史时一眼知道这句是什么时候问的、Agent 想了多久 */
@@ -79,6 +111,7 @@
 .act:hover{background:var(--surface-2);color:var(--ink)}
 .act:active{transform:scale(.94)}
 .act.ok{color:#1a7f37}
+.act.on{background:var(--surface-2);color:var(--ink)}   /* 切到「源码」时那颗按钮保持按下态 */
 @media (hover:none){.m .acts{opacity:.85;height:auto;overflow:visible;margin-top:4px}.tt-edit{opacity:.75}}
 .m-edit{width:100%;min-width:280px;box-sizing:border-box;border:1px solid var(--line-strong);
   border-radius:10px;padding:9px 11px;font:inherit;font-size:13.8px;line-height:1.62;resize:vertical;
@@ -273,6 +306,187 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
 
   function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+  // ---------- 回答渲染成富文本：自己写的小 md 解析 + 白名单清洗 ----------
+  // 不引外网库（离线也要能跑）。解析完交给 DOMParser 洗一遍：危险标签删掉，
+  // on* / style / class 一律剥掉，只留结构，样式全靠 chat.html 里的 .body.md 规则。
+  var MD_KEEP = {P:1,BR:1,H1:1,H2:1,H3:1,H4:1,H5:1,H6:1,UL:1,OL:1,LI:1,PRE:1,CODE:1,
+                 BLOCKQUOTE:1,HR:1,TABLE:1,THEAD:1,TBODY:1,TR:1,TH:1,TD:1,A:1,IMG:1,
+                 STRONG:1,EM:1,B:1,I:1,U:1,S:1,DEL:1,SPAN:1,KBD:1,MARK:1,SUB:1,SUP:1,
+                 DIV:1,DETAILS:1,SUMMARY:1,DL:1,DT:1,DD:1};
+  var MD_DROP = {SCRIPT:1,STYLE:1,IFRAME:1,OBJECT:1,EMBED:1,LINK:1,META:1,FORM:1,INPUT:1,
+                 BUTTON:1,SELECT:1,TEXTAREA:1,VIDEO:1,AUDIO:1,SOURCE:1,BASE:1,TEMPLATE:1,
+                 NOSCRIPT:1,CANVAS:1,SVG:1,MATH:1};
+  function mdSafeUrl(v){
+    var s = String(v || '').trim().toLowerCase();
+    if (!s) return false;
+    if (s.indexOf('javascript:') === 0 || s.indexOf('vbscript:') === 0) return false;
+    if (s.indexOf('data:') === 0 && s.indexOf('data:image/') !== 0) return false;
+    return true;
+  }
+  function mdSanitize(html){
+    var doc;
+    try { doc = new DOMParser().parseFromString('<div id="__md">' + html + '</div>', 'text/html'); }
+    catch (e) { return esc(html); }
+    var root = doc.getElementById('__md');
+    if (!root) return '';
+    (function walk(node){
+      var kids = Array.prototype.slice.call(node.childNodes);
+      kids.forEach(function(n){
+        if (n.nodeType === 8) { node.removeChild(n); return; }          // 注释丢掉
+        if (n.nodeType !== 1) return;
+        var tag = n.tagName;
+        if (MD_DROP[tag]) { node.removeChild(n); return; }
+        if (!MD_KEEP[tag]) {                                            // 不认识的标签只留文字
+          while (n.firstChild) node.insertBefore(n.firstChild, n);
+          node.removeChild(n);
+          return;
+        }
+        Array.prototype.slice.call(n.attributes).forEach(function(a){
+          var name = a.name.toLowerCase();
+          if (name.indexOf('on') === 0 || name === 'style' || name === 'class' ||
+              name === 'srcset' || name === 'id') { n.removeAttribute(a.name); return; }
+          if ((name === 'href' || name === 'src') && !mdSafeUrl(a.value)) n.removeAttribute(a.name);
+        });
+        if (tag === 'A') { n.setAttribute('target', '_blank'); n.setAttribute('rel', 'noreferrer'); }
+        walk(n);
+      });
+    })(root);
+    return root.innerHTML;
+  }
+  function mdInline(s){
+    // 行内代码先抽出来，免得里面的 * _ ` 被当成强调
+    var codes = [];
+    s = String(s == null ? '' : s).replace(/`([^`]+)`/g, function(_, c){
+      codes.push(c);
+      return '\u0001' + (codes.length - 1) + '\u0001';
+    });
+    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function(_, alt, url){
+      return '<img alt="' + esc(alt) + '" src="' + esc(url) + '">';
+    });
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function(_, t, url){
+      return '<a href="' + esc(url) + '">' + esc(t) + '</a>';
+    });
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()]+[^\s<>().,;:!?])/g, function(_, p, u){
+      return p + '<a href="' + esc(u) + '">' + esc(u) + '</a>';
+    });
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+    s = s.replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
+    s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+    s = s.replace(/\u0001(\d+)\u0001/g, function(_, i){
+      return '<code>' + esc(codes[+i]) + '</code>';
+    });
+    return s;
+  }
+  function mdTable(head, rows){
+    function cells(line){
+      var t = String(line).trim().replace(/^\|/, '').replace(/\|$/, '');
+      return t.split('|').map(function(c){ return c.trim(); });
+    }
+    var h = cells(head).map(function(c){ return '<th>' + mdInline(c) + '</th>'; }).join('');
+    var body = rows.map(function(r){
+      return '<tr>' + cells(r).map(function(c){ return '<td>' + mdInline(c) + '</td>'; }).join('') + '</tr>';
+    }).join('');
+    return '<table><thead><tr>' + h + '</tr></thead><tbody>' + body + '</tbody></table>';
+  }
+  function mdBlocks(src){
+    var lines = String(src == null ? '' : src).replace(/\r\n?/g, '\n').split('\n');
+    var out = [], i = 0, m, m2, line;
+    function isBlockStart(s){
+      return /^\s*(```|#{1,6}\s|>|\||([-*+]|\d+[.)])\s)/.test(s) ||
+             /^\s{0,3}(---+|\*\*\*+|___+)\s*$/.test(s);
+    }
+    while (i < lines.length) {
+      line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      m = line.match(/^\s*```+\s*([A-Za-z0-9_+#.-]*)\s*$/);
+      if (m) {
+        var lang = m[1], buf = [];
+        i++;
+        while (i < lines.length && !/^\s*```+\s*$/.test(lines[i])) { buf.push(lines[i]); i++; }
+        i++;
+        out.push('<pre' + (lang ? ' data-lang="' + esc(lang) + '"' : '') + '><code>' +
+                 esc(buf.join('\n')) + '</code></pre>');
+        continue;
+      }
+      if (/^\s{0,3}(---+|\*\*\*+|___+)\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+      m = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
+      if (m) {
+        var lv = m[1].length;
+        out.push('<h' + lv + '>' + mdInline(m[2].replace(/\s+#+\s*$/, '')) + '</h' + lv + '>');
+        i++;
+        continue;
+      }
+      if (/^\s{0,3}>/.test(line)) {
+        var quote = [];
+        while (i < lines.length && /^\s{0,3}>/.test(lines[i])) {
+          quote.push(lines[i].replace(/^\s{0,3}>\s?/, ''));
+          i++;
+        }
+        out.push('<blockquote>' + mdBlocks(quote.join('\n')) + '</blockquote>');
+        continue;
+      }
+      if (/^\s*\|/.test(line) && i + 1 < lines.length &&
+          /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(lines[i + 1]) && lines[i + 1].indexOf('-') >= 0) {
+        var head = line, rows = [];
+        i += 2;
+        while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(lines[i]); i++; }
+        out.push(mdTable(head, rows));
+        continue;
+      }
+      m = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+      if (m) {
+        var ordered = /\d/.test(m[1]), items = [];
+        while (i < lines.length && (m2 = lines[i].match(/^\s*([-*+]|\d+[.)])\s+(.*)$/))) {
+          items.push('<li>' + mdInline(m2[2]) + '</li>');
+          i++;
+        }
+        out.push('<' + (ordered ? 'ol' : 'ul') + '>' + items.join('') + '</' + (ordered ? 'ol' : 'ul') + '>');
+        continue;
+      }
+      var para = [];
+      while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) {
+        para.push(mdInline(lines[i].trim()));
+        i++;
+      }
+      if (!para.length) { para.push(mdInline(line.trim())); i++; }   // 兜底，别在这儿转圈
+      out.push('<p>' + para.join('<br>') + '</p>');
+    }
+    return out.join('');
+  }
+  // 解析失败绝不能让一条消息把整页弄挂：出错就退回纯文本
+  function mdRender(src){
+    try { return mdSanitize(mdBlocks(src)); }
+    catch (e) { return esc(src); }
+  }
+  // 渲染一条回答；原文留在 dataset.raw，切「源码」时直接吐原样
+  function paintBody(el, raw){
+    var body = el.querySelector('.body');
+    if (!body) return;
+    var text = String(raw == null ? '' : raw);
+    el.dataset.raw = text;
+    el._mdHtml = mdRender(text);
+    el.dataset.view = 'md';
+    body.classList.add('md');
+    body.innerHTML = el._mdHtml;
+  }
+  function toggleRaw(el, btn){
+    var body = el.querySelector('.body');
+    if (!body) return;
+    var raw = el.dataset.raw == null ? '' : el.dataset.raw;
+    if (el.dataset.view === 'raw') {
+      body.innerHTML = el._mdHtml != null ? el._mdHtml : mdRender(raw);
+      body.classList.add('md');
+      el.dataset.view = 'md';
+      if (btn) { btn.classList.remove('on'); }
+    } else {
+      body.textContent = raw;
+      body.classList.remove('md');
+      el.dataset.view = 'raw';
+      if (btn) { btn.classList.add('on'); }
+    }
+  }
   function nearBottom(){
     return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   }
@@ -295,7 +509,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
           '<path d="M16.6 3.6a2.1 2.1 0 0 1 3 3L7.5 18.7 3 20l1.3-4.5z"/></svg>',
     regen: '<svg viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/>' +
            '<path d="M20.5 3.5v5.5H15"/></svg>',
-    check: '<svg viewBox="0 0 24 24"><path d="M20 6.5 9.3 17.2 4 12"/></svg>'
+    check: '<svg viewBox="0 0 24 24"><path d="M20 6.5 9.3 17.2 4 12"/></svg>',
+    code: '<svg viewBox="0 0 24 24"><path d="M9 7.5 4 12l5 4.5"/><path d="M15 7.5 20 12l-5 4.5"/></svg>'
   };
   // 复制：优先剪贴板 API，http 下没有就走 textarea 兜底
   function copyText(text, btn){
@@ -343,7 +558,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     box.innerHTML = '';
     box.appendChild(actBtn('copy',
       EN ? 'Copy this message' : '复制这段内容',
-      function(btn){ copyText(bodyText(el), btn); }));
+      function(btn){ copyText(el.dataset.raw == null ? bodyText(el) : el.dataset.raw, btn); }));
     if (el.dataset.role === 'me') {
       box.appendChild(actBtn('resend',
         EN ? 'Put it back in the box and send again' : '把这句话放回输入框再发一次',
@@ -357,6 +572,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         EN ? 'Edit this message and run it again' : '改这句话，从这儿往后重新跑',
         function(){ editMessage(el, m); }));
     } else {
+      // 渲染跟原文之间来回切：答案里贴的 md/HTML 想抄原文时点这个
+      box.appendChild(actBtn('code',
+        EN ? 'Toggle rendered / markdown source' : '在「渲染」和「源码」之间切换',
+        function(btn){ toggleRaw(el, btn); }));
       box.appendChild(actBtn('regen',
         EN ? 'Ask again from the same question' : '用同一个问题重新回答一遍',
         function(){ regenerate(el); }));
@@ -387,7 +606,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 顺序跟流式那边一致：正文 → 操作图标 → 来源小字 → 时间/耗时，刷新前后位置不跳
     el.innerHTML = '<div class="body"></div><div class="acts"></div>' +
                    (line ? '<div class="meta"></div>' : '');
-    el.querySelector('.body').textContent = text == null ? '' : String(text);
+    // 用户自己打的字原样显示；回答按 md 渲染，原文留在 dataset.raw 供「源码」切换
+    if (role === 'bot') paintBody(el, text);
+    else el.querySelector('.body').textContent = text == null ? '' : String(text);
     if (line) el.querySelector('.meta').textContent = line;
     appendStamp(el, m || {});
     attachActs(el, m || {});
@@ -1215,12 +1436,17 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 
     function fill(t){
       stageEl.classList.add('hide');
+      // 流式期间先按纯文本刷，字一多也便宜；收尾时再整体渲染成 md
+      bodyEl.classList.remove('md');
       bodyEl.textContent = t;
+      node.dataset.raw = t;
       down(false);
     }
     function fail(msg, stamp, code){
       stageEl.classList.add('hide');
+      bodyEl.classList.remove('md');
       bodyEl.textContent = msg;
+      node.dataset.raw = msg;
       node.className = 'm bot bad';
       if (caret) caret.remove();
       // 报错也是条消息，一样要能复制、能重试，不然出问题只能靠截图
@@ -1289,7 +1515,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 return;
               }
               if (ev.type === 'done') {
-                fill(got || (EN ? '(no reply)' : '（没有回复）'));
+                paintBody(node, got || (EN ? '(no reply)' : '（没有回复）'));
                 var _meta = cleanMeta(ev.meta);
                 if (_meta) {
                   var m = document.createElement('div');
