@@ -612,6 +612,11 @@ def build_parser() -> argparse.ArgumentParser:
     ag.add_argument("action", choices=["list", "doctor"])
     ag.add_argument("name", nargs="?", default="")
     sub.add_parser("templates", help="列出目标验收模板")
+    cn = sub.add_parser("connector", help="连接器：看对象正文")
+    cn.add_argument("action", choices=["list", "get"])
+    cn.add_argument("ref", nargs="?", default="", help="引用，例如 @gitee:i:IL4HO7")
+    cn.add_argument("--comments", action="store_true", help="连评论一起取")
+    cn.add_argument("--json", action="store_true", help="输出 JSON")
     pa = sub.add_parser("prompt-audit", help="审计提示词结构过载（只报不改）")
     pa.add_argument("--json", action="store_true", help="输出 JSON")
     pa.add_argument("--sample", default="", help="用一条真实规则正文配平包裹占比")
@@ -641,6 +646,34 @@ def main(argv=None) -> int:
         return cmd_agents(home, args.action, args.name)
     if args.cmd == "templates":
         return cmd_templates()
+    if args.cmd == "connector":
+        from . import connectors as _conn
+        try:
+            if args.action == "list":
+                rows = _conn.list_connectors()
+                if args.json:
+                    print(json.dumps(rows, ensure_ascii=False, indent=2))
+                else:
+                    for r in rows:
+                        print(f"{r['id']}  {r['name']}  ({r['type']})  "
+                              f"仓库={r.get('defaultRepo') or '-'}")
+                return 0
+            if not args.ref:
+                print("要给一个引用，例如：connector get @gitee:i:IL4HO7", file=sys.stderr)
+                return 2
+            det = _conn.detail_ref(args.ref, with_comments=args.comments)
+            if args.json:
+                print(json.dumps(det, ensure_ascii=False, indent=2))
+                return 0
+            print(f"{det['label']}\n{det.get('url') or ''}\n")
+            print(det.get("body") or "（没有正文）")
+            for c in det.get("comments") or []:
+                print(f"\n--- {c['user']} {c['at']}\n{c['body']}")
+            return 0
+        except _conn.ConnectorError as exc:
+            print(f"取不到：{exc.message}（{exc.code}）{('；' + exc.hint) if exc.hint else ''}",
+                  file=sys.stderr)
+            return 1
     if args.cmd == "prompt-audit":
         return cmd_prompt_audit(home, args.json, args.sample)
     app = App()

@@ -437,8 +437,57 @@ def _gitee_resolve(cfg: dict, secret: dict, kind: str, key: str) -> dict:
     raise ConnectorError("connector_kind_unknown", f"这个连接器没有对象种类 {kind}", "", 400)
 
 
+def _gitee_detail(cfg: dict, secret: dict, kind: str, key: str,
+                  with_comments: bool = False) -> dict:
+    """取一条对象的正文（Issue 描述 / PR 描述 / 仓库简介），可选带上评论。
+
+    引用卡只放标题和状态，Agent 想回答「这条到底说了什么」就得读正文，
+    所以这里把正文和评论取回来，供提示词和 CLI 用。
+    """
+    token = str((secret or {}).get("token") or "")
+    cid = str(cfg.get("id") or "")
+    if kind == "p":
+        repo = str(key or "").strip()
+        data, _ = _gitee(cfg, f"/repos/{repo}", {}, token)
+        return {"ref": f"{cid}:p:{repo}", "label": str(data.get("full_name") or repo),
+                "url": str(data.get("html_url") or ""),
+                "body": str(data.get("description") or ""), "comments": []}
+
+    repo, num = _repo_of(cfg, key)
+    if not repo:
+        raise ConnectorError("connector_need_repo", "还没定在哪个仓库里找",
+                             "在连接器里填默认仓库，或按 owner/repo#编号 写全")
+    if not num:
+        raise ConnectorError("connector_key_empty", "没给编号", "例如 @gitee:i:IL4HO7")
+    path = f"/repos/{repo}/issues/{num}" if kind == "i" else f"/repos/{repo}/pulls/{num}"
+    data, _ = _gitee(cfg, path, {}, token)
+    out = {
+        "ref": f"{cid}:{kind}:{num}",
+        "label": str(data.get("title") or f"#{num}"),
+        "url": str(data.get("html_url") or ""),
+        "state": str(data.get("state") or ""),
+        "labels": [str((x or {}).get("name") or "") for x in (data.get("labels") or [])],
+        "body": str(data.get("body") or ""),
+        "comments": [],
+    }
+    if with_comments:
+        try:
+            rows, _ = _gitee(cfg, path + "/comments", {"per_page": 30}, token)
+            for r in (rows or [])[:20]:
+                out["comments"].append({
+                    "user": str(((r.get("user") or {}).get("login")) or ""),
+                    "at": str(r.get("created_at") or "")[:19].replace("T", " "),
+                    "body": str(r.get("body") or ""),
+                })
+        except ConnectorError:
+            # 评论取不到不算失败：正文已经拿到了
+            pass
+    return out
+
+
 _ADAPTERS = {
-    "gitee": {"probe": _gitee_probe, "search": _gitee_search, "resolve": _gitee_resolve},
+    "gitee": {"probe": _gitee_probe, "search": _gitee_search,
+              "resolve": _gitee_resolve, "detail": _gitee_detail},
 }
 
 
@@ -541,8 +590,25 @@ def find_refs(text: str) -> list[str]:
     return out
 
 
+def detail_ref(ref: str, with_comments: bool = False) -> dict:
+    """取引用的正文（Issue/PR 描述、仓库简介），可按需带评论。"""
+    raw = str(ref or "").strip().lstrip("@")
+    parts = raw.split(":", 2)
+    if len(parts) < 3:
+        raise ConnectorError("connector_ref_invalid", f"引用写不全：{raw}",
+                             "格式是 @连接器:种类:对象id，例如 @gitee:i:IL4HO7")
+    cid, kind, key = parts[0], parts[1], parts[2]
+    cfg = get_connector(cid, with_secret=True)
+    secret = cfg.pop("_secret", {})
+    adapter = _ADAPTERS.get(str(cfg.get("type") or ""))
+    if not adapter or "detail" not in adapter:
+        raise ConnectorError("connector_type_unsupported",
+                             f"{cfg.get('type')} 还不支持读正文", "")
+    return adapter["detail"](cfg, secret, kind, key, with_comments)
+
+
 def context_lines(text: str, limit: int = 6) -> list[str]:
-    """给 Agent 的引用现场：这句话里 @ 到的外部对象，读得到就写清参数。"""
+    """给 Agent 的引用现场：这句话里 @ 到的外部对象，读得到就把标题、状态、正文一起给它。"""
     refs = find_refs(text)[:limit]
     if not refs:
         return []
@@ -554,6 +620,20 @@ def context_lines(text: str, limit: int = 6) -> list[str]:
                          f"「{obj['label']}」 {obj.get('desc') or ''}"
                          f" {obj.get('url') or ''}"
                          f"（参数 {json.dumps(obj.get('params') or {}, ensure_ascii=False)}）")
+            # 正文顺手带上，Agent 不必再问「这单具体写了什么」
+            try:
+                det = detail_ref(ref)
+                body = re.sub(r"\s+\n", "\n", str(det.get("body") or "")).strip()
+                if body:
+                    cut = body[:1200] + ("…" if len(body) > 1200 else "")
+                    lines.append(f"  正文：{cut}")
+                labels = [x for x in (det.get("labels") or []) if x]
+                if labels:
+                    lines.append("  标签：" + "、".join(labels))
+            except ConnectorError:
+                pass
         except ConnectorError as exc:
             lines.append(f"- {ref} 取不到：{exc.message}（{exc.code}）")
+    lines.append("要读全文和评论，可以执行：python -m autoloop.cli connector get "
+                 + refs[0] + " --comments")
     return lines

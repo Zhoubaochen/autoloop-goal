@@ -122,3 +122,35 @@ def test_probe_reports_steps_and_skips(home, monkeypatch):
     assert result["steps"][1]["detail"] == "未执行"
     saved = c.get_connector("gitee")
     assert saved["lastProbe"]["ok"] is False
+
+
+def test_detail_returns_body_and_comments(home, monkeypatch):
+    c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
+    issue = {"number": "IL4I3Y", "title": "[功能建议] 加文件树", "state": "open",
+             "body": "现在看不到改了哪些文件，希望页面上能看目录树。",
+             "labels": [{"name": "enhancement"}],
+             "html_url": "https://gitee.com/o/r/issues/IL4I3Y"}
+    comments = [{"user": {"login": "zhou"}, "created_at": "2026-12-20T10:00:00+08:00",
+                 "body": "第一版不做编辑"}]
+
+    def fake(cfg, path, params=None, token=None):
+        return (comments if path.endswith("/comments") else issue), {}
+
+    monkeypatch.setattr(c, "_gitee", fake)
+    det = c.detail_ref("gitee:i:IL4I3Y", with_comments=True)
+    assert "目录树" in det["body"]
+    assert det["labels"] == ["enhancement"]
+    assert det["comments"][0]["user"] == "zhou"
+
+
+def test_context_lines_carry_body_so_agent_need_not_guess(home, monkeypatch):
+    """引用现场必须带正文：只给标题，Agent 只能回「我这只有标题」。"""
+    c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
+    issue = {"number": "IL4I3Y", "title": "加文件树", "state": "open",
+             "body": "希望直接在页面看到 git 目录和 diff", "labels": [],
+             "html_url": "https://gitee.com/o/r/issues/IL4I3Y"}
+    monkeypatch.setattr(c, "_gitee", lambda cfg, path, params=None, token=None: (issue, {}))
+    lines = c.context_lines("看下 @gitee:i:IL4I3Y 说了啥")
+    joined = "\n".join(lines)
+    assert "希望直接在页面看到 git 目录和 diff" in joined
+    assert "autoloop.cli connector get" in joined
