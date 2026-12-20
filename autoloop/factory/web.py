@@ -708,6 +708,8 @@ def api_assistant_stream():
         q.put(item)
 
     def work() -> None:
+        # 这一轮从进来到出答案用了多久：历史里要能看到当时花了多长时间
+        started = time.time()
         try:
             with app.app_context():
                 result = handle(svc, text,
@@ -725,25 +727,29 @@ def api_assistant_stream():
                 except Exception:  # noqa: BLE001 - 记不住不影响报错本身
                     pass
             # 错误码是给日志看的，别当小字挂到消息底下（not_understood 这种没人想看）
-            chats.append(cid, "bot", msg, "")
-            q.put({"type": "error", "message": msg, "hint": hint, "code": exc.code})
+            failed = chats.append(cid, "bot", msg, "", dur=time.time() - started)
+            q.put({"type": "error", "message": msg, "hint": hint, "code": exc.code,
+                   "mid": failed.get("id"), "ts": failed.get("ts"), "dur": failed.get("dur")})
             q.put(None)
             return
         except Exception as exc:  # noqa: BLE001
-            chats.append(cid, "bot", f"出错了：{exc}")
-            q.put({"type": "error", "message": f"出错了：{exc}"})
+            failed = chats.append(cid, "bot", f"出错了：{exc}", dur=time.time() - started)
+            q.put({"type": "error", "message": f"出错了：{exc}",
+                   "mid": failed.get("id"), "ts": failed.get("ts"), "dur": failed.get("dur")})
             q.put(None)
             return
         reply = str(result.get("reply") or result.get("message") or "(no reply)")
         acts = result.get("actions") or []
         # 底下那行小字只说「做了什么」，不拼工单号/项目 id：那些在回复正文里已经有了
         meta = _acts_line(acts)
-        saved = chats.append(cid, "bot", reply, meta)
+        dur = round(time.time() - started, 2)
+        saved = chats.append(cid, "bot", reply, meta, dur=dur)
         # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
         for i in range(0, len(reply), _CHUNK):
             q.put({"type": "delta", "text": reply[i:i + _CHUNK]})
             time.sleep(0.02)
         q.put({"type": "done", "chat": cid, "meta": meta, "mid": saved.get("id"),
+               "dur": saved.get("dur"), "ts": saved.get("ts"),
                "ticket": result.get("ticket") or "", "project": result.get("project") or "",
                "actions": acts, "refresh": bool(result.get("refresh")),
                "_via": result.get("_via") or "", "_confirm": bool(result.get("_confirm"))})

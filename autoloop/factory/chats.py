@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS messages (
   role    TEXT NOT NULL,
   content TEXT NOT NULL,
   meta    TEXT,
-  ts      TEXT
+  ts      TEXT,
+  dur     REAL
 );
 CREATE INDEX IF NOT EXISTS idx_msg_chat ON messages(chat_id, id);
 """
@@ -63,7 +64,14 @@ class ChatStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA busy_timeout=30000")
         self._conn.executescript(SCHEMA)
+        self._migrate()
         self._conn.commit()
+
+    def _migrate(self) -> None:
+        """老库补列：dur 是后加的「这一轮 Agent 答了多久」，缺了整表就会 INSERT 失败。"""
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(messages)")}
+        if "dur" not in cols:
+            self._conn.execute("ALTER TABLE messages ADD COLUMN dur REAL")
 
     # ---------- 会话 ----------
     def create(self, title: str = "", agent: str = "", actor: str = "local") -> dict:
@@ -115,12 +123,14 @@ class ChatStore:
         return bool(cur.rowcount)
 
     # ---------- 消息 ----------
-    def append(self, cid: str, role: str, content: str, meta: str = "") -> dict:
+    def append(self, cid: str, role: str, content: str, meta: str = "",
+               dur: float | None = None) -> dict:
         ts = _now()
+        sec = round(float(dur), 2) if dur is not None else None
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO messages (chat_id,role,content,meta,ts) VALUES (?,?,?,?,?)",
-                (str(cid or ""), str(role or ""), str(content or ""), str(meta or ""), ts))
+                "INSERT INTO messages (chat_id,role,content,meta,ts,dur) VALUES (?,?,?,?,?,?)",
+                (str(cid or ""), str(role or ""), str(content or ""), str(meta or ""), ts, sec))
             self._conn.execute("UPDATE chats SET updated=? WHERE id=?", (ts, str(cid or "")))
             # 第一句话当标题：列表里一眼能认出这段聊的是什么事
             if role == "user":
@@ -131,13 +141,13 @@ class ChatStore:
                                        (_title_of(content), str(cid or "")))
             self._conn.commit()
             mid = cur.lastrowid
-        return {"id": mid, "role": role, "content": content, "meta": meta, "ts": ts}
+        return {"id": mid, "role": role, "content": content, "meta": meta, "ts": ts, "dur": sec}
 
     def messages(self, cid: str, limit: int = 0) -> list[dict]:
-        sql = "SELECT id,role,content,meta,ts FROM messages WHERE chat_id=? ORDER BY id"
+        sql = "SELECT id,role,content,meta,ts,dur FROM messages WHERE chat_id=? ORDER BY id"
         args: tuple = (str(cid or ""),)
         if limit:
-            sql = ("SELECT * FROM (SELECT id,role,content,meta,ts FROM messages "
+            sql = ("SELECT * FROM (SELECT id,role,content,meta,ts,dur FROM messages "
                    "WHERE chat_id=? ORDER BY id DESC LIMIT ?) ORDER BY id")
             args = (str(cid or ""), int(limit))
         with self._lock:
@@ -147,7 +157,7 @@ class ChatStore:
     def message(self, cid: str, mid: int) -> dict | None:
         with self._lock:
             row = self._conn.execute(
-                "SELECT id,role,content,meta,ts FROM messages WHERE chat_id=? AND id=?",
+                "SELECT id,role,content,meta,ts,dur FROM messages WHERE chat_id=? AND id=?",
                 (str(cid or ""), int(mid))).fetchone()
         return dict(row) if row else None
 

@@ -61,6 +61,9 @@
 .m.bot.bad .body{color:#B3231C}
 .m .meta{font-size:11.5px;color:var(--faint);font-family:"Fragment Mono",monospace}
 .m.me .meta{text-align:right}
+/* 时间戳和耗时：看历史时一眼知道这句是什么时候问的、Agent 想了多久 */
+.m .stamp{font-size:12px;color:var(--faint);line-height:1.6}
+.m.me .stamp{text-align:right}
 /* 每条消息的操作：一排灰色小图标，hover 才露出来，平时连高度都不占（否则每条消息凭空多 25px 空白） */
 .m .acts{display:flex;gap:2px;opacity:0;height:0;overflow:hidden;margin-top:0;transition:opacity .12s}
 .m:hover .acts,.m:focus-within .acts{opacity:1;height:auto;overflow:visible;margin-top:4px}
@@ -329,13 +332,46 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     meta = cleanMeta(meta);
     var el = document.createElement('div');
     el.className = 'm ' + role + (bad ? ' bad' : '');
-    // 顺序跟流式那边一致：正文 → 操作图标 → 来源小字，刷新前后位置不跳
+    // 顺序跟流式那边一致：正文 → 操作图标 → 来源小字 → 时间/耗时，刷新前后位置不跳
     el.innerHTML = '<div class="body"></div><div class="acts"></div>' +
                    (meta ? '<div class="meta"></div>' : '');
     el.querySelector('.body').textContent = text == null ? '' : String(text);
     if (meta) el.querySelector('.meta').textContent = meta;
+    appendStamp(el, m || {});
     attachActs(el, m || {});
     return el;
+  }
+  // 时间戳：今天只给时分，早于今天就带上月日，跨年再带上年
+  function pad2(n){ return n < 10 ? '0' + n : '' + n; }
+  function fmtTs(ts){
+    var s = String(ts == null ? '' : ts);
+    if (s.length < 16) return '';
+    var d = s.slice(0, 10), hm = s.slice(11, 16);
+    var now = new Date();
+    var today = now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
+    if (d === today) return hm;
+    if (d.slice(0, 4) === String(now.getFullYear())) return d.slice(5).replace('-', '/') + ' ' + hm;
+    return d.replace(/-/g, '/') + ' ' + hm;
+  }
+  function fmtDur(sec){
+    if (sec === null || sec === undefined || sec === '') return '';
+    var v = Number(sec);
+    if (!isFinite(v) || v <= 0) return '';
+    if (v < 60) return EN ? v.toFixed(1) + 's' : v.toFixed(1) + ' 秒';
+    var m = Math.floor(v / 60), s = Math.round(v % 60);
+    return EN ? (m + 'm' + (s ? ' ' + s + 's' : ''))
+              : (m + ' 分' + (s ? ' ' + s + ' 秒' : ''));
+  }
+  function stampText(m){
+    return [fmtTs(m && m.ts), fmtDur(m && m.dur)].filter(Boolean).join(' · ');
+  }
+  function appendStamp(el, m){
+    var txt = stampText(m);
+    if (!txt) return;
+    var sp = document.createElement('div');
+    sp.className = 'stamp';
+    sp.textContent = txt;
+    el.appendChild(sp);
   }
   function push(role, text, meta, bad, m){
     var el = msgNode(role, text, meta, bad, m);
@@ -673,6 +709,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 刚发的这句这会儿还没有数据库 id，先占个位，收到 chat 事件再补上——
     // 不补的话「编辑」「重新生成」不知道从哪条往后截断
     var meObj = {id: ''};
+    // 刚发的这句先用本机时间打戳；刷新后换成服务端存的时间
+    var nw = new Date();
+    meObj.ts = nw.getFullYear() + '-' + pad2(nw.getMonth() + 1) + '-' + pad2(nw.getDate())
+             + 'T' + pad2(nw.getHours()) + ':' + pad2(nw.getMinutes()) + ':' + pad2(nw.getSeconds());
     if (echo) push('me', text, '', false, meObj);
     setBusy(true);
     var node = botNode();
@@ -688,13 +728,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       bodyEl.textContent = t;
       down(false);
     }
-    function fail(msg){
+    function fail(msg, stamp){
       stageEl.classList.add('hide');
       bodyEl.textContent = msg;
       node.className = 'm bot bad';
       if (caret) caret.remove();
       // 报错也是条消息，一样要能复制、能重试，不然出问题只能靠截图
       attachActs(node, {id: '', content: msg});
+      if (stamp) appendStamp(node, stamp);
       down();
     }
 
@@ -741,7 +782,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
               }
               if (ev.type === 'delta') { got += ev.text || ''; fill(got); return; }
               if (ev.type === 'error') {
-                fail((ev.message || 'request failed') + (ev.hint ? '\n' + ev.hint : ''));
+                fail((ev.message || 'request failed') + (ev.hint ? '\n' + ev.hint : ''),
+                     {ts: ev.ts || '', dur: ev.dur});
                 loadList();
                 return;
               }
@@ -755,6 +797,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                   node.appendChild(m);
                 }
                 attachActs(node, {id: ev.mid || '', content: got});
+                // 答完补上这一刻和这一轮花了多久，跟历史里看到的一致
+                appendStamp(node, {ts: ev.ts || '', dur: ev.dur});
                 if (caret) caret.remove();
                 down();
                 loadList();
