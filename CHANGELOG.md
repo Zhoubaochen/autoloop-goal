@@ -1,3 +1,19 @@
+## 未发布 — 连接器支持 SQLite，本项目库可直接 @
+
+- 新增连接器类型 `sqlite`：一个连接器 = 一个 `.db` 文件，路径填在「数据库文件」一栏。
+  一律 `file:///...?mode=ro` 只读打开，只跑 SELECT；探测阶段专门试写一次，写不进去才算通过。
+- 对象种类：`t` 表、`v` 视图，key 就是表名。卡片显示「表 · N 行 · M 列」，取详情返回
+  列清单、建表语句、前 5 行样例，Agent 通过 `@` 引用后能直接读到结构和真实数据。
+- 表单按类型变化：`TYPES[type].fields` 可改字段标签/占位、隐藏无关字段；SQLite 下「接口
+  地址」变「数据库文件」，默认仓库和令牌两行收起，列表副标题显示文件名而不是「未配令牌」。
+- `GET /api/connectors` 的 `types[]` 增加 `fields`；连接器对象增加 `auth`。
+- `skills/autoloop/SKILL.md` 增「3.6 看外部对象和本项目库（连接器）」，并把
+  `connector list/get`、SQLite 只读口径写进 skill description，Agent 才知道有这条路。
+- 测试：新增 3 条 SQLite 用例（读写/缺表/空路径），`test_connectors.py` +
+  `test_factory_chat_mentions.py` 共 15 passed。
+
+版本号沿用 0.3.23 → 0.22.59 的线。
+
 ## 0.22.59 — 连接器：缓存、限速、引用快照与失败可操作
 
 - 引用解析不再拖住对话：`context_lines` 并发取对象与正文，1.5 秒预算，超时的那条只标注

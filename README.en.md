@@ -35,6 +35,7 @@ To apply for the team edition, fill in the [Feishu form](https://my.feishu.cn/sh
 - **Long-running goals**: define a goal statement and acceptance scripts, run in rounds, enforce script-based acceptance, optionally add an Agent review, and finally approve or send back.
 - **Execution traces**: commands, responses, evidence, duration, and trigger source are all recorded, with Markdown export.
 - **Notification channels**: desktop notifications, DingTalk, WeCom, Feishu, Slack, and Discord.
+- **Connectors**: bring external objects in, reference them with `@` in a chat, and see state and row counts right on the card. Gitee (repos / issues / merge requests) and SQLite (tables / views, opened read-only, SELECT only).
 - **Zero-token agents**: `use: command` wires a local command or script in as an Agent; mock-agent simulates replies for demos, integration, and smoke tests. Neither consumes model tokens.
 
 The core only needs the Python standard library. The web admin page needs optional Flask.

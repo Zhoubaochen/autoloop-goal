@@ -1,6 +1,6 @@
 ---
 name: autoloop-goal
-description: 当用户要建/改一个「目标（Goal）」——写清成败标准、配检查点（命令/指标/文件）、看执行轮次和验收结论——或要增删改查自动化的定时任务时使用。直接调用本机 autoloop hub 的 /v3/api/goals 与 /api/rules，把目标定义和检查点真正建好并读回验证；本地无 Agent 时用 mock-agent 轮询应答。
+description: 当用户要建/改一个「目标（Goal）」——写清成败标准、配检查点（命令/指标/文件）、看执行轮次和验收结论——或要增删改查自动化的定时任务时使用。直接调用本机 autoloop hub 的 /v3/api/goals 与 /api/rules，把目标定义和检查点真正建好并读回验证；本地无 Agent 时用 mock-agent 轮询应答。也负责取外部对象与本项目库的正文（autoloop.cli connector list / connector get，Gitee issue 与 SQLite 表结构、样例行都在内），要读真实内容就取一次，别凭标题猜。
 ---
 
 # agent-autoloop 助手
