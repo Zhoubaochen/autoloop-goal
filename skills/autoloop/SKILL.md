@@ -1,6 +1,6 @@
 ---
 name: autoloop-goal
-description: 当用户要建/改一个「目标（Goal）」——写清成败标准、配检查点（命令/指标/文件）、看执行轮次和验收结论——或要增删改查自动化的定时任务时使用。直接调用本机 autoloop hub 的 /v3/api/goals 与 /api/rules，把目标定义和检查点真正建好并读回验证；本地无 Agent 时用 mock-agent 轮询应答。也负责取外部对象与本项目库的正文（autoloop.cli connector list / connector get，Gitee issue 与 SQLite 表结构、样例行都在内），要读真实内容就取一次，别凭标题猜。
+description: 当用户要建/改一个「目标（Goal）」——写清成败标准、配检查点（命令/指标/文件）、看执行轮次和验收结论——或要增删改查自动化的定时任务时使用。直接调用本机 autoloop hub 的 /v3/api/goals 与 /api/rules，把目标定义和检查点真正建好并读回验证；本地无 Agent 时用 mock-agent 轮询应答。也负责取外部对象与本项目库的正文（autoloop.cli connector list / connector get，Gitee issue 与 SQLite 表结构、样例行都在内），要读真实内容就取一次，别凭标题猜。用户在会话里打 / 点名 skill 时，正文已拼进现场，照它做。
 ---
 
 # agent-autoloop 助手
@@ -586,3 +586,19 @@ SQLite 连接器只认一个 `.db` 文件，只读打开（`mode=ro`），只跑
 新接一个类型的活，看代码不看文档：`autoloop/connectors.py` 里 `TYPES`（界面元数据、
 `fields` 可改表单标签/隐藏字段）和 `_ADAPTERS`（probe/search/resolve/detail 四个函数），
 照 `sqlite` 或 `gitee` 抄一份即可，`tests/test_connectors.py` 是配套用例。
+
+## 3.7 按用户点名的 skill 做事（Skill 目录）
+
+用户可以配一个 Skill 目录（系统参数 → Skill 目录，绝对路径），约定很原始：
+**目录下每个子目录算一个 skill，目录名就是 skill 名，里面放 `SKILL.md`**。
+
+会话里打 `/` 会列出这些子目录供选；发出去的正文里带 `/名字` 时，hub 已经把那个
+`SKILL.md` 的开头正文拼进了你的现场，形式是「用户点名用 skill「x」，目录：…。以下
+是要照做的内容：…」。
+
+- 看到这段就照它做，别再问「你说的 skill 是什么」，也别凭名字自己编规矩。
+- 现场里没有这段，说明目录没配、名字拼错或子目录没有 `SKILL.md`；这时按目录实情说明，
+  不要假装读过。
+- 想自己看一遍：`GET /factory/api/skills` 返回 `{configured, dir, exists, items:[{name, desc, hasSkill}]}`；
+  读目录的实现是 `autoloop/skills.py`（`list_skills` / `used` / `context_lines`），
+  用例在 `tests/test_skills.py`。

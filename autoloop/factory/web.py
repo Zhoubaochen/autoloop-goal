@@ -968,6 +968,29 @@ def api_chat_mentions():
                                 "connectors": _connectors_brief()}))
 
 
+@bp.get("/api/skills")
+def api_skills():
+    """会话里打 / 用的：Skill 目录下每个子目录算一个 skill。
+
+    没配目录就回 `configured=false`，前端据此提示去系统参数填。
+    """
+    from .. import skills as sk
+    from autoloop.config import Config
+
+    try:
+        dirpath = str(getattr(Config.load(home_dir() / "config.json"), "skill_dir", "") or "")
+    except Exception:  # noqa: BLE001 - 配置读坏不该把会话的 / 菜单弄挂
+        dirpath = ""
+    root = sk.parse_dir(dirpath)
+    if root is None:
+        return jsonify({"ok": True, "configured": False, "dir": "",
+                        "exists": False, "items": []})
+    exists = root.is_dir()
+    return jsonify({"ok": True, "configured": True, "dir": str(root),
+                    "exists": exists,
+                    "items": sk.list_skills(dirpath) if exists else []})
+
+
 @bp.post("/api/chat-mentions/resolve")
 def api_chat_mentions_resolve():
     """把 @gitee:i:IL4HO7 这样的引用取成标准对象，给对话里的对象卡用。"""

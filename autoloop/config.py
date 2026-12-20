@@ -784,6 +784,14 @@ def _python_venv(value) -> str:
     return str(Path(text).expanduser())
 
 
+def _skill_dir(value) -> str:
+    """Skill 目录：同样只做形状校验，存不存在由页面提示、由读取那步兜底。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return str(Path(text).expanduser())
+
+
 @dataclass
 class Config:
     agents: dict = field(default_factory=dict)       # name -> {use, command, timeout}
@@ -808,6 +816,7 @@ class Config:
     auto_archive: bool = False  # 是否允许「脚本 met 即归档」；默认关闭
     auto_archive_dirs: list = field(default_factory=list)  # 允许自动归档的工作目录白名单
     python_venv: str = ""  # 检查点（verify.py 里的命令）默认使用的虚拟环境目录
+    skill_dir: str = ""    # Skill 目录：会话里打 / 能列出它下面的子目录
     check_timeout: int = CHECK_TIMEOUT_DEFAULT  # 单条检查命令的超时秒数（试跑与正式验收共用）
     factory_max_runs: int = FACTORY_MAX_RUNS_DEFAULT  # 软件工厂同时在跑的轮次上限
     system_prompt: str = DEFAULT_SYSTEM_PROMPT  # 全局系统提示词，放在所有任务最前面
@@ -890,6 +899,7 @@ class Config:
             auto_archive=bool(data.get("autoArchive", False)),
             auto_archive_dirs=normalize_archive_dirs(data.get("autoArchiveDirs")),
             python_venv=_python_venv(data.get("pythonVenv")),
+            skill_dir=_skill_dir(data.get("skillDir")),
             check_timeout=_check_timeout(data.get("checkTimeout")),
             factory_max_runs=_factory_max_runs(data.get("factoryMaxRuns")),
             system_prompt=system_prompt,

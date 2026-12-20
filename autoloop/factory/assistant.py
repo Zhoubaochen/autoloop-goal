@@ -1330,6 +1330,17 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
             ctx = ctx + "\n" + "\n".join(extra)
     except Exception:  # noqa: BLE001 - 连接器读不到不该让整句话失败
         pass
+    # 这句话里 / 了某个 skill：把这个 skill 的 SKILL.md 正文写进现场，
+    # 不然 Agent 只看到 /名字，不知道里面要求什么。
+    try:
+        from .. import skills as _sk
+        from autoloop.config import Config, home_dir
+        _dir = Config.load(home_dir() / "config.json").skill_dir
+        extra = _sk.context_lines(text, _dir)
+        if extra:
+            ctx = ctx + "\n" + "\n".join(extra)
+    except Exception:  # noqa: BLE001 - skill 读不到不该让整句话失败
+        pass
     tainted = _context_tainted(svc)
     prompt = _prompt(text, ctx, history=history)
     if correction:

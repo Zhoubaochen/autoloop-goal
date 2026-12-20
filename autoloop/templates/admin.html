@@ -168,6 +168,11 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
         <small>排查问题切 debug，查完记得切回 info。</small>
       </div>
       <div class="cfg-item" style="grid-column:span 2">
+        <label for="skillDir">Skill 目录</label>
+        <input id="skillDir" type="text" placeholder="例如 D:\skills（每个子目录算一个 skill，里面放 SKILL.md）">
+        <small>填绝对路径；会话输入框里打 <b>/</b> 就能列出这些 skill 供选择。留空 = 不启用。<span id="skillDirInfo" class="muted"></span></small>
+      </div>
+      <div class="cfg-item" style="grid-column:span 2">
         <label for="negativeOptions">自定义否定词</label>
         <input id="negativeOptions" type="text" placeholder="例如：先不做, 下次再说">
         <small>逗号分隔；留空只用内置词表。</small>
@@ -393,6 +398,13 @@ async function loadConfig() {
     setVal('backupKeep', d.backupKeep || 30);
     setVal('logLevel', d.logLevel || 'info');
     setVal('negativeOptions', (d.negativeOptions || []).join(', '));
+    setVal('skillDir', d.skillDir || '');
+    if ($('skillDirInfo')) {
+      const info = d.skillDirInfo || {};
+      $('skillDirInfo').textContent = !info.set ? ''
+        : (info.exists ? '当前读到 ' + (info.count || 0) + ' 个 skill。'
+                       : '这个目录现在不存在，去核一下路径。');
+    }
     if ($('maxConc') && d.maxConcurrentLimit) $('maxConc').max = d.maxConcurrentLimit;
     if ($('agentTimeout') && d.agentTimeoutMax) $('agentTimeout').max = d.agentTimeoutMax;
     if ($('backupKeep') && d.backupKeepLimit) $('backupKeep').max = d.backupKeepLimit;
@@ -427,7 +439,8 @@ $('cfgSave').onclick = async () => {
     backupKeep: keep,
     logLevel: $('logLevel').value,
     requireAuth: $('cfgAuth').value !== 'off',
-    negativeOptions: neg
+    negativeOptions: neg,
+    skillDir: ($('skillDir') ? $('skillDir').value : '').trim()
   };
   if (cfgCache) {
     Object.keys(body).forEach((k) => {

@@ -227,7 +227,7 @@
             </button>
           </div>
         </div>
-        <div class="ch-hint">{{ 'Enter to send · Shift+Enter for a new line · @ to reference a goal, task or project' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行 · @ 引用目标 / 任务 / 项目' }}</div>
+        <div class="ch-hint">{{ 'Enter to send · Shift+Enter for a new line · @ to reference a goal, task or project · / for a skill' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行 · @ 引用目标 / 任务 / 项目 · / 引用 skill' }}</div>
       </div>
     </section>
   </div>
@@ -860,8 +860,32 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       .then(function(d){ MENT.data = d || {}; return MENT.data; })
       .catch(function(){ MENT.data = {}; return MENT.data; });
   }
-  function loadTickets(pid){
-    if (MENT.tickets[pid]) return Promise.resolve(MENT.tickets[pid]);
+  function loadSkills(){
+    return fetch('/factory/api/skills').then(function(r){ return r.json(); })
+      .catch(function(){ return {ok:false}; });
+  }
+  // 打 / 的菜单：目录下每个子目录算一个 skill；没配目录就给一句去哪配
+  function showSkills(d, q){
+    d = d || {};
+    if (!d.configured || !d.exists) {
+      mentEl.innerHTML = '<div class="emp">' + (d.configured
+        ? (EN ? 'Skill directory not found: ' + esc(d.dir || '')
+              : 'Skill 目录不存在：' + esc(d.dir || '') + '，去系统参数改一下')
+        : (EN ? 'No skill directory yet — set it in System settings'
+              : '还没设 Skill 目录，去 系统参数 → Skill 目录 填一个')) + '</div>';
+      mentEl.classList.add('on');
+      MENT.open = true;
+      MENT.rows = [];
+      return;
+    }
+    var rows = (d.items || []).map(function(it){
+      return {label: '/' + it.name,
+              desc: it.desc || (it.hasSkill ? '' : (EN ? 'no SKILL.md' : '缺 SKILL.md')),
+              text: '/' + it.name, match: it.name + ' ' + (it.desc || '')};
+    });
+    showMent(rows, q, null);
+  }
+  function loadTickets(pid){    if (MENT.tickets[pid]) return Promise.resolve(MENT.tickets[pid]);
     return fetch('/factory/api/chat-mentions?project=' + encodeURIComponent(pid))
       .then(function(r){ return r.json(); })
       .then(function(d){ MENT.tickets[pid] = (d && d.tickets) || []; return MENT.tickets[pid]; })
@@ -871,6 +895,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var pos = input.selectionStart;
     if (pos !== input.selectionEnd) return null;
     var before = input.value.slice(0, pos), m;
+    // Skill：/名字。前面必须是行首或空白，免得把 http://x/y 这种地址当 skill
+    m = before.match(/(^|\s)\/([^\s\/]*)$/);
+    if (m) return {mode:'skill', q:m[2], start:pos - m[2].length - 1};
     // 连接器：@gitee:i:IL4HO7 三层，连接器 id 只认已经配好的那几个。key 只收 ASCII，
     // 后面直接接中文正文时菜单要自己收起来，别挡着发送
     m = before.match(/@([A-Za-z0-9_-]+):([a-z]{1,4}):([A-Za-z0-9_.\/#-]*)$/);
@@ -927,6 +954,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var t = tokenAt();
     if (!t) { closeMent(); return; }
     MENT.start = t.start;
+    if (t.mode === 'skill') { loadSkills().then(function(d){ showSkills(d, t.q); }); return; }
     if (t.mode === 'ticket') {
       loadTickets(t.project).then(function(rows){
         var all = [{label: t.project, desc: EN ? 'reference only' : '只引用项目',

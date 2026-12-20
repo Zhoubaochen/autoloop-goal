@@ -94,6 +94,7 @@ from .sessions import (CODE_TTL, CODE_TTL_MIN, CODE_TTL_MULTI,
                        CodeStore, SessionStore)
 from . import exportmd
 from . import demo_systems
+from . import skills as _skills
 from .protocol import now_iso
 from .platform import open_path as open_local_path, open_url as open_local_url
 from . import tokens as token_store
@@ -106,6 +107,19 @@ def _is_loopback_host(host: str) -> bool:
     host = (host or "").strip().strip("[]").lower()
     return (not host or host == "localhost" or host == "::1"
             or host.startswith("127."))
+
+
+def _skill_dir_info(dirpath: str) -> dict:
+    """给页面一句实话：配了没、目录还在不在、读到几个 skill。"""
+    path = _skills.parse_dir(dirpath)
+    if path is None:
+        return {"set": False, "exists": False, "count": 0}
+    try:
+        exists = path.is_dir()
+    except OSError:
+        exists = False
+    return {"set": True, "exists": exists, "path": str(path),
+            "count": len(_skills.list_skills(dirpath)) if exists else 0}
 
 
 def _fix_mojibake(text: str) -> str:
@@ -1686,6 +1700,8 @@ def create_app(source) -> Flask:
             "backupKeep": int(getattr(cfg, "backup_keep", BACKUP_KEEP) or BACKUP_KEEP),
             "backupKeepLimit": BACKUP_KEEP_LIMIT,
             "pythonVenv": str(getattr(cfg, "python_venv", "") or ""),
+            "skillDir": str(getattr(cfg, "skill_dir", "") or ""),
+            "skillDirInfo": _skill_dir_info(getattr(cfg, "skill_dir", "")),
             "checkTimeout": int(getattr(cfg, "check_timeout", 300) or 300),
             "factoryMaxRuns": int(getattr(cfg, "factory_max_runs", FACTORY_MAX_RUNS_DEFAULT)
                                   or FACTORY_MAX_RUNS_DEFAULT),
@@ -1732,7 +1748,7 @@ def create_app(source) -> Flask:
         supported = ("maxConcurrent", "retentionDays", "agentTimeout",
                      "negativeOptions", "backupKeep", "logLevel", "requireAuth",
                      "systemPrompt", "promptTemplates", "pythonVenv", "checkTimeout",
-                     "factoryMaxRuns")
+                     "factoryMaxRuns", "skillDir")
         if not any(k in body for k in supported):
             return jsonify({"ok": False,
                             "error": "没有可改的配置项（支持 " + " / ".join(supported) + "）"}), 400
@@ -1871,6 +1887,26 @@ def create_app(source) -> Flask:
             changed["pythonVenv"] = text
             msgs.append(f"检查点默认用虚拟环境 {text}，下一次试跑/验收立即生效" if text
                         else "检查点恢复用系统 python")
+        if "skillDir" in body:
+            raw = body.get("skillDir")
+            if not isinstance(raw, str):
+                return jsonify({"ok": False, "error": "Skill 目录要传文本"}), 400
+            text = raw.strip()
+            if text:
+                path = Path(text).expanduser()
+                if not path.is_absolute():
+                    return jsonify({"ok": False,
+                                    "error": "Skill 目录要填绝对路径，例如 C:\\Users\\me\\skills"}), 400
+                if not path.is_dir():
+                    return jsonify({"ok": False,
+                                    "error": f"目录不存在：{path}。下一步：填一个已经存在的目录，里面每个子目录算一个 skill。"}), 400
+                text = str(path)
+            save_config_value(home_dir(), "skillDir", text)
+            cfg.skill_dir = text
+            changed["skillDir"] = text
+            n = len(_skills.list_skills(text))
+            msgs.append(f"Skill 目录已设为 {text}，读到 {n} 个 skill；会话里打 / 就能选"
+                        if text else "已清空 Skill 目录，会话里打 / 不再列 skill")
         if "checkTimeout" in body:
             raw = body.get("checkTimeout")
             try:
