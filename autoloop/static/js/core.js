@@ -148,8 +148,9 @@ function switchPanel(name){
     else url.searchParams.set('panel', name);
     history.replaceState(null, '', url.pathname + url.search + url.hash);
   }catch(e){}
-  const inAuto = (name === 'rules' || name === 'jobs');
-  document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('on', n.dataset.panel===name));
+  const inAuto = (name === 'rules' || name === 'jobs' || name === 'cards');
+  const navKey = (name === 'cards') ? 'rules' : name;
+  document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('on', n.dataset.panel===navKey));
   const autoBar = document.getElementById('autoTabs');
   if(autoBar){
     autoBar.style.display = inAuto ? '' : 'none';
@@ -157,7 +158,7 @@ function switchPanel(name){
   }
   const crumb = document.getElementById('crumbNow');
   if(crumb){
-    const CRUMB = {overview:'工作台', rules:'自动化 / 任务规则', jobs:'自动化 / 执行记录', cards:'待拍板', settings:'系统 / 系统参数', tokens:'系统 / 访问令牌', mock:'Mock 请求'};
+    const CRUMB = {overview:'工作台', rules:'自动化 / 任务规则', jobs:'自动化 / 执行记录', cards:'自动化 / 待拍板', settings:'系统 / 系统参数', tokens:'系统 / 访问令牌', mock:'Mock 请求'};
     crumb.textContent = CRUMB[name] || (PAGE_INFO[name] && PAGE_INFO[name][0]) || '工作台';
   }
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('on'));

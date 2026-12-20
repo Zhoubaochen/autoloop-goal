@@ -269,6 +269,11 @@ function applyState(d){
     navCardsEl.textContent = cards.length;
     navCardsEl.style.display = cards.length ? '' : 'none';
   }
+  const tabCardsEl = document.getElementById('tabCardsN');
+  if(tabCardsEl){
+    tabCardsEl.textContent = cards.length;
+    tabCardsEl.style.display = cards.length ? '' : 'none';
+  }
   const autoCardsEl = document.getElementById('autoCardsCount');
   if(autoCardsEl) autoCardsEl.textContent = cards.length;
   const kpi = document.getElementById('dashKpi');

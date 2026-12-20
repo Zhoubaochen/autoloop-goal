@@ -50,9 +50,10 @@ body.embed{background:#fff}
       </div>
     </div>
 
-    <div class="autotabs" id="autoTabs"{% if active not in ['rules', 'jobs'] %} style="display:none"{% endif %}>
+    <div class="autotabs" id="autoTabs"{% if active not in ['rules', 'jobs', 'cards'] %} style="display:none"{% endif %}>
       <button class="autotab{% if active == 'rules' %} on{% endif %}" data-panel="rules" onclick="switchPanel('rules')">任务规则</button>
       <button class="autotab{% if active == 'jobs' %} on{% endif %}" data-panel="jobs" onclick="switchPanel('jobs')">执行记录</button>
+      <button class="autotab{% if active == 'cards' %} on{% endif %}" data-panel="cards" onclick="switchPanel('cards')">待拍板<span class="cnt" id="tabCardsN" style="display:none">0</span></button>
     </div>
 
     <!-- 概览 -->
