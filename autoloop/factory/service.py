@@ -211,6 +211,24 @@ def _int(value, default: int = 0) -> int:
         return default
 
 
+# git diff --stat 的尾巴长得像「 3 files changed, 40 insertions(+), 5 deletions(-)」，
+# 少了某一段也照样能取到别的项。
+_STAT_FILES = re.compile(r"(\d+)\s+file(?:\(s\)|s)?\s+changed")
+_STAT_ADD = re.compile(r"(\d+)\s+insertions?\(\+\)")
+_STAT_DEL = re.compile(r"(\d+)\s+deletions?\(-\)")
+
+
+def _parse_diffstat(text) -> tuple[int, int, int]:
+    """把 --stat 文本拆成 (文件数, 加行, 减行)；解析不出来都给 0。"""
+    body = str(text or "")
+
+    def grab(rx) -> int:
+        hit = rx.search(body)
+        return _int(hit.group(1)) if hit else 0
+
+    return grab(_STAT_FILES), grab(_STAT_ADD), grab(_STAT_DEL)
+
+
 
 def _split_patch(patch: str) -> list[str]:
     """按 git diff 的文件边界切段。"""
@@ -3983,6 +4001,95 @@ class FactoryService:
             "reviewRejects": len([a for a in attempts
                                   if _dict(a.get("review")).get("verdict") == "request_changes"]),
         }
+
+    # ---------------- 概览页洞察 ----------------
+    # 工单来源的显示名：provider 有值按 provider，没值就按 kind，都没有算手工建的
+    _SRC_LABEL = {"gitee": "Gitee", "github": "GitHub",
+                  "excel": "Excel", "manual": "手工"}
+    _STATUS_LABEL = {"merged": "已合并", "ready_to_merge": "待合并", "running": "进行中",
+                     "queued": "排队", "awaiting_gate": "等拍板", "blocked": "阻塞",
+                     "failed": "失败", "rejected": "已打回"}
+
+    def insights(self) -> dict:
+        """概览页的工厂度量：跨项目聚合，只读盘上的工单与轮次。"""
+        tickets: list[dict] = []
+        pairs: list[tuple[dict, dict]] = []
+        for p in self.store.list_projects():
+            pid = str(p.get("id") or "")
+            for t in self.store.list_tickets(pid):
+                tickets.append(t)
+                for a in self.store.list_attempts(pid, t.get("id") or ""):
+                    pairs.append((t, a))
+
+        # 来源分布
+        src: dict[str, int] = {}
+        for t in tickets:
+            s = _dict(t.get("source"))
+            key = str(s.get("provider") or s.get("kind") or "").strip().lower() or "manual"
+            src[key] = src.get(key, 0) + 1
+        sources = [{"key": k, "label": self._SRC_LABEL.get(k, k), "n": v}
+                   for k, v in sorted(src.items(), key=lambda kv: -kv[1])]
+
+        # 状态分布
+        st: dict[str, int] = {}
+        for t in tickets:
+            k = str(t.get("status") or "queued")
+            st[k] = st.get(k, 0) + 1
+        statuses = [{"key": k, "label": self._STATUS_LABEL.get(k, k), "n": v}
+                    for k, v in sorted(st.items(), key=lambda kv: -kv[1])]
+
+        # 每次开发轮改了多少行：diffstat 里解析
+        devs = []
+        for t, a in pairs:
+            if a.get("stage") != "dev":
+                continue
+            files, add, dele = _parse_diffstat(a.get("diffstat"))
+            if not (files or add or dele):
+                continue
+            devs.append({"tid": str(t.get("id") or ""), "title": str(t.get("title") or ""),
+                         "n": _int(a.get("attempt")), "files": files,
+                         "add": add, "del": dele,
+                         "at": str(a.get("ended_at") or a.get("started_at") or "")})
+        devs.sort(key=lambda d: d["at"])
+        cnt = len(devs) or 1
+        diff = {
+            "rounds": len(devs),
+            "avgAdd": round(sum(d["add"] for d in devs) / cnt),
+            "avgDel": round(sum(d["del"] for d in devs) / cnt),
+            "avgFiles": round(sum(d["files"] for d in devs) / cnt, 1),
+            "totalAdd": sum(d["add"] for d in devs),
+            "totalDel": sum(d["del"] for d in devs),
+            "recent": devs[-8:],
+        }
+
+        # 各段平均耗时（分钟）
+        spans: dict[str, list[float]] = {}
+        for _, a in pairs:
+            sec = _num(a.get("duration_sec"))
+            if sec <= 5:
+                continue
+            stage = "test" if a.get("stage") in {"test", "test_cases"} else str(a.get("stage") or "")
+            if stage:
+                spans.setdefault(stage, []).append(sec)
+        stages = [{"stage": s, "label": STAGE_LABEL.get(s, s),
+                   "min": round(sum(v) / len(v) / 60, 1), "n": len(v)}
+                  for s, v in spans.items() if s in STAGES]
+        stages.sort(key=lambda r: STAGES.index(r["stage"]))
+
+        # 返工：CI 没过、复核打回、用例被退回、平均跑几轮
+        ci_fails = len([a for _, a in pairs if _dict(a.get("ci")).get("status") == "fail"])
+        review_rejects = len([a for _, a in pairs
+                              if _dict(a.get("review")).get("verdict") == "request_changes"])
+        case_rejects = len([t for t in tickets
+                            if _dict(t.get("testCases")).get("status") == "rejected"])
+        merged = len([t for t in tickets if t.get("status") == "merged"])
+        rework = {
+            "rounds": len(pairs), "perTicket": round(len(pairs) / len(tickets), 2) if tickets else 0,
+            "ciFails": ci_fails, "reviewRejects": review_rejects, "caseRejects": case_rejects,
+            "redo": round((len(pairs) - len(tickets)) / len(pairs) * 100) if pairs else 0,
+        }
+        return {"tickets": len(tickets), "merged": merged, "sources": sources,
+                "statuses": statuses, "diff": diff, "stages": stages, "rework": rework}
 
     # ---------------- 提示词 ----------------
     def _impl_prompt(self, ticket: dict, project: dict, n: int,

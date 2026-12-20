@@ -147,6 +147,16 @@ def api_projects():
     return jsonify(_tr_payload({"ok": True, "projects": _svc().list_projects()}))
 
 
+@bp.get("/api/insights")
+def api_insights():
+    # 概览页的工厂度量：跨项目聚合
+    try:
+        data = _svc().insights()
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "insights": data}))
+
+
 @bp.get("/api/users")
 def api_users():
     users = _svc().list_users()

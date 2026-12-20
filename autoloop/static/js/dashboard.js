@@ -1189,7 +1189,100 @@ async function loadRecent(){
   }catch(e){}
 }
 
-async function loadOverview(){ loadDashboard(); loadState(); loadRecent(); }
+// 概览页工厂度量：来源分布、每次改多少行、阶段耗时、返工
+function fxBars(rows, color){
+  const total = rows.reduce(function(a, r){ return a + (r.n || 0); }, 0);
+  const max = Math.max.apply(null, rows.map(function(r){ return r.n || 0; }).concat([1]));
+  return rows.map(function(r){
+    return '<div class="barrow"><span class="nm">' + esc(r.label) + '</span>'
+      + '<span class="tr"><i style="width:' + ((r.n || 0) / max * 100).toFixed(1)
+      + '%;background:' + color + '"></i></span>'
+      + '<span class="vl">' + (r.n || 0) + '</span></div>';
+  }).join('') || '<div class="dash-empty-inline">还没有工单。</div>';
+}
+
+function renderFactoryInsights(d){
+  const box = document.getElementById('dashFactory');
+  const box2 = document.getElementById('dashFactory2');
+  if(!box || !box2) return;
+  const has = (d.tickets || 0) > 0;
+  box.style.display = has ? '' : 'none';
+  box2.style.display = has ? '' : 'none';
+  if(!has) return;
+
+  const src = document.getElementById('dashFxSrc');
+  if(src) src.innerHTML = fxBars(d.sources || [], 'var(--blue, #3370FF)');
+  const sub = document.getElementById('dashFxSrcSub');
+  if(sub) sub.textContent = (d.tickets || 0) + ' 条';
+
+  const st = document.getElementById('dashFxStatus');
+  if(st){
+    const rows = d.statuses || [];
+    // 只有一种状态时不重复说一遍，省得和上面的总数打架
+    st.innerHTML = rows.length > 1 ? '<div class="fx-note">' + rows.map(function(r){
+      return esc(r.label) + ' ' + r.n;
+    }).join(' · ') + '</div>' : '';
+  }
+
+  const df = d.diff || {};
+  const db = document.getElementById('dashFxDiff');
+  const sub2 = document.getElementById('dashFxDiffSub');
+  if(sub2) sub2.textContent = df.rounds ? df.rounds + ' 轮开发' : '';
+  if(db){
+    if(!df.rounds){
+      db.innerHTML = '<div class="dash-empty-inline">还没有开发轮次的改动记录。</div>';
+    }else{
+      const recent = df.recent || [];
+      const maxBar = Math.max.apply(null, recent.map(function(r){
+        return (r.add || 0) + (r.del || 0);
+      }).concat([1]));
+      db.innerHTML =
+        '<div class="fx-sum"><b>+' + df.avgAdd + '</b><b class="del">−' + df.avgDel + '</b>'
+        + '<span class="muted">行 / 轮 · 每次动 ' + df.avgFiles + ' 个文件</span></div>'
+        + '<div class="fx-bars">' + recent.map(function(r){
+            const tot = (r.add || 0) + (r.del || 0);
+            const h = Math.max(2, Math.round(tot / maxBar * 42));
+            const dh = tot ? Math.max(1, Math.round((r.del || 0) / tot * h)) : 0;
+            return '<i style="height:' + h + 'px"><u style="height:' + dh + 'px"></u></i>';
+          }).join('') + '</div>'
+        + '<div class="fx-note">最近 ' + recent.length + ' 轮共 +' + df.totalAdd
+        + ' / −' + df.totalDel + ' 行</div>';
+    }
+  }
+
+  const stages = d.stages || [];
+  const sm = document.getElementById('dashFxStages');
+  if(sm){
+    const maxMin = Math.max.apply(null, stages.map(function(r){ return r.min || 0; }).concat([1]));
+    sm.innerHTML = stages.map(function(r){
+      return '<div class="barrow"><span class="nm">' + esc(r.label) + '</span>'
+        + '<span class="tr"><i style="width:' + ((r.min || 0) / maxMin * 100).toFixed(1)
+        + '%;background:var(--gray-6, #8F959E)"></i></span>'
+        + '<span class="vl">' + r.min + ' 分</span></div>';
+    }).join('') || '<div class="dash-empty-inline">还没有跑完的轮次。</div>';
+  }
+
+  const rw = d.rework || {};
+  const rwk = document.getElementById('dashFxRework');
+  if(rwk){
+    rwk.innerHTML = '<div class="fx-kv">'
+      + kv('平均轮次', (rw.perTicket || 0) + ' 轮') + kv('重跑率', (rw.redo || 0) + '%')
+      + kv('CI 没过', rw.ciFails || 0) + kv('复核打回', rw.reviewRejects || 0)
+      + kv('用例退回', rw.caseRejects || 0) + kv('总轮次', rw.rounds || 0)
+      + '</div>';
+  }
+}
+function kv(k, v){ return '<div><span>' + esc(k) + '</span><b>' + esc(String(v)) + '</b></div>'; }
+
+async function loadFactoryInsights(){
+  try{
+    const r = await fetch('/factory/api/insights', {cache:'no-store'});
+    const d = await r.json();
+    renderFactoryInsights(d.insights || {});
+  }catch(e){}
+}
+
+async function loadOverview(){ loadDashboard(); loadState(); loadRecent(); loadFactoryInsights(); }
 
 // 正在输入、还没点「回复」的草稿：轮询重画时按卡片 id 填回去，不能丢
 const CARD_DRAFTS = {};

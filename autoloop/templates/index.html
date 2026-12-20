@@ -112,10 +112,34 @@ body.embed{background:#fff}
           <div id="dashRules"></div>
         </div>
       </div>
+      <div class="dash-grid" id="dashFactory" style="display:none">
+        <div class="dash-card">
+          <div class="dash-h">软件工厂 · 工单来源
+            <span class="dash-legend" id="dashFxSrcSub"></span>
+          </div>
+          <div id="dashFxSrc"></div>
+          <div id="dashFxStatus"></div>
+        </div>
+        <div class="dash-card">
+          <div class="dash-h">每次改动
+            <span class="dash-legend" id="dashFxDiffSub"></span>
+          </div>
+          <div id="dashFxDiff"></div>
+        </div>
+      </div>
+      <div class="dash-grid answerers" id="dashFactory2" style="display:none">
+        <div class="dash-card">
+          <div class="dash-h">阶段耗时</div>
+          <div id="dashFxStages" class="fx-stages"></div>
+        </div>
+        <div class="dash-card">
+          <div class="dash-h">返工</div>
+          <div id="dashFxRework"></div>
+        </div>
+      </div>
       <div class="sub-h">最近执行</div>
       <div id="recentBox"></div>
     </div>
-
     <!-- 自动化任务 -->
     <div class="panel" id="panel-rules">
       <div class="quick admin-only" style="margin-bottom:10px">

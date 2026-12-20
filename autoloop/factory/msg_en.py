@@ -223,6 +223,7 @@ EXACT = {
     "方案设计": "Design",
     "开发": "Build",
     "测试": "Test",
+    "文档保鲜": "Docs",
     "门禁": "Gate",
     "复核": "Review",
     "合并": "Merge",

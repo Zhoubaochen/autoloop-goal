@@ -221,6 +221,22 @@ body.guest .dash-grid.answerers{grid-template-columns:1fr}
 .ratebar{height:6px;background:#f1f5f9;border-radius:3px;overflow:hidden;margin-top:4px;width:96px}
 .ratebar i{display:block;height:100%;background:#16a34a}
 
+/* 概览页工厂度量 */
+.fx-sum{display:flex;align-items:baseline;gap:8px;font-size:13px;color:#475569}
+.fx-sum b{font-family:ui-monospace,Consolas,monospace;font-size:19px;font-weight:600;color:#16a34a}
+.fx-sum b.del{color:#e5484d}
+.fx-bars{display:flex;align-items:flex-end;gap:5px;height:44px;margin:10px 0 6px}
+.fx-bars i{flex:1;display:flex;align-items:flex-end;background:#16a34a;border-radius:2px;min-width:4px}
+.fx-bars i u{display:block;width:100%;background:#e5484d;border-radius:2px}
+.fx-note{font-size:12px;color:#8f959e;margin-top:6px;line-height:1.6}
+.fx-kv{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}
+.fx-kv>div{display:flex;align-items:baseline;justify-content:space-between;
+  border-bottom:1px solid #f1f5f9;padding-bottom:6px}
+.fx-kv span{font-size:12px;color:#8f959e}
+.fx-kv b{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#0f172a;font-weight:600}
+.fx-stages .barrow .nm{width:76px}
+.fx-stages .barrow .vl{width:54px;white-space:nowrap;font-size:12px}
+
 /* ---- 表格 ---- */
 table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;
   border:1px solid #e2e8f0}
