@@ -15,6 +15,12 @@ if ($env:AGENT_AUTOLOOP_HOME) {
   $Home_ = $env:AGENT_AUTOLOOP_HOME
 } else {
   $Home_ = Join-Path $env:USERPROFILE ".agent-autoloop"
+  # 环境变量在新开的终端里可能还没生效：优先读脚本旁的 home.path，避免把服务指到别的数据目录
+  $HomePathFile = Join-Path $Root "home.path"
+  if (Test-Path $HomePathFile) {
+    $hp = (Get-Content $HomePathFile -Raw -Encoding UTF8).Trim()
+    if ($hp -and (Test-Path $hp)) { $Home_ = $hp }
+  }
 }
 
 $PidFile = Join-Path $Home_ "state\hub.pid"
