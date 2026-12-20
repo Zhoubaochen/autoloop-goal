@@ -106,6 +106,8 @@ $AGENT_AUTOLOOP_HOME/connectors/
 
 ## 六、插件化：怎么新增一个连接器
 
+> 接入数据库、Confluence、Jira、WPS、CNB 这类多系统时，"每系统写一个 adapter"会线性膨胀。改为 transport / auth / kind 声明三层配置，多数系统零代码接入，详见 `docs/connector-pluginability.md`；本节的三函数写法退为 `hooks.py` 兜底。
+
 一个连接器 = 一份配置 + 一个 adapter + 一个 skill，目录按类型分：
 
 ```
