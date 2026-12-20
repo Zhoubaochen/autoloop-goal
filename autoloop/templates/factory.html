@@ -124,6 +124,26 @@
 .fx-gate input{flex:1 1 240px;height:32px;font-size:13px;padding:0 10px;border:1px solid var(--line-strong);border-radius:2px;background:#fff;color:var(--ink);font-family:inherit}
 .fx-gate .btn{flex:none}
 .fx-gate .dep{font-size:12.5px;color:var(--muted);flex:none}
+.fx-cases{border-top:1px solid var(--line);background:#FCF6EC}
+.fx-cases .hd{display:flex;gap:10px;align-items:center;padding:11px 14px;font-size:13px;font-weight:500}
+.fx-cases .hd .k{margin-left:auto;font:11.5px "Fragment Mono",monospace;color:var(--muted);font-weight:400}
+.fx-case{padding:9px 14px;border-top:1px solid var(--line);background:#fff}
+.fx-case .r1{display:flex;gap:8px;align-items:center}
+.fx-case .n{font:11.5px "Fragment Mono",monospace;color:var(--muted);flex:none;width:22px}
+.fx-case input,.fx-case textarea{width:100%;box-sizing:border-box;font:inherit;font-size:13px;line-height:1.6;color:var(--ink);background:#fff;border:1px solid var(--line-strong);border-radius:2px;padding:6px 8px}
+.fx-case textarea{min-height:48px;resize:vertical;margin-top:5px;overflow:hidden}
+.fx-case .ex{margin-top:5px}
+.fx-case .st{font-size:11.5px;padding:1px 5px;border-radius:2px;flex:none;background:#EFEFEF;color:var(--muted)}
+.fx-case .st.pass{background:#E8F3EA;color:#2c7a44}
+.fx-case .st.fail,.fx-case .st.unknown{background:#FBEAE7;color:#a3392b}
+.fx-case .nt{font-size:12px;color:var(--muted);padding-top:6px}
+.fx-cases .ft{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line)}
+.fx-cases .ft input{flex:1 1 240px;height:32px;font-size:13px;padding:0 10px;border:1px solid var(--line-strong);border-radius:2px;background:#fff;color:var(--ink);font-family:inherit}
+.fx-cases.ro{background:#fff}
+.fx-cases.ro .fx-case{background:transparent;padding:7px 14px}
+.fx-case.ro{display:grid;grid-template-columns:22px 1fr auto;gap:8px;align-items:baseline}
+.fx-case.ro .tt{font-size:13px}
+.fx-case.ro .ex{font-size:12px;color:var(--muted);grid-column:2/4}
 .fx-doc-h{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 14px 9px;border-top:1px solid var(--line);font-size:13px;font-weight:500}
 .fx-doc-h span{font:11.5px "Fragment Mono",monospace;color:var(--muted);font-weight:400}
 .fx-doc{padding:0 14px 14px;font-size:13px;line-height:1.7;white-space:pre-wrap;max-height:340px;overflow:auto}
@@ -906,7 +926,13 @@ function nowLine(t,p){
     return{dot:'warn',txt:T('测试通过，等你复核批准', 'Tests passed, waiting for your approval'),
            k:T('你批了才能合并，批完再点「合并」','Approve first, then merge')};
   if(t.status==='ready_to_merge')return{dot:'ok',txt:T('测试通过，等你合并', 'Tests passed, waiting for your merge'),k:''};
-  if(t.status==='awaiting_gate')return{dot:'warn',txt:T('第 '+n+' 轮已产出「'+stg+'」，等你复核', 'Round '+n+' produced "'+stg+'", waiting for you'),k:nx?T('通过后自动进入'+nx.zh,'Approve → '+nx.en):''};
+  if(t.status==='awaiting_gate'){
+    const gk=(t.gate||{}).stage||'';
+    if(gk==='test_cases')return{dot:'warn',
+      txt:T('第 '+(n||(t.gate||{}).attempt||1)+' 轮出了测试用例清单，等你复核', 'Round '+(n||(t.gate||{}).attempt||1)+' drafted test cases, waiting for you'),
+      k:T('按清单执行','runs your list')};
+    return{dot:'warn',txt:T('第 '+n+' 轮已产出「'+stg+'」，等你复核', 'Round '+n+' produced "'+stg+'", waiting for you'),k:nx?T('通过后自动进入'+nx.zh,'Approve → '+nx.en):''};
+  }
   if(t.status==='held')return{dot:'warn',txt:T('已暂停：本轮跑完不再往下走', 'Paused: no further stage after this round'),k:T('点「继续」恢复','Click Resume')};
   if(t.status==='blocked')return{dot:'bad',txt:T('阻塞：'+(t.blocked||'本轮失败'), 'Blocked: '+(t.blocked||'failed')),k:''};
   if(t.status==='changes_requested')return{dot:'bad',txt:T('上一轮没通过'+(t.blocked?'：'+t.blocked:''), 'Last round failed'+(t.blocked?': '+t.blocked:'')),k:T('点「跑一轮」重做'+stg,'Run again → '+stg)};
@@ -1345,6 +1371,109 @@ function stageRound(ats,stage,attempt){
 }
 function pickStage(k){S.flowPick=(S.flowPick===k)?null:k;render();}
 function toggleScope(scope){S.flowPick=(scope==='*')?null:'*';render();}
+/* ---------- 测试用例：先出清单，人工改完再执行 ---------- */
+function casesSync(t){
+  const tc=t.testCases||{},key=String(tc.at||'')+'|'+String((tc.cases||[]).length);
+  if(S.casesKey===key&&S.cases)return;
+  S.casesKey=key;
+  S.cases=(tc.cases||[]).map(c=>({title:c.title||'',steps:(c.steps||[]).join('\n'),expect:c.expect||''}));
+  S.casesDirty=false;
+}
+function caseSet(i,k,v){ if(!S.cases||!S.cases[i])return; S.cases[i][k]=v; S.casesDirty=true; }
+function caseAdd(){
+  (S.cases=S.cases||[]).push({title:'',steps:'',expect:''});
+  S.casesDirty=true; drawCases();
+  const box=$('fxCases'),ins=box?box.querySelectorAll('.fx-case .tt'):[];
+  if(ins.length)ins[ins.length-1].focus();
+}
+function caseDel(i){
+  if(!S.cases||!S.cases[i])return;
+  S.cases.splice(i,1); S.casesDirty=true; drawCases();
+}
+function casesRows(editable){
+  const tc=(S.detail||{}).testCases||{},res=tc.lastResults||[];
+  const rows=editable?(S.cases||[]):(tc.cases||[]).map(c=>({title:c.title||'',steps:(c.steps||[]).join('\n'),expect:c.expect||''}));
+  return rows.map((c,i)=>{
+    const r=res[i]||{},st=String(r.status||''),stTxt=st==='pass'?T('通过','pass'):st==='fail'?T('未通过','fail'):st?T('没验成','unknown'):'';
+    if(!editable){
+      return `<div class="fx-case ro"><span class="n">C${i+1}</span>
+        <span class="tt">${esc(c.title||'')}</span>
+        <span class="st ${esc(st)}">${esc(stTxt)}</span>
+        ${c.expect?`<span class="ex">${T('预期','Expect')} · ${esc(c.expect)}</span>`:''}</div>`;
+    }
+    return `<div class="fx-case"><div class="r1"><span class="n">C${i+1}</span>
+      <input class="tt" value="${esc(c.title||'')}" placeholder="${T('测什么，一句话','What it checks')}" oninput="caseSet(${i},'title',this.value)">
+      ${st?`<span class="st ${esc(st)}">${esc(L(st))}</span>`:''}
+      <button class="btn" type="button" onclick="caseDel(${i})" title="${T('删掉这条','remove')}">×</button></div>
+      <textarea placeholder="${T('步骤，一行一步','Steps, one per line')}" oninput="caseSet(${i},'steps',this.value);grow(this)">${esc(c.steps||'')}</textarea>
+      <div class="ex"><input value="${esc(c.expect||'')}" placeholder="${T('预期结果','Expected result')}" oninput="caseSet(${i},'expect',this.value)"></div>
+      ${r.note?`<div class="nt">${esc(r.note)}</div>`:''}</div>`;
+  }).join('');
+}
+function drawCases(){
+  const box=$('fxCases'); if(!box)return;
+  box.innerHTML=casesRows(true);
+  box.querySelectorAll('textarea').forEach(grow);
+  const n=$('fxCasesN'); if(n)n.textContent=(S.cases||[]).length;
+}
+/* 步骤框跟着内容长高，别让人在两条缝里看三行 */
+function grow(el){
+  if(!el)return;
+  el.style.height='auto';
+  el.style.height=Math.max(el.scrollHeight+2,48)+'px';
+}
+function casesPayload(){
+  return (S.cases||[]).map(c=>({title:(c.title||'').trim(),steps:c.steps||'',expect:c.expect||''}));
+}
+function casesSave(btn){
+  const done=btn?pend(btn,T('保存中…','Saving…')):()=>{};
+  return api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/test-cases`,
+      {method:'PATCH',body:JSON.stringify({cases:casesPayload()})})
+    .then(d=>{done();S.casesDirty=false;
+      if(d.ticket){S.detail=d.ticket;S.casesKey='';}
+      toast(T('用例已保存','Cases saved'));return d;})
+    .catch(e=>{done();sayErr(e);throw e;});
+}
+function casesApprove(btn){
+  // 改了内容就先落盘，再用同一版清单放行，避免「改完没存」直接进执行
+  const p=S.casesDirty?casesSave(null):Promise.resolve();
+  p.then(()=>gateAct('approve')).catch(()=>{});
+}
+function casesReject(){
+  const el=$('caseNote'),note=el?(el.value||'').trim():'';
+  if(!note){toast(T('退回要写清哪里不行','Reason required when rejecting'));if(el)el.focus();return;}
+  const p=S.casesDirty?casesSave(null):Promise.resolve();
+  p.then(()=>{
+    api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/stage`,
+        {method:'POST',body:JSON.stringify({action:'reject',note,actor:S.actor})})
+      .then(d=>{S.detail=d.ticket;S.ats=d.attempts||[];S.casesKey='';render();
+        toast(T('已退回，按意见重出清单','Rejected, cases will be rewritten'));loadTicket();startPoll();})
+      .catch(e=>sayErr(e));
+  }).catch(()=>{});
+}
+function casesPanel(t){
+  const tc=t.testCases||{},prev=tc.tested_from||'';
+  setTimeout(()=>{ const box=$('fxCases'); if(box)box.querySelectorAll('textarea').forEach(grow); },0);
+  return `<div class="fx-cases"><div class="hd"><span>${T('测试用例','Test cases')} · <b id="fxCasesN">${(S.cases||[]).length}</b></span>
+    <span class="k">${tc.commit?esc(String(tc.commit).slice(0,7)):''}${prev?' · '+T('第','round ')+prev+T(' 轮开发',' dev'):''}</span></div>
+    <div id="fxCases">${casesRows(true)}</div>
+    <div class="ft">
+      <button class="btn" type="button" onclick="caseAdd()">+ ${T('加一条','Add case')}</button>
+      <button class="btn" type="button" onclick="casesSave(this)">${T('保存修改','Save')}</button>
+      <input id="caseNote" type="text" placeholder="${T('退回时写清哪里不行（必填）','Reason (required when rejecting)')}">
+      <button class="btn" type="button" onclick="casesReject()">${T('退回重出','Reject')}</button>
+      <button class="btn primary" type="button" onclick="casesApprove(this)">${T('通过，按清单执行','Approve &amp; run')}</button>
+    </div></div>`;
+}
+function casesRead(t){
+  const tc=t.testCases||{},list=tc.cases||[];
+  if(!list.length)return '';
+  const at=(S.ats||[]).filter(a=>a.attempt===Number(tc.ranAttempt||0))[0]||{};
+  const ok=list.filter((c,i)=>String(((tc.lastResults||[])[i]||{}).status||'')==='pass').length;
+  return `<div class="fx-cases ro"><div class="hd"><span>${T('测试用例','Test cases')} · ${list.length}</span>
+    <span class="k">${tc.status==='approved'?T('已复核','approved'):tc.status==='rejected'?T('已退回','rejected'):T('待复核','to review')}${(tc.lastResults||[]).length?' · '+ok+'/'+list.length+' '+T('通过','pass'):''}${at.started_at?' · '+esc(fmt(at.started_at)):''}</span></div>
+    ${casesRows(false)}</div>`;
+}
 function renderFlow(t,p){
   const ats=S.ats||[],cur=t.stage||'analysis',merged=t.status==='merged';
   const pick=S.flowPick||cur;
@@ -1391,7 +1520,10 @@ function renderFlow(t,p){
     ${CANRUN.includes(t.status)?`<button class="fx-run run-btn" type="button" onclick="runAttempt('${esc(t.id)}',this)">${T('跑一轮','Run')}</button>`:''}</div>`;
 
   let gateBar='';
-  if(t.status==='awaiting_gate'){
+  if(t.status==='awaiting_gate'&&((t.gate||{}).stage)==='test_cases'){
+    casesSync(t);
+    gateBar=casesPanel(t);
+  } else if(t.status==='awaiting_gate'){
     const gk=(t.gate||{}).stage||cur;
     const nx=STAGES[Math.min(idxOf(gk)+1,STAGES.length-1)];
     gateBar=`<div class="fx-gate">
@@ -1438,7 +1570,8 @@ function renderFlow(t,p){
 
   return `<div class="fx-card"><div class="fx-ch"><h2>${T('流水线','Pipeline')}</h2>
     <span style="font-size:12px;color:var(--muted)">${statusOf(t,p).t}</span></div>
-    <div class="fx-stg">${cells}</div>${nowBar}${gateBar}${opsBar}${docBlock}</div>`;
+    <div class="fx-stg">${cells}</div>${nowBar}${gateBar}${opsBar}${docBlock}
+    ${(t.status!=='awaiting_gate'||((t.gate||{}).stage)!=='test_cases')?casesRead(t):''}</div>`;
 }
 function renderAttempt(a,t,p,ats){
   const last=ats[ats.length-1]||{};

@@ -61,6 +61,19 @@ def _runner(seen: dict | None = None, values: list[str] | None = None,
             if review == "garbage":
                 return {"ok": True, "output": "复核觉得不行，没有 JSON"}
             return {"ok": True, "output": json.dumps({"verdict": "approve", "comments": ["门禁和改动一致"]})}
+        if "_cases_" in job_id:
+            # 测试段先出用例清单，等人复核
+            seen["stages"].append("cases")
+            return {"ok": True, "output": json.dumps([
+                {"title": "answer.txt 内容正确", "steps": ["cat answer.txt"], "expect": "输出 42"},
+                {"title": "文件能读", "steps": ["test -r answer.txt"], "expect": "退出码 0"},
+            ], ensure_ascii=False)}
+        if "_testexec_" in job_id:
+            seen["stages"].append("testexec")
+            return {"ok": True, "output": json.dumps([
+                {"id": "C1", "status": "pass", "note": "cat 得到 42"},
+                {"id": "C2", "status": "pass", "note": "退出码 0"},
+            ], ensure_ascii=False)}
         if "_analysis_" in job_id or "_design_" in job_id:
             seen["stages"].append(job_id.split("_")[2])
             return {"ok": True, "output": DOC}
@@ -89,7 +102,7 @@ def _wait(svc: FactoryService, pid: str, tid: str, timeout: float = 90.0) -> dic
     raise AssertionError("工单在超时时间内没有结束")
 
 
-def _advance(svc: FactoryService, pid: str, tid: str, rounds: int = 6) -> dict:
+def _advance(svc: FactoryService, pid: str, tid: str, rounds: int = 10) -> dict:
     """把工单往下推：闸门自动放行，直到它停在需要人看的地方。"""
     ticket = svc.get_ticket(pid, tid)["ticket"]
     if ticket["status"] in RUNNING:
@@ -135,18 +148,22 @@ def test_ticket_runs_through_five_stages_and_merges(tmp_path: Path, repo: Path):
     ticket = _advance(svc, "p1", "t1")
     assert ticket["status"] == "ready_to_merge"
     assert ticket["stage"] == "merge"
-    # 六段按顺序跑完：分析、设计两份文档 + 开发一次提交 + 测试一轮 + 文档保鲜一轮
-    assert seen["stages"] == ["analysis", "design", "dev", "docs"]
+    # 七段：分析、设计两份文档 + 开发一次提交 + 测试先出用例 + 按清单执行 + 文档保鲜
+    assert seen["stages"] == ["analysis", "design", "dev", "cases", "testexec", "docs"]
     attempts = svc.get_ticket("p1", "t1")["attempts"]
-    assert [a["stage"] for a in attempts] == ["analysis", "design", "dev", "test", "docs"]
+    assert [a["stage"] for a in attempts] == ["analysis", "design", "dev",
+                                              "test", "test", "docs"]
     dev = attempts[2]
     assert dev["changes"] == ["answer.txt"]
     assert dev["review"]["verdict"] == "approve"
-    assert attempts[3]["ci"]["status"] == "pass"
-    assert attempts[3]["tested_from"] == 3
-    # 文档保鲜段接在测试之后；测试轮沿用开发轮的提交，所以记的是第 4 轮
-    assert attempts[4]["docs_from"] == 4
-    assert attempts[4]["commit"] == attempts[3]["commit"]
+    # 第 4 轮只出用例清单，不碰仓库；第 5 轮才按清单执行
+    assert attempts[3]["cases"] and attempts[3]["commit"] == ""
+    assert attempts[4]["ci"]["status"] == "pass"
+    assert attempts[4]["tested_from"] == 3
+    assert [c["status"] for c in ticket["testCases"]["lastResults"]] == ["pass", "pass"]
+    # 文档保鲜段接在测试之后；测试轮沿用开发轮的提交，所以记的是第 5 轮
+    assert attempts[5]["docs_from"] == 5
+    assert attempts[5]["commit"] == attempts[4]["commit"]
     assert ticket["pr"]["branch"] == "factory/t1-3"
     # 分支真的在 git 里，且基线还没被改
     assert _git(repo, "branch", "--list", "factory/t1-3")
@@ -159,6 +176,54 @@ def test_ticket_runs_through_five_stages_and_merges(tmp_path: Path, repo: Path):
     assert merged["ticket"]["status"] == "merged"
     assert (repo / "answer.txt").read_text(encoding="utf-8").strip() == "42"
     assert _git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+
+
+def test_test_cases_can_be_edited_and_rejected_before_running(tmp_path: Path, repo: Path):
+    """测试段先出用例清单：人改了用例、退回重出，都按人这一版走。"""
+    seen: dict = {}
+    svc = FactoryService(tmp_path / "factory", python_venv=sys.executable,
+                         agent_runner=_runner(seen))
+    svc.create_project({"id": "p1", "repo": str(repo), "checks": [CHECK], "budget": 10,
+                        "requireReview": False})
+    svc.create_ticket("p1", {"id": "t1", "title": "产出 answer.txt",
+                             "brief": "写一个内容为 42 的文件"})
+    svc.start_attempt("p1", "t1")
+    wait = lambda: _wait(svc, "p1", "t1", timeout=300)
+    ticket = wait()
+    # 分析、设计两个闸门放行，停在开发上
+    for _ in range(2):
+        svc.stage_gate("p1", "t1", "approve", note="ok")
+        ticket = wait()
+    assert ticket["stage"] == "test"
+    # 开发跑完后停在用例复核，而不是直接进测试执行
+    assert ticket["status"] == "awaiting_gate"
+    assert ticket["gate"]["stage"] == "test_cases"
+    cases = ticket["testCases"]["cases"]
+    assert [c["title"] for c in cases] == ["answer.txt 内容正确", "文件能读"]
+    assert "testexec" not in seen["stages"]
+
+    # 人改用例：删掉一条、改标题、加一条
+    edited = svc.save_test_cases("p1", "t1", {"cases": [
+        {"title": "内容只有 42", "steps": "cat answer.txt", "expect": "42"},
+        {"title": "行尾只有一个换行", "steps": ["wc -l"], "expect": "1"},
+    ]})
+    assert [c["id"] for c in edited["ticket"]["testCases"]["cases"]] == ["C1", "C2"]
+    assert edited["ticket"]["testCases"]["cases"][0]["steps"] == ["cat answer.txt"]
+
+    # 退回：理由要带进下一版用例的提示词里，人改的内容保留到重出之前
+    svc.stage_gate("p1", "t1", "reject", note="补一条异常输入")
+    ticket = wait()
+    assert ticket["status"] == "awaiting_gate"
+    assert ticket["gate"]["stage"] == "test_cases"
+    assert "补一条异常输入" in seen["prompts"][-1]
+    assert ticket["testCases"]["status"] == "pending"
+
+    # 复核通过后才真跑，且跑的就是这一版清单
+    svc.stage_gate("p1", "t1", "approve", note="可以")
+    ticket = wait()
+    assert "testexec" in seen["stages"]
+    assert ticket["testCases"]["status"] == "approved"
+    assert len(ticket["testCases"]["lastResults"]) == 2
 
 
 def test_gate_reject_reruns_same_stage_with_the_reason(tmp_path: Path, repo: Path):
@@ -199,9 +264,10 @@ def test_test_failure_goes_back_to_dev_then_passes(tmp_path: Path, repo: Path):
     ticket = _advance(svc, "p1", "t1")
     assert ticket["status"] == "ready_to_merge"
     attempts = svc.get_ticket("p1", "t1")["attempts"]
-    assert [a["stage"] for a in attempts] == ["analysis", "design", "dev", "test", "dev", "test", "docs"]
+    assert [a["stage"] for a in attempts] == ["analysis", "design", "dev", "test", "test",
+                                              "dev", "test", "test", "docs"]
     # 第二轮开发从上一轮的提交接上，不是从基线重开
-    assert attempts[4]["continued_from"] == attempts[2]["commit"]
+    assert attempts[5]["continued_from"] == attempts[2]["commit"]
 
 
 def test_hold_stops_after_dev_and_resume_finishes(tmp_path: Path, repo: Path):
@@ -277,7 +343,8 @@ def test_rewind_from_dev_back_to_design_rebuilds_from_base(tmp_path: Path, repo:
     ticket = _advance(svc, "p1", "t1")
     assert ticket["status"] == "held"
     svc.start_attempt("p1", "t1", {"resume": True})
-    ticket = _wait(svc, "p1", "t1")
+    # 恢复后按新版重新出用例清单，还要人复核一次
+    ticket = _advance(svc, "p1", "t1")
     assert ticket["status"] == "ready_to_merge"
 
 

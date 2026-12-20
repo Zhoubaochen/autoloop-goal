@@ -478,6 +478,17 @@ def api_stage_gate(pid: str, tid: str):
     return jsonify(_tr_payload({"ok": True, **result}))
 
 
+@bp.patch("/api/projects/<pid>/tickets/<tid>/test-cases")
+def api_save_test_cases(pid: str, tid: str):
+    """人工修改测试用例内容（等复核时、或复核通过还没开跑时）。"""
+    payload = request.get_json(silent=True) or {}
+    try:
+        result = _svc().save_test_cases(pid, tid, payload, actor=_actor())
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, **result}))
+
+
 @bp.post("/api/projects/<pid>/tickets/<tid>/notes")
 def api_add_note(pid: str, tid: str):
     """人工补一条需求点；awaiting_gate 时补了就自动重跑这一阶段。"""

@@ -53,6 +53,9 @@ STAGE_LABEL = {
     "dev": "开发", "test": "测试", "docs": "文档保鲜", "merge": "合并",
 }
 GATE_STAGES = {"analysis", "design"}
+# 测试段分两步：先出用例清单等人复核（gate 里用这个假阶段名），过了才让 Agent 照单执行
+TEST_CASE_GATE = "test_cases"
+MAX_CASES = 60
 # 只出文档、不开分支的两段。文档保鲜段要真改文件，不能算进来。
 DOC_STAGES = {"analysis", "design"}
 DOC_FRESH_STAGE = "docs"
@@ -1692,6 +1695,8 @@ class FactoryService:
             "stage_label": STAGE_LABEL.get(ticket.get("stage") or "analysis"),
             "gate": ticket.get("gate") or {},
             "stages": ticket.get("stages") or [],
+            # 测试用例清单：等复核时前端要能编辑，跑完要能看到每条结果
+            "testCases": ticket.get("testCases") or {},
             "author": ticket.get("author") or "local",
             # 负责人 / 源头 issue 状态：issue 工单由同步写入，人工工单可手填
             "assignee": str(ticket.get("assignee") or ""),
@@ -2639,6 +2644,7 @@ class FactoryService:
         repo = str(project.get("repo") or "")
         stage = str(attempt.get("stage") or "analysis")
         ticket_stage = stage  # 本轮结束后工单该停在哪个阶段（可能因测试失败回退）
+        gate_stage = stage    # 写进 ticket.gate 的阶段名：测试用例这一步用 test_cases
         auto_next = ""
         # 心跳：让别的进程（以及重启后的巡检）看得出这一轮是真在跑还是尸体；
         # 顺带把「跨进程终止」的请求文件翻译成本进程的取消开关。
@@ -2689,7 +2695,17 @@ class FactoryService:
                     self.store.attempt_dir(pid, tid, n) / f"{stage}.md", text)
                 status = "awaiting_gate"
             elif stage == "test":
-                if self._test_stage(pid, tid, n, project, ticket, attempt, repo, base) == "passed":
+                cases = ticket.get("testCases") or {}
+                prev = self._prev_dev(pid, tid, n)
+                # 复核绑在具体提交上：开发段重做出了新提交，旧用例就得重出
+                approved = (str(cases.get("status") or "") == "approved" and prev
+                            and str(cases.get("commit") or "") == str(prev.get("commit") or ""))
+                if not approved:
+                    # 测试先出用例清单，人看过（可改）再让 Agent 照着执行
+                    self._cases_stage(pid, tid, n, project, ticket, attempt)
+                    status = "awaiting_gate"
+                    gate_stage = TEST_CASE_GATE
+                elif self._test_stage(pid, tid, n, project, ticket, attempt, repo, base) == "passed":
                     # 测试过了不直接进合并：先让文档保鲜段把文档补齐
                     status = "passed"
                     auto_next = DOC_FRESH_STAGE
@@ -2758,7 +2774,7 @@ class FactoryService:
                     ticket["blocked"] = (f"第 {n} 轮「{STAGE_LABEL.get(stage, stage)}」"
                                          f"被人工强制终止，这轮结果作废")
                 elif status == "awaiting_gate":
-                    ticket["gate"] = {"stage": stage, "status": "pending", "attempt": n,
+                    ticket["gate"] = {"stage": gate_stage, "status": "pending", "attempt": n,
                                       "at": _now(), "by": "", "note": ""}
                     self._mark_stage(ticket, stage, "awaiting_gate", n)
                     ticket["status"] = "awaiting_gate"
@@ -2955,13 +2971,180 @@ class FactoryService:
         attempt["blocked_reason"] = f"代码复核未通过（{review.get('status')}）"
         return "changes_requested"
 
-    def _test_stage(self, pid: str, tid: str, n: int, project: dict, ticket: dict,
-                    attempt: dict, repo: str, base: str) -> str:
-        prev = None
+    # ---------------- 测试用例：先出清单，人改完再执行 ----------------
+    @staticmethod
+    def _parse_json_list(text: str) -> list:
+        """从 Agent 回复里抠出 JSON 数组；模型爱加寒暄和 ``` 围栏，这里容错。"""
+        raw = str(text or "")
+        blocks = re.findall(r"```[a-zA-Z]*\n([\s\S]*?)```", raw)
+        for chunk in [*blocks, raw]:
+            start, end = chunk.find("["), chunk.rfind("]")
+            if start < 0 or end <= start:
+                continue
+            try:
+                data = json.loads(chunk[start:end + 1])
+            except ValueError:
+                continue
+            if isinstance(data, list):
+                return data
+        return []
+
+    @staticmethod
+    def _norm_cases(items: list) -> list[dict]:
+        out: list[dict] = []
+        for item in items[:MAX_CASES]:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or item.get("name") or "").strip()[:120]
+            if not title:
+                continue
+            steps = item.get("steps")
+            if isinstance(steps, str):
+                steps = [x.strip() for x in steps.splitlines() if x.strip()]
+            steps = [str(x)[:300] for x in (steps or [])][:12]
+            out.append({
+                "id": f"C{len(out) + 1}", "title": title, "steps": steps,
+                "expect": str(item.get("expect") or item.get("expected") or "")[:300],
+            })
+        return out
+
+    def _cases_prompt(self, ticket: dict, project: dict, patch: str, why: str) -> str:
+        ac = "\n".join(f"- {x}" for x in (ticket.get("acceptance") or [])) or "- （无显式验收条件）"
+        design = self._stage_doc(ticket, "design")
+        design = design[:6000] if design else "（没有方案设计文档）"
+        prev = ""
+        cases = ticket.get("testCases") or {}
+        if cases.get("status") == "rejected" and cases.get("note"):
+            prev = f"\n上一版用例被退回的理由（必须处理）：\n- {cases['note']}\n"
+        return (
+            f"你在一个软件工厂里做「测试」的准备步骤：先写用例清单，人工复核通过后才会照着执行。\n"
+            f"仓库：{project.get('repo')}（基线分支 {project.get('baseBranch')}）。\n"
+            f"{self._scope_block(project, ticket)}\n"
+            f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
+            f"验收条件：\n{ac}\n{self._ref_block(project)}{prev}{why}\n"
+            f"方案设计里的测试点：\n{design}\n\n"
+            f"本轮待测改动的 diff（最多 {MAX_PROMPT_DIFF} 字符）：\n{patch[:MAX_PROMPT_DIFF] or '（没有 diff）'}\n\n"
+            "只输出一个 JSON 数组，不要寒暄、不要解释、不要 Markdown 围栏。每个元素：\n"
+            '{"title": "一句话说测什么", "steps": ["按顺序的操作步骤，能照着做"], "expect": "可观察的预期结果"}\n'
+            "要求：\n"
+            "- 5 到 10 条，覆盖验收条件的每一条；只测这次改动碰到的行为，不做回归大扫除\n"
+            "- 步骤写具体到能执行（跑什么命令、点哪里、输入什么），别写「验证功能正常」这种空话\n"
+            "- 预期结果写成可判断真假的现象或断言，能被一条命令或一次观察确认"
+        )
+
+    def _prev_dev(self, pid: str, tid: str, n: int) -> dict | None:
+        """本轮要测的那次开发提交：最近一轮带 commit 的轮次。"""
         for a in reversed(self.store.list_attempts(pid, tid)):
             if _int(a.get("attempt") or 0) < n and a.get("commit") and a.get("branch"):
-                prev = a
-                break
+                return a
+        return None
+
+    def _cases_stage(self, pid: str, tid: str, n: int, project: dict,
+                     ticket: dict, attempt: dict) -> None:
+        """测试前的用例清单：只读仓库，不跑门禁、不改文件。"""
+        prev = self._prev_dev(pid, tid, n)
+        if not prev:
+            raise _err("no_dev_commit", "还没有可测的提交", "先在「开发」段跑一轮，产出提交再测")
+        repo = str(self._repo_for(project, ticket) or project.get("repo") or "")
+        patch = ""
+        try:
+            patch = gitops.diff_range(repo, str(prev.get("base_sha") or ""),
+                                      str(prev.get("commit") or "")) or ""
+        except Exception:  # noqa: BLE001 - 拿不到 diff 也要能出用例
+            patch = ""
+        why = ""
+        found = re.search(r"原因[:：]\s*(.+)", str(attempt.get("note") or ""))
+        if found:
+            why = f"这次为什么要重跑测试：{found.group(1).strip()}\n"
+        prompt = self._cases_prompt(ticket, project, patch, why)
+        self._save_prompt(pid, tid, n, "test_cases", prompt, project.get("agent") or "", repo)
+        result = self._agent(prompt, repo, f"factory_{tid}_cases_{n}",
+                             agent=project.get("agent") or "")
+        attempt["agent_ok"] = bool(result.get("ok"))
+        attempt["agent_error"] = result.get("error") or ""
+        cases = self._norm_cases(self._parse_json_list(str(result.get("output") or "")))
+        if not cases:
+            raise _err("cases_empty", "Agent 没给出可用的用例清单",
+                       "确认执行 Agent 能读仓库；或在工单说明里把要测的行为写具体，再重跑一轮")
+        attempt["cases"] = cases
+        attempt["tested_from"] = _int(prev.get("attempt") or 0)
+        # 不在这一轮写 commit/branch：这一轮只是在读代码出清单，写了会被当成「有提交的轮次」，
+        # 后面执行用例时会拿一个不存在于仓库的分支去 checkout。
+        lines = [f"待测提交 {str(prev.get('commit') or '')[:7]}（来自第 {attempt['tested_from']} 轮开发）", "",
+                 f"用例清单 · {len(cases)} 条（等人工复核）"]
+        for c in cases:
+            lines.append(f"\n{c['id']} · {c['title']}")
+            for i, st in enumerate(c["steps"], 1):
+                lines.append(f"  {i}. {st}")
+            if c["expect"]:
+                lines.append(f"  预期：{c['expect']}")
+        attempt["artifact"] = "\n".join(lines)[:20000]
+        self.store.write_text(self.store.attempt_dir(pid, tid, n) / "test-cases.json",
+                              json.dumps(cases, ensure_ascii=False, indent=2))
+        with self._lock:
+            tk = self.store.load_ticket(pid, tid) or ticket
+            tk["testCases"] = {"status": "pending", "attempt": n, "at": _now(),
+                               "by": "", "note": "", "cases": cases,
+                               "commit": str(prev.get("commit") or ""),
+                               "tested_from": attempt["tested_from"]}
+            self.store.save_ticket(tk)
+
+    def _run_cases(self, pid: str, tid: str, n: int, project: dict, ticket: dict,
+                   attempt: dict, repo: str) -> list[dict]:
+        """复核通过后，让 Agent 照清单一条条执行，给出每条的真假。"""
+        cases = (ticket.get("testCases") or {}).get("cases") or attempt.get("cases") or []
+        if not cases:
+            return []
+        body = json.dumps([{"id": c["id"], "title": c["title"],
+                            "steps": c["steps"], "expect": c["expect"]} for c in cases],
+                          ensure_ascii=False, indent=2)
+        prompt = (
+            f"你在一个软件工厂里做「测试」：按人工复核过的用例清单，在当前仓库里逐条执行。\n"
+            f"仓库：{project.get('repo')}；当前在分支 {gitops.current_branch(repo)}，"
+            f"待测提交 {str(attempt.get('commit') or '')[:7]}。\n"
+            f"{self._scope_block(project, ticket)}\n"
+            f"工单：{ticket['title']}\n{ticket.get('brief') or ''}\n\n"
+            f"用例清单：\n{body}\n\n"
+            "要求：\n"
+            "- 逐条真跑：该跑命令就跑命令，该读代码就按步骤核对，不要只看代码猜结论\n"
+            "- 不要改仓库里的任何文件，不要 commit、不要 push；需要临时文件就放到 /tmp 或系统临时目录\n"
+            "- 只输出一个 JSON 数组，不要寒暄、不要 Markdown 围栏，元素形如\n"
+            '{"id": "C1", "status": "pass 或 fail", "note": "怎么验的 + 看到的现象，失败时写清实际结果"}'
+        )
+        self._save_prompt(pid, tid, n, "test_run", prompt, project.get("agent") or "", repo)
+        result = self._agent(prompt, repo, f"factory_{tid}_testexec_{n}",
+                             agent=project.get("agent") or "")
+        raw = str(result.get("output") or "")
+        got = {}
+        for item in self._parse_json_list(raw):
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("id") or "").strip()
+            state = str(item.get("status") or item.get("result") or "").strip().lower()
+            if state in {"pass", "passed", "ok", "true", "通过"}:
+                state = "pass"
+            elif state in {"fail", "failed", "false", "不通过", "失败"}:
+                state = "fail"
+            else:
+                state = "unknown"
+            got[key] = {"status": state, "note": str(item.get("note") or item.get("detail") or "")[:600]}
+        rows = []
+        for c in cases:
+            hit = got.get(c["id"]) or next(
+                (v for k, v in got.items() if k and k.upper() == c["id"].upper()), None)
+            rows.append({**c, **({"status": hit["status"], "note": hit["note"]} if hit else
+                                 {"status": "unknown", "note": "Agent 没给这条结论"})})
+        # 一条结论都没解析出来时不能当通过：全部标成未验证，下一轮重做
+        if not got:
+            why = ("执行 Agent 出错：" + str(result.get("error") or "")[:200]) if not result.get("ok") \
+                else "Agent 没按格式回结果"
+            rows = [{**c, "status": "unknown", "note": why} for c in cases]
+        attempt["caseResults"] = rows
+        return rows
+
+    def _test_stage(self, pid: str, tid: str, n: int, project: dict, ticket: dict,
+                    attempt: dict, repo: str, base: str) -> str:
+        prev = self._prev_dev(pid, tid, n)
         if not prev:
             raise _err("no_dev_commit", "还没有可测的提交", "先在「开发」段跑一轮，产出提交再测")
         if not gitops.is_clean(repo):
@@ -2979,19 +3162,44 @@ class FactoryService:
             ticket["stage"] = "test"
             self.store.save_ticket(ticket)
 
+        # 先按人工复核过的用例逐条执行，再跑门禁：两条都要过才算测试通过
+        case_rows = self._run_cases(pid, tid, n, project, ticket, attempt, repo)
+        with self._lock:
+            tk = self.store.load_ticket(pid, tid) or ticket
+            tc = dict(tk.get("testCases") or {})
+            if case_rows:
+                tc["cases"] = [{k: c[k] for k in ("id", "title", "steps", "expect")} for c in case_rows]
+                tc["lastResults"] = [{k: c.get(k) for k in ("id", "title", "status", "note")} for c in case_rows]
+                tc["ranAttempt"] = n
+                tk["testCases"] = tc
+                self.store.save_ticket(tk)
+
         ci = self._ci(project, attempt, n, repo, pid, tid)
         attempt["ci"] = ci
         rows = ci.get("checks") or []
-        lines = [f"待测提交 {attempt['commit'][:7]}（来自第 {attempt['tested_from']} 轮开发）",
-                 f"门禁结论：{ci.get('status')} {ci.get('verdict') or ''}".strip()]
+        lines = [f"待测提交 {attempt['commit'][:7]}（来自第 {attempt['tested_from']} 轮开发）"]
+        if case_rows:
+            ok = sum(1 for c in case_rows if c.get("status") == "pass")
+            bad = [c for c in case_rows if c.get("status") != "pass"]
+            lines.append(f"用例执行：{len(case_rows)} 条，通过 {ok}，未通过 {len(bad)}")
+            for c in case_rows:
+                lines.append(f"- {c['id']} · {c.get('status')} · {c['title']}"
+                             + (f" · {c.get('note')}" if c.get("note") else ""))
+            lines.append("")
+        lines.append(f"门禁结论：{ci.get('status')} {ci.get('verdict') or ''}".strip())
         for r in rows:
             lines.append(f"- {r.get('id')} · {r.get('status')} · {str(r.get('detail') or '')[:120]}")
         attempt["artifact"] = "\n".join(lines)[:20000]
         self.store.write_text(self.store.attempt_dir(pid, tid, n) / "test.md", attempt["artifact"])
         self.store.save_attempt(pid, tid, n, attempt)
-        if ci.get("status") in {"pass", "none"}:
+        case_bad = [c for c in case_rows if c.get("status") != "pass"]
+        if ci.get("status") in {"pass", "none"} and not case_bad:
             return "passed"
-        attempt["blocked_reason"] = f"测试未通过：{ci.get('verdict') or ci.get('status')}"
+        if case_bad:
+            attempt["blocked_reason"] = ("测试用例没过：" +
+                                         "、".join(f"{c['id']} {c['title']}" for c in case_bad[:3]))
+        else:
+            attempt["blocked_reason"] = f"测试未通过：{ci.get('verdict') or ci.get('status')}"
         return "changes_requested"
 
     # ---------------- 文档保鲜 ----------------
@@ -3086,11 +3294,7 @@ class FactoryService:
 
     def _docs_stage(self, pid: str, tid: str, n: int, project: dict, ticket: dict,
                     attempt: dict, repo: str, base: str) -> str:
-        prev = None
-        for a in reversed(self.store.list_attempts(pid, tid)):
-            if _int(a.get("attempt") or 0) < n and a.get("commit") and a.get("branch"):
-                prev = a
-                break
+        prev = self._prev_dev(pid, tid, n)
         if not prev:
             raise _err("no_dev_commit", "还没有可保鲜的提交",
                        "先在「开发」段跑一轮，产出提交再做文档保鲜")
@@ -3196,30 +3400,91 @@ class FactoryService:
             if act == "reject" and not text:
                 raise _err("gate_note_empty", "退回必须写清哪里不行",
                            "把要改的点写进退回理由，下一轮 Agent 会照着改")
-            ticket["gate"] = {**gate, "status": "approved" if act == "approve" else "rejected",
-                              "note": text, "at": _now(), "by": actor}
-            self._mark_stage(ticket, stage, "approved" if act == "approve" else "rejected",
-                             _int(gate.get("attempt") or 0))
-            nxt = ""
-            rerun = stage
-            if act == "approve":
-                nxt = next_stage(stage)
-                ticket["stage"] = nxt
-                rerun = nxt
-            ticket["status"] = "queued"
-            ticket["blocked"] = ""
-            ticket["updated_at"] = _now()
-            self.store.save_ticket(ticket)
+            if stage == TEST_CASE_GATE:
+                # 测试用例复核：通过就照这份清单执行，退回就重出清单
+                ticket["testCases"] = {**(ticket.get("testCases") or {}),
+                                       "status": "approved" if act == "approve" else "rejected",
+                                       "note": text, "by": actor, "at": _now()}
+                ticket["gate"] = {**gate, "status": "approved" if act == "approve" else "rejected",
+                                  "note": text, "at": _now(), "by": actor}
+                self._mark_stage(ticket, "test",
+                                 "approved" if act == "approve" else "rejected",
+                                 _int(gate.get("attempt") or 0))
+                ticket["stage"] = "test"
+                ticket["status"] = "queued"
+                ticket["blocked"] = ""
+                ticket["updated_at"] = _now()
+                self.store.save_ticket(ticket)
+            else:
+                ticket["gate"] = {**gate, "status": "approved" if act == "approve" else "rejected",
+                                  "note": text, "at": _now(), "by": actor}
+                self._mark_stage(ticket, stage, "approved" if act == "approve" else "rejected",
+                                 _int(gate.get("attempt") or 0))
+                nxt = ""
+                if act == "approve":
+                    nxt = next_stage(stage)
+                    ticket["stage"] = nxt
+                ticket["status"] = "queued"
+                ticket["blocked"] = ""
+                ticket["updated_at"] = _now()
+                self.store.save_ticket(ticket)
         # 两种结论都往下走：通过进下一段，退回就在本段按理由重做，不用人再点一次
-        try:
-            note2 = (f"{STAGE_LABEL.get(stage, stage)}复核通过，进入{STAGE_LABEL.get(nxt, nxt)}"
+        if stage == TEST_CASE_GATE:
+            note2 = ("测试用例复核通过，按这份清单执行" if act == "approve"
+                     else f"测试用例被退回，按意见重出清单：{text}")
+        else:
+            note2 = (f"{STAGE_LABEL.get(stage, stage)}复核通过，"
+                     f"进入{STAGE_LABEL.get(next_stage(stage), '')}"
                      if act == "approve" else
                      f"{STAGE_LABEL.get(stage, stage)}被退回，按复核意见重做")
+        try:
             self.start_attempt(pid, tid, {"note": note2}, actor=actor)
         except FactoryError as exc:
             warn("factory", "复核后没跑起来", project=pid, ticket=tid,
-                 stage=rerun, error=exc.message)
+                 stage=("test" if stage == TEST_CASE_GATE else stage), error=exc.message)
         info("factory", "阶段复核", project=pid, ticket=tid, stage=stage, action=act, actor=actor)
+        return self.get_ticket(pid, tid)
+
+    def save_test_cases(self, pid: str, tid: str, body: dict,
+                        actor: str = "local") -> dict:
+        """人工改用例内容：等复核时改，复核通过、还没开跑前也能改最后一版。"""
+        rows = body.get("cases")
+        if not isinstance(rows, list):
+            raise _err("cases_invalid", "用例要传一个数组", "刷新页面后重新编辑")
+        cleaned = []
+        for i, row in enumerate(rows[:MAX_CASES]):
+            if not isinstance(row, dict):
+                raise _err("cases_invalid", "用例必须是对象数组", "刷新页面后重新编辑")
+            title = str(row.get("title") or "").strip()[:120]
+            if not title:
+                raise _err("case_title_empty", f"第 {i + 1} 条用例没有标题",
+                           "标题一句话说清测什么，空标题的用例没法执行")
+            steps = row.get("steps")
+            if isinstance(steps, str):
+                steps = [x.strip() for x in steps.splitlines() if x.strip()]
+            steps = [str(x)[:300] for x in (steps or []) if str(x).strip()][:12]
+            cleaned.append({"id": f"C{i + 1}", "title": title, "steps": steps,
+                            "expect": str(row.get("expect") or "")[:300]})
+        if not cleaned:
+            raise _err("cases_empty", "用例不能全删", "至少留一条要验的行为")
+        with self._lock:
+            ticket = self.store.load_ticket(pid, tid)
+            if not ticket:
+                raise _err("ticket_missing", f"工单「{tid}」不存在", "刷新列表后重试", 404)
+            if ticket.get("status") in RUNNING_STATUS:
+                raise _err("ticket_running", "这一轮正在跑，跑完再改用例",
+                           "等这一轮出结果，或先强制终止", 409)
+            cases = dict(ticket.get("testCases") or {})
+            if not cases.get("cases"):
+                raise _err("cases_none", "这条工单还没有用例可改",
+                           "先跑一轮测试段，让它先出用例清单")
+            cases["cases"] = cleaned
+            cases["edited_by"] = actor
+            cases["edited_at"] = _now()
+            ticket["testCases"] = cases
+            ticket["updated_at"] = _now()
+            self.store.save_ticket(ticket)
+        info("factory", "改用例", project=pid, ticket=tid, count=len(cleaned), actor=actor)
         return self.get_ticket(pid, tid)
 
     def set_hold(self, pid: str, tid: str, hold: bool, actor: str = "local") -> dict:
