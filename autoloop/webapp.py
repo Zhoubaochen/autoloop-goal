@@ -1277,9 +1277,20 @@ def create_app(source) -> Flask:
     def api_connectors_list():
         from . import connectors as conn
         types = [{"id": tid, "label": meta["label"], "baseUrl": meta["baseUrl"],
-                  "auth": meta["auth"], "kinds": meta["kinds"]}
+                  "auth": meta["auth"], "kinds": meta["kinds"],
+                  "tokenHint": meta.get("tokenHint", "")}
                  for tid, meta in conn.TYPES.items()]
-        return jsonify({"ok": True, "connectors": conn.list_connectors(), "types": types})
+        return jsonify({"ok": True, "connectors": conn.list_connectors(), "types": types,
+                        "cache": conn.cache_stats()})
+
+    @app.post("/api/connectors/cache/refresh")
+    def api_connectors_cache_refresh():
+        """人按「刷新」：把对象缓存清掉，下一次取的就是线上最新。"""
+        from . import connectors as conn
+        body = request.get_json(silent=True) or {}
+        ref = str(body.get("ref") or "").strip()
+        n = conn.clear_cache(ref)
+        return jsonify({"ok": True, "cleared": n, "ref": ref})
 
     @app.post("/api/connectors")
     def api_connectors_create():

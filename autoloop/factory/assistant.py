@@ -655,7 +655,8 @@ _CHAT_BUSY: set[str] = set()
 
 def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
                  actor: str, correction: str = "", agent: str = "",
-                 history: list[dict] | None = None, emit=None) -> dict:
+                 history: list[dict] | None = None, emit=None,
+                 refresh: bool = False) -> dict:
     """同一个人的 Agent 调用串行：重复请求直接拒绝，不排队堆进程。"""
     actor_key = actor or "local"
     with _CHAT_GUARD:
@@ -668,7 +669,7 @@ def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
     try:
         return ask_agent(svc, raw, pid, ticket_id, actor,
                          correction=correction, agent=agent,
-                         history=history, on_line=on_line)
+                         history=history, on_line=on_line, refresh=refresh)
     finally:
         with _CHAT_GUARD:
             _CHAT_BUSY.discard(actor_key)
@@ -676,7 +677,8 @@ def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
 
 def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
            use_agent: bool = False, ticket_id: str = "", agent: str = "",
-           history: list[dict] | None = None, emit=None, scope: str = "") -> dict:
+           history: list[dict] | None = None, emit=None, scope: str = "",
+           refresh: bool = False) -> dict:
     """执行一句话，返回 {reply, actions, ticket, refresh}。
 
     默认走 Agent：把这句话连同「页面上有什么、工单现在什么状态」一起交给配置的
@@ -752,7 +754,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                f"Handing this to {agent or 'the default agent'}…"))
         try:
             plan = _ask_guarded(svc, raw, pid, ticket_id, actor, agent=agent,
-                                history=history, emit=emit)
+                                history=history, emit=emit, refresh=refresh)
         except FactoryError as exc:
             if exc.code == "chat_busy":  # 上一次还在理解，这句不排队，直接告诉人
                 raise
@@ -1311,7 +1313,7 @@ def _plan_from(output: str) -> dict | None:
 def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
               actor: str = "local", timeout: int = 300, correction: str = "",
               agent: str = "", history: list[dict] | None = None,
-              on_line=None) -> dict:
+              on_line=None, refresh: bool = False) -> dict:
     """把这一句交给「对话用 Agent」，拿回 {action,...} 计划；Agent 不在就把异常抛出去。
 
     Agent 只负责理解这句话，不许它直接动数据：执行一律回到本模块的白名单动作。
@@ -1323,7 +1325,7 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
     # 免得 Agent 只看到一个 @gitee:i:IL4HO7 却不知道它是什么。
     try:
         from .. import connectors as _conn
-        extra = _conn.context_lines(text)
+        extra = _conn.context_lines(text, refresh=refresh)
         if extra:
             ctx = ctx + "\n" + "\n".join(extra)
     except Exception:  # noqa: BLE001 - 连接器读不到不该让整句话失败

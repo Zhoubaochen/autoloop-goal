@@ -735,7 +735,8 @@ def api_assistant_stream():
                                 str(payload.get("project") or ""), actor=actor,
                                 use_agent=use_agent,
                                 ticket_id=str(payload.get("ticket") or ""),
-                                agent=agent, history=history, emit=emit, scope=cid)
+                                agent=agent, history=history, emit=emit, scope=cid,
+                                refresh=bool(payload.get("refresh")))
         except AgentCancelled as exc:
             # 人点了终止：这轮不算回答，历史里只留一句「已终止」
             msg = "已终止这一轮。" + ("" if exc.confirmed else "（Agent 进程可能还没退干净）")
@@ -772,14 +773,27 @@ def api_assistant_stream():
         acts = result.get("actions") or []
         # 底下那行小字只说「做了什么」，不拼工单号/项目 id：那些在回复正文里已经有了
         meta = _acts_line(acts)
+        # 引用快照：这一轮 @ 到哪些外部对象、当时取到的标题/状态/链接，一起落库。
+        # 刷新页面照快照画卡，不用再打一次接口，线上后来改了也不会让历史对话变样。
+        snap: dict = {}
+        try:
+            from .. import connectors as _conn
+            got_refs = _conn.find_refs(text) + _conn.find_refs(reply)
+            if got_refs:
+                snap = _conn.resolve_refs(list(dict.fromkeys(got_refs)))
+        except Exception:  # noqa: BLE001 - 取不到卡片不该让这句话存不下来
+            snap = {}
+        saved_meta = (chats.dumps_meta({"line": meta, "refs": snap})
+                      if (snap.get("objects") or snap.get("errors")) else meta)
         dur = round(time.time() - started, 2)
-        saved = chats.append(cid, "bot", reply, meta, dur=dur)
+        saved = chats.append(cid, "bot", reply, saved_meta, dur=dur)
         # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
         for i in range(0, len(reply), _CHUNK):
             q.put({"type": "delta", "text": reply[i:i + _CHUNK]})
             time.sleep(0.02)
         q.put({"type": "done", "chat": cid, "meta": meta, "mid": saved.get("id"),
                "dur": saved.get("dur"), "ts": saved.get("ts"),
+               "refs": snap,
                "ticket": result.get("ticket") or "", "project": result.get("project") or "",
                "actions": acts, "refresh": bool(result.get("refresh")),
                "_via": result.get("_via") or "", "_confirm": bool(result.get("_confirm"))})
@@ -827,21 +841,31 @@ def api_chat_agents():
     agents = dict(svc.agents or {})
     # 只列标了 chat 的；一个都没有就全列（老配置兼容）
     chatty = {k: v for k, v in agents.items() if (v or {}).get("chat") is True}
-    for name, cfg in sorted((chatty or agents).items()):
+    pool = chatty or agents
+    for name, cfg in sorted(pool.items()):
         rows.append({"id": name,
                      "label": str(cfg.get("label") or name),
                      "labelEn": str(cfg.get("labelEn") or cfg.get("label") or name),
                      "use": str(cfg.get("use") or "command")})
-    # 默认谁答：优先真 Agent（use=icode）；其次流水线默认 Agent（如果它也能对话）；
-    # 最后随便挑一个能对话的。mockagent 是「挂起等人手工回一句」的装置，
-    # 拿它当默认等于每次对话都卡到超时，所以排在真 Agent 后面。
-    if chatty:
-        real = [n for n, c in sorted(chatty.items())
-                if str((c or {}).get("use") or "") == "icode"]
-        if real:
-            default = real[0]
-        elif default not in chatty:
-            default = sorted(chatty)[0]
+    # 默认谁答：真 Agent（use=icode）> 流水线默认那个 > 任何一个非 mock 的。
+    # mockagent 是「挂起等人手工回一句」的装置，拿它当默认等于每句话都卡到超时，
+    # 所以只要还有别的，就不让它坐上默认位置。
+    def _is_mock(name: str, cfg: dict) -> bool:
+        cmd = " ".join(str(x) for x in ((cfg or {}).get("command") or []))
+        return str((cfg or {}).get("adapter") or "") == "mock" or "mock" in name.lower() \
+            or "mock_" in cmd or "mockagent" in cmd
+
+    names = sorted(pool)
+    real = [n for n in names if not _is_mock(n, pool[n])]
+    preferred = [n for n in real if str((pool[n] or {}).get("use") or "") == "icode"]
+    if preferred:
+        default = preferred[0]
+    elif default in real:
+        pass  # 流水线默认那个也能对话、也不是 mock，就用它
+    elif real:
+        default = real[0]
+    elif names:
+        default = names[0]  # 只剩 mock 时也别把下拉弄空，至少人还能选
     return jsonify(_tr_payload({"ok": True, "agents": rows, "default": default}))
 
 
@@ -957,7 +981,9 @@ def api_chat_mentions_resolve():
     if not refs:
         return jsonify({"ok": False, "error": "refs_empty", "message": "没有要解析的引用",
                         "objects": [], "errors": []}), 400
-    return jsonify(conn.resolve_refs(refs))
+    # refresh=true 是「刷新卡片」：跳过缓存直接打接口
+    refresh = bool(body.get("refresh")) or str(request.args.get("refresh") or "") in ("1", "true")
+    return jsonify(conn.resolve_refs(refs, refresh=refresh))
 
 
 def _connectors_brief() -> list[dict]:

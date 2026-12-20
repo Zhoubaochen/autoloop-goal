@@ -65,7 +65,7 @@ def test_resolve_refs_reports_bad_refs(home, monkeypatch):
     class Fake(c.ConnectorError):
         pass
 
-    def fake_resolve(ref):
+    def fake_resolve(ref, refresh=False):
         if ref.endswith("NOPE"):
             raise c.ConnectorError("connector_not_found", "对象或地址不存在（HTTP 404）",
                                    "检查地址、仓库名、编号", 404)

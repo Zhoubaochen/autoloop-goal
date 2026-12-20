@@ -99,11 +99,40 @@ function Assert-Python {
   return $py.Source
 }
 
+function Get-Version {
+  # 版本号只在源码里有一处，别在脚本里再抄一遍
+  $f = Join-Path $Root "autoloop\__init__.py"
+  if (Test-Path $f) {
+    $m = Select-String -Path $f -Pattern '__version__\s*=\s*["'']([^"'']+)' -ErrorAction SilentlyContinue |
+         Select-Object -First 1
+    if ($m) { return $m.Matches[0].Groups[1].Value }
+  }
+  return "未知"
+}
+
+function Clear-Port([int]$Port) {
+  # 端口被人占着时，新进程起不来，只会在日志里留一句 bind 失败；先把占口的收掉。
+  # 这里不看它是不是 autoloop：能占这个本地端口的，就是上次没退干净的自己。
+  $strays = @(Get-ListenPids $Port | Select-Object -Unique)
+  if (-not $strays.Count) { return }
+  foreach ($procId in $strays) {
+    $p = Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue
+    $who = if ($p) { "$($p.Name) (pid=$procId)" } else { "pid=$procId" }
+    Write-Host "端口 $Port 被 $who 占着，先收掉它"
+    Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+  }
+  $deadline = (Get-Date).AddSeconds(8)
+  while ((Get-Date) -lt $deadline) {
+    if (-not @(Get-ListenPids $Port).Count) { return }
+    Start-Sleep -Milliseconds 250
+  }
+  throw "端口 $Port 收不回来，可能被别的服务或别的用户占着，先手动确认一下"
+}
+
 function Start-Hub {
   $port = Get-Port
   if (Get-Health $port) { Write-Host "已经在跑（端口 $port），不用重复启动"; return }
-  $proc = Get-OurProcess $port
-  if ($proc) { Write-Host "端口 $port 被 pid=$($proc.ProcessId) 占着（autoloop），先 stop"; return }
+  Clear-Port $port
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $PidFile) | Out-Null
   $py = Assert-Python
   $p = Start-Process -FilePath $py `
@@ -114,7 +143,8 @@ function Start-Hub {
   while ((Get-Date) -lt $deadline) {
     if (Get-Health $port) {
       Set-Content -Path $PidFile -Value $p.Id -Encoding ASCII
-      Write-Host "已启动（pid=$($p.Id)）"
+      Write-Host "已启动（pid=$($p.Id)，版本 $(Get-Version)）"
+      Write-Host "数据目录 $Home_"
       Write-Host "管理页面 http://127.0.0.1:$port/"
       return
     }
@@ -155,12 +185,23 @@ switch ($Action.ToLower()) {
   "restart" { Stop-Hub; if (Get-Health (Get-Port)) { throw "旧进程没停掉，重启中止" }; Start-Hub }
   "status" {
     $port = Get-Port
+    # 一眼要看清四件事：数据在哪、跑的是哪版、端口、pid
+    Write-Host "数据目录 $Home_"
+    Write-Host "版本 $(Get-Version)"
     if (Get-Health $port) {
       $proc = Get-OurProcess $port
-      Write-Host "运行中：端口 $port" + $(if ($proc) { "，pid=$($proc.ProcessId)" } else { "" })
+      $pidTxt = if ($proc) { "pid=$($proc.ProcessId)" }
+                elseif (Test-Path $PidFile) { "pid=$((Get-Content $PidFile -Raw).Trim())（来自 pid 文件）" }
+                else { "pid=？（端口有响应但不属于 autoloop）" }
+      Write-Host "运行中：端口 $port，$pidTxt"
       Write-Host "页面 http://127.0.0.1:$port/"
     } else {
-      Write-Host "没在跑（端口 $port）"
+      $strays = @(Get-ListenPids $port | Select-Object -Unique)
+      if ($strays.Count) {
+        Write-Host "没在跑（健康检查不通）：端口 $port 被 pid=$($strays -join ',') 占着，start 会自动收掉"
+      } else {
+        Write-Host "没在跑（端口 $port 空闲）"
+      }
     }
   }
   "logs" {

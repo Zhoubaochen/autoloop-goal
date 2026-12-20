@@ -158,6 +158,13 @@
 .ch-card .ft .ref{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--faint)}
 .ch-card.bad{border-color:#E7C4C1;background:#FDF3F2}
 .ch-card.bad .tag{background:#F8E3E1;color:#B3231C}
+.ch-rf{display:flex;justify-content:flex-end}
+.ch-rf button{border:0;background:none;padding:0;cursor:pointer;font-size:11.5px;color:var(--faint)}
+.ch-rf button:hover{color:var(--muted)}
+.ch-fix{margin-top:6px;display:flex;gap:8px}
+.ch-fix button{border:1px solid var(--line-strong);background:var(--surface);border-radius:6px;
+  padding:3px 10px;font-size:12px;color:var(--muted);cursor:pointer}
+.ch-fix button:hover{color:var(--ink);border-color:var(--muted)}
 
 @media (max-width:900px){
   .ch-app{grid-template-columns:1fr}
@@ -362,18 +369,29 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (/^[a-z][a-z0-9_]*$/i.test(t)) return '';
     return t;
   }
+  // 新消息的 meta 里除了那行小字，还存了当时取到的引用快照 {line, refs:{objects,errors}}。
+  // 老消息是纯字符串，按原样当小字用。
+  function parseMeta(s){
+    var t = String(s == null ? '' : s).trim();
+    if (!t || t.charAt(0) !== '{') return {line: t, refs: null};
+    try {
+      var o = JSON.parse(t);
+      if (o && typeof o === 'object') return {line: String(o.line || ''), refs: o.refs || null};
+    } catch (e) {}
+    return {line: t, refs: null};
+  }
   function msgNode(role, text, meta, bad, m){
-    meta = cleanMeta(meta);
+    var pm = parseMeta(meta), line = cleanMeta(pm.line);
     var el = document.createElement('div');
     el.className = 'm ' + role + (bad ? ' bad' : '');
     // 顺序跟流式那边一致：正文 → 操作图标 → 来源小字 → 时间/耗时，刷新前后位置不跳
     el.innerHTML = '<div class="body"></div><div class="acts"></div>' +
-                   (meta ? '<div class="meta"></div>' : '');
+                   (line ? '<div class="meta"></div>' : '');
     el.querySelector('.body').textContent = text == null ? '' : String(text);
-    if (meta) el.querySelector('.meta').textContent = meta;
+    if (line) el.querySelector('.meta').textContent = line;
     appendStamp(el, m || {});
     attachActs(el, m || {});
-    renderRefCards(el, text);
+    renderRefCards(el, text, pm.refs);
     return el;
   }
   // 时间戳：今天只给时分，早于今天就带上月日，跨年再带上年
@@ -450,7 +468,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     card.querySelector('.meta').textContent = e.hint || '';
     return card;
   }
-  function renderRefCards(el, text){
+  function renderRefCards(el, text, snap){
     var re = /@([A-Za-z0-9_-]+):([a-z]{1,4}):([^\s@，。、；：！？]+)/g, m, refs = [];
     var said = String(text || '');
     while ((m = re.exec(said))) {
@@ -462,20 +480,64 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       // 只认已经配好的连接器，普通 @ 别误当外部引用
       var real = refs.filter(function(r){ return !!connOf(r.split(':')[0]); });
       if (!real.length) return;
+      // 这条消息存过快照：照快照画，不再打接口（线上后面改了也不影响这条历史）
+      if (snap && (snap.objects || snap.errors)) {
+        drawCards(el, real, snap);
+        return;
+      }
       return fetch('/factory/api/chat-mentions/resolve', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({refs: real})
       }).then(function(r){ return r.json(); }).then(function(d){
-        var objs = (d && d.objects) || [], errs = (d && d.errors) || [];
-        if (!objs.length && !errs.length) return;
-        var box = document.createElement('div');
-        box.className = 'ch-cards';
-        objs.forEach(function(o){ box.appendChild(cardNode(o)); });
-        errs.forEach(function(e){ box.appendChild(errNode(e)); });
-        el.appendChild(box);
-        down();
+        drawCards(el, real, d);
       });
     }).catch(function(){});
+  }
+  // 卡片区：先照手里的数据画，右上角留一个「刷新」——人想看最新状态时自己点一下，
+  // 只刷这一块，不动整段对话。
+  function drawCards(el, refs, data){
+    var objs = (data && data.objects) || [], errs = (data && data.errors) || [];
+    if (!objs.length && !errs.length) return;
+    var box = document.createElement('div');
+    box.className = 'ch-cards';
+    var bar = document.createElement('div');
+    bar.className = 'ch-rf';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = EN ? 'Refresh' : '刷新';
+    btn.title = EN ? 'Fetch the latest from the source' : '去源站重新取一次最新状态';
+    bar.appendChild(btn);
+    // 只换卡片，刷新按钮那颗不动：清空整块会把按钮自己一起摘掉
+    function paint(d){
+      Array.prototype.forEach.call(box.querySelectorAll('.ch-card'),
+        function(n){ n.parentNode.removeChild(n); });
+      var frag = document.createDocumentFragment();
+      ((d && d.objects) || []).forEach(function(o){ frag.appendChild(cardNode(o)); });
+      ((d && d.errors) || []).forEach(function(e){ frag.appendChild(errNode(e)); });
+      box.insertBefore(frag, bar);
+    }
+    // 按钮先挂进容器，paint 才有「插在按钮前面」这个位置可参照
+    box.appendChild(bar);
+    paint(data);
+    btn.addEventListener('click', function(){
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = EN ? 'Refreshing…' : '刷新中…';
+      fetch('/factory/api/chat-mentions/resolve', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({refs: refs, refresh: true})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        paint(d);
+      }).catch(function(){
+        // 取不到就保留原来的卡片，别把已有的信息也弄丢
+      }).then(function(){
+        btn.disabled = false;
+        btn.textContent = EN ? 'Refresh' : '刷新';
+        down();
+      });
+    });
+    el.appendChild(box);
+    down();
   }
 
   // ---------- 编辑一句话：改完从这儿往后重发 ----------
@@ -1065,6 +1127,39 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
 
   // 一轮对话：echo=true 才把这句话当新消息存下来；编辑后重发、重新生成都走 echo=false
+  // Agent 没接上时给能点的下一步：换一个 Agent 重发，或者去系统参数看看它到底能不能用
+  var AGENT_ERR = {not_understood: 1, agent_failed: 1, agent_unknown: 1,
+                   agent_bad_action: 1, agent_timeout: 1};
+  function fixRow(el, code, text){
+    if (!code || !AGENT_ERR[code]) return;
+    var row = document.createElement('div');
+    row.className = 'ch-fix';
+    var opts = agentSel ? Array.prototype.slice.call(agentSel.options) : [];
+    var others = opts.filter(function(o){ return !!o.value; });
+    if (others.length > 1 && text) {
+      var b1 = document.createElement('button');
+      b1.type = 'button';
+      b1.textContent = EN ? 'Retry with another agent' : '换个 Agent 重发';
+      b1.onclick = function(){
+        if (S.busy) return;
+        var cur = agentSel.value, idx = -1;
+        others.forEach(function(o, i){ if (o.value === cur) idx = i; });
+        var nx = others[(idx + 1) % others.length];
+        agentSel.value = nx.value;
+        agentPick = nx.value;
+        try { localStorage.setItem('autoloop.chatAgent', agentPick); } catch (e) {}
+        runTurn(text, {echo: false});
+      };
+      row.appendChild(b1);
+    }
+    var b2 = document.createElement('button');
+    b2.type = 'button';
+    b2.textContent = EN ? 'Check agents' : '看 Agent 设置';
+    b2.onclick = function(){ window.open('/admin', '_blank'); };
+    row.appendChild(b2);
+    el.appendChild(row);
+  }
+
   function runTurn(text, opts){
     opts = opts || {};
     if (!text || S.busy) return;
@@ -1095,7 +1190,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       bodyEl.textContent = t;
       down(false);
     }
-    function fail(msg, stamp){
+    function fail(msg, stamp, code){
       stageEl.classList.add('hide');
       bodyEl.textContent = msg;
       node.className = 'm bot bad';
@@ -1103,6 +1198,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       // 报错也是条消息，一样要能复制、能重试，不然出问题只能靠截图
       attachActs(node, {id: '', content: msg});
       if (stamp) appendStamp(node, stamp);
+      // Agent 没接上时别只留一句话：给能直接点的下一步
+      fixRow(node, code, text);
       down();
     }
 
@@ -1151,7 +1248,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
               if (ev.type === 'delta') { got += ev.text || ''; fill(got); return; }
               if (ev.type === 'error') {
                 fail((ev.message || 'request failed') + (ev.hint ? '\n' + ev.hint : ''),
-                     {ts: ev.ts || '', dur: ev.dur});
+                     {ts: ev.ts || '', dur: ev.dur}, ev.code || '');
                 loadList();
                 return;
               }
@@ -1175,7 +1272,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 attachActs(node, {id: ev.mid || '', content: got});
                 // 答完补上这一刻和这一轮花了多久，跟历史里看到的一致
                 appendStamp(node, {ts: ev.ts || '', dur: ev.dur});
-                renderRefCards(node, got);
+                renderRefCards(node, got, ev.refs || null);
                 if (caret) caret.remove();
                 down();
                 loadList();

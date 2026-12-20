@@ -15,10 +15,13 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
+from concurrent import futures
 from pathlib import Path
 
 from .config import home_dir
@@ -32,6 +35,7 @@ TYPES = {
         "host": "gitee.com",
         "baseUrl": "https://gitee.com/api/v5",
         "auth": "token",
+        "tokenHint": "只读就好：令牌只勾 projects 的读权限，别给全权限",
         "kinds": [
             {"id": "p", "label": "仓库"},
             {"id": "i", "label": "Issue"},
@@ -54,6 +58,71 @@ class ConnectorError(Exception):
     def as_dict(self) -> dict:
         return {"ok": False, "error": self.code, "message": self.message,
                 "hint": self.hint}
+
+
+# ---------------------------------------------------------------- 缓存与限速
+#
+# 一次对话里同一张单子常被反复提到，每次都打接口既慢又容易打满配额，
+# 所以对象和正文都进 LRU，默认 30 秒。人要立刻看最新的，就走 refresh。
+
+CACHE_TTL = 30.0
+CACHE_MAX = 256
+PROBE_TTL = 600.0        # 探测结论超过 10 分钟就算过期，得重探
+MIN_GAP = 0.25           # 同一个连接器两次请求的最小间隔（秒）
+
+_cache: "OrderedDict[str, tuple[float, object]]" = OrderedDict()
+_cache_lock = threading.Lock()
+_gap_lock = threading.Lock()
+_last_hit: dict[str, float] = {}
+
+
+def _cache_get(key: str):
+    now = time.time()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if not hit:
+            return None
+        ts, val = hit
+        if now - ts > CACHE_TTL:
+            _cache.pop(key, None)
+            return None
+        _cache.move_to_end(key)   # 命中即刷新顺序，LRU 才有意义
+        return val
+
+
+def _cache_put(key: str, val) -> None:
+    with _cache_lock:
+        _cache[key] = (time.time(), val)
+        _cache.move_to_end(key)
+        while len(_cache) > CACHE_MAX:
+            _cache.popitem(last=False)
+
+
+def clear_cache(ref: str = "") -> int:
+    """清缓存：给人按的「刷新」，也可以按某一条引用精确清。"""
+    with _cache_lock:
+        if not ref:
+            n = len(_cache)
+            _cache.clear()
+            return n
+        keys = [k for k in _cache if ref in k]
+        for k in keys:
+            _cache.pop(k, None)
+        return len(keys)
+
+
+def cache_stats() -> dict:
+    with _cache_lock:
+        return {"size": len(_cache), "ttl": CACHE_TTL, "max": CACHE_MAX}
+
+
+def _throttle(cid: str) -> None:
+    """同一个连接器的请求拉开一点间隔：匿名配额只有 60 次/小时。"""
+    with _gap_lock:
+        wait = MIN_GAP - (time.time() - _last_hit.get(cid, 0.0))
+        if wait > 0:
+            time.sleep(wait)
+        _last_hit[cid] = time.time()
 
 
 # ---------------------------------------------------------------- 存储
@@ -113,6 +182,14 @@ def _public(cfg: dict) -> dict:
     out["hasSecret"] = bool(token)
     out["secretHint"] = _mask(token)
     out["typeLabel"] = (TYPES.get(str(cfg.get("type") or "")) or {}).get("label", cfg.get("type") or "")
+    # 探测结论会过期：改过令牌/网络变了，上次的「通过」就不再作数
+    probe = out.get("lastProbe")
+    if isinstance(probe, dict) and probe:
+        ts = probe.get("ts")
+        out["lastProbe"] = dict(probe)
+        out["lastProbe"]["stale"] = (
+            (time.time() - float(ts) > PROBE_TTL) if isinstance(ts, (int, float)) else True)
+    out["tokenHint"] = (TYPES.get(str(cfg.get("type") or "")) or {}).get("tokenHint", "")
     return out
 
 
@@ -242,7 +319,16 @@ def _gitee(cfg: dict, path: str, params: dict | None = None,
     q = dict(params or {})
     if token:
         q["access_token"] = token
-    return _http(base + path, q)
+    _throttle(str(cfg.get("id") or "gitee"))
+    try:
+        return _http(base + path, q)
+    except ConnectorError as exc:
+        # 被限流就退一步再来一次，别让一次 429 直接变成「连接器坏了」
+        if exc.status == 502 and "429" in str(exc.message):
+            time.sleep(1.2)
+            _throttle(str(cfg.get("id") or "gitee"))
+            return _http(base + path, q)
+        raise
 
 
 def _repo_of(cfg: dict, key: str = "") -> tuple[str, str]:
@@ -527,15 +613,17 @@ def probe_connector(cid: str) -> dict:
     ok = all(s["ok"] is not False for s in steps)
     result = {"ok": ok, "steps": steps, "ms": int((time.time() - t0) * 1000),
               "at": time.strftime("%Y-%m-%d %H:%M:%S")}
-    # 探测结论落盘，列表页不用每次都打网络
+    # 探测结论落盘，列表页不用每次都打网络；带 ts 才能判断过没过期
     try:
         raw = _read_json(_cfg_path(cid))
-        raw["lastProbe"] = {"ok": ok, "at": result["at"],
+        raw["lastProbe"] = {"ok": ok, "at": result["at"], "ts": time.time(),
                             "summary": "；".join(f"{s['label']}：{s['detail']}"
                                                 for s in steps if s["ok"] is not None)}
         _write_json(_cfg_path(cid), raw)
     except OSError:
         pass
+    # 探测通过了说明之前的缓存可能已经不准（换令牌、换仓库），顺手清掉
+    clear_cache(cid)
     return result
 
 
@@ -553,28 +641,38 @@ def search_objects(cid: str, kind: str, q: str = "", limit: int = 20) -> list[di
     return adapter["search"](cfg, secret, kind, q, limit)
 
 
-def resolve_ref(ref: str) -> dict:
-    """把 gitee:i:IL4HO7 这样的引用取成一条标准对象。"""
+def resolve_ref(ref: str, refresh: bool = False) -> dict:
+    """把 gitee:i:IL4HO7 这样的引用取成一条标准对象。
+
+    refresh=True 跳过缓存，人去点「刷新」时用。
+    """
     raw = str(ref or "").strip().lstrip("@")
+    key = "resolve:" + raw
+    if not refresh:
+        hit = _cache_get(key)
+        if hit is not None:
+            return dict(hit)
     parts = raw.split(":", 2)
     if len(parts) < 3:
         raise ConnectorError("connector_ref_invalid", f"引用写不全：{raw}",
                              "格式是 @连接器:种类:对象id，例如 @gitee:i:IL4HO7")
-    cid, kind, key = parts[0], parts[1], parts[2]
+    cid, kind, key3 = parts[0], parts[1], parts[2]
     cfg = get_connector(cid, with_secret=True)
     secret = cfg.pop("_secret", {})
     adapter = _ADAPTERS.get(str(cfg.get("type") or ""))
     if not adapter:
         raise ConnectorError("connector_type_unsupported", f"{cfg.get('type')} 还不支持引用", "")
-    return adapter["resolve"](cfg, secret, kind, key)
+    obj = adapter["resolve"](cfg, secret, kind, key3)
+    _cache_put(key, obj)
+    return obj
 
 
-def resolve_refs(refs: list[str]) -> dict:
+def resolve_refs(refs: list[str], refresh: bool = False) -> dict:
     """批量取：单条失败不影响别的，失败的带 error 回来给界面降级显示。"""
     ok, bad = [], []
     for ref in refs or []:
         try:
-            ok.append(resolve_ref(ref))
+            ok.append(resolve_ref(ref, refresh=refresh))
         except ConnectorError as exc:
             bad.append({"ref": str(ref).lstrip("@"), **exc.as_dict()})
     return {"ok": True, "objects": ok, "errors": bad}
@@ -590,50 +688,89 @@ def find_refs(text: str) -> list[str]:
     return out
 
 
-def detail_ref(ref: str, with_comments: bool = False) -> dict:
+def detail_ref(ref: str, with_comments: bool = False, refresh: bool = False) -> dict:
     """取引用的正文（Issue/PR 描述、仓库简介），可按需带评论。"""
     raw = str(ref or "").strip().lstrip("@")
+    key = f"detail:{raw}:{int(bool(with_comments))}"
+    if not refresh:
+        hit = _cache_get(key)
+        if hit is not None:
+            return dict(hit)
     parts = raw.split(":", 2)
     if len(parts) < 3:
         raise ConnectorError("connector_ref_invalid", f"引用写不全：{raw}",
                              "格式是 @连接器:种类:对象id，例如 @gitee:i:IL4HO7")
-    cid, kind, key = parts[0], parts[1], parts[2]
+    cid, kind, key3 = parts[0], parts[1], parts[2]
     cfg = get_connector(cid, with_secret=True)
     secret = cfg.pop("_secret", {})
     adapter = _ADAPTERS.get(str(cfg.get("type") or ""))
     if not adapter or "detail" not in adapter:
         raise ConnectorError("connector_type_unsupported",
                              f"{cfg.get('type')} 还不支持读正文", "")
-    return adapter["detail"](cfg, secret, kind, key, with_comments)
+    det = adapter["detail"](cfg, secret, kind, key3, with_comments)
+    _cache_put(key, det)
+    return det
 
 
-def context_lines(text: str, limit: int = 6) -> list[str]:
-    """给 Agent 的引用现场：这句话里 @ 到的外部对象，读得到就把标题、状态、正文一起给它。"""
+def context_lines(text: str, limit: int = 6, refresh: bool = False,
+                  budget: float = 1.5) -> list[str]:
+    """给 Agent 的引用现场：这句话里 @ 到的外部对象，读得到就把标题、状态、正文一起给它。
+
+    一个引用要打两次接口（对象 + 正文），串行会把这句「理解」拖慢一两秒，
+    所以并发去取，并且给一个总预算：超时的部分不阻塞对话，只说明没取到。
+    """
     refs = find_refs(text)[:limit]
     if not refs:
         return []
+    jobs: dict[futures.Future, tuple[str, str]] = {}
+    pool = futures.ThreadPoolExecutor(max_workers=min(8, max(2, len(refs) * 2)))
+    try:
+        for ref in refs:
+            jobs[pool.submit(resolve_ref, ref, refresh)] = ("resolve", ref)
+            jobs[pool.submit(detail_ref, ref, False, refresh)] = ("detail", ref)
+        done, pending = futures.wait(list(jobs), timeout=budget)
+        for fut in pending:
+            fut.cancel()
+    finally:
+        pool.shutdown(wait=False)
+
+    objs: dict[str, dict] = {}
+    dets: dict[str, dict] = {}
+    errs: dict[str, ConnectorError] = {}
+    for fut in done:
+        kind, ref = jobs[fut]
+        try:
+            val = fut.result()
+        except ConnectorError as exc:
+            errs.setdefault(ref, exc)
+            continue
+        except Exception:  # noqa: BLE001 - 连接器出什么事都不该让对话挂掉
+            continue
+        (objs if kind == "resolve" else dets)[ref] = val
+
     lines = ["用户引用了以下外部系统对象（连接器只读，参数已解析）："]
     for ref in refs:
-        try:
-            obj = resolve_ref(ref)
-            lines.append(f"- {obj['connector']} {obj['kind']} {obj['key']}"
-                         f"「{obj['label']}」 {obj.get('desc') or ''}"
-                         f" {obj.get('url') or ''}"
-                         f"（参数 {json.dumps(obj.get('params') or {}, ensure_ascii=False)}）")
-            # 正文顺手带上，Agent 不必再问「这单具体写了什么」
-            try:
-                det = detail_ref(ref)
-                body = re.sub(r"\s+\n", "\n", str(det.get("body") or "")).strip()
-                if body:
-                    cut = body[:1200] + ("…" if len(body) > 1200 else "")
-                    lines.append(f"  正文：{cut}")
-                labels = [x for x in (det.get("labels") or []) if x]
-                if labels:
-                    lines.append("  标签：" + "、".join(labels))
-            except ConnectorError:
-                pass
-        except ConnectorError as exc:
-            lines.append(f"- {ref} 取不到：{exc.message}（{exc.code}）")
+        obj = objs.get(ref)
+        if not obj:
+            exc = errs.get(ref)
+            if exc:
+                lines.append(f"- {ref} 取不到：{exc.message}（{exc.code}）")
+            else:
+                lines.append(f"- {ref} 这次没取到（超时），先按引用名理解，需要细节可用 CLI 取")
+            continue
+        lines.append(f"- {obj['connector']} {obj['kind']} {obj['key']}"
+                     f"「{obj['label']}」 {obj.get('desc') or ''}"
+                     f" {obj.get('url') or ''}"
+                     f"（参数 {json.dumps(obj.get('params') or {}, ensure_ascii=False)}）")
+        det = dets.get(ref)
+        if det:
+            body = re.sub(r"\s+\n", "\n", str(det.get("body") or "")).strip()
+            if body:
+                cut = body[:1200] + ("…" if len(body) > 1200 else "")
+                lines.append(f"  正文：{cut}")
+            labels = [x for x in (det.get("labels") or []) if x]
+            if labels:
+                lines.append("  标签：" + "、".join(labels))
     lines.append("要读全文和评论，可以执行：python -m autoloop.cli connector get "
                  + refs[0] + " --comments")
     return lines
