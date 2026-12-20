@@ -1,0 +1,124 @@
+"""连接器：配置存盘、令牌打码、引用解析、检索降级。
+
+这些点错了，界面上就是「配了但用不了」或者「令牌明文露出来」，
+所以在没有网络的测试里把存储和解析都锁住，网络部分用假的 http 顶上。
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from autoloop import connectors as c
+
+
+@pytest.fixture()
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_AUTOLOOP_HOME", str(tmp_path))
+    return tmp_path
+
+
+def test_create_lists_and_masks_token(home):
+    item = c.save_connector({"name": "Gitee 主仓", "type": "gitee",
+                             "defaultRepo": "autoloop_goal/autoloop",
+                             "token": "abcdef12345678"})
+    assert item["id"] == "gitee"
+    assert item["hasSecret"] is True
+    assert item["secretHint"].endswith("5678")
+    assert "token" not in item
+    # 明文只落在 secret.json，权限尽量收紧
+    raw = json.loads((home / "connectors" / "gitee" / "secret.json").read_text(encoding="utf-8"))
+    assert raw["token"] == "abcdef12345678"
+    assert json.loads((home / "connectors" / "gitee" / "connector.json").read_text(encoding="utf-8"))[
+        "defaultRepo"] == "autoloop_goal/autoloop"
+    # 列表里也不许出现明文
+    assert "abcdef12345678" not in json.dumps(c.list_connectors(), ensure_ascii=False)
+
+
+def test_ids_unique_and_update_keeps_secret(home):
+    c.save_connector({"name": "主仓", "type": "gitee"})
+    second = c.save_connector({"name": "主仓", "type": "gitee"})
+    assert second["id"] == "gitee2"
+    c.save_connector({"id": "gitee", "name": "主仓", "type": "gitee", "token": "tok-123456"}, "gitee")
+    again = c.save_connector({"name": "改名了"}, "gitee")
+    assert again["name"] == "改名了"
+    assert again["hasSecret"] is True          # 没给新令牌就保留旧的
+    c.save_connector({"clearSecret": True}, "gitee")
+    assert c.get_connector("gitee")["hasSecret"] is False
+
+
+def test_unknown_type_rejected(home):
+    with pytest.raises(c.ConnectorError) as err:
+        c.save_connector({"name": "x", "type": "nope"})
+    assert err.value.code == "connector_type_unknown"
+
+
+def test_kinds_follow_config(home):
+    c.save_connector({"name": "主仓", "type": "gitee", "kinds": ["i"]})
+    kinds = c.kinds_of(c.get_connector("gitee", with_secret=True))
+    assert [k["id"] for k in kinds] == ["i"]
+
+
+def test_resolve_refs_reports_bad_refs(home, monkeypatch):
+    c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
+
+    class Fake(c.ConnectorError):
+        pass
+
+    def fake_resolve(ref):
+        if ref.endswith("NOPE"):
+            raise c.ConnectorError("connector_not_found", "对象或地址不存在（HTTP 404）",
+                                   "检查地址、仓库名、编号", 404)
+        return c.make_ref("gitee", "i", "IL4HO7", label="#IL4HO7 连接器",
+                          desc="open", url="https://gitee.com/o/r/issues/IL4HO7",
+                          params={"repo": "o/r", "number": "IL4HO7"})
+
+    monkeypatch.setattr(c, "resolve_ref", fake_resolve)
+    out = c.resolve_refs(["gitee:i:IL4HO7", "gitee:i:NOPE"])
+    assert [o["key"] for o in out["objects"]] == ["IL4HO7"]
+    assert out["errors"][0]["error"] == "connector_not_found"
+
+
+def test_find_refs_only_known_connectors(home):
+    c.save_connector({"name": "主仓", "type": "gitee"})
+    text = "@gitee:i:IL4HO7 和 @gitee:p:o/r 还有 @nope:i:X"
+    assert c.find_refs(text) == ["gitee:i:IL4HO7", "gitee:p:o/r"]
+
+
+def test_search_without_repo_says_what_to_fix(home):
+    c.save_connector({"name": "主仓", "type": "gitee"})
+    with pytest.raises(c.ConnectorError) as err:
+        c.search_objects("gitee", "i", "")
+    assert err.value.code == "connector_need_repo"
+    assert err.value.hint
+
+
+def test_search_maps_gitee_issue_to_object(home, monkeypatch):
+    c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
+    payload = [{"number": "IL4HO7", "title": "连接器", "state": "open",
+                "assignee": {"login": "zhou"}, "updated_at": "2026-12-20T10:00:00+08:00",
+                "html_url": "https://gitee.com/o/r/issues/IL4HO7"},
+               {"number": "PR1", "title": "pr", "pull_request": {"id": 1}}]
+    monkeypatch.setattr(c, "_gitee", lambda cfg, path, params=None, token=None: (payload, {}))
+    rows = c.search_objects("gitee", "i", "")
+    assert len(rows) == 1                      # PR 不算 issue
+    obj = rows[0]
+    assert obj["ref"] == "gitee:i:IL4HO7"
+    assert obj["desc"].startswith("open · zhou")
+    assert obj["params"] == {"repo": "o/r", "number": "IL4HO7"}
+
+
+def test_probe_reports_steps_and_skips(home, monkeypatch):
+    c.save_connector({"name": "主仓", "type": "gitee"})
+
+    def boom(cfg, path, params=None, token=None):
+        raise c.ConnectorError("connector_unreachable", "连不上：URLError", "检查网络或代理")
+
+    monkeypatch.setattr(c, "_gitee", boom)
+    result = c.probe_connector("gitee")
+    assert result["ok"] is False
+    assert result["steps"][0]["ok"] is False
+    assert result["steps"][1]["ok"] is None    # 连不上就别再假装跑过认证
+    assert result["steps"][1]["detail"] == "未执行"
+    saved = c.get_connector("gitee")
+    assert saved["lastProbe"]["ok"] is False

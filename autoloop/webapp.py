@@ -1269,6 +1269,72 @@ def create_app(source) -> Flask:
         return jsonify({"ok": True, "defaultAgent": default,
                         "message": f"Agent {name} 已删除；引用它的规则会回落到默认 Agent"})
 
+    # ---- 连接器：系统参数页的「连接器」tab，会话里 @ 引用也靠这几个接口 ----
+    def _conn_error(exc) -> tuple:
+        return jsonify(exc.as_dict()), getattr(exc, "status", 400)
+
+    @app.get("/api/connectors")
+    def api_connectors_list():
+        from . import connectors as conn
+        types = [{"id": tid, "label": meta["label"], "baseUrl": meta["baseUrl"],
+                  "auth": meta["auth"], "kinds": meta["kinds"]}
+                 for tid, meta in conn.TYPES.items()]
+        return jsonify({"ok": True, "connectors": conn.list_connectors(), "types": types})
+
+    @app.post("/api/connectors")
+    def api_connectors_create():
+        from . import connectors as conn
+        body = request.get_json(silent=True) or {}
+        try:
+            item = conn.save_connector(body)
+        except conn.ConnectorError as exc:
+            return _conn_error(exc)
+        info("webapp", "新增连接器", id=item["id"], type=item["type"])
+        return jsonify({"ok": True, "connector": item})
+
+    @app.patch("/api/connectors/<cid>")
+    def api_connectors_update(cid: str):
+        from . import connectors as conn
+        body = request.get_json(silent=True) or {}
+        try:
+            item = conn.save_connector(body, cid)
+        except conn.ConnectorError as exc:
+            return _conn_error(exc)
+        return jsonify({"ok": True, "connector": item})
+
+    @app.delete("/api/connectors/<cid>")
+    def api_connectors_delete(cid: str):
+        from . import connectors as conn
+        try:
+            conn.delete_connector(cid)
+        except conn.ConnectorError as exc:
+            return _conn_error(exc)
+        info("webapp", "删除连接器", id=cid)
+        return jsonify({"ok": True, "id": cid})
+
+    @app.post("/api/connectors/<cid>/test")
+    def api_connectors_test(cid: str):
+        from . import connectors as conn
+        try:
+            result = conn.probe_connector(cid)
+        except conn.ConnectorError as exc:
+            return jsonify({"ok": False, "error": exc.code, "message": exc.message,
+                            "hint": exc.hint,
+                            "steps": [{"key": "precheck", "label": "探测",
+                                       "ok": False, "detail": exc.message, "ms": 0}]})
+        return jsonify(result)
+
+    @app.get("/api/connectors/<cid>/search")
+    def api_connectors_search(cid: str):
+        from . import connectors as conn
+        kind = (request.args.get("kind") or "").strip()
+        q = request.args.get("q") or ""
+        try:
+            rows = conn.search_objects(cid, kind, q, limit=20)
+        except conn.ConnectorError as exc:
+            return _conn_error(exc)
+        return jsonify({"ok": True, "kind": kind, "objects": rows})
+
     @app.get("/api/admin/notify")
     def api_admin_notify_get():
         cfg = source.kernel.config

@@ -1298,6 +1298,15 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
     正在打的行实时推给页面，不然页面只能干等几十秒。
     """
     ctx = _context(svc, pid, ticket_id)
+    # 这句话里 @ 了外部系统的对象：把取到的标题/状态/链接/参数一并写进现场，
+    # 免得 Agent 只看到一个 @gitee:i:IL4HO7 却不知道它是什么。
+    try:
+        from .. import connectors as _conn
+        extra = _conn.context_lines(text)
+        if extra:
+            ctx = ctx + "\n" + "\n".join(extra)
+    except Exception:  # noqa: BLE001 - 连接器读不到不该让整句话失败
+        pass
     tainted = _context_tainted(svc)
     prompt = _prompt(text, ctx, history=history)
     if correction:

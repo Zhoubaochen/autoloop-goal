@@ -145,6 +145,20 @@
 .ch-ment .it .d{flex:0 0 auto;font-size:11.5px;color:var(--faint);max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ch-ment .emp{padding:8px;font-size:12px;color:var(--faint)}
 
+/* 对话里的连接器对象卡：正文里 @ 了外部系统对象时，正文下面挂一张卡 */
+.ch-cards{margin-top:8px;display:flex;flex-direction:column;gap:8px;max-width:660px}
+.ch-card{border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);padding:10px 12px}
+.ch-card .hd{display:flex;align-items:baseline;gap:8px}
+.ch-card .tag{flex:0 0 auto;font-size:11.5px;padding:1px 8px;border-radius:4px;background:var(--surface-2);color:var(--muted)}
+.ch-card .ti{flex:1 1 auto;min-width:0;font-size:13.5px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-card .id{flex:0 0 auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:var(--faint)}
+.ch-card .meta{margin-top:4px;font-size:12px;color:var(--muted)}
+.ch-card .ft{margin-top:8px;display:flex;align-items:center;gap:10px;font-size:12px}
+.ch-card .ft a{color:var(--blue,#3370FF);text-decoration:none}
+.ch-card .ft .ref{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--faint)}
+.ch-card.bad{border-color:#E7C4C1;background:#FDF3F2}
+.ch-card.bad .tag{background:#F8E3E1;color:#B3231C}
+
 @media (max-width:900px){
   .ch-app{grid-template-columns:1fr}
   .ch-rail{display:none}
@@ -359,6 +373,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (meta) el.querySelector('.meta').textContent = meta;
     appendStamp(el, m || {});
     attachActs(el, m || {});
+    renderRefCards(el, text);
     return el;
   }
   // 时间戳：今天只给时分，早于今天就带上月日，跨年再带上年
@@ -398,6 +413,69 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     thread.appendChild(el);
     down();
     return el;
+  }
+
+  // ---------- 连接器对象卡：正文里 @ 到的外部对象，下面挂卡 ----------
+  function cardNode(o){
+    var card = document.createElement('div');
+    card.className = 'ch-card';
+    card.innerHTML = '<div class="hd"><span class="tag"></span><span class="ti"></span>' +
+                     '<span class="id"></span></div>' +
+                     (o.desc ? '<div class="meta"></div>' : '') +
+                     '<div class="ft"><span class="link"></span><span class="ref"></span></div>';
+    card.querySelector('.tag').textContent = kindName(o.connector, o.kind);
+    card.querySelector('.ti').textContent = o.label || o.key;
+    card.querySelector('.id').textContent = o.key;
+    if (o.desc) card.querySelector('.meta').textContent = o.desc;
+    var slot = card.querySelector('.link');
+    if (o.url) {
+      var a = document.createElement('a');
+      a.href = o.url;
+      a.target = '_blank';
+      a.rel = 'noreferrer';
+      a.textContent = EN ? 'Open' : '打开原页面';
+      slot.appendChild(a);
+    }
+    card.querySelector('.ref').textContent = '@' + o.ref;
+    return card;
+  }
+  function errNode(e){
+    var card = document.createElement('div');
+    card.className = 'ch-card bad';
+    card.innerHTML = '<div class="hd"><span class="tag"></span><span class="ti"></span>' +
+                     '<span class="id"></span></div><div class="meta"></div>';
+    card.querySelector('.tag').textContent = EN ? 'Unavailable' : '取不到';
+    card.querySelector('.ti').textContent = e.message || e.error || '';
+    card.querySelector('.id').textContent = e.ref || '';
+    card.querySelector('.meta').textContent = e.hint || '';
+    return card;
+  }
+  function renderRefCards(el, text){
+    var re = /@([A-Za-z0-9_-]+):([a-z]{1,4}):([^\s@，。、；：！？]+)/g, m, refs = [];
+    var said = String(text || '');
+    while ((m = re.exec(said))) {
+      var ref = m[1] + ':' + m[2] + ':' + m[3];
+      if (refs.indexOf(ref) < 0) refs.push(ref);
+    }
+    if (!refs.length) return;
+    loadMent().then(function(){
+      // 只认已经配好的连接器，普通 @ 别误当外部引用
+      var real = refs.filter(function(r){ return !!connOf(r.split(':')[0]); });
+      if (!real.length) return;
+      return fetch('/factory/api/chat-mentions/resolve', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({refs: real})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        var objs = (d && d.objects) || [], errs = (d && d.errors) || [];
+        if (!objs.length && !errs.length) return;
+        var box = document.createElement('div');
+        box.className = 'ch-cards';
+        objs.forEach(function(o){ box.appendChild(cardNode(o)); });
+        errs.forEach(function(e){ box.appendChild(errNode(e)); });
+        el.appendChild(box);
+        down();
+      });
+    }).catch(function(){});
   }
 
   // ---------- 编辑一句话：改完从这儿往后重发 ----------
@@ -680,11 +758,39 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     {kind:'task', zh:'任务', en:'Tasks'},
     {kind:'project', zh:'项目', en:'Projects'}
   ];
-  var MENT = {data:null, tickets:{}, rows:[], idx:0, start:0, open:false, proj:''};
+  var MENT = {data:null, tickets:{}, rows:[], idx:0, start:0, open:false, proj:'', objects:{}};
 
   function catName(kind){
     for (var i = 0; i < CATS.length; i++) if (CATS[i].kind === kind) return EN ? CATS[i].en : CATS[i].zh;
     return EN ? 'Tickets' : '工单';
+  }
+  // 连接器：@ 的第一层跟目标/任务/项目并列，选中后接对象种类，再接具体对象
+  function conns(){
+    return (MENT.data && MENT.data.connectors) || [];
+  }
+  function connOf(id){
+    var all = conns();
+    for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i];
+    return null;
+  }
+  function loadObjects(cid, kind, q){
+    var key = cid + ':' + kind + ':' + (q || '');
+    if (MENT.objects[key]) return Promise.resolve(MENT.objects[key]);
+    var url = '/factory/api/chat-mentions?connector=' + encodeURIComponent(cid) +
+              '&kind=' + encodeURIComponent(kind) + '&q=' + encodeURIComponent(q || '');
+    return fetch(url).then(function(r){ return r.json(); })
+      .then(function(d){
+        var rows = (d && d.objects) || [];
+        MENT.objects[key] = rows;
+        return rows;
+      })
+      .catch(function(){ MENT.objects[key] = []; return []; });
+  }
+  function kindName(cid, kind){
+    var c = connOf(cid);
+    var ks = (c && c.kinds) || [];
+    for (var i = 0; i < ks.length; i++) if (ks[i].id === kind) return ks[i].label;
+    return kind;
   }
   function loadMent(){
     if (MENT.data) return Promise.resolve(MENT.data);
@@ -703,12 +809,18 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var pos = input.selectionStart;
     if (pos !== input.selectionEnd) return null;
     var before = input.value.slice(0, pos), m;
+    // 连接器：@gitee:i:IL4HO7 三层，连接器 id 只认已经配好的那几个。key 只收 ASCII，
+    // 后面直接接中文正文时菜单要自己收起来，别挡着发送
+    m = before.match(/@([A-Za-z0-9_-]+):([a-z]{1,4}):([A-Za-z0-9_.\/#-]*)$/);
+    if (m && connOf(m[1])) return {mode:'citem', conn:m[1], kind:m[2], q:m[3], start:pos - m[0].length};
     var tks = [TOK.project, EN ? 'projects' : '', TOK.ticket, EN ? 'tickets' : ''].filter(Boolean);
     m = before.match(new RegExp('@(?:' + tks.join('|') + '):([^\\s:]+):([^\\s]*)$'));
     if (m && TOK2KIND[m[0].split(':')[0].slice(1)] === 'project')
       return {mode:'ticket', project:m[1], q:m[2], start:pos - m[0].length};
     m = before.match(/@([^\s@:]+):([^\s]*)$/);
     if (m && TOK2KIND[m[1]]) return {mode:'item', kind:TOK2KIND[m[1]], q:m[2], start:pos - m[0].length};
+    m = before.match(/@([A-Za-z0-9_-]+):([A-Za-z0-9_-]*)$/);
+    if (m && connOf(m[1])) return {mode:'ckind', conn:m[1], q:m[2], start:pos - m[0].length};
     m = before.match(/@([^\s@:]*)$/);
     if (m) return {mode:'cat', q:m[1], start:pos - m[0].length};
     return null;
@@ -717,7 +829,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var ql = String(q || '').toLowerCase();
     MENT.rows = (rows || []).filter(function(r){
       if (!ql) return true;
-      var hay = (r.label + ' ' + (r.desc || '') + ' ' + (r.alias || '')).toLowerCase();
+      // 有 match 就只按 match 筛：连接器种类只认 p/i/mr，别被 id 里的字母误命中
+      var hay = (r.match !== undefined ? r.match
+                : (r.label + ' ' + (r.desc || '') + ' ' + (r.alias || ''))).toLowerCase();
       return hay.indexOf(ql) >= 0;
     });
     MENT.idx = 0;
@@ -763,12 +877,42 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       return;
     }
     loadMent().then(function(d){
+      if (t.mode === 'ckind') {
+        // 第二层：这个连接器能引用哪几类对象
+        var c = connOf(t.conn);
+        var ks = (c && c.kinds) || [];
+        var rows = ks.map(function(k){
+          return {label: k.label, desc: t.conn + ':' + k.id,
+                  text: '@' + t.conn + ':' + k.id + ':', keep: true,
+                  match: k.id + ' ' + k.label};
+        });
+        showMent(rows, t.q, null);
+        return;
+      }
+      if (t.mode === 'citem') {
+        // 第三层：具体对象，输入就模糊筛，后端按 q 拉
+        loadObjects(t.conn, t.kind, '').then(function(all){
+          var rows = (all || []).map(function(o){
+            return {label: o.label || o.key, desc: o.desc || o.key,
+                    text: '@' + t.conn + ':' + t.kind + ':' + o.key,
+                    match: String(o.key || '') + ' ' + String(o.label || '')};
+          });
+          showMent(rows, t.q, null);
+        });
+        return;
+      }
       if (t.mode === 'cat') {
         var cats = CATS.map(function(c){
           var n = (d[DATAKEY[c.kind]] || []).length;
           return {label: catName(c.kind), desc: n ? n + (EN ? '' : ' 个') : (EN ? 'none' : '暂无'),
                   text: '@' + TOK[c.kind] + ':', keep: true,
                   alias: c.zh + ' ' + c.en + ' ' + c.kind};   // 中英文都能筛
+        });
+        // 连接器跟目标/任务/项目并列，没有配置就不出现
+        conns().forEach(function(c){
+          var n = (c.kinds || []).length;
+          cats.push({label: c.name || c.id, desc: (EN ? 'connector · ' : '连接器 · ') + n + (EN ? ' kinds' : ' 类对象'),
+                     text: '@' + c.id + ':', keep: true, alias: c.id + ' ' + (c.type || '') + ' connector 连接器'});
         });
         showMent(cats, t.q, null);
         return;
@@ -801,8 +945,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var pos = input.selectionStart;
     var head = input.value.slice(0, MENT.start);
     var tail = input.value.slice(pos);
-    input.value = head + r.text + tail;
-    var caret = head.length + r.text.length;
+    // 选完补一个空格：不然接着打正文会和引用黏在一起，变成取不到的对象
+    var text = r.text + (r.keep || / $/.test(r.text) ? '' : ' ');
+    input.value = head + text + tail;
+    var caret = head.length + text.length;
     input.focus();
     input.selectionStart = input.selectionEnd = caret;
     autoGrow();
@@ -1029,6 +1175,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 attachActs(node, {id: ev.mid || '', content: got});
                 // 答完补上这一刻和这一轮花了多久，跟历史里看到的一致
                 appendStamp(node, {ts: ev.ts || '', dur: ev.dur});
+                renderRefCards(node, got);
                 if (caret) caret.remove();
                 down();
                 loadList();

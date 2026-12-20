@@ -57,6 +57,19 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
 .editor input,.editor select,.editor textarea,.chRow input,.chRow select{width:100%;box-sizing:border-box;border:1px solid #dbe3ec;border-radius:7px;padding:7px 9px;font:inherit;font-size:13px;background:#fff}
 .editor textarea{resize:vertical;font-family:ui-monospace,Consolas,monospace}
 .editor .check{display:flex;align-items:center;gap:6px;margin-top:12px;color:#475569}
+.conn-kinds{display:flex;flex-wrap:wrap;gap:10px;margin-top:2px}
+.conn-table table{font-size:12.5px}
+.conn-table th,.conn-table td{padding:8px 8px}
+.conn-kinds label{display:inline-flex;align-items:center;gap:5px;margin:0;font-size:12.5px;color:#475569;white-space:nowrap}
+.conn-probe{margin-top:10px;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;background:#fff}
+.conn-probe h4{margin:0 0 6px;font-size:12.5px;color:#334155;font-weight:600}
+.conn-probe .st{display:flex;gap:10px;align-items:baseline;font-size:12.5px;padding:3px 0;color:#475569}
+.conn-probe .st b{width:42px;flex:0 0 auto;font-size:11.5px;font-weight:600;color:#94a3b8}
+.conn-probe .st.ok b{color:#15803d}
+.conn-probe .st.fail b{color:#b91c1c}
+.conn-probe .st.skip b{color:#94a3b8}
+.conn-probe .st span{flex:1 1 auto;min-width:0;word-break:break-all}
+.conn-probe .st i{flex:0 0 auto;font-style:normal;color:#94a3b8;font-size:11.5px}
 .editor .check input{width:auto}
 .chRow{display:grid;grid-template-columns:1fr 110px 1.4fr 110px 34px;gap:6px;align-items:center;margin-bottom:6px}
 .chRow .del{border:1px solid #e2e8f0;background:#fff;border-radius:6px;cursor:pointer;height:32px}
@@ -90,6 +103,7 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
   <div class="admin-tabs" id="adminTabs">
     <button data-asec="overview">{{ 'Overview' if ui_lang == 'en' else '概览' }}</button>
     <button class="on" data-asec="params">{{ 'Settings' if ui_lang == 'en' else '系统参数' }}</button>
+    <button data-asec="connectors">{{ 'Connectors' if ui_lang == 'en' else '连接器' }}</button>
     <button data-asec="status">{{ 'Runtime' if ui_lang == 'en' else '运行状态' }}</button>
     <button data-asec="agents">{{ 'Agents' if ui_lang == 'en' else 'Agent 管理' }}</button>
     <button data-asec="notify">{{ 'Channels' if ui_lang == 'en' else '通知通道' }}</button>
@@ -163,6 +177,39 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
     </div>
     <div class="admin-hint" id="cfgAuthNote" style="display:none"></div>
     <p class="admin-hint">提示词模板、文件监控扫描间隔、外部事件入口准入等高级参数，仍可在 <a href="/?panel=settings">高级系统参数</a> 中调整。</p>
+  </section>
+
+  <section class="admin-sec asec" data-asec="connectors">
+    <h2>连接器 <span>接外部系统的读入口；会话里用 @连接器:种类:对象 引用</span></h2>
+    <div class="split" style="grid-template-columns:minmax(0,1fr) 300px">
+      <div class="tableWrap conn-table">
+        <table>
+          <thead><tr><th>名称</th><th>类型</th><th>默认仓库</th><th>最近探测</th><th>操作</th></tr></thead>
+          <tbody id="connRows"><tr><td colspan="5" class="muted">正在读取…</td></tr></tbody>
+        </table>
+        <div id="connProbe" class="conn-probe" style="display:none"></div>
+      </div>
+      <div class="editor">
+        <h3 id="connFormTitle">新增连接器</h3>
+        <label>名称</label>
+        <input id="connName" placeholder="例如 Gitee 主仓" autocomplete="off">
+        <label>类型</label>
+        <select id="connType"></select>
+        <label>接口地址</label>
+        <input id="connBase" placeholder="https://gitee.com/api/v5" autocomplete="off">
+        <label>默认仓库</label>
+        <input id="connRepo" placeholder="owner/repo" autocomplete="off">
+        <label>访问令牌（只写不读）</label>
+        <input id="connToken" type="password" autocomplete="off" placeholder="留空表示不改">
+        <label>可引用对象</label>
+        <div id="connKinds" class="conn-kinds"></div>
+        <div class="admin-actions" style="margin-top:12px">
+          <button class="btn primary" id="connSave">保存并探测</button>
+          <button class="btn" id="connReset" style="display:none">取消编辑</button>
+          <span class="muted" id="connHint"></span>
+        </div>
+      </div>
+    </div>
   </section>
 
   <section class="admin-sec asec" data-asec="status">
@@ -776,9 +823,179 @@ $('restoreFile').onchange = async (ev) => {
 
 $('btnBackup').onclick = () => { window.location.href = '/api/admin/backup'; };
 $('btnLogs').onclick = () => { window.location.href = '/api/admin/logs'; };
-$('btnRefresh').onclick = () => { loadOverview(); loadAgents(); loadNotify(); loadTokens(); loadConfig(); loadBackups(); };
+$('btnRefresh').onclick = () => { loadOverview(); loadAgents(); loadNotify(); loadTokens(); loadConfig(); loadBackups(); loadConnectors(); };
+
+/* ---------- 连接器 ---------- */
+let connCache = {list: [], types: []};
+let connEditId = '';
+
+async function connApi(url, method, body) {
+  const opts = {method: method || 'GET'};
+  if (body) { opts.headers = {'Content-Type': 'application/json'}; opts.body = JSON.stringify(body); }
+  const res = await fetch(url, opts);
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok || d.ok === false) {
+    throw new Error(d.message || d.error || ('HTTP ' + res.status));
+  }
+  return d;
+}
+
+function connKindsRender(typeId, picked) {
+  const box = $('connKinds');
+  const t = connCache.types.find((x) => x.id === typeId);
+  const ks = (t && t.kinds) || [];
+  box.innerHTML = !ks.length
+    ? '<span class="muted">这个类型还没有可选对象</span>'
+    : ks.map((k) => '<label><input type="checkbox" value="' + k.id + '"'
+        + ((!picked || picked.indexOf(k.id) >= 0) ? ' checked' : '') + '>' + esc(k.label) + '</label>').join('');
+}
+
+function connFormReset() {
+  connEditId = '';
+  $('connFormTitle').textContent = '新增连接器';
+  $('connSave').textContent = '保存并探测';
+  $('connReset').style.display = 'none';
+  ['connName', 'connRepo', 'connToken'].forEach((id) => { $(id).value = ''; });
+  $('connHint').textContent = '';
+  const t = connCache.types[0];
+  $('connType').value = t ? t.id : '';
+  $('connBase').value = t ? t.baseUrl : '';
+  connKindsRender(t ? t.id : '', null);
+}
+
+function connFormEdit(c) {
+  connEditId = c.id;
+  $('connFormTitle').textContent = '编辑：' + c.name;
+  $('connSave').textContent = '保存并探测';
+  $('connReset').style.display = '';
+  $('connName').value = c.name || '';
+  $('connType').value = c.type || '';
+  $('connBase').value = c.baseUrl || '';
+  $('connRepo').value = c.defaultRepo || '';
+  $('connToken').value = '';
+  $('connHint').textContent = '';
+  connKindsRender(c.type || '', c.kinds || []);
+}
+
+function renderProbe(name, d) {
+  const box = $('connProbe');
+  const steps = (d && d.steps) || [];
+  if (!steps.length) { box.style.display = 'none'; return; }
+  const head = d.ok ? '<span class="badge ok">探测通过</span>' : '<span class="badge err">探测未通过</span>';
+  box.style.display = '';
+  box.innerHTML = '<h4>' + esc(name) + ' ' + head + (d.ms ? ' <span class="muted">' + d.ms + ' ms</span>' : '') + '</h4>'
+    + steps.map((s) => {
+      const cls = s.ok === true ? 'ok' : (s.ok === false ? 'fail' : 'skip');
+      const tag = s.ok === true ? '通过' : (s.ok === false ? '失败' : '未执行');
+      return '<div class="st ' + cls + '"><b>' + tag + '</b><span>' + esc(s.label) + '：' + esc(s.detail || '') + '</span>'
+        + (s.ms ? '<i>' + s.ms + ' ms</i>' : '') + '</div>';
+    }).join('');
+}
+
+function connRowsRender() {
+  const list = connCache.list;
+  rows($('connRows'), list, (c) => {
+    const probe = c.lastProbe;
+    const probeCell = probe
+      ? '<span class="badge ' + (probe.ok ? 'ok' : 'err') + '">' + (probe.ok ? '通过' : '未通过') + '</span>'
+        + '<div class="muted" style="font-size:11.5px">' + esc(String(probe.at || '').slice(5, 16)) + '</div>'
+      : '<span class="badge">未探测</span>';
+    return '<tr><td><b>' + esc(c.name) + '</b>'
+      + '<div class="muted" title="@' + esc(c.id) + ' · ' + esc(c.baseUrl || '') + '"'
+      + ' style="font-size:11.5px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">@'
+      + esc(c.id) + ' · ' + (c.hasSecret ? '令牌 ' + esc(c.secretHint) : '未配令牌') + '</div></td>'
+      + '<td style="white-space:nowrap">' + esc(c.typeLabel || c.type) + '</td>'
+      + '<td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(c.defaultRepo || '') + '">' + esc(c.defaultRepo || '—') + '</td>'
+      + '<td style="white-space:nowrap">' + probeCell + '</td>'
+      + '<td style="white-space:nowrap"><button class="btn sm" data-probe="' + esc(c.id) + '">探测</button> '
+      + '<button class="btn sm" data-edit="' + esc(c.id) + '">改</button> '
+      + '<button class="btn sm" data-del="' + esc(c.id) + '">删</button></td></tr>';
+  }, '还没有连接器。右边填一个试试。', 5);
+  $('connRows').querySelectorAll('[data-probe]').forEach((b) => { b.onclick = () => probeConn(b.getAttribute('data-probe')); });
+  $('connRows').querySelectorAll('[data-edit]').forEach((b) => {
+    b.onclick = () => {
+      const c = connCache.list.find((x) => x.id === b.getAttribute('data-edit'));
+      if (c) connFormEdit(c);
+    };
+  });
+  $('connRows').querySelectorAll('[data-del]').forEach((b) => {
+    b.onclick = async () => {
+      const cid = b.getAttribute('data-del');
+      if (!confirm('删掉连接器「' + cid + '」？会话里已经发出去的 @ 引用会取不到对象。')) return;
+      try {
+        await connApi('/api/connectors/' + encodeURIComponent(cid), 'DELETE');
+        $('connProbe').style.display = 'none';
+        await loadConnectors();
+      } catch (e) { alert('删除失败：' + e.message); }
+    };
+  });
+}
+
+async function loadConnectors() {
+  try {
+    const d = await connApi('/api/connectors');
+    connCache.list = d.connectors || [];
+    connCache.types = d.types || [];
+    const sel = $('connType');
+    sel.innerHTML = connCache.types.map((t) => '<option value="' + t.id + '">' + esc(t.label) + '</option>').join('');
+    if (!connEditId) connFormReset();
+    connRowsRender();
+  } catch (e) {
+    $('connRows').innerHTML = '<tr><td colspan="7" class="muted">' + esc('读取失败：' + e.message) + '</td></tr>';
+  }
+}
+
+async function probeConn(cid) {
+  const c = connCache.list.find((x) => x.id === cid);
+  $('connHint').textContent = '正在探测 ' + cid + '…';
+  try {
+    const d = await connApi('/api/connectors/' + encodeURIComponent(cid) + '/test', 'POST');
+    renderProbe((c && c.name) || cid, d);
+    $('connHint').textContent = d.ok ? '探测通过' : '探测未通过，按上面的说明改';
+    await loadConnectors();
+  } catch (e) {
+    $('connProbe').style.display = '';
+    $('connProbe').innerHTML = '<h4>' + esc(cid) + ' <span class="badge err">探测失败</span></h4><div class="st fail"><b>失败</b><span>'
+      + esc(e.message) + '</span></div>';
+    $('connHint').textContent = '探测失败：' + e.message;
+  }
+}
+
+$('connType').onchange = () => {
+  const t = connCache.types.find((x) => x.id === $('connType').value);
+  if (t && !connEditId) $('connBase').value = t.baseUrl;
+  connKindsRender($('connType').value, null);
+};
+$('connReset').onclick = () => connFormReset();
+$('connSave').onclick = async () => {
+  const kinds = Array.from($('connKinds').querySelectorAll('input:checked')).map((i) => i.value);
+  const body = {
+    name: $('connName').value.trim(),
+    type: $('connType').value,
+    baseUrl: $('connBase').value.trim(),
+    defaultRepo: $('connRepo').value.trim(),
+    kinds: kinds,
+  };
+  const token = $('connToken').value.trim();
+  if (token) body.token = token;
+  if (!body.name) { $('connHint').textContent = '先给个名字'; return; }
+  $('connHint').textContent = '保存中…';
+  try {
+    const d = connEditId
+      ? await connApi('/api/connectors/' + encodeURIComponent(connEditId), 'PATCH', body)
+      : await connApi('/api/connectors', 'POST', body);
+    const id = (d.connector && d.connector.id) || connEditId;
+    connEditId = '';
+    await loadConnectors();
+    $('connHint').textContent = '已保存，正在探测…';
+    await probeConn(id);
+  } catch (e) {
+    $('connHint').textContent = '保存失败：' + e.message;
+  }
+};
 
 loadBackups();
+loadConnectors();
 
 resetAgentForm();
 loadOverview();

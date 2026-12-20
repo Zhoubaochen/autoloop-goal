@@ -890,7 +890,28 @@ def _tasks_brief() -> list[dict]:
 
 @bp.get("/api/chat-mentions")
 def api_chat_mentions():
-    """输入框里 @ 一下能引用的东西：目标、任务、项目；带 project 时给这个项目的工单。"""
+    """输入框里 @ 一下能引用的东西：目标、任务、项目；带 project 时给这个项目的工单；
+    带 connector 时给这个连接器能引用的对象种类或具体对象。"""
+    from .. import connectors as conn
+
+    cid = (request.args.get("connector") or "").strip()
+    if cid:
+        kind = (request.args.get("kind") or "").strip()
+        q = request.args.get("q") or ""
+        try:
+            cfg = conn.get_connector(cid, with_secret=True)
+        except conn.ConnectorError as exc:
+            return jsonify(exc.as_dict()), exc.status
+        if not kind:
+            return jsonify(_tr_payload({"ok": True, "connector": cid, "name": cfg.get("name"),
+                                        "kinds": conn.kinds_of(cfg)}))
+        try:
+            rows = conn.search_objects(cid, kind, q, limit=20)
+        except conn.ConnectorError as exc:
+            return jsonify({**exc.as_dict(), "objects": []})
+        return jsonify(_tr_payload({"ok": True, "connector": cid, "kind": kind,
+                                    "objects": rows}))
+
     pid = (request.args.get("project") or "").strip()
     svc = _svc()
     if pid:
@@ -919,7 +940,41 @@ def api_chat_mentions():
     return jsonify(_tr_payload({"ok": True,
                                 "goals": _goals_brief(),
                                 "tasks": _tasks_brief(),
-                                "projects": projects}))
+                                "projects": projects,
+                                "connectors": _connectors_brief()}))
+
+
+@bp.post("/api/chat-mentions/resolve")
+def api_chat_mentions_resolve():
+    """把 @gitee:i:IL4HO7 这样的引用取成标准对象，给对话里的对象卡用。"""
+    from .. import connectors as conn
+
+    body = request.get_json(silent=True) or {}
+    refs = body.get("refs")
+    if not isinstance(refs, list):
+        refs = [body.get("ref")] if body.get("ref") else []
+    refs = [str(r) for r in refs if str(r or "").strip()][:12]
+    if not refs:
+        return jsonify({"ok": False, "error": "refs_empty", "message": "没有要解析的引用",
+                        "objects": [], "errors": []}), 400
+    return jsonify(conn.resolve_refs(refs))
+
+
+def _connectors_brief() -> list[dict]:
+    """会话 @ 菜单第一层要列出的连接器：只给开着的，带上能引用的种类。"""
+    from .. import connectors as conn
+
+    out = []
+    try:
+        items = conn.list_connectors()
+    except Exception:  # noqa: BLE001 - 没配过连接器就是空列表
+        return out
+    for item in items:
+        if not item.get("enabled", True):
+            continue
+        out.append({"id": item["id"], "name": item.get("name") or item["id"],
+                    "type": item.get("type"), "kinds": conn.kinds_of(item)})
+    return out
 
 
 @bp.post("/api/projects/<pid>/tickets/<tid>/cancel")
