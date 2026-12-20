@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>连接器 · uki 版</title>
+<style>
+:root{
+  --paper:#F5F6F7; --surface:#FFF; --surface-2:#F7F8FA;
+  --ink:#1F2329; --ink-2:#4E5969; --muted:#646A73; --faint:#8F959E;
+  --line:#EFF0F1; --line-2:#F2F3F5; --line-strong:#DEE0E3;
+  --blue:#3370FF; --blue-deep:#245BDB; --blue-soft:#E1EAFF;
+  --ok:#3E6B33; --ok-soft:#EEF4EA; --warn:#9C6B1F; --warn-soft:#FAF1E4; --bad:#9C3A2B; --bad-soft:#FAEDE9;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:13px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.mono{font-family:"Fragment Mono",ui-monospace,Consolas,monospace}
+.frame{width:1320px;height:860px;display:none;flex-direction:column;background:var(--paper);overflow:hidden}
+.frame.on{display:flex}
+/* 壳层 */
+.top{height:48px;flex:0 0 auto;display:flex;align-items:center;padding:0 30px;background:var(--surface);border-bottom:1px solid var(--line)}
+.crumb{font-size:12px;color:var(--muted)}
+.crumb b{color:var(--ink);font-weight:500}
+.top .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.lang,.who{font-size:12px;color:var(--ink-2)}
+.body{flex:1 1 auto;display:flex;min-height:0}
+.rail{flex:0 0 198px;background:var(--surface);border-right:1px solid var(--line);padding:12px 8px}
+.brand{display:flex;align-items:center;gap:8px;padding:4px 8px 12px;font-size:13.5px;font-weight:600}
+.brand i{width:14px;height:14px;background:var(--ink);display:block;border-radius:2px}
+.nav a{display:flex;align-items:center;height:32px;padding:0 8px;border-radius:2px;color:var(--ink-2);text-decoration:none;font-size:13px}
+.nav a.on{background:var(--blue-soft);color:var(--blue-deep);font-weight:600}
+.nav .sec{padding:12px 8px 4px;font-size:11.5px;color:var(--muted);letter-spacing:.02em}
+.main{flex:1 1 auto;min-width:0;padding:0 30px;overflow:hidden}
+/* 页头 */
+.hd{display:flex;align-items:center;gap:10px;padding:15px 0 13px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.hd h1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.hd .meta{font-size:11.5px;color:var(--muted)}
+.hd .act{margin-left:auto;display:flex;gap:8px}
+/* 按钮 */
+.btn{height:32px;padding:7px 12px;border:1px solid var(--line-strong);background:var(--surface);border-radius:2px;font-size:13px;color:var(--ink);white-space:nowrap;display:inline-flex;align-items:center}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.plain{border-color:transparent;color:var(--ink-2);padding:7px 8px}
+/* 卡片与表 */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:2px}
+.card-h{padding:14px 18px 10px;font-size:15.5px;font-weight:500;border-bottom:1px solid var(--line)}
+.card-b{padding:14px 18px 16px}
+table{width:100%;border-collapse:collapse}
+th{font-size:11.5px;font-weight:500;color:var(--muted);text-align:left;padding:10px;border-bottom:1px solid var(--line);white-space:nowrap;letter-spacing:.02em}
+td{font-size:13px;padding:13px 10px;border-bottom:1px solid var(--line-2);white-space:nowrap;vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td .id{font-size:12px;color:var(--muted);font-family:"Fragment Mono",ui-monospace,Consolas,monospace}
+td.wrap{white-space:normal}
+/* tag */
+.tag{display:inline-flex;align-items:center;height:21px;padding:2px 8px;border-radius:2px;font-size:11.5px;background:var(--surface-2);color:var(--ink-2);border:1px solid var(--line-strong);white-space:nowrap}
+.tag.ok{background:var(--ok-soft);color:var(--ok);border-color:#D6E4CE}
+.tag.bad{background:var(--bad-soft);color:var(--bad);border-color:#EFD5CE}
+.tag.warn{background:var(--warn-soft);color:var(--warn);border-color:#EEE0C9}
+.tag.blue{background:var(--blue-soft);color:var(--blue-deep);border-color:#CBD8FF}
+/* 表单 */
+.form{display:grid;grid-template-columns:120px minmax(0,1fr);gap:14px 16px;align-items:center}
+.form label{font-size:13px;color:var(--ink-2)}
+.inp{height:34px;border:1px solid var(--line-strong);border-radius:2px;background:var(--surface);display:flex;align-items:center;padding:0 10px;font-size:13px}
+.inp.mono{font-size:12.5px;color:var(--ink-2);font-family:"Fragment Mono",ui-monospace,Consolas,monospace}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:2px;overflow:hidden}
+.seg span{height:32px;padding:0 12px;display:flex;align-items:center;font-size:12.5px;color:var(--ink-2);border-right:1px solid var(--line-strong)}
+.seg span:last-child{border-right:0}
+.seg span.on{background:var(--blue-soft);color:var(--blue-deep);font-weight:600}
+/* 步骤 */
+.steps{display:flex;align-items:center;gap:10px;padding:0 0 16px}
+.steps .s{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.steps .s i{width:16px;height:16px;border:1px solid var(--line-strong);border-radius:50%;font-style:normal;font-size:11.5px;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.steps .s.on{color:var(--ink)}
+.steps .s.on i{background:var(--blue);border-color:var(--blue);color:#fff}
+.steps .s.done i{background:var(--ok-soft);border-color:#D6E4CE;color:var(--ok)}
+.steps .ln{width:24px;height:1px;background:var(--line-strong)}
+/* 类型卡 */
+.types{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.type{border:1px solid var(--line);border-radius:2px;background:var(--surface);padding:14px 16px 16px}
+.type.on{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
+.type b{display:block;font-size:13.5px;font-weight:500;margin-bottom:4px}
+.type .mono{font-size:11.5px;color:var(--muted)}
+/* tab */
+.tabs{display:flex;gap:0;border-bottom:1px solid var(--line);margin-bottom:16px}
+.tabs span{padding:9px 0;margin-right:22px;font-size:13px;color:var(--muted)}
+.tabs span.on{color:var(--ink);font-weight:600;border-bottom:2px solid var(--blue)}
+/* 对象类型 */
+.kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.kind{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:2px;padding:11px 13px}
+.kind .cb{width:14px;height:14px;border:1px solid var(--line-strong);border-radius:2px;display:flex;align-items:center;justify-content:center;font-size:10px;color:#fff;flex:0 0 auto}
+.kind .cb.on{background:var(--blue);border-color:var(--blue)}
+.kind .nm{font-size:13px}
+.kind .cd{font-size:11.5px;color:var(--muted);font-family:"Fragment Mono",monospace}
+.kind .ct{margin-left:auto;font-size:12px;color:var(--muted)}
+.switch{width:32px;height:18px;border-radius:9px;background:var(--line-strong);position:relative;display:inline-block;vertical-align:-4px}
+.switch.on{background:var(--blue)}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff}
+.switch.on::after{left:16px}
+/* 会话 */
+.chat{display:flex;height:100%;border:1px solid var(--line);background:var(--surface);border-radius:2px;overflow:hidden}
+.chl{flex:0 0 200px;border-right:1px solid var(--line);background:var(--surface-2);padding:8px}
+.chl .it{padding:8px 10px;font-size:13px;color:var(--ink-2);border-radius:2px}
+.chl .it.on{background:var(--surface);border:1px solid var(--line-strong);color:var(--ink)}
+.chl .it .t2{display:block;font-size:11.5px;color:var(--muted)}
+.chmain{flex:1 1 auto;display:flex;flex-direction:column;min-width:0;position:relative}
+.chh{height:42px;flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600}
+.chb{flex:1 1 auto;padding:16px;overflow:hidden}
+.msg{display:flex;margin-bottom:14px}
+.msg .b{max-width:76%;border:1px solid var(--line);border-radius:2px;padding:9px 11px;font-size:13px;background:var(--surface-2)}
+.msg.me{justify-content:flex-end}
+.msg.me .b{background:var(--blue-soft);border-color:#CBD8FF}
+.msg .t2{font-size:11.5px;color:var(--muted);margin-top:6px}
+.ref{margin-top:8px;border:1px solid var(--line);border-radius:2px;background:var(--surface);padding:8px 10px}
+.ref .r{font-size:12.5px}
+.ref .u{font-size:11.5px;color:var(--blue-deep);font-family:"Fragment Mono",monospace;word-break:break-all}
+.ref .s{font-size:11.5px;color:var(--muted);font-family:"Fragment Mono",monospace}
+.refk{font-size:11.5px;color:var(--muted);letter-spacing:.02em}
+.composer{border-top:1px solid var(--line);padding:10px 14px 12px;position:relative}
+.ib{border:1px solid var(--line-strong);border-radius:2px;padding:9px 10px;font-size:13px;min-height:58px}
+.caret{display:inline-block;width:1px;height:14px;background:var(--ink);vertical-align:-2px}
+.hint{font-size:11.5px;color:var(--muted);margin-top:6px;display:flex;gap:12px}
+.menu{position:absolute;left:14px;right:14px;bottom:100%;margin-bottom:6px;background:var(--surface);border:1px solid var(--line-strong);border-radius:2px;overflow:hidden}
+.menu .mh{font-size:11.5px;color:var(--muted);padding:7px 10px 5px;border-bottom:1px solid var(--line-2)}
+.menu .it{display:flex;align-items:baseline;gap:10px;padding:7px 10px;font-size:13px}
+.menu .it.on{background:var(--surface-2)}
+.menu .it .d{flex:1 1 auto;min-width:0;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu .it .s2{margin-left:auto;font-size:11.5px;color:var(--muted)}
+.chip{display:inline-flex;align-items:center;height:19px;padding:0 6px;border-radius:2px;background:var(--blue-soft);color:var(--blue-deep);font-size:11.5px;font-family:"Fragment Mono",monospace;vertical-align:0}
+/* 弹层：无线、无影、2px */
+.mask{position:absolute;inset:0;background:rgba(31,35,41,.20);display:flex;justify-content:center;padding-top:56px}
+.modal{width:620px;background:var(--surface);border:1px solid var(--line-strong);border-radius:2px;align-self:flex-start}
+.modal .mh{display:flex;align-items:center;gap:10px;padding:14px 18px 12px;border-bottom:1px solid var(--line)}
+.modal .mh b{font-size:17px;font-weight:600}
+.modal .mh .code{font-size:11.5px;color:var(--muted);font-family:"Fragment Mono",monospace}
+.modal .mh .x{margin-left:auto;color:var(--muted);font-size:13px}
+.modal .mb{padding:6px 18px 4px}
+.pstep{display:flex;align-items:baseline;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-2);font-size:13px}
+.pstep:last-child{border-bottom:0}
+.pstep .ic{flex:0 0 12px;font-size:12px}
+.pstep .ic.ok{color:var(--ok)} .pstep .ic.bad{color:var(--bad)} .pstep .ic.skip{color:var(--muted)}
+.pstep .n{flex:0 0 84px;color:var(--ink-2)}
+.pstep .v{flex:1 1 auto;min-width:0;font-size:13px}
+.pstep .v em{font-style:normal;color:var(--muted);font-family:"Fragment Mono",monospace;font-size:11.5px}
+.pstep .tm{flex:0 0 auto;font-size:11.5px;color:var(--muted);font-family:"Fragment Mono",monospace}
+.verdict{padding:10px 12px;border:1px solid var(--line-strong);border-radius:2px;font-size:12.5px;margin:10px 0 0}
+.verdict .l1{font-weight:500}
+.verdict .l2,.verdict .l3{font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.verdict.bad{border-color:#EFD5CE;background:var(--bad-soft)}
+.verdict.bad .l1{color:var(--bad)}
+.modal .mf{display:flex;align-items:center;gap:8px;padding:12px 18px;border-top:1px solid var(--line);margin-top:12px}
+/* 对话里的对象卡 */
+.b.bare{border:0;background:transparent;padding:0}
+.b.bare .lead{font-size:13px;margin-bottom:2px}
+.ocard{border:1px solid var(--line);border-radius:2px;background:var(--surface);margin-top:8px;min-width:0}
+.ocard.bad{border-color:#EFD5CE}
+.ocard .oh{display:flex;align-items:center;gap:8px;padding:10px 12px 4px}
+.ocard .ot{font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ocard .oid{margin-left:auto;font-size:11.5px;color:var(--muted);font-family:"Fragment Mono",monospace;white-space:nowrap}
+.ocard .om{padding:2px 12px 10px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);white-space:nowrap}
+.ocard .om .sep{color:var(--line-strong)}
+.ocard .of{display:flex;align-items:center;gap:14px;padding:8px 12px;border-top:1px solid var(--line);font-size:12px;color:var(--blue-deep)}
+.ocard .of .r{margin-left:auto;color:var(--muted);font-family:"Fragment Mono",monospace;font-size:11.5px}
+/* 组卡 */
+.ogroup .oh{padding:10px 12px 8px;border-bottom:1px solid var(--line)}
+.ogroup .oh .lab{font-size:12px;color:var(--muted)}
+.ogroup .oh .cnt{font-size:11.5px;color:var(--muted);font-family:"Fragment Mono",monospace}
+.ogroup .row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line-2);font-size:13px}
+.ogroup .row:last-child{border-bottom:0}
+.ogroup .row .t{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ogroup .row .id{flex:0 0 auto;font-size:11.5px;color:var(--muted);font-family:"Fragment Mono",monospace}
+.ogroup .row .who{flex:0 0 auto;font-size:11.5px;color:var(--muted);min-width:52px;text-align:right}
+/* 表格卡 */
+.otable{padding:0 0 2px}
+.otable table{width:100%}
+.otable th{padding:8px 12px;font-size:11.5px;background:transparent;border-bottom:1px solid var(--line)}
+.otable td{padding:8px 12px;font-size:12.5px;border-bottom:1px solid var(--line-2)}
+.otable tr:last-child td{border-bottom:0}
+</style></head>
+<body>
+
+<!-- 1 列表 -->
+<section class="frame on" data-s="1">
+  <div class="top"><div class="crumb">系统参数 / <b>连接器</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#">会话</a><div class="sec">系统</div><a href="#" class="on">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main">
+      <div class="hd"><h1>连接器</h1><div class="act"><button class="btn">导入配置</button><button class="btn primary">新增连接器</button></div></div>
+      <div class="card">
+        <table>
+          <thead><tr><th style="width:230px">连接器</th><th style="width:150px">接口族</th><th style="width:230px">对象</th><th style="width:130px">状态</th><th style="width:110px">探测</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr><td><div>Gitee</div><div class="id">gitee</div></td><td>REST · token</td><td>p 48 · i 12 · mr 6</td><td><span class="tag ok">可用</span></td><td class="id">2 分钟前</td><td><button class="btn plain">配置</button><button class="btn plain">探测</button></td></tr>
+            <tr><td><div>Jira</div><div class="id">jira</div></td><td>REST · token</td><td>p 6 · i 340</td><td><span class="tag bad">401</span></td><td class="id">18 分钟前</td><td><button class="btn plain">配置</button><button class="btn plain">探测</button></td></tr>
+            <tr><td><div>运维库</div><div class="id">ops-db</div></td><td>SQL · dsn</td><td>t 9 · v 2</td><td><span class="tag ok">可用</span></td><td class="id">1 小时前</td><td><button class="btn plain">配置</button><button class="btn plain">探测</button></td></tr>
+            <tr><td><div>Confluence</div><div class="id">wiki</div></td><td>REST · cookie</td><td>—</td><td><span class="tag">未启用</span></td><td class="id">—</td><td><button class="btn plain">配置</button><button class="btn plain">启用</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 新增 · 选类型 -->
+<section class="frame" data-s="2">
+  <div class="top"><div class="crumb">系统参数 / 连接器 / <b>新增</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#">会话</a><div class="sec">系统</div><a href="#" class="on">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main">
+      <div class="hd"><h1>新增连接器</h1></div>
+      <div class="steps"><div class="s on"><i>1</i>选类型</div><div class="ln"></div><div class="s"><i>2</i>地址与认证</div><div class="ln"></div><div class="s"><i>3</i>对象类型</div></div>
+      <div class="types">
+        <div class="type on"><b>Gitee</b><span class="mono">http-rest · token</span></div>
+        <div class="type"><b>GitHub</b><span class="mono">http-rest · token</span></div>
+        <div class="type"><b>Jira</b><span class="mono">http-rest · token</span></div>
+        <div class="type"><b>Confluence</b><span class="mono">http-rest · cookie</span></div>
+        <div class="type"><b>WPS 表格</b><span class="mono">http-rest · token</span></div>
+        <div class="type"><b>CNB</b><span class="mono">http-rest · token</span></div>
+        <div class="type"><b>数据库</b><span class="mono">sql · dsn</span></div>
+        <div class="type"><b>自定义</b><span class="mono">http-rest / mcp</span></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:18px"><button class="btn">取消</button><div style="margin-left:auto"><button class="btn primary">下一步</button></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 新增 · 地址与认证 -->
+<section class="frame" data-s="3">
+  <div class="top"><div class="crumb">系统参数 / 连接器 / <b>新增 Gitee</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#">会话</a><div class="sec">系统</div><a href="#" class="on">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main">
+      <div class="hd"><h1>新增 Gitee</h1></div>
+      <div class="steps"><div class="s done"><i>✓</i>选类型</div><div class="ln"></div><div class="s on"><i>2</i>地址与认证</div><div class="ln"></div><div class="s"><i>3</i>对象类型</div></div>
+      <div class="card">
+        <div class="card-h">认证</div>
+        <div class="card-b">
+          <div class="form">
+            <label>名称</label><div class="inp">Gitee 主仓库</div>
+            <label>ID</label><div class="inp mono">gitee</div>
+            <label>接口地址</label><div class="inp mono">https://gitee.com/api/v5</div>
+            <label>方式</label><div><span class="seg"><span class="on">令牌</span><span>账号密码</span><span>Cookie</span><span>OAuth2</span></span></div>
+            <label>令牌</label><div class="inp mono">••••••••3f7a</div>
+            <label>默认仓库</label><div class="inp mono">autoloop_goal/autoloop</div>
+            <label>超时</label><div class="inp mono">15s</div>
+          </div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-h" style="display:flex;align-items:center;gap:10px">探测<span class="tag ok">通过</span><span class="meta mono" style="margin-left:auto;font-size:11.5px;color:var(--muted)">585ms</span></div>
+        <div class="card-b" style="display:flex;gap:32px">
+          <div><div class="mono" style="font-size:11.5px;color:var(--muted)">账号</div><div>zhoubc</div></div>
+          <div><div class="mono" style="font-size:11.5px;color:var(--muted)">项目</div><div class="mono">48</div></div>
+          <div><div class="mono" style="font-size:11.5px;color:var(--muted)">额度</div><div class="mono">4271 / 5000</div></div>
+          <div><div class="mono" style="font-size:11.5px;color:var(--muted)">写入</div><div>关</div></div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:16px"><button class="btn">上一步</button><div style="margin-left:auto;display:flex;gap:8px"><button class="btn">重新探测</button><button class="btn primary">下一步</button></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 4 详情 · 配置 -->
+<section class="frame" data-s="4">
+  <div class="top"><div class="crumb">系统参数 / 连接器 / <b>Gitee</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#">会话</a><div class="sec">系统</div><a href="#" class="on">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main">
+      <div class="hd"><h1>Gitee</h1><span class="tag ok">可用</span><span class="meta mono">gitee · http-rest · token</span>
+        <div class="act"><span class="meta">启用</span><span class="switch on"></span><button class="btn">探测</button></div>
+      </div>
+      <div class="tabs"><span class="on">配置</span><span>对象</span><span>日志</span></div>
+      <div class="card">
+        <div class="card-h">连接</div>
+        <div class="card-b"><div class="form" style="grid-template-columns:110px minmax(0,1fr)">
+          <label>接口地址</label><div class="inp mono">https://gitee.com/api/v5</div>
+          <label>令牌</label><div class="inp mono">••••••••3f7a</div>
+          <label>默认仓库</label><div class="inp mono">autoloop_goal/autoloop</div>
+        </div></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-h">对象类型</div>
+        <div class="card-b"><div class="kinds">
+          <div class="kind"><span class="cb on">✓</span><span class="nm">项目</span><span class="cd">p</span><span class="ct mono">48</span></div>
+          <div class="kind"><span class="cb on">✓</span><span class="nm">issue</span><span class="cd">i</span><span class="ct mono">12</span></div>
+          <div class="kind"><span class="cb on">✓</span><span class="nm">合并请求</span><span class="cd">mr</span><span class="ct mono">6</span></div>
+          <div class="kind"><span class="cb"></span><span class="nm">写入</span><span class="cd">write</span><span class="ct">关</span></div>
+        </div></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:16px"><button class="btn">删除</button><div style="margin-left:auto"><button class="btn primary">保存</button></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 详情 · 对象 -->
+<section class="frame" data-s="5">
+  <div class="top"><div class="crumb">系统参数 / 连接器 / <b>Gitee</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#">会话</a><div class="sec">系统</div><a href="#" class="on">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main">
+      <div class="hd"><h1>Gitee</h1><span class="tag ok">可用</span><span class="meta mono">gitee · http-rest · token</span>
+        <div class="act"><button class="btn">同步索引</button></div>
+      </div>
+      <div class="tabs"><span>配置</span><span class="on">对象</span><span>日志</span></div>
+      <div style="display:flex;gap:8px;margin-bottom:12px"><span class="tag blue">全部 66</span><span class="tag">项目 48</span><span class="tag">issue 12</span><span class="tag">合并请求 6</span></div>
+      <div class="card">
+        <table>
+          <thead><tr><th style="width:110px">类型</th><th style="width:120px">ID</th><th>标题</th><th style="width:110px">状态</th><th style="width:100px">负责人</th></tr></thead>
+          <tbody>
+            <tr><td><span class="tag">p</span></td><td class="id">autoloop_goal/autoloop</td><td>autoloop</td><td><span class="tag">—</span></td><td class="id">—</td></tr>
+            <tr><td><span class="tag">i</span></td><td class="id">IL4HO7</td><td>连接器-连接各类外部系统</td><td><span class="tag warn">open</span></td><td class="id">—</td></tr>
+            <tr><td><span class="tag">i</span></td><td class="id">IL4AMF</td><td>工单阶段加一步文档保鲜</td><td><span class="tag warn">open</span></td><td class="id">zhoubc</td></tr>
+            <tr><td><span class="tag">i</span></td><td class="id">IL4HK5</td><td>会话体验优化增加模糊匹配输入</td><td><span class="tag warn">open</span></td><td class="id">—</td></tr>
+            <tr><td><span class="tag">mr</span></td><td class="id">!1</td><td>feat/chat-mentions → feat_softfactory</td><td><span class="tag">合并中</span></td><td class="id">zhoubc</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 6 会话 · @ 第一层 -->
+<section class="frame" data-s="6">
+  <div class="top"><div class="crumb">会话 / <b>把工单顺手修一下</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#" class="on">会话</a><div class="sec">系统</div><a href="#">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main" style="padding:0">
+      <div class="chat">
+        <div class="chl">
+          <div class="it on">把工单顺手修一下<span class="t2">12 分钟前</span></div>
+          <div class="it">看看官网 UV 差多少<span class="t2">今天 09:20</span></div>
+          <div class="it">这条 issue 拆成两步<span class="t2">昨天</span></div>
+        </div>
+        <div class="chmain">
+          <div class="chh">把工单顺手修一下<span class="meta mono" style="font-weight:400;color:var(--muted)">claude</span></div>
+          <div class="chb"><div class="msg"><div class="b">要引什么就直接 <span class="chip">@</span></div></div></div>
+          <div class="composer">
+            <div class="menu">
+              <div class="mh">可引用</div>
+              <div class="it on"><span>目标</span><span class="d">3 个</span><span class="s2">not_met 1</span></div>
+              <div class="it"><span>任务</span><span class="d">5 个</span><span class="s2">启用 4</span></div>
+              <div class="it"><span>项目</span><span class="d">2 个</span><span class="s2">autoloop-ui</span></div>
+              <div class="it"><span>工单</span><span class="d">12 条</span><span class="s2">queued 3</span></div>
+              <div class="it"><span>Gitee</span><span class="d">p 48 · i 12 · mr 6</span><span class="s2">可用</span></div>
+              <div class="it"><span>Jira</span><span class="d">p 6 · i 340</span><span class="s2" style="color:var(--bad)">401</span></div>
+              <div class="it"><span>运维库</span><span class="d">t 9 · v 2</span><span class="s2">可用</span></div>
+            </div>
+            <div class="ib">那就先做 Gitee 这条，按 <span class="caret"></span></div>
+            <div class="hint"><span>Enter 发送</span><span>Shift+Enter 换行</span><span>↑↓ 选 · Tab 落字 · Esc 收起</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 会话 · 选中对象 -->
+<section class="frame" data-s="7">
+  <div class="top"><div class="crumb">会话 / <b>把工单顺手修一下</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#" class="on">会话</a><div class="sec">系统</div><a href="#">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main" style="padding:0">
+      <div class="chat">
+        <div class="chl">
+          <div class="it on">把工单顺手修一下<span class="t2">12 分钟前</span></div>
+          <div class="it">看看官网 UV 差多少<span class="t2">今天 09:20</span></div>
+        </div>
+        <div class="chmain">
+          <div class="chh">把工单顺手修一下<span class="meta mono" style="font-weight:400;color:var(--muted)">claude</span></div>
+          <div class="chb">
+            <div class="msg me"><div class="b">
+              看下 <span class="chip">@gitee:i:IL4HO7</span> 卡在哪
+              <div class="ref" style="margin-top:8px">
+                <div class="refk">引用 · Gitee issue</div>
+                <div class="r">IL4HO7 · 连接器-连接各类外部系统</div>
+                <div class="u">gitee.com/autoloop_goal/autoloop/issues/IL4HO7</div>
+                <div class="s">connectors/gitee · repo=autoloop_goal/autoloop · number=IL4HO7</div>
+              </div>
+              <div class="t2">21:04:12</div>
+            </div></div>
+            <div class="msg"><div class="b">IL4HO7 停在 analysis，12 小时没有轮次。<div class="t2">21:04:26 · 14.2s</div></div></div>
+          </div>
+          <div class="composer">
+            <div class="menu">
+              <div class="mh">Gitee · issue</div>
+              <div class="it on"><span>IL4HO7</span><span class="d">连接器-连接各类外部系统</span><span class="s2">open</span></div>
+              <div class="it"><span>IL4HK5</span><span class="d">会话体验优化增加模糊匹配输入</span><span class="s2">open</span></div>
+              <div class="it"><span>IL4AMF</span><span class="d">工单阶段加一步文档保鲜</span><span class="s2">open · zhoubc</span></div>
+              <div class="it"><span>IL46QU</span><span class="d">拉取 issue 面板：勾得动、导得了</span><span class="s2">closed</span></div>
+            </div>
+            <div class="ib">那就先做 Gitee 这条，按 @gitee:i:IL4<span class="caret"></span></div>
+            <div class="hint"><span>Enter 发送</span><span>Shift+Enter 换行</span><span>↑↓ 选 · Tab 落字 · Esc 收起</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 8 探测 · 通过 -->
+<section class="frame" data-s="8">
+  <div class="top"><div class="crumb">系统参数 / 连接器 / <b>Gitee</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#">会话</a><div class="sec">系统</div><a href="#" class="on">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main" style="position:relative">
+      <div class="hd"><h1>Gitee</h1><span class="tag ok">可用</span><span class="meta mono">gitee · http-rest · token</span></div>
+      <div class="card"><div class="card-b" style="padding:0">
+        <table>
+          <thead><tr><th style="width:110px">类型</th><th style="width:120px">ID</th><th>标题</th><th style="width:110px">状态</th></tr></thead>
+          <tbody>
+            <tr><td><span class="tag">i</span></td><td class="id">IL4HO7</td><td>连接器-连接各类外部系统</td><td><span class="tag warn">open</span></td></tr>
+            <tr><td><span class="tag">i</span></td><td class="id">IL4AMF</td><td>工单阶段加一步文档保鲜</td><td><span class="tag warn">open</span></td></tr>
+          </tbody>
+        </table>
+      </div></div>
+      <div class="mask">
+        <div class="modal">
+          <div class="mh"><b>探测 Gitee</b><span class="tag ok">通过</span><span class="code">585ms</span><span class="x">✕</span></div>
+          <div class="mb">
+            <div class="pstep"><span class="ic ok">✓</span><span class="n">连通</span><span class="v">gitee.com/api/v5 <em>200</em></span><span class="tm">182ms</span></div>
+            <div class="pstep"><span class="ic ok">✓</span><span class="n">认证</span><span class="v">zhoubc · 令牌有效至 2027-03-11</span><span class="tm">96ms</span></div>
+            <div class="pstep"><span class="ic ok">✓</span><span class="n">权限</span><span class="v">项目 48 · 可读仓库 47 · 只读</span><span class="tm">64ms</span></div>
+            <div class="pstep"><span class="ic ok">✓</span><span class="n">对象</span><span class="v">p 48 · i 12 · mr 6 <em>抽样 3 条可读</em></span><span class="tm">210ms</span></div>
+            <div class="pstep"><span class="ic ok">✓</span><span class="n">限流</span><span class="v">4271 / 5000 每小时</span><span class="tm">33ms</span></div>
+          </div>
+          <div style="padding:0 18px"><div class="verdict"><div class="l1">五步全过</div><div class="l2">结果写入 <span class="mono">connectors/gitee/connector.json</span></div></div></div>
+          <div class="mf"><button class="btn plain">原始响应</button><div style="margin-left:auto;display:flex;gap:8px"><button class="btn">重新探测</button><button class="btn primary">完成</button></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 探测 · 失败 -->
+<section class="frame" data-s="9">
+  <div class="top"><div class="crumb">系统参数 / 连接器 / <b>Jira</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#">会话</a><div class="sec">系统</div><a href="#" class="on">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main" style="position:relative">
+      <div class="hd"><h1>Jira</h1><span class="tag bad">401</span><span class="meta mono">jira · http-rest · token</span></div>
+      <div class="card"><div class="card-b" style="padding:0">
+        <table>
+          <thead><tr><th style="width:110px">类型</th><th style="width:120px">ID</th><th>标题</th><th style="width:110px">状态</th></tr></thead>
+          <tbody>
+            <tr><td><span class="tag">i</span></td><td class="id">OPS-142</td><td>工单同步偶发 401</td><td><span class="tag warn">open</span></td></tr>
+            <tr><td><span class="tag">i</span></td><td class="id">OPS-138</td><td>发布窗口改到周三</td><td><span class="tag">closed</span></td></tr>
+          </tbody>
+        </table>
+      </div></div>
+      <div class="mask">
+        <div class="modal">
+          <div class="mh"><b>探测 Jira</b><span class="tag bad">401</span><span class="code">133ms</span><span class="x">✕</span></div>
+          <div class="mb">
+            <div class="pstep"><span class="ic ok">✓</span><span class="n">连通</span><span class="v">jira.intra/rest/api/2 <em>200</em></span><span class="tm">241ms</span></div>
+            <div class="pstep"><span class="ic bad">✕</span><span class="n">认证</span><span class="v"><em>401 Unauthorized</em></span><span class="tm">133ms</span></div>
+            <div class="pstep"><span class="ic skip">·</span><span class="n">权限</span><span class="v" style="color:var(--muted)">未执行</span><span class="tm">—</span></div>
+            <div class="pstep"><span class="ic skip">·</span><span class="n">对象</span><span class="v" style="color:var(--muted)">未执行</span><span class="tm">—</span></div>
+          </div>
+          <div style="padding:0 18px">
+            <div class="verdict bad">
+              <div class="l1">认证被服务端拒绝 · HTTP 401</div>
+              <div class="l2">令牌可能已过期或被撤销，服务端不接受当前凭据</div>
+              <div class="l3">换一个新令牌后重新探测</div>
+            </div>
+          </div>
+          <div class="mf"><button class="btn plain">原始响应</button><div style="margin-left:auto;display:flex;gap:8px"><button class="btn">停用</button><button class="btn primary">换令牌</button></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 10 回复 · 单对象卡 -->
+<section class="frame" data-s="10">
+  <div class="top"><div class="crumb">会话 / <b>把工单顺手修一下</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#" class="on">会话</a><div class="sec">系统</div><a href="#">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main" style="padding:0">
+      <div class="chat">
+        <div class="chl">
+          <div class="it on">把工单顺手修一下<span class="t2">12 分钟前</span></div>
+          <div class="it">看看官网 UV 差多少<span class="t2">今天 09:20</span></div>
+        </div>
+        <div class="chmain">
+          <div class="chh">把工单顺手修一下<span class="meta mono" style="font-weight:400;color:var(--muted)">claude</span></div>
+          <div class="chb">
+            <div class="msg me"><div class="b">看下 <span class="chip">@gitee:i:IL4HO7</span> 卡在哪<div class="t2">21:04:12</div></div></div>
+            <div class="msg"><div class="b bare" style="max-width:560px">
+              停在 analysis，没有轮次在跑。引用对象：
+              <div class="ocard">
+                <div class="oh"><span class="tag warn">i issue</span><span class="ot">连接器-连接各类外部系统</span><span class="oid">IL4HO7</span></div>
+                <div class="om"><span class="tag warn">open</span><span class="sep">·</span><span>负责人 —</span><span class="sep">·</span><span>更新 12 小时前</span><span class="sep">·</span><span>autoloop_goal/autoloop</span></div>
+                <div class="of"><span>打开 issue</span><span>引用到下一句</span><span class="r">gitee · i</span></div>
+              </div>
+              <div class="t2">21:04:26 · 14.2s</div>
+            </div></div>
+            <div class="msg me"><div class="b">那就按方案做<div class="t2">21:05:03</div></div></div>
+          </div>
+          <div class="composer">
+            <div class="ib">接着说，或 <span class="chip">@</span> 引用</div>
+            <div class="hint"><span>Enter 发送</span><span>Shift+Enter 换行</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 11 回复 · 多对象组卡 -->
+<section class="frame" data-s="11">
+  <div class="top"><div class="crumb">会话 / <b>把这批 issue 过一遍</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#" class="on">会话</a><div class="sec">系统</div><a href="#">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main" style="padding:0">
+      <div class="chat">
+        <div class="chl"><div class="it on">把这批 issue 过一遍<span class="t2">9 分钟前</span></div><div class="it">把工单顺手修一下<span class="t2">12 分钟前</span></div></div>
+        <div class="chmain">
+          <div class="chh">把这批 issue 过一遍<span class="meta mono" style="font-weight:400;color:var(--muted)">claude</span></div>
+          <div class="chb">
+            <div class="msg me"><div class="b">列一下 <span class="chip">@gitee:p:autoloop_goal/autoloop</span> 里还 open 的<div class="t2">21:12:40</div></div></div>
+            <div class="msg"><div class="b bare" style="max-width:600px">
+              3 条 open，最新一条今天开的：
+              <div class="ocard ogroup">
+                <div class="oh"><span class="tag">i issue</span><span class="lab">autoloop_goal/autoloop</span><span class="cnt" style="margin-left:auto">3 条</span></div>
+                <div class="row"><span class="t">连接器-连接各类外部系统</span><span class="tag warn">open</span><span class="id">IL4HO7</span><span class="who">—</span></div>
+                <div class="row"><span class="t">会话体验优化增加模糊匹配输入</span><span class="tag warn">open</span><span class="id">IL4HK5</span><span class="who">—</span></div>
+                <div class="row"><span class="t">工单阶段加一步文档保鲜</span><span class="tag warn">open</span><span class="id">IL4AMF</span><span class="who">zhoubc</span></div>
+                <div class="of"><span>全部在 Gitee 打开</span><span class="r">排序 创建时间 ↓</span></div>
+              </div>
+              <div class="t2">21:12:52 · 8.6s</div>
+            </div></div>
+          </div>
+          <div class="composer"><div class="ib">接着说，或 <span class="chip">@</span> 引用</div><div class="hint"><span>Enter 发送</span><span>Shift+Enter 换行</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 12 回复 · 表格行卡 -->
+<section class="frame" data-s="12">
+  <div class="top"><div class="crumb">会话 / <b>昨天失败的单有多少</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><span></span><a href="#">软件工厂</a><a href="#" class="on">会话</a><div class="sec">系统</div><a href="#">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main" style="padding:0">
+      <div class="chat">
+        <div class="chl"><div class="it on">昨天失败的单有多少<span class="t2">今天 09:41</span></div><div class="it">把工单顺手修一下<span class="t2">昨天</span></div></div>
+        <div class="chmain">
+          <div class="chh">昨天失败的单有多少<span class="meta mono" style="font-weight:400;color:var(--muted)">claude</span></div>
+          <div class="chb">
+            <div class="msg me"><div class="b">查 <span class="chip">@ops-db:t:orders</span> 昨天失败的<div class="t2">09:41:20</div></div></div>
+            <div class="msg"><div class="b bare" style="max-width:620px">
+              3 条，都是支付回调超时：
+              <div class="ocard otable">
+                <div class="oh"><span class="tag">t 表</span><span class="ot">orders</span><span class="oid">ops-db</span></div>
+                <table>
+                  <thead><tr><th>order_no</th><th>status</th><th>amount</th><th>updated_at</th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">A2026071</td><td><span class="tag bad">failed</span></td><td class="mono">¥ 1,280.00</td><td class="mono">12-19 23:41</td></tr>
+                    <tr><td class="mono">A2026088</td><td><span class="tag bad">failed</span></td><td class="mono">¥ 460.00</td><td class="mono">12-19 23:07</td></tr>
+                    <tr><td class="mono">A2026093</td><td><span class="tag bad">failed</span></td><td class="mono">¥ 98.00</td><td class="mono">12-19 22:55</td></tr>
+                  </tbody>
+                </table>
+                <div class="of"><span>在库里打开</span><span class="r">LIMIT 50</span></div>
+              </div>
+              <div class="t2">09:41:27 · 3.4s</div>
+            </div></div>
+          </div>
+          <div class="composer"><div class="ib">接着说，或 <span class="chip">@</span> 引用</div><div class="hint"><span>Enter 发送</span><span>Shift+Enter 换行</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 13 回复 · 对象取不到 -->
+<section class="frame" data-s="13">
+  <div class="top"><div class="crumb">会话 / <b>OPS-142 现在什么状态</b></div><div class="right"><div class="lang">中文</div><div class="who">周宝琛</div></div></div>
+  <div class="body">
+    <div class="rail"><div class="brand"><i></i>AutoLoop</div><div class="nav"><a href="#">概览</a><a href="#">目标</a><a href="#">自动化</a><a href="#">软件工厂</a><a href="#" class="on">会话</a><div class="sec">系统</div><a href="#">系统参数</a><a href="#">Agent</a><a href="#">通知</a></div></div>
+    <div class="main" style="padding:0">
+      <div class="chat">
+        <div class="chl"><div class="it on">OPS-142 现在什么状态<span class="t2">刚刚</span></div><div class="it">把工单顺手修一下<span class="t2">昨天</span></div></div>
+        <div class="chmain">
+          <div class="chh">OPS-142 现在什么状态<span class="meta mono" style="font-weight:400;color:var(--muted)">claude</span></div>
+          <div class="chb">
+            <div class="msg me"><div class="b">看下 <span class="chip">@jira:i:OPS-142</span><div class="t2">09:52:10</div></div></div>
+            <div class="msg"><div class="b bare" style="max-width:560px">
+              这条取不到：
+              <div class="ocard bad">
+                <div class="oh"><span class="tag bad">jira · 401</span><span class="ot">OPS-142</span><span class="oid">Unauthorized</span></div>
+                <div class="om"><span>Jira 拒绝了当前令牌，可能已过期或被撤销</span></div>
+                <div class="of"><span>换令牌</span><span>重试</span><span class="r">jira · i</span></div>
+              </div>
+              <div class="t2">09:52:11 · 1.2s</div>
+            </div></div>
+          </div>
+          <div class="composer"><div class="ib">接着说，或 <span class="chip">@</span> 引用</div><div class="hint"><span>Enter 发送</span><span>Shift+Enter 换行</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  var s = new URLSearchParams(location.search).get('s') || '1';
+  var f = document.querySelectorAll('.frame');
+  for (var i = 0; i < f.length; i++) f[i].classList.toggle('on', f[i].getAttribute('data-s') === s);
+</script>
+</body></html>
+
+
