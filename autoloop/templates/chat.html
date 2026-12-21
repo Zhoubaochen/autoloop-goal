@@ -174,6 +174,8 @@
 .ch-ment .it{display:flex;align-items:baseline;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;
   font-size:13px;line-height:1.45;color:var(--ink-2)}
 .ch-ment .it.on{background:var(--surface-2);color:var(--ink)}
+.ch-ment .it .k{flex:0 0 auto;font-family:"Fragment Mono",ui-monospace,monospace;font-size:11px;
+  color:var(--faint);max-width:30%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ch-ment .it .t{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ch-ment .it .d{flex:0 0 auto;font-size:11.5px;color:var(--faint);max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ch-ment .emp{padding:8px;font-size:12px;color:var(--faint)}
@@ -1159,7 +1161,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     {kind:'task', zh:'任务', en:'Tasks'},
     {kind:'project', zh:'项目', en:'Projects'}
   ];
-  var MENT = {data:null, tickets:{}, rows:[], idx:0, start:0, open:false, proj:'', objects:{}};
+  var MENT = {data:null, tickets:{}, rows:[], idx:0, start:0, open:false, proj:'',
+              objects:{}, hints:{}, hint:'', timer:0};
 
   function catName(kind){
     for (var i = 0; i < CATS.length; i++) if (CATS[i].kind === kind) return EN ? CATS[i].en : CATS[i].zh;
@@ -1174,6 +1177,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i];
     return null;
   }
+  // 第三层按 q 去后端搜：页面 id 这种「本地那 20 条里没有」的东西，只能让后端查
   function loadObjects(cid, kind, q){
     var key = cid + ':' + kind + ':' + (q || '');
     if (MENT.objects[key]) return Promise.resolve(MENT.objects[key]);
@@ -1183,9 +1187,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       .then(function(d){
         var rows = (d && d.objects) || [];
         MENT.objects[key] = rows;
+        // 搜不到时后端会给一句原因（没默认空间/没口令/只在某个空间里搜），菜单要显示它
+        MENT.hints[key] = (d && d.hint) || '';
         return rows;
       })
-      .catch(function(){ MENT.objects[key] = []; return []; });
+      .catch(function(){ MENT.objects[key] = []; MENT.hints[key] = '取不到数据，检查服务是否正常'; return []; });
   }
   function kindName(cid, kind){
     var c = connOf(cid);
@@ -1237,9 +1243,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // Skill：/名字。前面必须是行首或空白，免得把 http://x/y 这种地址当 skill
     m = before.match(/(^|\s)\/([^\s\/]*)$/);
     if (m) return {mode:'skill', q:m[2], start:pos - m[2].length - 1};
-    // 连接器：@gitee:i:IL4HO7 三层，连接器 id 只认已经配好的那几个。key 只收 ASCII，
-    // 后面直接接中文正文时菜单要自己收起来，别挡着发送
-    m = before.match(/@([A-Za-z0-9_-]+):([a-z]{1,4}):([A-Za-z0-9_.\/#-]*)$/);
+    // 连接器：@gitee:i:IL4HO7 三层，连接器 id 只认已经配好的那几个。第三段可以打中文
+    // 标题（"@wiki:p:接入规范"），所以这一段放宽到非空白、非 @；否则一打中文菜单就收
+    m = before.match(/@([A-Za-z0-9_-]+):([a-z]{1,4}):([^\s@]*)$/);
     if (m && connOf(m[1])) return {mode:'citem', conn:m[1], kind:m[2], q:m[3], start:pos - m[0].length};
     var tks = [TOK.project, EN ? 'projects' : '', TOK.ticket, EN ? 'tickets' : ''].filter(Boolean);
     m = before.match(new RegExp('@(?:' + tks.join('|') + '):([^\\s:]+):([^\\s]*)$'));
@@ -1255,8 +1261,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
   function showMent(rows, q, extra){
     var ql = String(q || '').toLowerCase();
+    // 后端已经按 q 搜过的（连接器第三层、标题模糊匹配）就别在前端再筛一遍，
+    // 否则后端按标题命中的行会因为「本地 match 里没有这几个字」被吃掉
+    var raw = !!(extra && extra.raw);
     MENT.rows = (rows || []).filter(function(r){
-      if (!ql) return true;
+      if (raw || !ql) return true;
       // 有 match 就只按 match 筛：连接器种类只认 p/i/mr，别被 id 里的字母误命中
       var hay = (r.match !== undefined ? r.match
                 : (r.label + ' ' + (r.desc || '') + ' ' + (r.alias || ''))).toLowerCase();
@@ -1264,8 +1273,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     });
     MENT.idx = 0;
     if (extra) { MENT.proj = extra.proj || MENT.proj; } else { MENT.proj = ''; }
+    MENT.hint = (extra && extra.hint) || '';
     if (!MENT.rows.length) {
-      mentEl.innerHTML = '<div class="emp">' + (EN ? 'Nothing matched' : '没有匹配的') + '</div>';
+      // 空菜单最容易让人以为「坏了」：有原因就显示原因，别只说没匹配
+      mentEl.innerHTML = '<div class="emp">' +
+        esc(MENT.hint || (EN ? 'Nothing matched' : '没有匹配的')) + '</div>';
       mentEl.classList.add('on');
       MENT.open = true;
       return;
@@ -1273,6 +1285,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var html = '';
     MENT.rows.forEach(function(r, i){
       html += '<div class="it' + (i === MENT.idx ? ' on' : '') + '" data-i="' + i + '">' +
+                (r.k ? '<span class="k">' + esc(r.k) + '</span>' : '') +
                 '<span class="t">' + esc(r.label) + '</span>' +
                 (r.desc ? '<span class="d">' + esc(r.desc) + '</span>' : '') +
               '</div>';
@@ -1286,6 +1299,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function closeMent(){
     MENT.open = false;
     MENT.rows = [];
+    clearTimeout(MENT.timer);      // 还在等 200ms 的那次搜索别等会儿把菜单又弹出来
     mentEl.classList.remove('on');
     mentEl.innerHTML = '';
   }
@@ -1319,15 +1333,24 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         return;
       }
       if (t.mode === 'citem') {
-        // 第三层：具体对象，输入就模糊筛，后端按 q 拉
-        loadObjects(t.conn, t.kind, '').then(function(all){
-          var rows = (all || []).map(function(o){
-            return {label: o.label || o.key, desc: o.desc || o.key,
-                    text: '@' + t.conn + ':' + t.kind + ':' + o.key,
-                    match: String(o.key || '') + ' ' + String(o.label || '')};
+        // 第三层：具体对象。输入就模糊筛，后端按 q 拉（页面 id、标题都只有后端能查）
+        var ck = t.conn + ':' + t.kind + ':' + (t.q || '');
+        var paint = function(){
+          loadObjects(t.conn, t.kind, t.q).then(function(all){
+            // 下拉里 id 和标题都要看得见：只有 id 记不住，只有标题对不上引用写法
+            // 用后端给的完整 ref：跨空间的页面 key 是 DEV:p:101，不能拿 kind+key 拼
+            var rows = (all || []).map(function(o){
+              return {k: String(o.key || ''), label: o.label || o.key, desc: o.desc || '',
+                      text: '@' + (o.ref || (t.conn + ':' + t.kind + ':' + o.key)),
+                      match: String(o.key || '') + ' ' + String(o.label || '')};
+            });
+            showMent(rows, t.q, {hint: MENT.hints[ck] || '', raw: true});
           });
-          showMent(rows, t.q, null);
-        });
+        };
+        // 已经在缓存里就直接画；新输入等 200ms，别每敲一个字往后端打一次
+        if (MENT.objects[ck]) { paint(); return; }
+        clearTimeout(MENT.timer);
+        MENT.timer = setTimeout(paint, 200);
         return;
       }
       if (t.mode === 'cat') {
@@ -1405,12 +1428,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       if (e.key === 'ArrowDown') { e.preventDefault(); moveMent(1); return; }
       if (e.key === 'ArrowUp') { e.preventDefault(); moveMent(-1); return; }
       if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        // 一条都没筛出来就只收菜单，别把半截 @xxx 当消息发出去
-        if (MENT.rows.length) chooseMent(MENT.idx); else closeMent();
-        return;
-      }
-      if (e.key === 'Escape') { e.preventDefault(); closeMent(); return; }
+        // 一条都没筛出来时菜单没东西可选：收掉菜单，让这次回车照常发送。
+        // 以前这里直接 return，人按回车什么都没发生，看起来就像「@ 引用坏了」。
+        if (MENT.rows.length) {
+          e.preventDefault();
+          chooseMent(MENT.idx);
+          return;
+        }
+        closeMent();
+      } else if (e.key === 'Escape') { e.preventDefault(); closeMent(); return; }
     }
     if (e.key !== 'Enter') return;
     if (e.shiftKey) {

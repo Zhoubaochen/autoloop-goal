@@ -616,6 +616,9 @@ def build_parser() -> argparse.ArgumentParser:
     cn.add_argument("action", choices=["list", "get", "doctor", "plugins"])
     cn.add_argument("ref", nargs="?", default="", help="引用，例如 @gitee:i:IL4HO7")
     cn.add_argument("--comments", action="store_true", help="连评论一起取")
+    cn.add_argument("--outline", action="store_true", help="只看结构（标题层级/字段清单）")
+    cn.add_argument("--offset", type=int, default=0, help="从正文第几个字开始读")
+    cn.add_argument("--limit", type=int, default=0, help="这次读多少字（默认整篇）")
     cn.add_argument("--json", action="store_true", help="输出 JSON")
     pa = sub.add_parser("prompt-audit", help="审计提示词结构过载（只报不改）")
     pa.add_argument("--json", action="store_true", help="输出 JSON")
@@ -704,12 +707,31 @@ def main(argv=None) -> int:
             if not args.ref:
                 print("要给一个引用，例如：connector get @gitee:i:IL4HO7", file=sys.stderr)
                 return 2
+            if args.outline:
+                out = _conn.outline_ref(args.ref)
+                if args.json:
+                    print(json.dumps(out, ensure_ascii=False, indent=2))
+                    return 0
+                print(f"大纲（全文 {out.get('chars') or 0} 字）：")
+                for line in out.get("lines") or []:
+                    print("  " + str(line))
+                return 0
             det = _conn.detail_ref(args.ref, with_comments=args.comments)
             if args.json:
                 print(json.dumps(det, ensure_ascii=False, indent=2))
                 return 0
             print(f"{det['label']}\n{det.get('url') or ''}\n")
-            print(det.get("body") or "（没有正文）")
+            body = det.get("body") or "（没有正文）"
+            if args.offset or args.limit:
+                start = max(0, int(args.offset or 0))
+                size = max(200, int(args.limit or 4000))
+                body = body[start:start + size]
+                left = max(0, len(det.get("body") or "") - start - size)
+                print(body)
+                if left:
+                    print(f"\n--- 还有 {left} 字，接着读：--offset {start + size}")
+            else:
+                print(body)
             for c in det.get("comments") or []:
                 print(f"\n--- {c['user']} {c['at']}\n{c['body']}")
             return 0

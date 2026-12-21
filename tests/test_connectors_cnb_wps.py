@@ -233,6 +233,8 @@ def test_wps_missing_ids_and_bad_token_stay_actionable(home, fake):
 
 
 def test_wps_ref_flows_into_context(home, fake):
+    (home / "config.json").write_text(json.dumps({"connectorCtx": {"mode": "body"}}),
+                                      encoding="utf-8")
     item = c.save_connector({"name": "WPS", "type": "wps", "baseUrl": fake,
                              "defaultRepo": "F1/S1", "token": "wps-token"})
     lines = c.context_lines("看下 @%s:t:订单表 里有啥" % item["id"])

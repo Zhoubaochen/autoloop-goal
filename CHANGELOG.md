@@ -1,3 +1,24 @@
+## 未发布 — `@` 引用默认只给身份证，正文改按需取；@ 菜单候选带 id 和标题、能按标题搜
+
+- `connectors.context_lines` 加 `connectorCtx.mode` 三档：`list`（默认，只给
+  `连接器 种类 key「标题」状态 链接`，**一次正文接口都不打**）、`outline`（加一行标题层级）、
+  `body`（才注入一小段正文，默认 200 字）。以前一句 @ 会对每个引用各打两次接口（对象 + 正文），
+  换回一段大概率用不上的文字；现在默认只花清单那几十个字。
+- 新增 `connectors.outline_ref()` 与插件可选接口 `outline(ctx, kind, key)`；Confluence 实现
+  返回 h1–h6 标题层级 + 全文字数，工具类几十字就能判断要不要读全文。
+- 新增 `connector get --outline / --offset / --limit`，长文档分段读，取多少由 Agent 决定。
+- 同一个引用 30 分钟内第二次出现只留一行 id（`_seen_before`/`_mark_seen`），不再重复占预算；
+  `clear_cache()` 一并清掉这份记录。
+- @ 菜单第三层候选项现在同时显示 **id 和标题/空间名 + 元信息**（`span.k` 等宽小字），
+  只有 id 记不住、只有标题又对不上引用写法。
+- 第三层输入放宽到中文：`@wiki:p:接入规范` 会边走边按标题模糊搜（后端 CQL `title ~`），
+  输入 200ms 防抖；候选不再被前端二次过滤（后端已按 q 搜过），避免「按标题命中的行被吃掉」。
+- 候选写回输入框的文本改用后端给的完整 `ref`：跨空间的页面是 `DEV:p:101`，以前拿
+  `kind + key` 拼出来是错的。
+- 测试：`test_context_lines_default_is_id_only`、`test_context_lines_skip_body_it_already_gave`、
+  `test_outline_gives_headings_not_full_text`、`test_context_lines_in_outline_mode_stays_small`；
+  原「必须带正文」的两条改到 `mode=body` 下继续锁。
+
 ## 未发布 — `@` 引用写错连接器 id 不再无声无息
 
 - `@conf:p:101` 这类把**类型名**当实例 id 写的引用，以前在 `find_refs` 里被直接丢掉：消息里

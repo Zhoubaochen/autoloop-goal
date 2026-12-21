@@ -738,11 +738,16 @@ zip 认「哪个目录里有 connector.py」（套一层 `xxx-main/` 也行，�
 - 会话侧多一层轮次级压缩（`compress_turns`）：留最近 12 轮，更早的收成要点行。
 - 估算不是真 tokenizer：中文按字、英文按 4 字符 1 token，宁松不紧。
 - 要排查「是不是被压了」：`context_budget.report(text)` 回 `{tokens, limit, window, ratio, over}`。
-- 连接器引用现场单独收口（`connectors.context_lines`）：默认最多 6 个引用、整段 900 字、
-  单个对象正文 200 字。超长的正文**不进上下文**，只留「多少字 + 用
-  `python -m autoloop.cli connector get <ref>` 自取」；后面的引用放不下也只留 id。
-  所以要读长文档、长 Issue，是自己去 CLI 取，别指望 @ 一句就把全文带进来。
-  真要放宽：`config.json` 里 `"connectorCtx": {"refs": 6, "chars": 900, "bodyChars": 200}`
-  （`chars` 200–8000，`bodyChars` 0–2000，0 表示只给 id 不给正文）。
+- 连接器引用现场单独收口（`connectors.context_lines`）：默认最多 6 个引用、整段 900 字。
+  **正文默认不入上下文**——`connectorCtx.mode` 三档：
+  - `list`（默认）：只给 `连接器 种类 key「标题」状态 链接`，一次正文接口都不打；
+  - `outline`：再加一行「大纲：标题层级」（`outline_ref`，Confluence 会回 h1–h6 和全文字数）；
+  - `body`：才注入一小段正文（默认 200 字），超长的只留「多少字 + 自己取」。
+  同一个引用 30 分钟内第二次出现只留一行 id，不重复占预算（`_seen_before`）。
+  真要读长文档、长 Issue：自己去 CLI 取，别指望 @ 一句就把全文带进来——
+  `connector get <ref>`（全文）、`--outline`（只看结构）、`--offset/--limit`（分段读）、
+  `--comments`（带评论）。`config.json` 里
+  `"connectorCtx": {"mode": "list", "refs": 6, "chars": 900, "bodyChars": 200}`
+  （`chars` 200–8000，`bodyChars` 0–2000）。
 
 

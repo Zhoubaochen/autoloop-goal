@@ -279,3 +279,63 @@ def test_detail_returns_renderable_html(home, monkeypatch):
     assert "ac:" not in html and "ri:" not in html
     # 纯文本那一路还在，给 Agent 提示词用
     assert "<" not in det["body"] and "接入规范" in det["body"]
+
+
+def test_search_by_page_id_hits_get_page_by_id(home, monkeypatch):
+    """菜单里输页面 id 时要按 id 查：标题检索搜不到纯数字。"""
+    fake = FakeConfluence()
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: fake)
+    item = _save(defaultRepo="")
+    rows = c.search_objects(item["id"], "p", "102", 5)
+    assert [r["key"] for r in rows] == ["102"]
+    assert fake.calls[-1][0] == "get_page_by_id"
+
+
+def test_search_hint_says_where_it_looked(home, monkeypatch):
+    """搜不到时要说清「只在默认空间里搜」——不然人以为连接器坏了。"""
+    fake = FakeConfluence()
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: fake)
+    item = _save()
+    assert c.search_objects(item["id"], "p", "zzz", 5) == []
+    hint = c.search_hint(item["id"], "p", "zzz")
+    assert "DEV" in hint and "别的空间" in hint
+
+    # 没设默认空间：说清数字 id 只能直接写引用
+    bare = _save(name="没默认空间", defaultRepo="")
+    assert "默认空间" in c.search_hint(bare["id"], "p", "")
+
+
+def test_search_hint_falls_back_to_config(home):
+    """插件没写 explain 的那种：至少把「没填地址 / 没填口令」指出来。"""
+    item = c.save_connector({"name": "空址", "type": "confluence",
+                             "user": "u", "token": "p"})
+    assert "地址" in c.search_hint(item["id"], "p", "x")
+    no_pwd = c.save_connector({"name": "空口令", "type": "confluence",
+                               "baseUrl": "https://w.example.com", "user": "u"})
+    assert "口令" in c.search_hint(no_pwd["id"], "p", "x")
+
+
+def test_outline_gives_headings_not_full_text(home, monkeypatch):
+    """outline 只回标题层级和字数：几十个字就够判断要不要读全文。"""
+    body = ("<h1>接入规范</h1><p>" + "废话" * 500 + "</p>"
+            "<h2>申请账号</h2><p>填表</p><h2>联调</h2>")
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: FakeConfluence(body=body))
+    item = _save()
+    out = c.outline_ref(f"{item['id']}:p:101")
+    assert out["lines"][0] == "接入规范"
+    assert "· 申请账号" in out["lines"] and "· 联调" in out["lines"]
+    assert out["chars"] > 1000
+    assert len("\n".join(out["lines"])) < 200        # 大纲本身很小
+
+
+def test_context_lines_in_outline_mode_stays_small(home, monkeypatch):
+    """mode=outline：进上下文的是大纲，不是正文。"""
+    (home / "config.json").write_text('{"connectorCtx": {"mode": "outline"}}',
+                                      encoding="utf-8")
+    body = "<h1>接入规范</h1><p>" + "正文内容" * 300 + "</p><h2>联调</h2>"
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: FakeConfluence(body=body))
+    item = _save()
+    joined = "\n".join(c.context_lines("看 @%s:p:101 讲了啥" % item["id"]))
+    assert "大纲：接入规范" in joined
+    assert "正文内容正文内容" not in joined
+    assert len(joined) < 500

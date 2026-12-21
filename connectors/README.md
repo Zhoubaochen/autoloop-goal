@@ -95,6 +95,19 @@ def detail(ctx, kind, key, with_comments=False):
 
 只有 `TYPE` 和 `probe` 是必须的，另外三个函数缺哪个就报「不支持检索/引用/读正文」。
 
+可选还有两个，都是为了让 Agent 花更少 token：
+
+```python
+def outline(ctx, kind, key):
+    """只看结构：几十个字就够判断要不要读全文（`connector get --outline`）。"""
+    return {"lines": ["接入规范", "· 申请账号", "· 联调"], "chars": 12000}
+
+
+def explain(ctx, kind, q, error=None):
+    """@ 菜单搜不到时给一句人话：说清在哪找的、可能为什么没有。"""
+    return "只在默认空间 DEV 里按标题搜；页面在别的空间就搜不到，知道 id 直接写 @id:p:123"
+```
+
 ## ctx 里有什么
 
 插件只依赖 `ctx`，不 import 主程序的任何模块，主程序怎么改都带不坏插件。

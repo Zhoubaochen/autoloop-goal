@@ -85,6 +85,19 @@ CACHE_MAX = 256
 PROBE_TTL = 600.0        # 探测结论超过 10 分钟就算过期，得重探
 MIN_GAP = 0.25           # 同一个连接器两次请求的最小间隔（秒）
 
+# 菜单里「搜不出来」时给的那句话，开头先说清是哪一类问题
+_ERR_HEAD = {
+    "connector_unreachable": "连不上站点",
+    "connector_auth_failed": "认证失败",
+    "connector_rate_limited": "被源站限流",
+    "connector_timeout": "请求超时",
+    "connector_not_found": "源站说没有这个对象",
+    "connector_need_credential": "没填账号或口令",
+    "connector_need_repo": "还没定在哪个空间/仓库里找",
+    "connector_dependency": "缺 Python 依赖",
+    "connector_plugin_error": "插件自己报错了",
+}
+
 _cache: "OrderedDict[str, tuple[float, object]]" = OrderedDict()
 _cache_lock = threading.Lock()
 _gap_lock = threading.Lock()
@@ -119,6 +132,7 @@ def clear_cache(ref: str = "") -> int:
         if not ref:
             n = len(_cache)
             _cache.clear()
+            _SEEN_REFS.clear()      # 「这条给过没」的账也一起清，别让旧判断串到新上下文
             return n
         keys = [k for k in _cache if ref in k]
         for k in keys:
@@ -348,7 +362,8 @@ def _call(plugin: Plugin, name: str, *args):
                              f"看 {plugin.path}，改好之后点「重新加载连接器」", 500)
     fn = plugin.fn(name)
     if fn is None:
-        wording = {"probe": "探测", "search": "检索", "resolve": "引用", "detail": "读正文"}
+        wording = {"probe": "探测", "search": "检索", "resolve": "引用", "detail": "读正文",
+                   "outline": "只看大纲"}
         raise ConnectorError("connector_type_unsupported",
                              f"{plugin.label} 还不支持{wording.get(name, name)}",
                              f"在 {plugin.path} 里实现 {name}(...)")
@@ -1113,6 +1128,49 @@ def search_objects(cid: str, kind: str, q: str = "", limit: int = 20) -> list[di
     return plugin.search(ctx, kind, q, limit)
 
 
+def search_hint(cid: str, kind: str, q: str = "", error=None) -> str:
+    """搜不到 / 搜出错时，回一句「大概是哪儿的问题」。
+
+    插件可以定义 `explain(ctx, kind, q, error)` 说自己的话（比如 Confluence 要提醒
+    默认空间只在那个空间里搜）；没定义就从配置本身兜底——没填地址、没填口令这两个
+    最常见的原因，比干巴巴一句「没有匹配的」有用得多。
+    """
+    try:
+        cfg = get_connector(cid, with_secret=True)
+    except ConnectorError:
+        return "这个连接器已经不存在了，刷新页面看下"
+    secret = cfg.pop("_secret", {}) or {}
+    if error is not None:
+        # 菜单里给人看的是「大概是哪类问题 + 该怎么办」，不把整段异常栈倒进去
+        code = str(getattr(error, "code", "") or "")
+        short = _ERR_HEAD.get(code, "取不到数据")
+        hint = str(getattr(error, "hint", "") or "")
+        if hint:
+            return f"{short}：{hint}"
+        msg = str(getattr(error, "message", "") or error)
+        return f"{short}：{msg[:100]}{'…' if len(msg) > 100 else ''}"
+    # 配置缺东西比「搜不到」更根本，先说这个
+    try:
+        plugin, ctx = _ctx_for(cfg, secret)
+    except ConnectorError as exc:
+        return str(exc.message or exc)
+    base = str(cfg.get("baseUrl") or "").strip()
+    # 保存时会把 TYPE 里的示例地址填进来，还是那个示例就等于没填
+    if not base or base == str(plugin.meta.get("baseUrl") or ""):
+        return "连接器还没填地址，去「系统参数 → 连接器」补上再试"
+    if not secret.get("token"):
+        return "连接器还没填口令/密码，取不到数据"
+    fn = getattr(plugin.module, "explain", None)
+    if callable(fn):
+        try:
+            said = fn(ctx, kind, q, error)
+            if said:
+                return str(said)
+        except Exception:  # noqa: BLE001 - 解释失败不该把菜单弄挂
+            pass
+    return "换几个字试试，或者直接写完整引用（@%s:%s:对象id）" % (cid, kind)
+
+
 def resolve_ref(ref: str, refresh: bool = False) -> dict:
     """把 gitee:i:IL4HO7 这样的引用取成一条标准对象。
 
@@ -1204,10 +1262,16 @@ CTX_REFS = 6              # 一句话最多展开几个引用
 CTX_TOTAL_CHARS = 900     # 整段引用现场的字数上限（不含最后那句用法提示）
 CTX_BODY_CHARS = 200      # 单个对象正文最多注入多少字
 CTX_DESC_CHARS = 80
+CTX_MODES = ("list", "outline", "body")
+CTX_SEEN_TTL = 1800       # 同一个引用在这段时间内第二次出现，正文不再重复注入
 
 
-def _ctx_limits() -> tuple[int, int, int]:
-    """config.json 可调：connectorCtx = {"refs": 6, "chars": 900, "bodyChars": 200}。"""
+def _ctx_limits() -> tuple[int, int, int, str]:
+    """config.json 可调：connectorCtx = {"mode": "list", "refs": 6, "chars": 900, "bodyChars": 200}。
+
+    mode 三档：list 只给身份证（id/标题/状态/链接）、outline 再加标题层级、
+    body 才注入一小段正文。默认 list —— 预取正文的 token 花得最不值。
+    """
     try:
         raw = load_json(home_dir() / "config.json") or {}
         conf = raw.get("connectorCtx") or {}
@@ -1219,8 +1283,52 @@ def _ctx_limits() -> tuple[int, int, int]:
         except (TypeError, ValueError):
             return default
         return max(lo, min(hi, val))
+    mode = str(conf.get("mode") or "list").strip().lower()
+    if mode not in CTX_MODES:
+        mode = "list"
     return num("refs", CTX_REFS, 1, 20), num("chars", CTX_TOTAL_CHARS, 200, 8000), \
-        num("bodyChars", CTX_BODY_CHARS, 0, 2000)
+        num("bodyChars", CTX_BODY_CHARS, 0, 2000), mode
+
+
+_SEEN_REFS: dict[str, float] = {}
+
+
+def _seen_before(ref: str) -> bool:
+    """这个引用最近是否已经完整注入过一次（跨轮去重，超时就重新给）。"""
+    ts = _SEEN_REFS.get(ref)
+    return bool(ts) and (time.time() - ts) < CTX_SEEN_TTL
+
+
+def _mark_seen(ref: str) -> None:
+    _SEEN_REFS[ref] = time.time()
+    if len(_SEEN_REFS) > 256:      # 别让它无限长，清掉最老的一批
+        for k in sorted(_SEEN_REFS, key=_SEEN_REFS.get)[:128]:
+            _SEEN_REFS.pop(k, None)
+
+
+def outline_ref(ref: str, refresh: bool = False) -> dict:
+    """只取结构（标题层级/字段清单），几十个字就能判断这页要不要读全文。"""
+    raw = str(ref or "").strip().lstrip("@")
+    key = f"outline:{raw}"
+    if not refresh:
+        hit = _cache_get(key)
+        if hit is not None:
+            return dict(hit)
+    parts = raw.split(":", 2)
+    if len(parts) < 3:
+        raise ConnectorError("connector_ref_invalid", f"引用写不全：{raw}",
+                             "格式是 @连接器:种类:对象id，例如 @gitee:i:IL4HO7")
+    cid, kind, key3 = parts[0], parts[1], parts[2]
+    cfg = get_connector(cid, with_secret=True)
+    secret = cfg.pop("_secret", {})
+    plugin, ctx = _ctx_for(cfg, secret)
+    if plugin.fn("outline") is None:
+        raise ConnectorError("connector_no_outline", f"{cfg.get('name') or cid} 不支持只看大纲",
+                             f"直接用 connector get {raw} 取正文")
+    out = _call(plugin, "outline", ctx, kind, key3) or {}
+    out = dict(out) if isinstance(out, dict) else {"lines": out}
+    _cache_put(key, out)
+    return out
 
 
 def context_lines(text: str, limit: int = 0, refresh: bool = False,
@@ -1233,8 +1341,12 @@ def context_lines(text: str, limit: int = 0, refresh: bool = False,
     正文按字符数硬截断（默认每个 200 字、整段 900 字），超出的不注入，
     只给「有多长 + 怎么按需取」——外部文档、表格、长 Issue 直接把全文塞进
     上下文，很容易一句 @ 就把窗口撑爆。
+
+    三档由 connectorCtx.mode 决定：list 只给身份证（默认，一次正文接口都不打）、
+    outline 再加标题层级、body 才注入一小段正文。同一个引用 30 分钟内第二次出现
+    只留一行 id，不重复占预算。
     """
-    cap_refs, cap_total, cap_body = _ctx_limits()
+    cap_refs, cap_total, cap_body, mode = _ctx_limits()
     refs = find_refs(text)[:limit or cap_refs]
     unknown = unknown_refs(text)
     hint = ""
@@ -1250,7 +1362,12 @@ def context_lines(text: str, limit: int = 0, refresh: bool = False,
     try:
         for ref in refs:
             jobs[pool.submit(resolve_ref, ref, refresh)] = ("resolve", ref)
-            jobs[pool.submit(detail_ref, ref, False, refresh)] = ("detail", ref)
+        # list 档不碰正文接口：省一次往返，也省掉大概率用不上的 token
+        for ref in ([] if mode == "list" else [r for r in refs if not _seen_before(r)]):
+            if mode == "outline":
+                jobs[pool.submit(outline_ref, ref, refresh)] = ("extra", ref)
+            else:
+                jobs[pool.submit(detail_ref, ref, False, refresh)] = ("extra", ref)
         done, pending = futures.wait(list(jobs), timeout=budget)
         for fut in pending:
             fut.cancel()
@@ -1271,11 +1388,12 @@ def context_lines(text: str, limit: int = 0, refresh: bool = False,
             continue
         (objs if kind == "resolve" else dets)[ref] = val
 
-    lines = ["用户引用了以下外部系统对象（连接器只读，参数已解析；正文只给摘要，"
-             "要全文按下面的命令自己取，别让整篇进上下文）："]
+    lines = ["用户引用了以下外部系统对象（连接器只读，参数已解析；正文按需取，"
+             "别让整篇进上下文）："]
     if hint:
         lines.append("- " + hint)
     used = 0
+    seen_here: list[str] = []
     for idx, ref in enumerate(refs):
         try:
             obj = objs.get(ref)
@@ -1300,9 +1418,24 @@ def context_lines(text: str, limit: int = 0, refresh: bool = False,
                 continue
             lines.append(head)
             used += len(head)
+            if mode == "list":
+                continue
+            if _seen_before(ref):
+                lines.append("  （这条本会话之前给过，正文不再重复；要细节用 CLI 取）")
+                continue
             det = dets.get(ref)
             if not det:
                 continue
+            if mode == "outline":
+                notes = [s for s in (det.get("lines") or []) if str(s).strip()][:12]
+                size = det.get("chars") or 0
+                if notes:
+                    line = "  大纲：" + "；".join(str(x) for x in notes)
+                    if used + len(line) <= cap_total:
+                        lines.append(line + (f"（全文 {size} 字）" if size else ""))
+                        used += len(line)
+                        seen_here.append(ref)
+                    continue
             body = re.sub(r"\s+\n", "\n", str(det.get("body") or "")).strip()
             labels = [x for x in (det.get("labels") or []) if x][:8]
             if labels:
@@ -1313,13 +1446,17 @@ def context_lines(text: str, limit: int = 0, refresh: bool = False,
             if not body:
                 continue
             if len(body) > cap_body or used + min(len(body), cap_body) > cap_total:
-                lines.append(f"  正文 {len(body)} 字，太长没放进上下文；要看全文执行："
-                             f"python -m autoloop.cli connector get {ref} --comments")
+                lines.append(f"  正文 {len(body)} 字，太长没放进上下文；要大纲执行 "
+                             f"`connector get {ref} --outline`，要全文加 `--offset/--limit`")
                 continue
             lines.append(f"  正文（前 {len(body)} 字）：{body}")
             used += len(body)
+            seen_here.append(ref)
         except Exception:  # noqa: BLE001 - 单条坏了不能连累整段现场
             continue
+    for ref in seen_here:
+        _mark_seen(ref)
     lines.append("上面的正文都是截断/摘要；需要完整内容、评论或翻页，用 "
-                 f"`python -m autoloop.cli connector get {refs[0]} --comments` 之类自己取。")
+                 f"`python -m autoloop.cli connector get {refs[0]}`（`--comments` 带评论，"
+                 "`--outline` 只看结构，`--offset/--limit` 分段读）自己取。")
     return lines

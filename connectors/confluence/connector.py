@@ -344,6 +344,14 @@ def search(ctx, kind, q, limit=20):
         return out
 
     space = ctx.default_repo
+    if qs.isdigit():
+        # 很多人是直接从地址栏拿页面 id 来 @，标题检索搜不到纯数字，按 id 查一次更准
+        try:
+            row = _guard(ctx, cl.get_page_by_id, qs, expand="space,version,version.by")
+        except Exception:  # noqa: BLE001 - 这个 id 不存在就继续按标题找
+            row = None
+        if row:
+            return [_page_ref(ctx, row, space)]
     if qs:
         cql = "type=page and title ~ \"%s\"" % qs.replace('"', "")
         if space:
@@ -356,6 +364,24 @@ def search(ctx, kind, q, limit=20):
         rows = _guard(ctx, lambda: _take(cl.get_all_pages_from_space(
             space, limit=limit, expand="space,version,version.by"), limit))
     return [_page_ref(ctx, r, space) for r in rows][:limit]
+
+
+def explain(ctx, kind, q, error=None):
+    """菜单搜不到时给一句人话，别让人对着「没有匹配的」瞎猜。"""
+    if error is not None:
+        return str(getattr(error, "message", "") or error)
+    space = ctx.default_repo
+    if kind == "s":
+        return "空间列表是「这个账号能看到的全部空间」，搜不到说明账号没权限或名字不对"
+    if not ctx.user or not ctx.token:
+        return "这个连接器还没填账号密码，先去「系统参数 → 连接器」补上"
+    if not space:
+        return ("没设默认空间：只能按标题全站搜，数字页面 id 必须写成 "
+                f"@{ctx.id}:p:页面id 直接引用（不会进这个菜单）")
+    return (f"只在默认空间 {space} 里按标题搜：页面在别的空间就搜不到；"
+            f"知道页面 id 可直接写 @{ctx.id}:p:页面id，"
+            f"跨空间写 @{ctx.id}:s:其它空间:p:页面id；"
+            f"也可能是这个账号没有 {space} 的读权限")
 
 
 def resolve(ctx, kind, key):
@@ -391,6 +417,31 @@ def resolve(ctx, kind, key):
         raise ctx.error("connector_not_found", f"没找到页面「{raw}」",
                         f"{where}没有这个标题；先在 @ 菜单里选页面，拿到 id 再引用", 404)
     return _page_ref(ctx, rows[0], space)
+
+
+_HEAD = re.compile(r"<(h[1-6])[^>]*>(.*?)</\1>", re.I | re.S)
+
+
+def outline(ctx, kind, key):
+    """只给结构：标题层级 + 正文长度。几十个字就够判断要不要读全文。"""
+    if kind == "s" and not _SPACE_PAGE.match(str(key or "").strip()):
+        obj = resolve(ctx, "s", key)
+        return {"lines": [f"空间 {obj['key']}「{obj['label']}」"], "chars": 0}
+    cl = _client(ctx)
+    obj = resolve(ctx, "p", key)
+    pid = str((obj.get("params") or {}).get("pageId") or obj.get("key") or key)
+    page = _guard(ctx, cl.get_page_by_id, pid,
+                  expand="body.storage,space,version,version.by") or {}
+    body_html = str(((page.get("body") or {}).get("storage") or {}).get("value") or "")
+    heads = []
+    for m in _HEAD.finditer(body_html):
+        text = _text(m.group(2)).strip()
+        if text:
+            heads.append(("· " * (int(m.group(1)[1]) - 1)) + text[:60])
+    text = _text(body_html)
+    if not heads:
+        heads = [text[:60] + ("…" if len(text) > 60 else "")] if text else ["（这页没正文）"]
+    return {"lines": heads[:12], "chars": len(text), "title": str(page.get("title") or "")}
 
 
 def detail(ctx, kind, key, with_comments=False):

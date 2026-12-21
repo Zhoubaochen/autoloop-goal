@@ -930,11 +930,18 @@ def api_chat_mentions():
             return jsonify(_tr_payload({"ok": True, "connector": cid, "name": cfg.get("name"),
                                         "kinds": conn.kinds_of(cfg)}))
         try:
-            rows = conn.search_objects(cid, kind, q, limit=20)
+            rows, err = conn.search_objects(cid, kind, q, limit=20), None
         except conn.ConnectorError as exc:
-            return jsonify({**exc.as_dict(), "objects": []})
-        return jsonify(_tr_payload({"ok": True, "connector": cid, "kind": kind,
-                                    "objects": rows}))
+            rows, err = [], exc
+        payload = {"ok": True, "connector": cid, "kind": kind, "objects": rows}
+        if not rows:
+            # 空菜单最坑的是「不知道是没这个对象，还是连接器配错了」——把原因一起回去
+            hint = conn.search_hint(cid, kind, q, err)
+            if hint:
+                payload["hint"] = hint
+            if err is not None:
+                payload["error"] = err.code
+        return jsonify(_tr_payload(payload))
 
     pid = (request.args.get("project") or "").strip()
     svc = _svc()
