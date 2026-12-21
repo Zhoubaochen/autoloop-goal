@@ -141,7 +141,7 @@ Ask the hub which one it is:
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.60"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.61"}
 ```
 
 Use that path for the CLI and for installing dependencies:
