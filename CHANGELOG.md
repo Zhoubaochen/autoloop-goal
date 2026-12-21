@@ -1,3 +1,15 @@
+## 未发布 — 连接器引用只给摘要，长正文不塞进上下文
+
+- `connectors.context_lines` 收口：默认最多 6 个引用、整段 900 字、单对象正文 200 字、desc 80 字。
+  正文超长不再截断 1200 字硬塞，而是**整段不注入**，只写「正文 N 字，太长没放进上下文；要看全文
+  执行 `python -m autoloop.cli connector get <ref> --comments`」；引用多到超预算时后面的只留 id。
+- `config.json` 可调：`"connectorCtx": {"refs": 6, "chars": 900, "bodyChars": 200}`
+  （refs 1–20，chars 200–8000，bodyChars 0–2000，0 = 只给 id）。
+- 单条引用坏了不影响整段现场；标签最多 8 个。
+- `tests/test_connectors.py` 新增 2 条（3000 字正文不进上下文只给长度与命令、引用超额只留 id）；
+  用例之间清缓存，避免假数据串到下一个用例。
+- 文档：`README.md` 上下文预算段、`skills/autoloop/SKILL.md` 3.9 节补引用现场的字数口径。
+
 ## 未发布 — 连接器页可直接导入插件代码，并给出「让 Agent 写连接器」的提示词
 
 - 管理端「连接器」页新增「添加连接器代码」：传 zip 或填本机目录路径，装进用户插件目录

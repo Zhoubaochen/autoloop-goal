@@ -950,14 +950,42 @@ def detail_ref(ref: str, with_comments: bool = False, refresh: bool = False) -> 
     return det
 
 
-def context_lines(text: str, limit: int = 6, refresh: bool = False,
+CTX_REFS = 6              # 一句话最多展开几个引用
+CTX_TOTAL_CHARS = 900     # 整段引用现场的字数上限（不含最后那句用法提示）
+CTX_BODY_CHARS = 200      # 单个对象正文最多注入多少字
+CTX_DESC_CHARS = 80
+
+
+def _ctx_limits() -> tuple[int, int, int]:
+    """config.json 可调：connectorCtx = {"refs": 6, "chars": 900, "bodyChars": 200}。"""
+    try:
+        raw = load_json(home_dir() / "config.json") or {}
+        conf = raw.get("connectorCtx") or {}
+    except Exception:  # noqa: BLE001 - 配置坏了按默认值来
+        conf = {}
+    def num(key: str, default: int, lo: int, hi: int) -> int:
+        try:
+            val = int(conf.get(key, default))
+        except (TypeError, ValueError):
+            return default
+        return max(lo, min(hi, val))
+    return num("refs", CTX_REFS, 1, 20), num("chars", CTX_TOTAL_CHARS, 200, 8000), \
+        num("bodyChars", CTX_BODY_CHARS, 0, 2000)
+
+
+def context_lines(text: str, limit: int = 0, refresh: bool = False,
                   budget: float = 1.5) -> list[str]:
-    """给 Agent 的引用现场：这句话里 @ 到的外部对象，读得到就把标题、状态、正文一起给它。
+    """给 Agent 的引用现场：这句话里 @ 到的外部对象，只给「够认出来」的那一点。
 
     一个引用要打两次接口（对象 + 正文），串行会把这句「理解」拖慢一两秒，
     所以并发去取，并且给一个总预算：超时的部分不阻塞对话，只说明没取到。
+
+    正文按字符数硬截断（默认每个 200 字、整段 900 字），超出的不注入，
+    只给「有多长 + 怎么按需取」——外部文档、表格、长 Issue 直接把全文塞进
+    上下文，很容易一句 @ 就把窗口撑爆。
     """
-    refs = find_refs(text)[:limit]
+    cap_refs, cap_total, cap_body = _ctx_limits()
+    refs = find_refs(text)[:limit or cap_refs]
     if not refs:
         return []
     jobs: dict[futures.Future, tuple[str, str]] = {}
@@ -986,29 +1014,53 @@ def context_lines(text: str, limit: int = 6, refresh: bool = False,
             continue
         (objs if kind == "resolve" else dets)[ref] = val
 
-    lines = ["用户引用了以下外部系统对象（连接器只读，参数已解析）："]
-    for ref in refs:
-        obj = objs.get(ref)
-        if not obj:
-            exc = errs.get(ref)
-            if exc:
-                lines.append(f"- {ref} 取不到：{exc.message}（{exc.code}）")
-            else:
-                lines.append(f"- {ref} 这次没取到（超时），先按引用名理解，需要细节可用 CLI 取")
-            continue
-        lines.append(f"- {obj['connector']} {obj['kind']} {obj['key']}"
-                     f"「{obj['label']}」 {obj.get('desc') or ''}"
-                     f" {obj.get('url') or ''}"
-                     f"（参数 {json.dumps(obj.get('params') or {}, ensure_ascii=False)}）")
-        det = dets.get(ref)
-        if det:
+    lines = ["用户引用了以下外部系统对象（连接器只读，参数已解析；正文只给摘要，"
+             "要全文按下面的命令自己取，别让整篇进上下文）："]
+    used = 0
+    for idx, ref in enumerate(refs):
+        try:
+            obj = objs.get(ref)
+            if not obj:
+                exc = errs.get(ref)
+                if exc:
+                    lines.append(f"- {ref} 取不到：{exc.message}（{exc.code}）")
+                else:
+                    lines.append(f"- {ref} 这次没取到（超时），先按引用名理解，"
+                                 "需要细节用 CLI 取")
+                continue
+            label = str(obj.get("label") or "")
+            desc = str(obj.get("desc") or "").strip()
+            if len(desc) > CTX_DESC_CHARS:
+                desc = desc[:CTX_DESC_CHARS] + "…"
+            head = (f"- {obj['connector']} {obj['kind']} {obj['key']}「{label}」"
+                    f"{(' ' + desc) if desc else ''} {obj.get('url') or ''}"
+                    f"（参数 {json.dumps(obj.get('params') or {}, ensure_ascii=False)}）")
+            if used + len(head) > cap_total:
+                lines.append(f"- {ref}（引用太多，这一条只留 id；用 "
+                             f"`python -m autoloop.cli connector get {ref}` 取）")
+                continue
+            lines.append(head)
+            used += len(head)
+            det = dets.get(ref)
+            if not det:
+                continue
             body = re.sub(r"\s+\n", "\n", str(det.get("body") or "")).strip()
-            if body:
-                cut = body[:1200] + ("…" if len(body) > 1200 else "")
-                lines.append(f"  正文：{cut}")
-            labels = [x for x in (det.get("labels") or []) if x]
+            labels = [x for x in (det.get("labels") or []) if x][:8]
             if labels:
-                lines.append("  标签：" + "、".join(labels))
-    lines.append("要读全文和评论，可以执行：python -m autoloop.cli connector get "
-                 + refs[0] + " --comments")
+                line = "  标签：" + "、".join(labels)
+                if used + len(line) <= cap_total:
+                    lines.append(line)
+                    used += len(line)
+            if not body:
+                continue
+            if len(body) > cap_body or used + min(len(body), cap_body) > cap_total:
+                lines.append(f"  正文 {len(body)} 字，太长没放进上下文；要看全文执行："
+                             f"python -m autoloop.cli connector get {ref} --comments")
+                continue
+            lines.append(f"  正文（前 {len(body)} 字）：{body}")
+            used += len(body)
+        except Exception:  # noqa: BLE001 - 单条坏了不能连累整段现场
+            continue
+    lines.append("上面的正文都是截断/摘要；需要完整内容、评论或翻页，用 "
+                 f"`python -m autoloop.cli connector get {refs[0]} --comments` 之类自己取。")
     return lines

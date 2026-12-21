@@ -20,6 +20,7 @@ def _gitee():
 @pytest.fixture()
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_AUTOLOOP_HOME", str(tmp_path))
+    c.clear_cache()          # 缓存是进程级的，上一个用例的假数据别漏到下一个
     return tmp_path
 
 
@@ -159,6 +160,39 @@ def test_context_lines_carry_body_so_agent_need_not_guess(home, monkeypatch):
     joined = "\n".join(lines)
     assert "希望直接在页面看到 git 目录和 diff" in joined
     assert "autoloop.cli connector get" in joined
+
+
+def test_context_lines_never_dump_a_long_body(home, monkeypatch):
+    """长正文（wiki 页、长 Issue）不许整篇进上下文：只给长度和怎么自己取。"""
+    c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
+    long_body = "这是一段很长的正文。" * 300          # 3000 字
+    issue = {"number": "IL4I3Y", "title": "长文", "state": "open", "body": long_body,
+             "labels": [], "html_url": "https://gitee.com/o/r/issues/IL4I3Y"}
+    monkeypatch.setattr(_gitee(), "_api", lambda cfg, path, params=None, token=None: (issue, {}))
+    joined = "\n".join(c.context_lines("@gitee:i:IL4I3Y 总结一下"))
+
+    assert "这是一段很长的正文。这是一段很长" not in joined     # 正文一个字都没塞进去
+    assert "3000 字，太长没放进上下文" in joined
+    assert "connector get gitee:i:IL4I3Y" in joined             # 告诉 Agent 自己去取
+    assert len(joined) < 600                                    # 整段现场仍然很小
+
+
+def test_context_lines_budget_is_configurable(home, monkeypatch):
+    """引用一多就按总字数收口：放不下的只留 id，逼 Agent 自己去取。"""
+    (home / "config.json").write_text(
+        json.dumps({"connectorCtx": {"chars": 220, "bodyChars": 60}}), encoding="utf-8")
+    c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
+
+    def fake(cfg, path, params=None, token=None):
+        num = path.rstrip("/").split("/")[-1]
+        return ({"number": num, "title": "第 " + num + " 条", "state": "open",
+                 "body": "正文" * 40, "labels": ["bug", "p0"],
+                 "html_url": "https://gitee.com/o/r/issues/" + num}, {})
+
+    monkeypatch.setattr(_gitee(), "_api", fake)
+    joined = "\n".join(c.context_lines("@gitee:i:1 @gitee:i:2 @gitee:i:3"))
+    assert "只留 id" in joined
+    assert len(joined) < 700
 
 
 # ---------------------------------------------------------------- SQLite
