@@ -1166,7 +1166,14 @@ _ACTION_DOC = """括号里是这个动作要填的字段（都平铺在顶层）
 - rule_delete：删规则，不可逆、先问人（rule：规则名）
 - none：这句只是询问、闲聊或信息不够，不需要动数据。此时 reply 就按同事的口吻把答案说清楚：
   能用手上现场（项目、工单、目标、规则）回答就直接答；实在不够就只问缺的那一样。
-  不要在 reply 里解释你的判断过程，不要出现「动作」「执行」「none」「不对应任何动作」这类内部词。"""
+  不要在 reply 里解释你的判断过程，不要出现「动作」「执行」「none」「不对应任何动作」这类内部词。
+
+reply 怎么排版（页面按 Markdown 渲染，纯文字堆着最难读）：
+- 一两句能说完就一两句，别硬加标题、别套模板；动作类确认（「已合并」「已重跑」）只要一行。
+- 需要分点、分步骤、贴命令、做对比时才用 Markdown：`-` / `1.` 列表、```语言 代码块、
+  | 表头 | 表头 | 表格、**加粗**关键结论。代码块一定标语言。
+- 不要用 HTML（<br>、<div>、<font> 之类）撑版式，也不要整段加粗或多级标题。
+- reply 是 JSON 字符串：换行写成 \\n，别把 JSON 撑破。"""
 
 
 def _context(svc: FactoryService, pid: str, tid: str) -> str:
@@ -1235,7 +1242,8 @@ def _prompt(text: str, ctx: str, history: list[dict] | None = None) -> str:
         + "【系统现场】（由本机真实数据生成）\n<<<\n" + ctx + "\n>>>\n\n"
         + "你的任务：判断用户原话想在工厂里做哪个动作。只输出一个 JSON 对象，"
         "不要解释、不要代码块、不要多余文字。\n"
-        + f"reply 必须写，用{lang}，是给用户看的一句话；不要出现「动作」「执行」「none」这类内部词。\n\n"
+        + f"reply 必须写，用{lang}，是给用户看的回答；默认一两句说清，需要分点/贴命令时按下面"
+        "「reply 怎么排版」用 Markdown。不要出现「动作」「执行」「none」这类内部词。\n\n"
         "可用动作：\n" + _ACTION_DOC + "\n\n"
         "输出格式：{\"action\":\"动作名\", \"project\":\"项目id\", \"ticket\":\"工单id\", "
         "\"stage\":\"analysis|design|dev|test|merge\", \"title\":\"\", \"brief\":\"\", "
@@ -1285,7 +1293,9 @@ def _loose_plan(text: str) -> dict | None:
 def _plan_from(output: str) -> dict | None:
     """从 Agent 输出里抠出第一个能解析的 JSON 对象。"""
     text = str(output or "")
-    text = re.sub(r"```(?:json)?", "", text)
+    # 只去掉开头包住 JSON 的那道围栏；正文 reply 里的代码块（```python…）要原样留着，
+    # 页面按 Markdown 渲染，这里多剥一次就把人家贴的代码弄坏了
+    text = re.sub(r"^\s*```(?:json)?[ \t]*\n?", "", text)
     for i, ch in enumerate(text):
         if ch != "{":
             continue

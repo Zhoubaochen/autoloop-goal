@@ -37,7 +37,7 @@ To apply for the team edition, fill in the [Feishu form](https://my.feishu.cn/sh
 - **Notification channels**: desktop notifications, DingTalk, WeCom, Feishu, Slack, and Discord.
 - **Connectors**: bring external objects in, reference them with `@` in a chat, and see state and row counts right on the card. Gitee (repos / issues / merge requests) and SQLite (tables / views, opened read-only, SELECT only).
 - **Skill directory**: point System settings at a folder; each subfolder is a skill (put a `SKILL.md` inside). Type `/` in a chat to pick one, and its body is handed to the Agent with the message.
-- **Rich replies**: answers are rendered as Markdown (headings, lists, code blocks, tables, links) and safe HTML snippets are honored; each reply has a one-click switch to the raw source.
+- **Rich replies**: answers are rendered as Markdown (headings, lists, code blocks, tables, links) and safe HTML snippets are honored; each reply has a one-click switch to the raw source. The chat prompt asks for the same shape: one line when one line is enough, Markdown only when steps, commands, or comparisons need it.
 - **Zero-token agents**: `use: command` wires a local command or script in as an Agent; mock-agent simulates replies for demos, integration, and smoke tests. Neither consumes model tokens.
 
 The core only needs the Python standard library. The web admin page needs optional Flask.

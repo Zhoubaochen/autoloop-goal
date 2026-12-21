@@ -602,3 +602,17 @@ SQLite 连接器只认一个 `.db` 文件，只读打开（`mode=ro`），只跑
 - 想自己看一遍：`GET /factory/api/skills` 返回 `{configured, dir, exists, items:[{name, desc, hasSkill}]}`；
   读目录的实现是 `autoloop/skills.py`（`list_skills` / `used` / `context_lines`），
   用例在 `tests/test_skills.py`。
+
+## 3.8 会话回答的写法（Markdown）
+
+会话页把回答按 Markdown 渲染，提示词里（`factory/assistant.py` 的 `reply 怎么排版` 段）
+也是这个口径：
+
+- 一句话能说完就一句话，动作类确认（「已合并」「已重跑」）只留一行。
+- 要分点、分步骤、贴命令、做对比时才用 Markdown：`-` / `1.` 列表、带语言的围栏代码块、
+  表格、加粗关键结论。
+- 不要用 `<br>`、`<div>` 之类 HTML 撑版式，不要整段加粗或多级标题。
+- `reply` 是 JSON 字符串，换行写 `\n`；写裸换行会让整段计划解析失败。
+- 解析时只去掉开头包住 JSON 的 ``` 围栏，reply 里的代码块原样保留（`_plan_from`），
+  用例在 `tests/test_chat_prompt.py`。
+
