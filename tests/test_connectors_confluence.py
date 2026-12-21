@@ -247,3 +247,29 @@ def test_ref_with_and_without_space(home, monkeypatch):
 
     # 句末标点不算 key
     assert c.find_refs(f"看下 @{cid}:s:DEV:p:102。") == [f"{cid}:s:DEV:p:102"]
+
+
+def test_detail_returns_renderable_html(home, monkeypatch):
+    """会话里的页面卡按 bodyHtml 渲染，样式接近 Confluence 里打开的样子。"""
+    body = ('<h1>接入规范</h1><p>先申请 <strong>只读</strong> 账号。</p>'
+            '<ul><li>第一步</li></ul>'
+            '<table><tbody><tr><th>项</th><th>值</th></tr><tr><td>a</td><td>b</td></tr></tbody></table>'
+            '<ac:structured-macro ac:name="info"><ac:rich-text-body>'
+            '<p>宏参数别当正文</p></ac:rich-text-body></ac:structured-macro>'
+            '<ac:image><ri:attachment ri:filename="flow.png" /></ac:image>'
+            '<p><a href="https://wiki.corp.example.com/x">链接</a></p>')
+    monkeypatch.setattr(c, "_confluence_client", lambda cfg, secret: FakeConfluence(body=body))
+    item = _save()
+
+    det = c.detail_ref(f"{item['id']}:p:101")
+    html = det["bodyHtml"]
+    assert det["format"] == "confluence-storage" and det["space"] == "DEV"
+    assert "<h1>接入规范</h1>" in html
+    assert "<strong>只读</strong>" in html and "<li>第一步</li>" in html
+    assert "<table>" in html and "<th>项</th>" in html
+    assert 'href="https://wiki.corp.example.com/x"' in html and 'target="_blank"' in html
+    assert "宏参数别当正文" not in html          # 宏内容不渲染成正文
+    assert "［附件：flow.png］" in html
+    assert "ac:" not in html and "ri:" not in html
+    # 纯文本那一路还在，给 Agent 提示词用
+    assert "<" not in det["body"] and "接入规范" in det["body"]

@@ -43,7 +43,8 @@
   CNB、WPS、Confluence 的地址都是配置项，内网私有部署直接填自家域名（CNB 一般是
   `https://<域名>/api`，WPS 一般是 `https://kdocs.<域名>`，Confluence 是 `https://wiki.<域名>`），
   代码里没有写死域名。Confluence 用账号密码认证，填好默认空间后 `@wiki:p:页面id` 直接就能用，
-  `@wiki:s:空间:p:页面id` 可以指定别的空间。
+  `@wiki:s:空间:p:页面id` 可以指定别的空间；会话里的页面卡显示标题、作者、修改时间，
+  点标题或「跳转到页面」就去 Confluence 那一页。
 - **Skill 目录**：在系统参数里填一个目录，每个子目录算一个 skill（里面放 `SKILL.md`）；
   会话里打 `/` 就能选，发送时把这个 skill 的正文写进 Agent 现场。
 - **回答富文本**：会话里的回答按 Markdown 渲染（标题、列表、代码块、表格、链接），也认

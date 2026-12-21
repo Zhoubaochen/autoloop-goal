@@ -1473,15 +1473,22 @@ def _cf_page_ref(cfg: dict, row: dict, space: str = "") -> dict:
     sp = str((row.get("space") or {}).get("key") or space or cfg.get("defaultRepo") or "")
     default = str(cfg.get("defaultRepo") or "").strip()
     ver = (row.get("version") or {})
+    author = str((ver.get("by") or {}).get("displayName") or (row.get("history") or {})
+                 .get("lastUpdated", {}).get("by", {}).get("displayName") or "")
+    # 2026-12-20T10:00:00.000+08:00 → 2026-12-20 10:00，卡片上就这一行能看
+    when = str(ver.get("when") or "")
+    modified = when[:16].replace("T", " ") if when else ""
     desc = " · ".join(x for x in [
         sp,
         f"v{ver.get('number')}" if ver.get("number") else "",
-        str(ver.get("when") or "")[:10]] if x)
+        modified[:10]] if x)
     # 页面不在默认空间时把空间写进引用（@wiki:s:OPS:p:101），否则换个默认空间就取不到了
     kind, key = ("p", pid) if (not sp or not default or sp == default) else ("s", f"{sp}:p:{pid}")
     return make_ref(cid, kind, key, label=title or pid, desc=desc,
                     url=f"{_base_of(cfg, 'confluence')}/pages/viewpage.action?pageId={pid}" if pid else "",
-                    params={"space": sp, "pageId": pid, "title": title})
+                    params={"space": sp, "pageId": pid, "title": title,
+                            "author": author, "modified": modified,
+                            "version": ver.get("number")})
 
 
 def _cf_space_ref(cfg: dict, row: dict) -> dict:
@@ -1505,6 +1512,100 @@ def _cf_text(raw: str) -> str:
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+# 会话里要把页面画得像 Confluence 里打开的样子，所以留一层白名单 HTML：
+# 段落、标题、列表、表格、代码、引用、链接这些照原样渲染；宏、附件、图片只留占位，
+# 别把 ac:/ri: 那些私有标签直接扔给浏览器。
+_CF_KEEP = {"p", "div", "span", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
+            "strong", "b", "em", "i", "u", "s", "del", "code", "pre", "blockquote",
+            "table", "thead", "tbody", "tfoot", "tr", "th", "td", "a", "sup", "sub",
+            "dl", "dt", "dd"}
+_CF_VOID = {"br", "hr"}
+_CF_ATTRS = {"a": ("href",), "td": ("colspan", "rowspan"), "th": ("colspan", "rowspan")}
+CF_HTML_WORDS = 20000
+
+
+def _cf_html(raw: str) -> str:
+    """Confluence storage → 能安全渲染的 HTML（够像页面里的样子就行）。"""
+    import html as _html
+    from html.parser import HTMLParser
+
+    class Reb(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.out: list[str] = []
+            self.stack: list[str] = []
+            self.skip = 0
+
+        def handle_starttag(self, tag, attrs):
+            t = tag.lower()
+            d = {k.lower(): (v or "") for k, v in attrs}
+            if t in ("ac:structured-macro", "ac:macro"):
+                self.skip += 1
+                return
+            if self.skip:
+                return
+            if t == "ac:image":
+                return                      # 图片本身交给里面的 ri:attachment / ri:url 说话
+            if t == "ri:attachment":
+                self.out.append('<span class="cf-ph">［附件：%s］</span>'
+                                % _html.escape(d.get("ri:filename", "")))
+                return
+            if t == "ri:url":
+                self.out.append('<span class="cf-ph">［图片］</span>')
+                return
+            if t == "ri:page":
+                title = d.get("ri:content-title") or d.get("ri:page-title") or ""
+                icon = ' class="cf-page"' if title else ""
+                self.out.append('<span%s>［页面：%s］</span>'
+                                % (icon, _html.escape(title)))
+                return
+            if t in _CF_VOID:
+                self.out.append("<%s>" % t)
+                return
+            if t not in _CF_KEEP:
+                return
+            keep = []
+            for k in _CF_ATTRS.get(t, ()):
+                if d.get(k):
+                    keep.append('%s="%s"' % (k, _html.escape(d[k], quote=True)))
+            if t == "a" and d.get("href"):
+                keep.append('href="%s" target="_blank" rel="noreferrer"'
+                            % _html.escape(d["href"], quote=True))
+            self.out.append("<%s%s>" % (t, (" " + " ".join(keep)) if keep else ""))
+            self.stack.append(t)
+
+        def handle_startendtag(self, tag, attrs):
+            self.handle_starttag(tag, attrs)
+
+        def handle_endtag(self, tag):
+            t = tag.lower()
+            if t in ("ac:structured-macro", "ac:macro"):
+                self.skip = max(0, self.skip - 1)
+                return
+            if self.skip or t not in self.stack:
+                return
+            while self.stack:
+                last = self.stack.pop()
+                self.out.append("</%s>" % last)
+                if last == t:
+                    break
+
+        def handle_data(self, data):
+            if self.skip:
+                return
+            self.out.append(_html.escape(data))
+
+    p = Reb()
+    try:
+        p.feed(str(raw or ""))
+        p.close()
+    except Exception:  # noqa: BLE001 - HTML 再脏也不该把整条消息拖挂
+        return ""
+    while p.stack:
+        p.out.append("</%s>" % p.stack.pop())
+    return "".join(p.out)[:CF_HTML_WORDS]
 
 
 def _confluence_probe(cfg: dict, secret: dict) -> list[dict]:
@@ -1560,7 +1661,7 @@ def _confluence_probe(cfg: dict, secret: dict) -> list[dict]:
     t0 = time.time()
     try:
         found = _confluence_guard(cl.cql, f'space="{space}" and type=page', limit=3,
-                                  expand="space,version")
+                                  expand="space,version,version.by")
         rows = _cf_rows(found)
         total = found.get("totalSize") if isinstance(found, dict) else None
         sample = f"，样例：{rows[0].get('title')}" if rows else ""
@@ -1593,14 +1694,14 @@ def _confluence_search(cfg: dict, secret: dict, kind: str, q: str, limit: int = 
         cql = "type=page and title ~ \"%s\"" % qs.replace('"', "")
         if space:
             cql += ' and space="%s"' % space
-        rows = _cf_rows(_confluence_guard(cl.cql, cql, limit=limit, expand="space,version"))
+        rows = _cf_rows(_confluence_guard(cl.cql, cql, limit=limit, expand="space,version,version.by"))
     else:
         if not space:
             raise ConnectorError("connector_need_repo", "还没定在哪个空间里找",
                                  "在连接器里填默认空间，或按 空间/页面标题 写全")
         rows = _confluence_guard(
             lambda: _cf_take(cl.get_all_pages_from_space(space, limit=limit,
-                                                         expand="space,version"), limit))
+                                                         expand="space,version,version.by"), limit))
     return [_cf_page_ref(cfg, r, space) for r in rows][:limit]
 
 
@@ -1618,7 +1719,7 @@ def _confluence_resolve(cfg: dict, secret: dict, kind: str, key: str) -> dict:
 
     space, page = _cf_parse_page(raw, cfg)
     if page.isdigit():
-        row = _confluence_guard(cl.get_page_by_id, page, expand="space,version") or {}
+        row = _confluence_guard(cl.get_page_by_id, page, expand="space,version,version.by") or {}
         got = str((row.get("space") or {}).get("key") or "")
         if space and got and got != space:
             raise ConnectorError("connector_not_found",
@@ -1631,7 +1732,7 @@ def _confluence_resolve(cfg: dict, secret: dict, kind: str, key: str) -> dict:
     cql = 'type=page and title = "%s"' % page.replace('"', "")
     if space:
         cql += ' and space="%s"' % space
-    rows = _cf_rows(_confluence_guard(cl.cql, cql, limit=5, expand="space,version"))
+    rows = _cf_rows(_confluence_guard(cl.cql, cql, limit=5, expand="space,version,version.by"))
     if not rows:
         where = f"空间 {space} 里" if space else "可见范围里"
         raise ConnectorError("connector_not_found", f"没找到页面「{raw}」", 
@@ -1655,7 +1756,7 @@ def _confluence_detail(cfg: dict, secret: dict, kind: str, key: str,
     raw = str((obj.get("params") or {}).get("pageId") or obj.get("key") or raw)
 
     page = _confluence_guard(cl.get_page_by_id, raw,
-                             expand="body.storage,space,version")
+                             expand="body.storage,space,version,version.by")
     page = page or {}
     body_html = str(((page.get("body") or {}).get("storage") or {}).get("value") or "")
     text = _cf_text(body_html)
@@ -1675,6 +1776,10 @@ def _confluence_detail(cfg: dict, secret: dict, kind: str, key: str,
         "labels": [str(x) for x in (page.get("metadata", {}).get("labels", {})
                                     .get("results", []) or []) if x],
         "body": text or "（这页没正文）",
+        # 会话里的页面卡按这个渲染，观感对齐 Confluence 页面
+        "bodyHtml": _cf_html(body_html),
+        "format": "confluence-storage",
+        "space": str((page.get("space") or {}).get("key") or ""),
         "comments": [],
     }
 

@@ -1009,6 +1009,22 @@ def api_chat_mentions_resolve():
     return jsonify(conn.resolve_refs(refs, refresh=refresh))
 
 
+@bp.post("/api/chat-mentions/detail")
+def api_chat_mentions_detail():
+    """取一条引用的正文，给会话里的页面卡渲染用（Confluence 页面直接出 bodyHtml）。"""
+    from .. import connectors as conn
+
+    body = request.get_json(silent=True) or {}
+    ref = str(body.get("ref") or "").strip()
+    if not ref:
+        return jsonify({"ok": False, "error": "ref_empty", "message": "没有要取正文的引用"}), 400
+    try:
+        det = conn.detail_ref(ref, refresh=bool(body.get("refresh")))
+    except conn.ConnectorError as exc:
+        return jsonify({"ok": False, **exc.as_dict()}), exc.status
+    return jsonify({"ok": True, "detail": det})
+
+
 def _connectors_brief() -> list[dict]:
     """会话 @ 菜单第一层要列出的连接器：只给开着的，带上能引用的种类。"""
     from .. import connectors as conn
