@@ -191,8 +191,10 @@
 .ch-big{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
   padding:24px;background:rgba(17,24,39,.34)}
 .ch-big.on{display:flex}
-.ch-big-box{display:flex;flex-direction:column;width:min(1040px,92vw);height:78vh;overflow:hidden;
+.ch-big-box{position:relative;display:flex;flex-direction:column;width:min(1040px,92vw);height:78vh;overflow:hidden;
   background:var(--surface);border-radius:14px;box-shadow:0 18px 60px rgba(15,23,42,.22)}
+/* 大屏里的 @ 菜单贴在编辑区底部，跟小输入框那套是同一个组件 */
+#mentionBig{left:16px;right:auto;width:min(520px,60%);bottom:56px;max-height:300px}
 .ch-big-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink-2)}
 .ch-big-hd .kbd{font-size:12px;color:var(--faint)}
@@ -326,6 +328,7 @@
           </div>
           <textarea id="bigInput" spellcheck="false"
             placeholder="{{ 'Write it out — same content as the input box below' if ui_lang == 'en' else '在这儿把话写全，内容跟下面那个输入框是同一份' }}"></textarea>
+          <div class="ch-ment" id="mentionBig"></div>
           <div class="ch-big-ft">
             <button class="ghost" id="bigClose" type="button">{{ 'Collapse' if ui_lang == 'en' else '收起' }}</button>
             <button class="prime" id="bigSend" type="button">{{ 'Send' if ui_lang == 'en' else '发送' }}</button>
@@ -1175,13 +1178,18 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     bigTa.focus();
     bigTa.setSelectionRange(bigTa.value.length, bigTa.value.length);
   }
-  function bigHide(){ bigWrap.classList.remove('on'); }
+  function bigHide(){ closeMent(); bigWrap.classList.remove('on'); }
   function bigCollapse(){ bigTake(); bigHide(); input.focus(); }
   function bigSendIt(){ bigTake(); bigHide(); send(); }
   if (bigBtn) bigBtn.onclick = bigOpen;
   if (bigTa) {
-    bigTa.addEventListener('input', bigTake);
+    // 大屏里照样能 @ / 补全：菜单渲染在编辑区自己身上（#mentionBig）
+    bigTa.addEventListener('input', function(){ bigTake(); updateMent(bigTa); });
+    bigTa.addEventListener('click', function(){ updateMent(bigTa); });
+    bigTa.addEventListener('blur', closeMentSoon);
     bigTa.addEventListener('keydown', function(e){
+      if (e.isComposing || e.keyCode === 229) return;
+      if (mentKeys(e)) return;          // 菜单开着时，方向键/回车/Esc 先给菜单
       if (e.key === 'Escape') { e.preventDefault(); bigCollapse(); }
       else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); bigSendIt(); }
     });
@@ -1204,7 +1212,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     {kind:'project', zh:'项目', en:'Projects'}
   ];
   var MENT = {data:null, tickets:{}, rows:[], idx:0, start:0, open:false, proj:'',
-              objects:{}, hints:{}, hint:'', timer:0};
+              objects:{}, hints:{}, hint:'', timer:0,
+              ta:null, menu:null};      // 当前在哪个输入框上补全（小输入框 / 大屏）
+  var mentBigEl = document.getElementById('mentionBig');
+  function menuOf(ta){ return ta === bigTa ? mentBigEl : mentEl; }
 
   function catName(kind){
     for (var i = 0; i < CATS.length; i++) if (CATS[i].kind === kind) return EN ? CATS[i].en : CATS[i].zh;
@@ -1254,13 +1265,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 打 / 的菜单：目录下每个子目录算一个 skill；没配目录就给一句去哪配
   function showSkills(d, q){
     d = d || {};
+    var box = MENT.menu || mentEl;
     if (!d.configured || !d.exists) {
-      mentEl.innerHTML = '<div class="emp">' + (d.configured
+      box.innerHTML = '<div class="emp">' + (d.configured
         ? (EN ? 'Skill directory not found: ' + esc(d.dir || '')
               : 'Skill 目录不存在：' + esc(d.dir || '') + '，去系统参数改一下')
         : (EN ? 'No skill directory yet — set it in System settings'
               : '还没设 Skill 目录，去 系统参数 → Skill 目录 填一个')) + '</div>';
-      mentEl.classList.add('on');
+      box.classList.add('on');
       MENT.open = true;
       MENT.rows = [];
       return;
@@ -1278,10 +1290,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       .then(function(d){ MENT.tickets[pid] = (d && d.tickets) || []; return MENT.tickets[pid]; })
       .catch(function(){ MENT.tickets[pid] = []; return []; });
   }
-  function tokenAt(){
-    var pos = input.selectionStart;
-    if (pos !== input.selectionEnd) return null;
-    var before = input.value.slice(0, pos), m;
+  function tokenAt(ta){
+    ta = ta || input;
+    var pos = ta.selectionStart;
+    if (pos !== ta.selectionEnd) return null;
+    var before = ta.value.slice(0, pos), m;
     // Skill：/名字。前面必须是行首或空白，免得把 http://x/y 这种地址当 skill
     m = before.match(/(^|\s)\/([^\s\/]*)$/);
     if (m) return {mode:'skill', q:m[2], start:pos - m[2].length - 1};
@@ -1302,6 +1315,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     return null;
   }
   function showMent(rows, q, extra){
+    var box = MENT.menu || mentEl;
     var ql = String(q || '').toLowerCase();
     // 后端已经按 q 搜过的（连接器第三层、标题模糊匹配）就别在前端再筛一遍，
     // 否则后端按标题命中的行会因为「本地 match 里没有这几个字」被吃掉
@@ -1318,9 +1332,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     MENT.hint = (extra && extra.hint) || '';
     if (!MENT.rows.length) {
       // 空菜单最容易让人以为「坏了」：有原因就显示原因，别只说没匹配
-      mentEl.innerHTML = '<div class="emp">' +
+      box.innerHTML = '<div class="emp">' +
         esc(MENT.hint || (EN ? 'Nothing matched' : '没有匹配的')) + '</div>';
-      mentEl.classList.add('on');
+      box.classList.add('on');
       MENT.open = true;
       return;
     }
@@ -1332,21 +1346,25 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 (r.desc ? '<span class="d">' + esc(r.desc) + '</span>' : '') +
               '</div>';
     });
-    mentEl.innerHTML = html;
-    mentEl.classList.add('on');
+    box.innerHTML = html;
+    box.classList.add('on');
     MENT.open = true;
-    var cur = mentEl.querySelector('.it.on');
+    var cur = box.querySelector('.it.on');
     if (cur) cur.scrollIntoView({block:'nearest'});
   }
   function closeMent(){
     MENT.open = false;
     MENT.rows = [];
     clearTimeout(MENT.timer);      // 还在等 200ms 的那次搜索别等会儿把菜单又弹出来
-    mentEl.classList.remove('on');
-    mentEl.innerHTML = '';
+    var box = MENT.menu || mentEl;
+    box.classList.remove('on');
+    box.innerHTML = '';
   }
-  function updateMent(){
-    var t = tokenAt();
+  function updateMent(ta){
+    ta = ta || input;
+    MENT.ta = ta;
+    MENT.menu = menuOf(ta);
+    var t = tokenAt(ta);
     if (!t) { closeMent(); return; }
     MENT.start = t.start;
     if (t.mode === 'skill') { loadSkills().then(function(d){ showSkills(d, t.q); }); return; }
@@ -1428,58 +1446,82 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
   function moveMent(d){
     if (!MENT.open || !MENT.rows.length) return;
+    var box = MENT.menu || mentEl;
     MENT.idx = (MENT.idx + d + MENT.rows.length) % MENT.rows.length;
-    var its = mentEl.querySelectorAll('.it');
+    var its = box.querySelectorAll('.it');
     for (var i = 0; i < its.length; i++) its[i].classList.toggle('on', i === MENT.idx);
     if (its[MENT.idx]) its[MENT.idx].scrollIntoView({block:'nearest'});
   }
   function chooseMent(i){
     var r = MENT.rows[i];
     if (!r) return;
-    var pos = input.selectionStart;
-    var head = input.value.slice(0, MENT.start);
-    var tail = input.value.slice(pos);
+    var ta = MENT.ta || input;
+    var pos = ta.selectionStart;
+    var head = ta.value.slice(0, MENT.start);
+    var tail = ta.value.slice(pos);
     // 选完补一个空格：不然接着打正文会和引用黏在一起，变成取不到的对象
     var text = r.text + (r.keep || / $/.test(r.text) ? '' : ' ');
-    input.value = head + text + tail;
+    ta.value = head + text + tail;
     var caret = head.length + text.length;
-    input.focus();
-    input.selectionStart = input.selectionEnd = caret;
-    autoGrow();
-    if (r.keep) { updateMent(); return; }
+    ta.focus();
+    ta.selectionStart = ta.selectionEnd = caret;
+    if (ta === input) autoGrow(); else bigTake();
+    if (r.keep) { updateMent(ta); return; }
     closeMent();
   }
-  mentEl.addEventListener('mousedown', function(e){
-    var el = e.target;
-    while (el && el !== mentEl && !el.classList.contains('it')) el = el.parentNode;
-    if (!el || el === mentEl) return;
-    e.preventDefault();   // 别把输入框里的光标抢走
-    chooseMent(parseInt(el.getAttribute('data-i'), 10));
-  });
+  // 菜单上的键：上下选、回车/Tab 落、Esc 收。true 表示这次按键归菜单处理
+  function mentKeys(e){
+    if (!MENT.open) return false;
+    if (e.key === 'ArrowDown') { e.preventDefault(); moveMent(1); return true; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); moveMent(-1); return true; }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      // 一条都没筛出来时菜单没东西可选：收掉菜单，让这次回车照常发送。
+      // 以前这里直接 return，人按回车什么都没发生，看起来就像「@ 引用坏了」。
+      if (MENT.rows.length) {
+        e.preventDefault();
+        chooseMent(MENT.idx);
+        return true;
+      }
+      closeMent();
+      return false;
+    }
+    if (e.key === 'Escape') { e.preventDefault(); closeMent(); return true; }
+    return false;
+  }
+  function bindMentMenu(box){
+    box.addEventListener('mousedown', function(e){
+      var el = e.target;
+      while (el && el !== box && !el.classList.contains('it')) el = el.parentNode;
+      if (!el || el === box) return;
+      e.preventDefault();   // 别把输入框里的光标抢走
+      chooseMent(parseInt(el.getAttribute('data-i'), 10));
+    });
+  }
+  bindMentMenu(mentEl);
+  bindMentMenu(mentBigEl);
+  // 失焦后收菜单，但要放过「在两个输入框之间切换」：小输入框和大屏共用一套菜单状态，
+  // 焦点从小输入框挪到大屏上时立刻收掉，会把刚弹出来的候选清空（表现为菜单一闪就没）
+  function closeMentSoon(){
+    setTimeout(function(){
+      var ae = document.activeElement;
+      if (ae === input || ae === bigTa) return;
+      var box = MENT.menu || mentEl;
+      if (box.contains(ae)) return;
+      closeMent();
+    }, 120);
+  }
   document.addEventListener('mousedown', function(e){
-    if (MENT.open && !mentEl.contains(e.target)) closeMent();
+    var box = MENT.menu || mentEl;
+    if (MENT.open && !box.contains(e.target)) closeMent();
   });
-  input.addEventListener('click', updateMent);
-  input.addEventListener('blur', function(){ setTimeout(closeMent, 120); });
+  input.addEventListener('click', function(){ updateMent(input); });
+  input.addEventListener('blur', closeMentSoon);
 
   input.addEventListener('keydown', function(e){
     // 中文/日文输入法正在选词时，Enter 是「确认候选词」，不是「发送」。
     // 少了这个判断，打一句中文按 Enter 选字，半句话就被发出去了。
     if (e.isComposing || e.keyCode === 229) return;
-    if (MENT.open) {
-      if (e.key === 'ArrowDown') { e.preventDefault(); moveMent(1); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); moveMent(-1); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        // 一条都没筛出来时菜单没东西可选：收掉菜单，让这次回车照常发送。
-        // 以前这里直接 return，人按回车什么都没发生，看起来就像「@ 引用坏了」。
-        if (MENT.rows.length) {
-          e.preventDefault();
-          chooseMent(MENT.idx);
-          return;
-        }
-        closeMent();
-      } else if (e.key === 'Escape') { e.preventDefault(); closeMent(); return; }
-    }
+    if (mentKeys(e)) return;
     if (e.key !== 'Enter') return;
     if (e.shiftKey) {
       // 换行自己插：有的环境 Shift+Enter 默认行为会被输入法或扩展吃掉
