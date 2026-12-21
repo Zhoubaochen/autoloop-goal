@@ -980,12 +980,21 @@ def _public(cfg: dict) -> dict:
 SKILL_FILE = "SKILL.md"
 
 
-def skill_file(name: str, type_: str = "") -> Path | None:
-    """给连接器找它关联的 skill：`<连接器目录>/<skill名>/SKILL.md`。
+def skill_dir() -> str:
+    """用户在「系统参数」里配的 skill 目录（连接器也能挂那里的 skill）。"""
+    try:
+        raw = load_json(home_dir() / "config.json") or {}
+        return str(raw.get("skillDir") or "").strip()
+    except Exception:  # noqa: BLE001 - 配置读坏不该把连接器带崩
+        return ""
 
-    skill 跟着插件目录走，装插件就等于装技能，不用另配目录。名字写错了就返回 None
-    （界面上显示「文件缺失」），不偷偷退回类型名——退回会让人以为在用自己的 skill。
-    type_ 只在没配 skill 名时兜底用。
+
+def skill_file(name: str, type_: str = "") -> Path | None:
+    """给连接器找它关联的 skill：连接器目录 `<插件>/<skill名>/SKILL.md`，再找 skill 目录。
+
+    skill 跟着插件目录走，装插件就等于装技能；用户自己 skill 目录里的也能挂。
+    名字写错了就返回 None（界面上显示「文件缺失」），不偷偷退回类型名——退回会让人
+    以为在用自己的 skill。type_ 只在没配 skill 名时兜底用。
     """
     names = [str(name or "").strip() or str(type_ or "").strip()]
     names = [n for n in names if n]
@@ -996,7 +1005,59 @@ def skill_file(name: str, type_: str = "") -> Path | None:
             path = root / n / SKILL_FILE
             if path.is_file():
                 return path
+    # 用户 skill 目录里的也能挂：候选列表里两种来源都列，不能列了却找不到
+    sd = skill_dir()
+    if sd:
+        for n in names:
+            path = Path(sd).expanduser() / n / SKILL_FILE
+            if path.is_file():
+                return path
     return None
+
+
+def available_skills(extra_dir: str = "") -> list[dict]:
+    """能挂到连接器上的 skill：连接器目录里每个带 SKILL.md 的子目录（外加用户 skill 目录）。
+
+    管理端拿这份清单做候选，省得人去猜名字——名字写错是「文件缺失」最常见的来源。
+    候选和 `skill_file` 的查找范围必须一致，否则列表里能选、存完却报缺文件。
+    """
+    extra_dir = extra_dir or skill_dir()
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def scan(root: Path, source: str) -> None:
+        try:
+            entries = sorted(p for p in root.iterdir() if p.is_dir())
+        except OSError:
+            return
+        for folder in entries:
+            name = folder.name
+            if name.startswith((".", "_")) or name in seen:
+                continue
+            f = folder / SKILL_FILE
+            if not f.is_file():
+                continue
+            seen.add(name)
+            out.append({"name": name, "source": source, "path": str(f),
+                        "desc": _skill_desc(f)})
+
+    for root, src in plugin_dirs():
+        scan(Path(root), src)
+    if extra_dir:
+        scan(Path(extra_dir).expanduser(), "skillDir")
+    return out
+
+
+def _skill_desc(path: Path) -> str:
+    """SKILL.md 的 description（frontmatter 那一行），列表里显示一行就够。"""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    for line in text.splitlines()[:20]:
+        if line.strip().startswith("description:"):
+            return line.split(":", 1)[1].strip().strip("\"'")[:80]
+    return ""
 
 
 def skill_name(cfg: dict) -> str:

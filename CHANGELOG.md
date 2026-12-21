@@ -15,6 +15,11 @@
 - `skills.resolve` 支持从连接器目录取 skill，装插件就等于装手册；`/gitee` 这种点名也能直接用。
 - 管理端连接器列表每行显示 `skill gitee ✓ / ✗ 文件缺失 / 未关联 skill`；「让 Agent 写连接器」
   的提示词加了第 8 条讲 SKILL.md 和环境变量。
+- 新增/编辑连接器的表单里补了「写操作 skill」输入框：候选由 `/api/connectors` 的 `skills` 给出
+  （连接器目录 + skill 目录两种来源，带一句话描述），边输边校验——名字对不上立刻红字提示
+  「保存后 @ 对象只会提示手册缺失」；留空则退回类型默认，类型也没默认就显示「未关联 skill」。
+- 查找范围与候选对齐：`skill_file` 除了连接器目录，也认「系统参数 → Skill 目录」里的 skill，
+  避免出现「列表里能选、保存后却报文件缺失」这种自相矛盾的提示。
 - `connectors/gitee/SKILL.md` 落地（改状态、评论、建 Issue、PR 合并 + 错误对照表），
   `connectors/_template/SKILL.md` 给骨架。
 - 请求超时 12s → 30s：内网 wiki、大仓库的接口十几秒才回是常态，12s 太紧。

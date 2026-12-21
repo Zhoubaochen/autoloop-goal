@@ -302,6 +302,11 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
         </div>
         <label>可引用对象</label>
         <div id="connKinds" class="conn-kinds"></div>
+        <label>写操作 skill</label>
+        <input id="connSkill" list="connSkillList" autocomplete="off"
+               placeholder="留空=用类型默认；都不填就不关联">
+        <datalist id="connSkillList"></datalist>
+        <div class="muted" id="connSkillHint" style="font-size:11.5px"></div>
         <div class="admin-actions" style="margin-top:12px">
           <button class="btn primary" id="connSave">保存并探测</button>
           <button class="btn" id="connReset" style="display:none">取消编辑</button>
@@ -990,6 +995,26 @@ function connTypeFields(typeId) {
   $('connTokenRow').style.display = token.hidden ? 'none' : '';
 }
 
+function connSkillRender(typeId) {
+  // 候选来自连接器目录里带 SKILL.md 的插件（和后端 /api/connectors 的 skills 一致）
+  const list = connCache.skills || [];
+  const box = $('connSkillList');
+  if (box) box.innerHTML = list.map((s) => '<option value="' + esc(s.name) + '">'
+    + esc(s.name + (s.desc ? ' · ' + s.desc : '') + '（' + (s.source === 'skillDir' ? 'skill 目录' : '连接器目录') + '）')
+    + '</option>').join('');
+  const t = connCache.types.find((x) => x.id === typeId) || {};
+  const typed = ($('connSkill').value || '').trim();
+  const hit = list.find((s) => s.name === typed);
+  const def = t.skill || '';
+  const parts = [];
+  if (def) parts.push('类型默认：' + def + (list.some((s) => s.name === def) ? '（有手册）' : '（手册缺失）'));
+  else parts.push('这个类型没有默认 skill');
+  if (typed) {
+    parts.push(hit ? '✓ ' + hit.name + ' 已找到' : '✗ 没有叫 ' + typed + ' 的 SKILL.md，保存后 @ 对象只会提示手册缺失');
+  }
+  $('connSkillHint').textContent = parts.join(' · ');
+}
+
 function connKindsRender(typeId, picked) {
   const box = $('connKinds');
   const t = connCache.types.find((x) => x.id === typeId);
@@ -1001,6 +1026,7 @@ function connKindsRender(typeId, picked) {
         + ((!picked || picked.indexOf(k.id) >= 0) ? ' checked' : '') + '>' + esc(k.label) + '</label>').join('');
   // 令牌怎么申请、要什么权限，跟着类型走：别让人为了跑通随手给全权限
   if (t && t.tokenHint) $('connHint').textContent = t.tokenHint;
+  connSkillRender(typeId);
 }
 
 function connFormReset() {
@@ -1008,7 +1034,7 @@ function connFormReset() {
   $('connFormTitle').textContent = '新增连接器';
   $('connSave').textContent = '保存并探测';
   $('connReset').style.display = 'none';
-  ['connName', 'connRepo', 'connUser', 'connToken'].forEach((id) => { $(id).value = ''; });
+  ['connName', 'connRepo', 'connUser', 'connToken', 'connSkill'].forEach((id) => { $(id).value = ''; });
   $('connHint').textContent = '';
   const t = connCache.types[0];
   $('connType').value = t ? t.id : '';
@@ -1027,6 +1053,7 @@ function connFormEdit(c) {
   $('connRepo').value = c.defaultRepo || '';
   $('connUser').value = c.user || '';
   $('connToken').value = '';
+  $('connSkill').value = c.skill || '';
   $('connHint').textContent = '';
   connKindsRender(c.type || '', c.kinds || []);
 }
@@ -1289,6 +1316,7 @@ async function loadConnectors() {
     const d = await connApi('/api/connectors');
     connCache.list = d.connectors || [];
     connCache.types = d.types || [];
+    connCache.skills = d.skills || [];
     const sel = $('connType');
     sel.innerHTML = connCache.types.map((t) => '<option value="' + t.id + '">' + esc(t.label) + '</option>').join('');
     // 令牌提示：只说要什么权限，别让人图省事给全权限
@@ -1434,6 +1462,8 @@ $('connType').onchange = () => {
   connKindsRender($('connType').value, null);
 };
 $('connReset').onclick = () => connFormReset();
+// 边打边判：名字对不对、有没有那份 SKILL.md，当场说清楚
+$('connSkill').oninput = () => connSkillRender($('connType').value);
 $('connSave').onclick = async () => {
   const kinds = Array.from($('connKinds').querySelectorAll('input:checked')).map((i) => i.value);
   const body = {
@@ -1448,6 +1478,7 @@ $('connSave').onclick = async () => {
   if (token) body.token = token;
   if (!body.name) { $('connHint').textContent = '先给个名字'; return; }
   $('connHint').textContent = '保存中…';
+  body.skill = $('connSkill').value.trim();
   try {
     const d = connEditId
       ? await connApi('/api/connectors/' + encodeURIComponent(connEditId), 'PATCH', body)

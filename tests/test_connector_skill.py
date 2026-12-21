@@ -110,3 +110,22 @@ def test_cli_skill_reports_missing_skill(home, capsys):
     _mk(home, "gitee2", skill="my-wiki")
     assert cli.main(["connector", "skill", "gitee2"]) == 1
     assert "没找到" in capsys.readouterr().err
+
+
+def test_skill_can_live_in_user_skill_dir(home):
+    # 候选列表里会列出 skill 目录里的 skill，查找范围必须一致：
+    # 否则表单能选、保存后行上却显示「文件缺失」，等于骗人
+    sd = home / "skills"
+    (sd / "wiki-ops").mkdir(parents=True)
+    (sd / "wiki-ops" / "SKILL.md").write_text("---\nname: wiki-ops\ndescription: 改 wiki\n---\n正文\n",
+                                              encoding="utf-8")
+    (home / "config.json").write_text('{"skillDir": "%s"}' % str(sd).replace("\\", "\\\\"), encoding="utf-8")
+    _mk(home, "wiki", typ="confluence", skill="wiki-ops")
+    pub = C.get_connector("wiki")
+    assert pub["skill"] == "wiki-ops"
+    assert Path(pub["skillFile"]).is_file()
+    names = [s["name"] for s in C.available_skills()]
+    assert "wiki-ops" in names
+    # 名字打错仍然老实报缺失，不能因为 skill 目录里有一堆东西就蒙对
+    _mk(home, "wiki2", typ="confluence", skill="wiki-opss")
+    assert C.get_connector("wiki2")["skillFile"] == ""

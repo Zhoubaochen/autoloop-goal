@@ -1296,10 +1296,17 @@ def create_app(source) -> Flask:
         types = [{"id": tid, "label": meta["label"], "baseUrl": meta["baseUrl"],
                   "auth": meta["auth"], "kinds": meta["kinds"],
                   "tokenHint": meta.get("tokenHint", ""),
+                  "skill": meta.get("skill", ""),
                   "fields": meta.get("fields") or {}}
                  for tid, meta in conn.TYPES.items()]
         report = conn.plugin_report()
+        try:
+            from autoloop.config import Config
+            skill_dir = str(getattr(Config.load(home_dir() / "config.json"), "skill_dir", "") or "")
+        except Exception:  # noqa: BLE001 - 配置读坏不该让连接器页打不开
+            skill_dir = ""
         return jsonify({"ok": True, "connectors": conn.list_connectors(), "types": types,
+                        "skills": conn.available_skills(skill_dir),
                         "cache": conn.cache_stats(),
                         "pluginDirs": report["dirs"],
                         "plugins": report["plugins"],
