@@ -27,11 +27,15 @@ def _svc(tmp_path, output: dict):
     return svc
 
 
-def test_chain_keeps_safe_steps_and_caps_at_two():
+def test_chain_keeps_safe_steps_and_caps_at_four():
     plan = {"action": "create", "title": "x",
-            "then": [{"action": "run"}, {"action": "pause"}, {"action": "cancel"}]}
+            "then": [{"action": "run"}, {"action": "pause"}, {"action": "cancel"},
+                     {"action": "rewind"}, {"action": "approve"}]}
     steps = A._chain_steps(plan)
-    assert [s["action"] for s in steps] == ["run", "pause"], "链条最多两步，多的丢掉"
+    assert [s["action"] for s in steps] == ["run", "pause", "cancel", "rewind"], \
+        "链条最多四步，多的丢掉"
+    assert "task" not in [s["action"] for s in A._chain_steps(
+        {"then": [{"action": "task"}]})], "task 不进链：那是整件事，交给 handle 单独跑"
 
 
 def test_chain_drops_irreversible_and_unknown():
