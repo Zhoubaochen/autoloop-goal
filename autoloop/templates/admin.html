@@ -69,6 +69,20 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
 .conn-plugins .btn{flex:0 0 auto;white-space:nowrap}
 .conn-plugin-err{margin-top:6px;font-size:11.5px;color:#b91c1c;line-height:1.7}
 .conn-plugin-err b{font-weight:600;margin-right:6px;color:#7f1d1d}
+.conn-plugin-warn{margin-top:4px;font-size:11.5px;color:#b45309;line-height:1.7}
+.conn-plugin-row{padding:6px 0;border-bottom:1px solid #f1f5f9;font-size:11.5px;line-height:1.7}
+.conn-plugin-row:last-child{border-bottom:0}
+.conn-plugin-row .muted{font-size:11.5px;color:#94a3b8;word-break:break-all}
+.conn-plugin-head{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+.conn-plugin-head b{font-weight:600;color:#334155;font-size:11.5px}
+.conn-act{margin-left:auto;display:flex;gap:10px;flex:0 0 auto}
+.conn-tag{font-size:11px;color:#64748b;background:#f1f5f9;border-radius:4px;padding:0 5px;white-space:nowrap}
+.conn-tag.ok{color:#166534;background:#f0fdf4}
+.conn-tag.warn{color:#b45309;background:#fffbeb}
+.conn-tag.bad{color:#b91c1c;background:#fef2f2}
+.conn-tag.off{color:#475569;background:#e2e8f0}
+.linkbtn{border:0;background:none;padding:0;font-size:11.5px;color:#2563eb;cursor:pointer;white-space:nowrap}
+.linkbtn:hover{text-decoration:underline}
 .conn-import{margin-top:14px;padding-top:12px;border-top:1px solid #eef2f7}
 .conn-import-head{font-size:12px;font-weight:600;color:#334155;margin-bottom:8px}
 .conn-import-head .muted{font-weight:400;margin-left:6px;font-size:11.5px;color:#94a3b8}
@@ -237,8 +251,10 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
         <div class="conn-plugins" id="connPlugins">
           <span class="muted" id="connPluginTxt">连接器代码目录：—</span>
           <button class="btn sm" id="connPluginReload">重新加载连接器</button>
+          <button class="btn sm" id="connPluginDoctor">自检</button>
         </div>
         <div class="conn-plugin-list" id="connPluginList"></div>
+        <div class="conn-plugin-list" id="connDoctorOut"></div>
         <div class="conn-import" id="connImport">
           <div class="conn-import-head">添加连接器代码 <span class="muted">zip 包或本机目录，装进用户插件目录后立即可用</span></div>
           <div class="conn-import-row">
@@ -395,7 +411,7 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
     </div>
     <div id="restoreBanner" class="admin-hint" hidden></div>
     <ul class="admin-list" id="backups"><li class="empty">正在读取…</li></ul>
-    <p class="admin-hint">{{ 'A backup contains config, rules, the database (including the latest data in WAL), the token table, goals and factory data. It does not include .venv or factory work copies. Restoring backs up the current state first and takes effect after the service restarts.' if ui_lang == 'en' else '备份含 config、rules、数据库（含 WAL 里的最新数据）、令牌表、目标与软件工厂数据；不含 .venv 和工厂工作副本。恢复会先自动备份当前状态，重启服务后生效。' }}</p>
+    <p class="admin-hint">{{ 'A backup contains config, rules, both databases (goal/task data plus chat history, including the latest WAL data), the token table, goals and factory data, connector instances and connector plugin code. It does not include .venv or factory work copies. Restoring backs up the current state first and takes effect after the service restarts.' if ui_lang == 'en' else '备份含 config、rules、两个数据库（目标/工单数据 + 聊天记录，含 WAL 里的最新数据）、令牌表、目标与软件工厂数据、连接器实例配置与自己写的连接器代码；不含 .venv 和工厂工作副本。恢复会先自动备份当前状态，重启服务后生效。' }}</p>
   </section>
 </main>
 </div>
@@ -870,6 +886,9 @@ function renderBackups(list, pending) {
     if (b.size) bits.push((b.size / 1024).toFixed(0) + ' KB');
     if (b.files) bits.push(b.files + T(' 个文件', ' files'));
     if (b.has_db) bits.push(T('含数据库', 'with DB'));
+    if (b.has_chat) bits.push(T('含聊天记录', 'with chats'));
+    if (b.has_connectors) bits.push(T('含连接器配置', 'with connectors'));
+    if (b.has_plugins) bits.push(T('含连接器代码', 'with connector code'));
     if (b.has_factory) bits.push(T('含工厂数据', 'with factory data'));
     if (b.error) bits.push(T('读不出清单：', 'Cannot read manifest: ') + b.error);
     return '<li><span>' + esc(b.name) + '</span><small>' + esc(bits.join(' · '))
@@ -1102,7 +1121,7 @@ function connRowsRender() {
 }
 
 // 连接器代码目录：内置一份随程序走，自己的放用户目录，改完点「重新加载连接器」就生效
-function connPluginRender(dirs, installDir) {
+function connPluginRender(dirs, installDir, plugins, disabled, core) {
   const builtin = dirs.filter((d) => d.source === 'builtin').map((d) => d.dir);
   const user = dirs.filter((d) => d.source === 'user');
   const extra = user.filter((d) => d.exists).map((d) => d.dir);
@@ -1110,8 +1129,96 @@ function connPluginRender(dirs, installDir) {
   if (extra.length) parts.push('自定义：' + extra.join('、'));
   parts.push('内置：' + builtin.join('、'));
   $('connPluginTxt').textContent = '连接器代码目录 · ' + parts.join('｜');
-  $('connPluginList').innerHTML = '';
+  connPluginRows(plugins || [], disabled || [], core || '');
   connImport.render(installDir || (user[0] && user[0].dir) || '');
+}
+
+// 每个插件一行：版本、来源、几个连接器在用；用户自己的能给停用/删除
+function connPluginRows(plugins, disabled, core) {
+  const rows = plugins.map((p) => {
+    const state = p.error ? 'bad' : (p.warn ? 'warn' : 'ok');
+    const tag = p.error ? '加载失败' : (p.warn ? '提示' : '已加载');
+    const meta = [
+      p.version ? 'v' + esc(p.version) : (p.source === 'builtin' ? '随程序' : '无版本'),
+      p.needs ? '需要 ≥ ' + esc(p.needs) : '',
+      p.source === 'builtin' ? '内置' : '自装',
+      p.instances ? p.instances + ' 个连接器在用' : '暂无连接器'
+    ].filter(Boolean).join(' · ');
+    const acts = p.detachable
+      ? '<span class="conn-act">'
+        + '<button class="linkbtn" data-act="disable" data-type="' + esc(p.type) + '">停用</button>'
+        + '<button class="linkbtn" data-act="remove" data-type="' + esc(p.type) + '">删除</button>'
+        + '</span>'
+      : '';
+    const msg = p.error ? '<div class="conn-plugin-err">' + esc(p.error) + '</div>'
+      : (p.warn ? '<div class="conn-plugin-warn">' + esc(p.warn) + '</div>' : '');
+    return '<div class="conn-plugin-row ' + state + '">'
+      + '<div class="conn-plugin-head"><b>' + esc(p.type) + '</b>'
+      + ' <span class="muted">' + esc(p.label || '') + '</span>'
+      + ' <span class="conn-tag ' + state + '">' + tag + '</span>' + acts + '</div>'
+      + '<div class="muted">' + meta + '</div>' + msg + '</div>';
+  });
+  for (const d of disabled) {
+    rows.push('<div class="conn-plugin-row disabled">'
+      + '<div class="conn-plugin-head"><b>' + esc(d.type) + '</b>'
+      + ' <span class="conn-tag off">已停用</span>'
+      + '<span class="conn-act"><button class="linkbtn" data-act="enable" data-type="'
+      + esc(d.type) + '">启用</button></span></div>'
+      + '<div class="muted">' + esc(d.dir) + '</div></div>');
+  }
+  $('connPluginList').innerHTML = rows.join('')
+    || '<div class="muted">还没有插件</div>';
+  $('connPluginList').querySelectorAll('button[data-act]').forEach((b) => {
+    b.onclick = () => connPluginAct(b.dataset.act, b.dataset.type);
+  });
+}
+
+async function connPluginAct(act, type) {
+  const names = {disable: '停用', enable: '启用', remove: '删除'};
+  if (act === 'remove' && !confirm('删除 ' + type + ' 的代码目录？删了就没了，得重新导入。')) return;
+  const url = '/api/connector-plugins/' + encodeURIComponent(type)
+    + (act === 'remove' ? '' : '/' + act);
+  try {
+    await connApi(url, act === 'remove' ? 'DELETE' : 'POST', {});
+    await loadConnectors();
+  } catch (e) {
+    alert(names[act] + '失败：' + e.message);
+  }
+}
+
+// 自检：插件契约、版本、实例能不能用，一次全看
+async function connDoctorRun(btn) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '自检中…';
+  try {
+    const d = await connApi('/api/connector-plugins/doctor');
+    const bad = (d.plugins || []).filter((p) => p.issues && p.issues.length);
+    const badC = (d.connectors || []).filter((c) => c.issues && c.issues.length);
+    const line = (cls, text) => '<div class="' + cls + '">' + text + '</div>';
+    const out = [];
+    out.push(line(d.ok ? 'conn-import-ok' : 'conn-plugin-warn',
+      d.ok ? '自检通过：' + (d.plugins || []).length + ' 个插件、'
+        + (d.connectors || []).length + ' 个连接器都没问题'
+        : '自检发现 ' + (bad.length + badC.length) + ' 处要处理'));
+    for (const p of bad) {
+      out.push(line('conn-plugin-warn', '<b>' + esc(p.type) + '</b>'
+        + p.issues.map((x) => '<div>' + esc(x) + '</div>').join('')));
+    }
+    for (const c of badC) {
+      out.push(line('conn-plugin-warn', '<b>' + esc(c.id) + '</b>（' + esc(c.type) + '）'
+        + c.issues.map((x) => '<div>' + esc(x) + '</div>').join('')));
+    }
+    $('connDoctorOut').innerHTML = out.join('');
+    btn.textContent = d.ok ? '自检通过' : (bad.length + badC.length) + ' 处要处理';
+    await loadConnectors();
+  } catch (e) {
+    $('connDoctorOut').innerHTML = '<div class="conn-import-bad">自检失败：'
+      + esc(e.message) + '</div>';
+    btn.textContent = old;
+  } finally {
+    setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 1800);
+  }
 }
 
 // 装新连接器代码：zip 上传 / 本机目录拷贝，装完自动重新加载
@@ -1179,7 +1286,8 @@ async function loadConnectors() {
     const ca = d.cache || {};
     $('connCacheTxt').textContent = '缓存：' + (ca.size || 0) + ' 条 / 上限 ' + (ca.max || 0)
       + ' · 有效期 ' + Math.round(ca.ttl || 0) + ' 秒';
-    connPluginRender(d.pluginDirs || [], d.installDir || '');
+    connPluginRender(d.pluginDirs || [], d.installDir || '',
+      d.plugins || [], d.disabled || [], d.core || '');
     if (!connEditId) connFormReset();
     connRowsRender();
   } catch (e) {
@@ -1213,13 +1321,6 @@ $('connPluginReload').onclick = async () => {
     const user = dirs.filter((x) => x.source === 'user' && x.exists).map((x) => x.dir);
     b.textContent = '已加载 ' + (d.plugins || []).filter((p) => !p.error).length + ' 个类型'
       + (bad.length ? ' · ' + bad.length + ' 个失败' : '');
-    if (bad.length) {
-      $('connPluginList').innerHTML = '<div class="conn-plugin-err">'
-        + bad.map((p) => '<div><b>' + esc(p.type) + '</b> <span>' + esc(p.error) + '</span></div>').join('')
-        + '</div>';
-    } else {
-      $('connPluginList').innerHTML = '';
-    }
     await loadConnectors();
     setTimeout(() => { b.textContent = '重新加载连接器'; b.disabled = false; }, 1600);
     if (bad.length) alert('有 ' + bad.length + ' 个连接器插件加载失败，看列表下面的报错');
@@ -1229,6 +1330,8 @@ $('connPluginReload').onclick = async () => {
     alert('重新加载失败：' + e.message);
   }
 };
+
+$('connPluginDoctor').onclick = () => connDoctorRun($('connPluginDoctor'));
 
 async function connImportPost(url, body, json) {
   $('connImportResult').innerHTML = '<div class="muted">正在导入…</div>';

@@ -47,9 +47,13 @@ from collections.abc import Mapping
 from concurrent import futures
 from pathlib import Path
 
+from . import __version__ as CORE_VERSION
 from .config import home_dir, load_json
 
 TIMEOUT = 12.0
+RETRIES = 2               # 429/5xx 与瞬时网络错误最多再试两次
+RETRY_STATUS = (429, 500, 502, 503, 504)
+RETRY_MAX_WAIT = 5.0      # Retry-After 再大也不等这么久，界面不能卡死
 
 # 随程序发布的连接器目录（升级时会整体覆盖，别往里放自己的连接器）
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "connectors"
@@ -160,29 +164,57 @@ def _http_post(url: str, payload: dict, headers: dict | None = None) -> tuple[ob
     return _send(req)
 
 
-def _send(req: urllib.request.Request) -> tuple[object, dict]:
+def _retry_delay(attempt: int, retry_after: str = "") -> float:
+    """先看服务端让等多久（Retry-After），没给就指数退避：0.4s、0.8s。"""
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
-            data = json.loads(body) if body.strip() else None
-            return data, dict(resp.headers or {})
-    except urllib.error.HTTPError as exc:
-        detail = ""
+        wait = float(str(retry_after).strip())
+    except (TypeError, ValueError):
+        wait = 0.0
+    if wait <= 0:
+        wait = 0.4 * (2 ** attempt)
+    return min(wait, RETRY_MAX_WAIT)
+
+
+def _send(req: urllib.request.Request) -> tuple[object, dict]:
+    """发请求；限流和 5xx 自动退避重试，别让人手动再点一次。"""
+    attempt = 0
+    while True:
         try:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-        except Exception:  # noqa: BLE001
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+                data = json.loads(body) if body.strip() else None
+                return data, dict(resp.headers or {})
+        except urllib.error.HTTPError as exc:
             detail = ""
-        if exc.code in (401, 403):
-            raise ConnectorError("connector_auth", f"认证失败（HTTP {exc.code}）",
-                                 "换一个令牌，或确认这个令牌有读权限", 401) from exc
-        if exc.code == 404:
-            raise ConnectorError("connector_not_found", "对象或地址不存在（HTTP 404）",
-                                 "检查地址、仓库名、编号", 404) from exc
-        raise ConnectorError("connector_http", f"HTTP {exc.code}：{detail}",
-                             "看一眼地址对不对，再试一次", 502) from exc
-    except (urllib.error.URLError, socket.timeout, TimeoutError, OSError) as exc:
-        raise ConnectorError("connector_unreachable", f"连不上：{type(exc).__name__}",
-                             "检查网络或代理，再点一次", 502) from exc
+            try:
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+            except Exception:  # noqa: BLE001
+                detail = ""
+            if exc.code in RETRY_STATUS and attempt < RETRIES:
+                time.sleep(_retry_delay(attempt, exc.headers.get("Retry-After", "")
+                                        if exc.headers else ""))
+                attempt += 1
+                continue
+            if exc.code in (401, 403):
+                raise ConnectorError("connector_auth", f"认证失败（HTTP {exc.code}）",
+                                     "换一个令牌，或确认这个令牌有读权限", 401) from exc
+            if exc.code == 404:
+                raise ConnectorError("connector_not_found", "对象或地址不存在（HTTP 404）",
+                                     "检查地址、仓库名、编号", 404) from exc
+            if exc.code == 429:
+                raise ConnectorError("connector_rate_limited",
+                                     "对方接口限流了（HTTP 429）",
+                                     "等一会儿再试，或换个令牌/接口地址", 429) from exc
+            raise ConnectorError("connector_http", f"HTTP {exc.code}：{detail}",
+                                 "看一眼地址对不对，再试一次", 502) from exc
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError) as exc:
+            # 超时/断连重试一次就够：再试还是不通，说明是网络或地址的问题
+            if attempt < 1:
+                attempt += 1
+                time.sleep(_retry_delay(attempt - 1))
+                continue
+            raise ConnectorError("connector_unreachable", f"连不上：{type(exc).__name__}",
+                                 "检查网络或代理，再点一次", 502) from exc
 
 
 # ---------------------------------------------------------------- 插件：加载
@@ -256,17 +288,27 @@ class Plugin:
     """一个连接器类型：目录名就是 type，connector.py 就是全部实现。"""
 
     def __init__(self, type_: str, path: Path, source: str = "builtin",
-                 module=None, meta: dict | None = None, error: str = ""):
+                 module=None, meta: dict | None = None, error: str = "",
+                 warn: str = ""):
         self.type = type_
         self.path = path
         self.source = source          # builtin / user
         self.module = module
         self.meta = dict(meta or {})
         self.error = error
+        self.warn = warn              # 能加载但不合规范/版本对不上，界面黄字提示
 
     @property
     def label(self) -> str:
         return str(self.meta.get("label") or self.type)
+
+    @property
+    def version(self) -> str:
+        return str(self.meta.get("version") or "")
+
+    @property
+    def needs(self) -> str:
+        return str(self.meta.get("needs") or "")
 
     @property
     def ok(self) -> bool:
@@ -280,7 +322,9 @@ class Plugin:
         return {"type": self.type, "label": self.label, "source": self.source,
                 "dir": str(self.path.parent if self.path.name == "connector.py" else self.path),
                 "kinds": meta.get("kinds", []), "auth": meta.get("auth", ""),
-                "error": self.error}
+                "version": self.version, "needs": self.needs,
+                "error": self.error, "warn": self.warn,
+                "detachable": self.source == "user"}
 
     # —— 插件接口的四个动作，缺哪个就报哪个不支持
     def probe(self, ctx: PluginCtx) -> list[dict]:
@@ -371,6 +415,25 @@ def _signature(roots: list[tuple[Path, str]]) -> tuple:
     return tuple(sig)
 
 
+def _ver_tuple(text: str) -> tuple:
+    """"0.22.59" → (0, 22, 59)；不合法就当 0，别让版本号把插件加载挡了。"""
+    nums = re.findall(r"\d+", str(text or ""))
+    return tuple(int(x) for x in nums[:4]) or (0,)
+
+
+def version_problem(version: str, needs: str = "") -> str:
+    """插件要求的最低主程序版本对不上时返回一句人话，没问题返回空串。
+
+    `version` 是插件自己的版本号，只用来显示和对账：插件可以自己从 1.0.0 起步，
+    跟主程序的 0.22.x 不是一套编号，拿来做大小比较只会误报。要卡的是 `needs`。
+    而且只提示不拦：插件坏了有 error 兜，版本不合最多行为不达预期，
+    拦下来反而让人以为插件不能用。
+    """
+    if needs and _ver_tuple(CORE_VERSION) < _ver_tuple(needs):
+        return f"插件要求主程序 ≥ {needs}，当前是 {CORE_VERSION}，可能有功能不生效"
+    return ""
+
+
 def _normalize_meta(type_: str, raw: dict) -> dict:
     meta = dict(raw or {})
     meta["type"] = type_
@@ -379,6 +442,8 @@ def _normalize_meta(type_: str, raw: dict) -> dict:
     meta["host"] = str(meta.get("host") or "")
     meta["auth"] = str(meta.get("auth") or "token")
     meta["tokenHint"] = str(meta.get("tokenHint") or "")
+    meta["version"] = str(meta.get("version") or "")
+    meta["needs"] = str(meta.get("needs") or "")
     kinds = [k for k in (meta.get("kinds") or []) if isinstance(k, dict) and k.get("id")]
     meta["kinds"] = [{"id": str(k["id"]), "label": str(k.get("label") or k["id"])}
                      for k in kinds]
@@ -435,7 +500,9 @@ def load_plugins(force: bool = False) -> dict[str, Plugin]:
                     meta = _normalize_meta(type_, getattr(module, "TYPE", {}) or {})
                     if not callable(getattr(module, "probe", None)):
                         raise ValueError("缺 probe(ctx) 函数")
-                    found[type_] = Plugin(type_, entry, source, module, meta)
+                    found[type_] = Plugin(type_, entry, source, module, meta,
+                                          warn=version_problem(meta["version"],
+                                                               meta["needs"]))
                 except Exception as exc:  # noqa: BLE001 - 一个坏插件不影响别的
                     found[type_] = Plugin(type_, entry, source, None, {},
                                           f"{type(exc).__name__}: {exc}"[:300])
@@ -461,8 +528,19 @@ def plugin_report() -> dict:
     rows = []
     for root, source in plugin_dirs():
         rows.append({"dir": str(root), "source": source, "exists": root.is_dir()})
-    return {"dirs": rows, "plugins": [p.as_dict() for p in load_plugins().values()],
-            "errors": list(_DIR_ERRORS), "installDir": str(install_dir())}
+    loaded = load_plugins()
+    out_plugins = [p.as_dict() for p in loaded.values()]
+    for row in out_plugins:
+        row["instances"] = 0       # 哪些连接器在用这个类型，删之前好判断
+    counts: dict[str, int] = {}
+    for cfg in list_connectors():
+        counts[str(cfg.get("type") or "")] = counts.get(str(cfg.get("type") or ""), 0) + 1
+    for row in out_plugins:
+        row["instances"] = counts.get(row["type"], 0)
+    return {"dirs": rows, "plugins": out_plugins,
+            "disabled": disabled_plugins(),
+            "errors": list(_DIR_ERRORS), "installDir": str(install_dir()),
+            "core": CORE_VERSION}
 
 
 def plugin_for(cfg: dict) -> Plugin:
@@ -629,6 +707,159 @@ def installed_report(result: dict) -> dict:
     result["plugins"] = _loaded_state(types)
     result["installDir"] = str(install_dir())
     return result
+
+
+# ---------------------------------------------------------------- 插件：停用 / 删除
+#
+# 只动用户目录里的插件；内置的随程序走（升级会覆盖），删了也没意义。
+# 停用 = 目录改名挪进 <目录>/_disabled/（加载器跳过 _ 开头的目录），
+# 所以停用不会丢代码，想恢复再挪回来。
+
+DISABLED_DIRNAME = "_disabled"
+
+
+def _plugin_dir(type_: str) -> tuple[Path, str]:
+    """找这个类型的插件目录和来源；找不到就报错，不是内置就只认用户目录。"""
+    plugin = load_plugins().get(type_)
+    if plugin is None:
+        raise ConnectorError("connector_type_unknown", f"没有连接器类型 {type_}",
+                             "点「重新加载连接器」看看插件还在不在", 404)
+    if plugin.source != "user":
+        raise ConnectorError(
+            "connector_plugin_builtin",
+            f"{type_} 是随程序发布的连接器，不能停用或删除",
+            "要改造它就在用户插件目录放一个同名目录覆盖，内置的随升级更新",
+            400)
+    return plugin.path.parent, plugin.source
+
+
+def _disabled_root(plugin_dir: Path) -> Path:
+    """插件目录 → 它所在的停用目录（<root>/_disabled）。"""
+    return plugin_dir.parent / DISABLED_DIRNAME
+
+
+def set_plugin_enabled(type_: str, enabled: bool) -> dict:
+    """停用/启用用户插件：目录在 <root>/<type> 和 <root>/_disabled/<type> 之间挪。"""
+    import shutil
+
+    if enabled:
+        # 启用时插件不在已加载列表里，只能按目录找
+        for root, source in plugin_dirs():
+            if source != "user":
+                continue
+            parked = root / DISABLED_DIRNAME / type_
+            if parked.is_dir():
+                target = root / type_
+                if target.exists():
+                    raise ConnectorError("connector_plugin_conflict",
+                                         f"{root} 里已经有一份 {type_}",
+                                         "先删掉其中一份再启用")
+                shutil.move(str(parked), str(target))
+                reload_plugins()
+                return {"type": type_, "enabled": True, "dir": str(target)}
+        raise ConnectorError("connector_plugin_missing", f"没找到停用的 {type_}",
+                             "看「已停用」列表里是不是已经没有它了", 404)
+    folder, _ = _plugin_dir(type_)
+    parked = _disabled_root(folder) / type_
+    parked.parent.mkdir(parents=True, exist_ok=True)
+    if parked.exists():
+        shutil.rmtree(parked, ignore_errors=True)
+    shutil.move(str(folder), str(parked))
+    reload_plugins()
+    clear_cache(type_)
+    return {"type": type_, "enabled": False, "dir": str(parked)}
+
+
+def remove_plugin(type_: str) -> dict:
+    """删掉用户插件的代码目录。内置的不让删，用停用/覆盖代替。"""
+    import shutil
+
+    folder, _ = _plugin_dir(type_)
+    shutil.rmtree(folder, ignore_errors=True)
+    clear_cache(type_)
+    reload_plugins()
+    return {"type": type_, "removed": True, "dir": str(folder)}
+
+
+def disabled_plugins() -> list[dict]:
+    """已停用的插件（代码还在 _disabled 里，随时能启用）。"""
+    out = []
+    for root, source in plugin_dirs():
+        if source != "user":
+            continue
+        base = root / DISABLED_DIRNAME
+        if not base.is_dir():
+            continue
+        for child in sorted(base.iterdir()):
+            if child.is_dir() and (child / PLUGIN_ENTRY).is_file():
+                out.append({"type": child.name, "dir": str(child), "root": str(root)})
+    return out
+
+
+# ---------------------------------------------------------------- 插件：自检
+#
+# 装完插件最怕「以为装上了其实半残」：少了 detail、TYPE 写错、URL 没协议、
+# 实例指向不存在的类型。doctor 把这些一次说清，CLI 和界面对同一份结果。
+
+REQUIRED_FN = ("probe", "search", "resolve", "detail")
+
+
+def _check_plugin(plugin: Plugin) -> list[str]:
+    issues: list[str] = []
+    if plugin.error:
+        return [f"加载失败：{plugin.error}"]
+    if plugin.source == "user" and not plugin.version:
+        # 内置的跟着程序走，版本就是程序版本，不用自己声明；自己写的要能对版本
+        issues.append("TYPE 里没写 version，出问题时不好对版本")
+    if plugin.warn:
+        issues.append(plugin.warn)
+    missing = [name for name in REQUIRED_FN if not callable(plugin.fn(name))]
+    if missing:
+        issues.append("没实现：" + "、".join(missing) + "（用到时才报不支持）")
+    base = str(plugin.meta.get("baseUrl") or "")
+    if plugin.meta.get("host") and base and not re.match(r"^https?://", base, re.I):
+        issues.append("TYPE.baseUrl 没带 http/https，用户填短域名时会走默认协议，可能连错")
+    if not plugin.meta.get("tokenHint") and plugin.meta.get("auth") not in ("none", ""):
+        issues.append("没写 tokenHint，用户不知道该给什么权限的令牌")
+    return issues
+
+
+def doctor() -> dict:
+    """连接器总自检：插件是否合规 + 实例是否能解析到可用插件。"""
+    plugins = reload_plugins()
+    rows = []
+    for plugin in plugins.values():
+        rows.append({"type": plugin.type, "label": plugin.label,
+                     "source": plugin.source, "version": plugin.version,
+                     "needs": plugin.needs, "ok": plugin.ok,
+                     "error": plugin.error, "warn": plugin.warn,
+                     "dir": str(plugin.path.parent), "issues": _check_plugin(plugin)})
+    instances = []
+    for cfg in list_connectors():
+        typ = str(cfg.get("type") or "")
+        plugin = plugins.get(typ)
+        issues = []
+        if plugin is None:
+            issues.append(f"类型 {typ} 的插件没加载到，这个连接器用不了")
+        elif not plugin.ok:
+            issues.append(f"类型 {typ} 的插件加载失败")
+        if not cfg.get("hasSecret") and str(cfg.get("auth") or "token") != "none":
+            issues.append("没配口令，探测会 401")
+        if not str(cfg.get("baseUrl") or "").strip():
+            issues.append("没填接口地址")
+        if not cfg.get("enabled", True):
+            issues.append("已停用，@ 菜单里不会出现")
+        instances.append({"id": cfg.get("id"), "name": cfg.get("name"),
+                          "type": typ, "issues": issues})
+    bad_plugins = [r for r in rows if r["issues"]]
+    bad_instances = [i for i in instances if i["issues"]]
+    return {"core": CORE_VERSION,
+            "ok": not bad_plugins and not bad_instances,
+            "plugins": rows, "connectors": instances,
+            "disabled": disabled_plugins(),
+            "dirs": [{"dir": str(p), "source": s, "exists": p.is_dir()}
+                     for p, s in plugin_dirs()],
+            "installDir": str(install_dir())}
 
 
 class _TypesView(Mapping):

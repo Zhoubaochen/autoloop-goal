@@ -612,8 +612,8 @@ def build_parser() -> argparse.ArgumentParser:
     ag.add_argument("action", choices=["list", "doctor"])
     ag.add_argument("name", nargs="?", default="")
     sub.add_parser("templates", help="列出目标验收模板")
-    cn = sub.add_parser("connector", help="连接器：看对象正文")
-    cn.add_argument("action", choices=["list", "get"])
+    cn = sub.add_parser("connector", help="连接器：看对象正文、自检插件")
+    cn.add_argument("action", choices=["list", "get", "doctor", "plugins"])
     cn.add_argument("ref", nargs="?", default="", help="引用，例如 @gitee:i:IL4HO7")
     cn.add_argument("--comments", action="store_true", help="连评论一起取")
     cn.add_argument("--json", action="store_true", help="输出 JSON")
@@ -649,6 +649,49 @@ def main(argv=None) -> int:
     if args.cmd == "connector":
         from . import connectors as _conn
         try:
+            if args.action == "doctor":
+                d = _conn.doctor()
+                if args.json:
+                    print(json.dumps(d, ensure_ascii=False, indent=2))
+                    return 0
+                print(f"主程序 {d['core']}")
+                for row in d["dirs"]:
+                    print(f"  目录 {row['dir']}  ({row['source']}{'' if row['exists'] else '，不存在'})")
+                print(f"插件 {len(d['plugins'])} 个：")
+                for p in d["plugins"]:
+                    flag = "ok" if p["ok"] and not p["issues"] else ("坏" if not p["ok"] else "提示")
+                    ver = ("v" + p["version"]) if p["version"] else (
+                        "随程序" if p["source"] == "builtin" else "无版本")
+                    print(f"  [{flag}] {p['type']:<10} {p['label']}  {ver}  ({p['source']})")
+                    for issue in p["issues"]:
+                        print(f"        - {issue}")
+                for row in d["disabled"]:
+                    print(f"  [停用] {row['type']:<10} {row['dir']}")
+                print(f"连接器实例 {len(d['connectors'])} 个：")
+                for c in d["connectors"]:
+                    if c["issues"]:
+                        print(f"  [要修] {c['id']} ({c['type']})")
+                        for issue in c["issues"]:
+                            print(f"        - {issue}")
+                    else:
+                        print(f"  [ok]   {c['id']} ({c['type']})")
+                return 0 if d["ok"] else 1
+            if args.action == "plugins":
+                rep = _conn.plugin_report()
+                if args.json:
+                    print(json.dumps(rep, ensure_ascii=False, indent=2))
+                    return 0
+                for p in rep["plugins"]:
+                    state = "坏" if p["error"] else ("提示" if p.get("warn") else "ok")
+                    print(f"[{state}] {p['type']:<10} {p['label']}  "
+                          f"{p['source']}  {p['dir']}")
+                    if p["error"]:
+                        print(f"        {p['error']}")
+                    if p.get("warn"):
+                        print(f"        {p['warn']}")
+                for row in rep.get("disabled") or []:
+                    print(f"[停用] {row['type']:<10} {row['dir']}")
+                return 0
             if args.action == "list":
                 rows = _conn.list_connectors()
                 if args.json:

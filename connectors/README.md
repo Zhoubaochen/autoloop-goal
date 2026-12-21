@@ -23,6 +23,34 @@
 
 同一个页面还有一段「让 Agent 帮我写一个连接器」的提示词，复制给能改仓库的 Agent 就行。
 
+### 停用、删除、自检
+
+- **停用**：把目录挪进 `<连接器目录>/_disabled/`，加载器跳过 `_` 开头的目录，代码不丢，
+  点「启用」再挪回来。适合「改了一半先关掉」。
+- **删除**：只对用户目录里的插件开放。内置的随程序发布、升级会覆盖，删了也没意义，
+  要改就放一个同名目录覆盖它。
+- **自检**：管理端「自检」按钮，或 `python -m autoloop.cli connector doctor`
+  （`--json` 出机器可读结果；`connector plugins` 只看清单）。它检查插件契约
+  （`probe/search/resolve/detail` 缺哪个、`baseUrl` 没带协议、没写 `tokenHint`、版本对不上）
+  和每个连接器实例（类型没加载到、没配口令、没填地址、已停用）。
+- **版本**：`TYPE` 里可以写 `version`（插件自己的版本）和 `needs`（要求的最低主程序版本）。
+  对不上**只提示不拦**，界面黄字、doctor 里列出——插件写坏了有 error 兜着，版本不合只会行为
+  不达预期，拦下来反而让人以为插件不能用。
+
+### 从模板开始
+
+`_template/` 是可直接复制的骨架（`_` 前缀不会被当成连接器加载）：
+
+```
+cp -r connectors/_template connectors/jira     # 改目录名 = 改类型名
+# 改 connector.py，再把 test_connector.py 里的 IMPL 指过去
+python -m pytest connectors/jira/test_connector.py -q
+```
+
+脚手架用假的 `ctx.http` 离线验契约：`TYPE` 齐全、`probe/search/resolve/detail` 的入参出参形状、
+找不到对象时抛的是不是 `ConnectorError`。不连真网，改完先跑它。
+
+
 ## 一个连接器长什么样
 
 ```

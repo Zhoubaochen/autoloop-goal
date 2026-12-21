@@ -480,12 +480,17 @@ POST /api/admin/restore                       # multipart：file=<zip> 或 name=
 DELETE /api/admin/restore                     # 取消待恢复登记
 GET  /api/admin/logs                          # 只打包日志与执行响应
 
-口径：备份含 config/rules/autoloop.db（SQLite 在线快照，含 WAL 里未合并的事务）/tokens.json/
-goal_v3/state/logs/plugins/skills/factory（不含 factory/<pid>/work 工作副本）；不含 cli.key、pid 等运行态凭据。
+口径：备份含 config/rules/autoloop.db 与 chat.sqlite3（两个库都走 SQLite 在线快照，含 WAL 里未合并的事务）/
+tokens.json/goal_v3/state/logs/plugins/skills/templates/factory/connectors（连接器实例与口令）/
+connector-plugins（自己写的连接器代码，含 `_disabled` 里停用的）/rule-files（附件）；
+不含 factory/<pid>/work 工作副本、cli.key、pid 等运行态凭据。`connectorDirs` 指到数据目录之外的
+插件代码不在包里，要另外备份。
 恢复不边跑边换库：`POST /api/admin/restore` 只写 `state/restore.pending.json`（记 sha256），
-下次启动在 `main_serve()` 最前面应用，应用前自动打一份 pre-restore 备份，并清掉旧的
-`autoloop.db-wal/-shm/-journal`。恢复只覆盖不删，备份之后新增的文件会在返回体 `leftovers` 里列出。
-CLI 等价入口：`backup create|list|inspect|logs|restore`，`inspect` 只看包不改数据。
+下次启动在 `main_serve()` 最前面应用，应用前自动打一份 pre-restore 备份，并清掉每个库的
+`-wal/-shm/-journal`。恢复只覆盖不删，备份之后新增的文件会在返回体 `leftovers` 里列出。
+同名备份不互相覆盖：同一秒内再打一份会自动加 `-2`。
+CLI 等价入口：`backup create|list|inspect|logs|restore`，`inspect` 只看包不改数据
+（能看出包里有没有聊天记录、连接器配置、连接器代码）。
 
 # 一句话操作（首页对话框）
 GET  /factory/api/assistant/prompts    # 快捷提示词（每条都对应一个真能执行的动作）
@@ -623,6 +628,23 @@ kind `p` 页面、`s` 空间，例如 `@wiki:p:101`（落在默认空间里找�
 `POST /api/connector-plugins/import`，multipart 传 `file`（zip），或 JSON `{"path": "C:\\..."}`；
 zip 认「哪个目录里有 connector.py」（套一层 `xxx-main/` 也行，根目录单个 `connector.py`
 用包名当类型名），装进 `installDir` 后立刻加载，返回每个类型的加载结果。
+
+插件的日常维护（界面和接口都在连接器页）：
+- 停用/启用：`POST /api/connector-plugins/<类型>/disable|enable`。停用只是把目录挪进
+  `<连接器目录>/_disabled/`（加载器跳过 `_` 开头的目录），代码不丢，随时能启用回来。
+- 删除：`DELETE /api/connector-plugins/<类型>`，**只对用户目录里的插件有效**；内置的随程序
+  发布，想改就在用户目录放同名目录覆盖。
+- 版本：`TYPE` 可写 `version`（插件版本）与 `needs`（要求的最低主程序版本），对不上只提示
+  不拦，`plugin_report()` 里进 `warn`。
+- 自检：`GET /api/connector-plugins/doctor` 或 `python -m autoloop.cli connector doctor`
+  （`connector plugins` 只看清单，都支持 `--json`）。它查插件契约（缺哪个函数、`baseUrl`
+  没带协议、没写 `tokenHint`、版本对不上）和每个实例（类型没加载到、没配口令、没填地址、
+  已停用）。写完插件先跑这个，别等用户在用的时候报错。
+- 新插件骨架：复制 `connectors/_template/`（`_` 前缀不会被加载），改目录名即类型名；
+  `test_connector.py` 是离线自测脚手架（假 `ctx.http`，验契约与错误翻译）。
+- 内核请求已带退避重试：429/500/502/503/504 与瞬时网络错误自动重试两次（先看 `Retry-After`，
+  否则 0.4s/0.8s，最长等 5 秒），429 重试完仍被限流报 `connector_rate_limited`。
+  插件里不用自己再写重试。
 
 ## 3.7 按用户点名的 skill 做事（Skill 目录）
 

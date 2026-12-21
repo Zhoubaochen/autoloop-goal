@@ -229,3 +229,123 @@ def test_import_rejects_bad_packages(home):
     with pytest.raises(c.ConnectorError) as err:
         c.install_plugin_path(str(home))          # 空目录，里面没有插件
     assert err.value.code == "connector_plugin_bad_package"
+
+
+# ---------------------------------------------------------------- 停用 / 删除 / 版本 / 自检
+
+
+def test_disable_hides_plugin_but_keeps_code(home):
+    """停用只挪目录，代码还在——用户改了一半想先关掉，不能让他丢东西。"""
+    _write_plugin(home / "connector-plugins", "demo", FAKE)
+    c.reload_plugins()
+    assert "demo" in c.TYPES
+
+    c.set_plugin_enabled("demo", False)
+    assert "demo" not in c.TYPES
+    assert [d["type"] for d in c.plugin_report()["disabled"]] == ["demo"]
+    parked = home / "connector-plugins" / c.DISABLED_DIRNAME / "demo" / "connector.py"
+    assert parked.is_file()
+
+    c.set_plugin_enabled("demo", True)
+    assert "demo" in c.TYPES
+    assert c.plugin_report()["disabled"] == []
+
+
+def test_remove_deletes_user_plugin_but_not_builtin(home):
+    _write_plugin(home / "connector-plugins", "demo", FAKE)
+    c.reload_plugins()
+    c.remove_plugin("demo")
+    assert "demo" not in c.TYPES
+    assert not (home / "connector-plugins" / "demo").exists()
+
+    with pytest.raises(c.ConnectorError) as err:
+        c.remove_plugin("gitee")              # 内置的随程序走，不许删
+    assert err.value.code == "connector_plugin_builtin"
+    assert (c.BUILTIN_DIR / "gitee" / "connector.py").is_file()
+
+
+def test_version_and_needs_are_reported_not_blocking(home):
+    """版本对不上只提示不拦：插件写高了也不能让人直接没得用。"""
+    older = FAKE.replace('"kinds"', '"version": "9.9.9", "needs": "99.0.0",\n    "kinds"')
+    _write_plugin(home / "connector-plugins", "demo", older)
+    c.reload_plugins()
+
+    assert "demo" in c.TYPES                      # 照样能用
+    plugin = c.plugins()["demo"]
+    assert plugin.ok and "99.0.0" in plugin.warn
+    row = [p for p in c.plugin_report()["plugins"] if p["type"] == "demo"][0]
+    assert row["version"] == "9.9.9" and row["needs"] == "99.0.0"
+    assert c.version_problem("0.0.1", "") == ""   # 比程序老的插件不提示
+
+
+def test_doctor_reports_plugin_and_instance_problems(home):
+    """自检要把「插件缺函数」「实例指向没加载的类型」「没配口令」都说出来。"""
+    half = FAKE.replace("def detail(ctx, kind, key, with_comments=False):",
+                        "def _detail(ctx, kind, key, with_comments=False):")
+    _write_plugin(home / "connector-plugins", "demo", half)
+    c.reload_plugins()
+    item = c.save_connector({"name": "演示库", "type": "demo"})
+    assert item["hasSecret"] is False
+
+    d = c.doctor()
+    assert d["ok"] is False
+    row = [p for p in d["plugins"] if p["type"] == "demo"][0]
+    assert any("detail" in x for x in row["issues"])
+    inst = [x for x in d["connectors"] if x["id"] == item["id"]][0]
+    assert any("口令" in x for x in inst["issues"])
+
+
+def test_http_retries_429_then_gives_up(home, monkeypatch):
+    """限流要自己退避重试，重试完还给限制就报成「限流」而不是笼统的 HTTP 错误。"""
+    import io
+    import urllib.error
+
+    calls = {"n": 0}
+
+    def fake_urlopen(req, timeout=None):
+        calls["n"] += 1
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests",
+                                     {"Retry-After": "0"}, io.BytesIO(b"slow down"))
+
+    monkeypatch.setattr(c.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(c, "RETRY_MAX_WAIT", 0.01)
+    with pytest.raises(c.ConnectorError) as err:
+        c._http("https://demo.example.com/x")
+    assert err.value.code == "connector_rate_limited"
+    assert calls["n"] == c.RETRIES + 1        # 第一次 + 重试次数
+
+
+def test_http_retry_succeeds_after_503(home, monkeypatch):
+    import io
+    import urllib.error
+
+    state = {"n": 0}
+
+    class Resp:
+        headers = {"Content-Type": "application/json"}
+
+        def read(self):
+            return b'{"ok": true}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        state["n"] += 1
+        if state["n"] == 1:
+            raise urllib.error.HTTPError(req.full_url, 503, "busy", {}, io.BytesIO(b""))
+        return Resp()
+
+    monkeypatch.setattr(c.urllib.request, "urlopen", fake_urlopen)
+    data, _ = c._http("https://demo.example.com/x")
+    assert data == {"ok": True} and state["n"] == 2
+
+
+def test_template_is_not_loaded(home):
+    """connectors/_template 是骨架，不是连接器：以下划线开头，扫目录时跳过。"""
+    assert "_template" not in c.plugins()
+    assert (c.BUILTIN_DIR / "_template" / "connector.py").is_file()
+

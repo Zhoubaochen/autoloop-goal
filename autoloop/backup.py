@@ -5,6 +5,12 @@
 默认不打包历史自动备份（`state/backups`）、工厂工作副本（可从仓库重建）和交付物大文件，
 避免包越滚越大；需要时可 `include_artifacts=True`。
 
+范围里包含「用户丢了会心疼」的全部东西：目标/工单/聊天记录（`autoloop.db` 和
+`chat.sqlite3` 两个库都走快照）、规则、技能、模板、工厂数据，以及近期新增的
+`connectors/`（连接器实例配置与口令）和 `connector-plugins/`（自己写的连接器代码）。
+注意 `config.json` 里 `connectorDirs` 指到 home 之外的目录时，那些代码不在包里，
+需要自己另外备份。
+
 两个容易踩的坑，这里都按硬约束处理：
 1. SQLite 跑在 WAL 模式，直接拷 `autoloop.db` 会漏掉还在 `-wal` 里的事务，拷出来甚至是空库。
    所以一律走 SQLite 在线备份接口拿一致快照，并在恢复时清掉旧的 `-wal/-shm`，
@@ -29,18 +35,32 @@ from . import __version__
 from .config import home_dir
 
 BACKUP_DIR = "backups"
-SCHEMA = 2
+SCHEMA = 3
 EXCLUDE_NAMES = {
     "cli.key", "pid", "hub.pid", "access.key", "sessions.json",
     "__pycache__", ".git", ".venv", "node_modules",
 }
-EXCLUDE_DIRS = {"backups", "__pycache__", ".git", ".venv", "node_modules"}
+EXCLUDE_DIRS = {"backups", "__pycache__", ".git", ".venv", "node_modules", "_tmp"}
+# 范围口径：home 下「用户会可惜丢掉的东西」全在里面。近期新增的两块——
+# connectors（连接器实例配置 + 口令）和 connector-plugins（自己写的连接器代码）
+# ——以前漏了，恢复完连接器全空、插件还退回内置那套。
 DEFAULT_DIRS = ("goal_v3", "state", "logs", "plugins", "skills", "templates",
-                "factory")
-DEFAULT_FILES = ("config.json", "rules.json", "autoloop.db", "tokens.json",
-                 "hub.log", "hub.err.log")
-# 这三个文件是 SQLite 的运行态副产物，进包会让恢复端把旧日志套到新库上
-DB_SIDE = ("autoloop.db-wal", "autoloop.db-shm", "autoloop.db-journal")
+                "factory", "connectors", "connector-plugins", "rule-files")
+DEFAULT_FILES = ("config.json", "rules.json", "autoloop.db", "chat.sqlite3",
+                 "tokens.json", "hub.log", "hub.err.log")
+# 这些都是 SQLite 的运行态副产物，进包会让恢复端把旧日志套到新库上
+DB_SUFFIX = (".db", ".sqlite3")
+DB_SIDE_SUFFIX = ("-wal", "-shm", "-journal")
+DB_SIDE = tuple(f"autoloop.db{s}" for s in DB_SIDE_SUFFIX) + tuple(
+    f"chat.sqlite3{s}" for s in DB_SIDE_SUFFIX)
+
+
+def _is_db_sidecar(name: str) -> bool:
+    return any(name.endswith(s) for s in DB_SIDE_SUFFIX)
+
+
+def _is_db(name: str) -> bool:
+    return name.endswith(DB_SUFFIX) and not _is_db_sidecar(name)
 
 
 def backups_dir(home) -> Path:
@@ -91,12 +111,13 @@ def _iter_files(home: Path, include_artifacts: bool = False):
             yield child
 
 
-def _db_snapshot(home: Path, workdir: Path) -> Path | None:
-    """用 SQLite 在线备份接口拿一份包含 WAL 的一致快照。失败就当没有库。"""
-    db = home / "autoloop.db"
+def _db_snapshot(home: Path, workdir: Path, name: str = "autoloop.db") -> Path | None:
+    """用 SQLite 在线备份接口拿一份包含 WAL 的一致快照。失败就退化成拷贝。"""
+    db = home / name
     if not db.is_file():
         return None
-    dst = workdir / "autoloop.db"
+    dst = workdir / name
+    dst.parent.mkdir(parents=True, exist_ok=True)
     try:
         src = sqlite3.connect(str(db), timeout=10)
     except sqlite3.Error:
@@ -121,6 +142,18 @@ def _db_snapshot(home: Path, workdir: Path) -> Path | None:
     return dst if dst.is_file() and dst.stat().st_size > 0 else None
 
 
+def _db_names(home: Path) -> list[str]:
+    """home 根下的所有 SQLite 库（autoloop.db、chat.sqlite3、以后新加的）。"""
+    out = []
+    try:
+        for child in sorted(home.iterdir()):
+            if child.is_file() and _is_db(child.name):
+                out.append(child.name)
+    except OSError:
+        return []
+    return out
+
+
 def create(home=None, dest=None, include_artifacts: bool = False) -> Path:
     home = Path(home or home_dir())
     home.mkdir(parents=True, exist_ok=True)
@@ -128,28 +161,41 @@ def create(home=None, dest=None, include_artifacts: bool = False) -> Path:
     bdir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     dest = Path(dest) if dest else bdir / f"autoloop-backup-{stamp}.zip"
+    # 同一秒里连点两次（或恢复前自动备份撞上手动备份）不能互相覆盖：
+    # Windows 上覆盖一个正被读的 zip 会直接 PermissionError
+    n = 2
+    base = dest
+    while dest.exists():
+        dest = base.with_name(f"{base.stem}-{n}{base.suffix}")
+        n += 1
     dest.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="autoloop-bk-"))
     try:
-        snap = _db_snapshot(home, work)
+        # 每个库都走在线快照：直接拷文件会漏掉还在 -wal 里的事务，拷出来甚至是空库
+        snaps: dict[str, Path] = {}
+        for name in _db_names(home):
+            snap = _db_snapshot(home, work, name)
+            if snap is not None:
+                snaps[name] = snap
         entries: list[tuple[Path, str]] = []
         for p in _iter_files(home, include_artifacts=include_artifacts):
             rel = str(p.relative_to(home)).replace(os.sep, "/")
-            if p.name in DB_SIDE:
+            if _is_db_sidecar(p.name):
                 continue
+            if rel in snaps:
+                continue          # 库里那份由快照替代，别把原文件也打进去
             entries.append((p, rel))
-        # 快照替掉原始 db 文件：保证包里是含 WAL 的一致状态
-        if snap is not None:
-            entries = [(p, rel) for p, rel in entries if rel != "autoloop.db"]
-            entries.append((snap, "autoloop.db"))
-            entries.sort(key=lambda x: x[1])
+        for name, snap in sorted(snaps.items()):
+            entries.append((snap, name))
+        entries.sort(key=lambda x: x[1])
         manifest = {
             "schema": SCHEMA,
             "version": __version__,
             "created_at": datetime.now().isoformat(timespec="seconds"),
             "home": str(home),
             "include_artifacts": bool(include_artifacts),
-            "db_snapshot": snap is not None,
+            "db_snapshot": bool(snaps),
+            "dbs": sorted(snaps),
             "files": [{"path": rel, "size": p.stat().st_size, "sha256": _sha256(p)}
                       for p, rel in entries],
         }
@@ -204,7 +250,11 @@ def inspect(backup_path) -> dict:
             "schema": manifest.get("schema", 1),
             "files": len(files),
             "has_db": "autoloop.db" in files,
+            "has_chat": "chat.sqlite3" in files,
+            "has_connectors": any(f.startswith("connectors/") for f in files),
+            "has_plugins": any(f.startswith("connector-plugins/") for f in files),
             "has_factory": any(f.startswith("factory/") for f in files),
+            "dbs": list(manifest.get("dbs") or []),
             "size": src.stat().st_size}
 
 
@@ -224,7 +274,7 @@ def _leftovers(home: Path, kept: set[str]) -> list[str]:
     out = []
     for p in _iter_files(home):
         rel = str(p.relative_to(home)).replace(os.sep, "/")
-        if rel in kept or p.name in DB_SIDE:
+        if rel in kept or _is_db_sidecar(p.name):
             continue
         out.append(rel)
         if len(out) >= 200:
@@ -278,11 +328,14 @@ def restore(home=None, backup_path=None, *, force: bool = False,
                 with zf.open(rel) as fsrc, dest.open("wb") as fdst:
                     shutil.copyfileobj(fsrc, fdst)
             # 旧的 WAL/SHM 先删：否则新库会套用旧日志，直接读不出来
-            for name in DB_SIDE:
-                try:
-                    (home / name).unlink()
-                except OSError:
-                    pass
+            for rel in kept:
+                if not _is_db(rel.rsplit("/", 1)[-1]):
+                    continue
+                for suffix in DB_SIDE_SUFFIX:
+                    try:
+                        (home / (rel + suffix)).unlink()
+                    except OSError:
+                        pass
             for item in manifest["files"]:
                 rel = str(item.get("path") or "")
                 target = home / rel
@@ -294,6 +347,7 @@ def restore(home=None, backup_path=None, *, force: bool = False,
             "backup": str(src),
             "version": manifest.get("version", ""),
             "db_snapshot": bool(manifest.get("db_snapshot", False)),
+            "dbs": list(manifest.get("dbs") or []),
             "leftovers": leftover,
             "version_warning": _version_drift(manifest.get("version", "")),
             "pre_restore_backup": manifest.get("pre_restore_backup", "")}

@@ -1297,9 +1297,13 @@ def create_app(source) -> Flask:
                   "tokenHint": meta.get("tokenHint", ""),
                   "fields": meta.get("fields") or {}}
                  for tid, meta in conn.TYPES.items()]
+        report = conn.plugin_report()
         return jsonify({"ok": True, "connectors": conn.list_connectors(), "types": types,
                         "cache": conn.cache_stats(),
-                        "pluginDirs": conn.plugin_report()["dirs"],
+                        "pluginDirs": report["dirs"],
+                        "plugins": report["plugins"],
+                        "disabled": report["disabled"],
+                        "core": report["core"],
                         "installDir": str(conn.install_dir())})
 
     @app.get("/api/connector-plugins")
@@ -1307,6 +1311,43 @@ def create_app(source) -> Flask:
         """连接器插件清单：扫了哪些目录、各有几个类型、哪个加载失败。"""
         from . import connectors as conn
         return jsonify({"ok": True, **conn.plugin_report()})
+
+    @app.get("/api/connector-plugins/doctor")
+    def api_connector_plugins_doctor():
+        """连接器自检：插件合不合规、每个实例能不能用，一次说清。"""
+        from . import connectors as conn
+        return jsonify({"ok": True, **conn.doctor()})
+
+    @app.post("/api/connector-plugins/<type_>/enable")
+    def api_connector_plugin_enable(type_: str):
+        from . import connectors as conn
+        try:
+            result = conn.set_plugin_enabled(type_, True)
+        except conn.ConnectorError as exc:
+            return jsonify(exc.as_dict()), getattr(exc, "status", 400)
+        info("webapp", "启用连接器插件", type=type_)
+        return jsonify({"ok": True, **result, **conn.plugin_report()})
+
+    @app.post("/api/connector-plugins/<type_>/disable")
+    def api_connector_plugin_disable(type_: str):
+        from . import connectors as conn
+        try:
+            result = conn.set_plugin_enabled(type_, False)
+        except conn.ConnectorError as exc:
+            return jsonify(exc.as_dict()), getattr(exc, "status", 400)
+        info("webapp", "停用连接器插件", type=type_)
+        return jsonify({"ok": True, **result, **conn.plugin_report()})
+
+    @app.delete("/api/connector-plugins/<type_>")
+    def api_connector_plugin_delete(type_: str):
+        """删代码目录。内置插件不让删，只能停用或在用户目录里覆盖。"""
+        from . import connectors as conn
+        try:
+            result = conn.remove_plugin(type_)
+        except conn.ConnectorError as exc:
+            return jsonify(exc.as_dict()), getattr(exc, "status", 400)
+        info("webapp", "删除连接器插件", type=type_)
+        return jsonify({"ok": True, **result, **conn.plugin_report()})
 
     @app.post("/api/connector-plugins/reload")
     def api_connector_plugins_reload():

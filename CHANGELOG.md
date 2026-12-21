@@ -1,3 +1,39 @@
+## 未发布 — 备份补上近期新增数据（聊天记录、连接器配置、连接器代码）
+
+- 备份范围加了 `connectors/`（连接器实例配置与 `secret.json` 口令）、`connector-plugins/`
+  （自己写的连接器代码，含 `_disabled` 里停用的那份）、`rule-files/`（附件），文件白名单加了
+  `chat.sqlite3`。以前恢复完会话全空、连接器全没、自写插件退回内置那套。
+- 不再只给 `autoloop.db` 做快照：home 根下所有 SQLite 库（`*.db` / `*.sqlite3`）都走在线备份
+  接口，WAL 里没落盘的事务一起进包；恢复前把对应的 `-wal/-shm/-journal` 删掉，避免旧日志套新库。
+- `manifest.json` 升到 schema 3，多记 `dbs`（这次打了哪几个库）；`inspect()` 与备份列表能看出
+  「含聊天记录 / 含连接器配置 / 含连接器代码」。
+- 同一个备份文件名不再互相覆盖（同一秒连点两次，或恢复前的自动备份撞上手动备份会在 Windows 上
+  直接 `PermissionError` 覆盖失败），撞名时自动加 `-2`、`-3`。
+- 文档：备份说明补全范围与「`connectorDirs` 指到 home 之外时需自己备份」的提醒。
+- 测试：`tests/test_backup_restore.py` 新增 5 条（连接器配置与插件代码进包并能恢复、停用插件也备份、
+  `chat.sqlite3` 的 WAL 数据进包、恢复清掉旧 `chat.sqlite3-wal`、`inspect` 标出包里有什么、
+  同秒两份备份不互相覆盖）。
+
+## 未发布 — 连接器插件可停用/删除、版本校验、自检 doctor、请求重试、模板骨架
+
+- 停用/删除：`POST /api/connector-plugins/<类型>/disable|enable`、`DELETE /api/connector-plugins/<类型>`。
+  停用只是把目录挪进 `<目录>/_disabled/`（加载器跳过 `_` 开头的目录），代码不丢，随时启用回来；
+  内置插件不让停用/删除（升级会覆盖它），要改就在用户目录放同名目录覆盖。
+  管理端每个插件一行：版本、来源、几个连接器在用、停用/删除/启用按钮。
+- 版本校验：`TYPE` 里可写 `version`（插件自己的版本）与 `needs`（要求的最低主程序版本）。
+  不匹配**只提示不拦**，进 `Plugin.warn`，界面黄字、doctor 里列出。
+- 自检：`python -m autoloop.cli connector doctor`（另有 `connector plugins`、`--json`），
+  管理端「自检」按钮走 `GET /api/connector-plugins/doctor`。检查插件契约（`probe/search/resolve/
+  detail` 缺哪个、`baseUrl` 没带协议、没写 `tokenHint`）和每个实例（类型没加载到、没配口令、
+  没填地址、已停用）。
+- 请求重试：内核 `_send` 对 429/500/502/503/504 与瞬时网络错误自动退避重试（`RETRIES=2`，
+  先看 `Retry-After`、否则 0.4s/0.8s，最长等 5 秒）；429 重试完仍被限制报 `connector_rate_limited`，
+  提示从「HTTP 502 一坨」变成「对方限流了，等一会儿」。
+- 模板与脚手架：`connectors/_template/connector.py` 是可直接复制的插件骨架（`_` 前缀不会被加载），
+  `connectors/_template/test_connector.py` 是离线自测脚手架（假 `ctx.http`，验契约与错误翻译）。
+- 测试：`tests/test_connector_plugins.py` 新增 7 条（停用保留代码、删除不许动内置、版本/needs 只提示、
+  doctor 报插件与实例问题、429 重试后报限流、503 重试后成功、模板不被当连接器加载）。
+
 ## 未发布 — 连接器引用只给摘要，长正文不塞进上下文
 
 - `connectors.context_lines` 收口：默认最多 6 个引用、整段 900 字、单对象正文 200 字、desc 80 字。

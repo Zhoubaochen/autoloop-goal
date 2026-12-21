@@ -155,3 +155,109 @@ def test_restore_refuses_path_traversal(home, tmp_path):
     with pytest.raises(ValueError):
         backup.restore(home, evil, force=True)
     assert not (home.parent / "escaped.txt").exists()
+
+
+# ---------------------------------------------------------------- 近期新增的数据别漏
+
+
+def _make_chat_db(home: Path, rows=(1,), keep_open=False):
+    conn = sqlite3.connect(str(home / "chat.sqlite3"))
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT)")
+    for i in rows:
+        conn.execute("INSERT INTO messages(body) VALUES(?)", (f"m{i}",))
+    conn.commit()
+    return conn
+
+
+def test_backup_includes_connectors_and_plugin_code(home):
+    """连接器实例（口令）和自写插件代码：丢了就得重配重写，必须在包里。"""
+    (home / "connectors" / "gitee").mkdir(parents=True)
+    (home / "connectors" / "gitee" / "connector.json").write_text(
+        '{"id":"gitee","type":"gitee"}', encoding="utf-8")
+    (home / "connectors" / "gitee" / "secret.json").write_text(
+        '{"token":"tk"}', encoding="utf-8")
+    plugin = home / "connector-plugins" / "jira"
+    plugin.mkdir(parents=True)
+    (plugin / "connector.py").write_text("TYPE = {}\n", encoding="utf-8")
+    parked = home / "connector-plugins" / "_disabled" / "old"
+    parked.mkdir(parents=True)
+    (parked / "connector.py").write_text("TYPE = {}\n", encoding="utf-8")
+
+    z = backup.create(home)
+    with zipfile.ZipFile(z) as zf:
+        names = zf.namelist()
+    assert "connectors/gitee/connector.json" in names
+    assert "connectors/gitee/secret.json" in names
+    assert "connector-plugins/jira/connector.py" in names
+    assert "connector-plugins/_disabled/old/connector.py" in names, "停用的插件也是自己的代码"
+
+    # 删干净再恢复，必须原样回来
+    import shutil
+    shutil.rmtree(home / "connector-plugins")
+    shutil.rmtree(home / "connectors")
+    backup.restore(home, z, force=True)
+    assert (home / "connectors" / "gitee" / "secret.json").is_file()
+    assert (home / "connector-plugins" / "jira" / "connector.py").is_file()
+    assert (home / "connector-plugins" / "_disabled" / "old" / "connector.py").is_file()
+
+
+def test_backup_includes_chat_db_with_wal(home):
+    """聊天记录单独一个库：以前没进备份范围，恢复完聊天全空。"""
+    conn = _make_chat_db(home, rows=(1, 2))
+    try:
+        z = backup.create(home)
+    finally:
+        conn.close()
+    with zipfile.ZipFile(z) as zf:
+        names = zf.namelist()
+        raw = zf.read("chat.sqlite3")
+        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+    assert "chat.sqlite3" in names
+    assert not any(n.startswith("chat.sqlite3-") for n in names)
+    assert manifest["dbs"] == ["autoloop.db", "chat.sqlite3"] or \
+        "chat.sqlite3" in manifest["dbs"]
+
+    probe = home.parent / "chat-probe.db"
+    probe.write_bytes(raw)
+    c = sqlite3.connect(str(probe))
+    try:
+        assert c.execute("SELECT count(*) FROM messages").fetchone()[0] == 2
+    finally:
+        c.close()
+
+
+def test_restore_clears_stale_chat_wal(home):
+    conn = _make_chat_db(home, rows=(1,))
+    z = backup.create(home)
+    conn.close()
+
+    (home / "chat.sqlite3-wal").write_bytes(b"\x00" * 4096)
+    backup.restore(home, z, force=True)
+    assert not (home / "chat.sqlite3-wal").exists()
+    c = sqlite3.connect(str(home / "chat.sqlite3"))
+    try:
+        assert c.execute("SELECT count(*) FROM messages").fetchone()[0] == 1
+    finally:
+        c.close()
+
+
+def test_inspect_says_what_is_inside(home):
+    """恢复前先看一眼：包里有不有连接器/聊天库，人要能判断该不该恢复。"""
+    (home / "connectors" / "gitee").mkdir(parents=True)
+    (home / "connectors" / "gitee" / "connector.json").write_text("{}", encoding="utf-8")
+    z = backup.create(home)
+    info = backup.inspect(z)
+    assert info["has_connectors"] is True
+    assert info["has_plugins"] is False
+    assert info["schema"] == backup.SCHEMA
+
+
+def test_create_does_not_clobber_same_second_backup(home):
+    """同一秒连备两次（或恢复前的自动备份撞上手动的）不能互相覆盖。"""
+    z1 = backup.create(home)
+    z2 = backup.create(home)
+    assert z1 != z2
+    assert z1.is_file() and z2.is_file()
+
