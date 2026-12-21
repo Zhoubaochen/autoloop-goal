@@ -93,6 +93,24 @@ TYPES = {
             "defaultRepo": {"label": "文件ID/脚本ID", "placeholder": "file_id/script_id"},
         },
     },
+    # 内网 Confluence（数据中心版）：账号 + 密码走基本认证，站点地址是配置
+    "confluence": {
+        "label": "Confluence",
+        "host": "",
+        "baseUrl": "https://wiki.example.com",
+        "auth": "password",
+        "tokenHint": "内网 Confluence 用账号密码（不是 API Token）；建议给只读账号",
+        "kinds": [
+            {"id": "p", "label": "页面"},
+            {"id": "s", "label": "空间"},
+        ],
+        "fields": {
+            "baseUrl": {"label": "站点地址", "placeholder": "https://wiki.corp.example.com"},
+            "defaultRepo": {"label": "默认空间", "placeholder": "SPACE"},
+            "user": {"label": "用户名", "placeholder": "域账号，例如 zhangsan"},
+            "token": {"label": "密码", "placeholder": "留空表示不改"},
+        },
+    },
 }
 
 
@@ -297,6 +315,9 @@ def save_connector(payload: dict, cid: str = "") -> dict:
         "baseUrl": str(payload.get("baseUrl") or existing.get("baseUrl") or meta["baseUrl"]).strip().rstrip("/"),
         "defaultRepo": str(payload.get("defaultRepo") if "defaultRepo" in payload
                             else existing.get("defaultRepo") or "").strip(),
+        # 用户名不是秘密，落 connector.json；密码落 secret.json（字段名仍叫 token）
+        "user": str(payload.get("user") if "user" in payload
+                    else existing.get("user") or "").strip(),
         "kinds": kinds or default_kinds,
         "enabled": bool(payload.get("enabled", existing.get("enabled", True))),
         "createdAt": existing.get("createdAt") or time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1351,6 +1372,274 @@ def _wps_detail(cfg: dict, secret: dict, kind: str, key: str,
             "url": "", "state": "", "labels": [], "body": "\n".join(lines), "comments": []}
 
 
+# ---------------------------------------------------------------- Confluence
+#
+# 内网数据中心版：站点地址 + 账号 + 密码（基本认证），读走 atlassian-python-api
+# 的 Confluence 类（cloud=False 即 Server/DC 的 REST v1）。地址一律来自配置。
+
+CONFLUENCE_TEXT = 4000   # 正文截断，别把提示词撑爆
+
+
+def _confluence_client(cfg: dict, secret: dict):
+    try:
+        from atlassian import Confluence
+    except ImportError as exc:  # noqa: BLE001
+        raise ConnectorError("connector_dependency", "没装 atlassian-python-api",
+                             "pip install atlassian-python-api（或 pip install -r requirements.txt）",
+                             500) from exc
+    user = str(cfg.get("user") or "").strip()
+    pwd = str((secret or {}).get("token") or "")
+    if not user or not pwd:
+        raise ConnectorError("connector_need_credential", "Confluence 要用户名和密码",
+                             "填内网账号和密码（不是 API Token），建议给只读账号")
+    return Confluence(url=_base_of(cfg, "confluence"), username=user, password=pwd,
+                      cloud=False, timeout=TIMEOUT)
+
+
+def _confluence_guard(fn, *args, **kwargs):
+    """把库里的 HTTP / 连接异常翻成连接器自己的机器码，界面才知道下一步说什么。"""
+    try:
+        return fn(*args, **kwargs)
+    except ConnectorError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 库的异常类型不统一
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        text = f"{type(exc).__name__}: {exc}"[:300]
+        if status is None:
+            # 有的分支只把状态码写进消息里（例如 RuntimeError("HTTP 404 Not Found")）
+            hit = re.search(r"\b(401|403|404)\b", text)
+            status = int(hit.group(1)) if hit else None
+        if status in (401, 403):
+            raise ConnectorError("connector_auth", f"认证失败（HTTP {status}）",
+                                 "用户名或密码不对，或账号没有读权限", 401) from exc
+        if status == 404:
+            raise ConnectorError("connector_not_found", "地址或对象不存在（HTTP 404）",
+                                 "站点地址别带 /rest/api；空间 key 和数据中心版一致吗", 404) from exc
+        if status:
+            raise ConnectorError("connector_http", f"HTTP {status}：{text}",
+                                 "看一眼站点地址和服务状态", 502) from exc
+        raise ConnectorError("connector_unreachable", f"连不上：{text}",
+                             "检查内网地址、证书（自签名要换证书或信任）和代理", 502) from exc
+
+
+def _cf_rows(data) -> list[dict]:
+    if isinstance(data, list):
+        return [r for r in data if isinstance(r, dict)]
+    if isinstance(data, dict):
+        for key in ("results", "spaces", "content", "items"):
+            rows = data.get(key)
+            if isinstance(rows, list):
+                return [r for r in rows if isinstance(r, dict)]
+        if data.get("id") or data.get("key"):
+            return [data]
+    return []
+
+
+def _cf_take(gen, n: int) -> list[dict]:
+    out: list[dict] = []
+    for row in gen or []:
+        if isinstance(row, dict):
+            out.append(row)
+        if len(out) >= n:
+            break
+    return out
+
+
+def _cf_page_ref(cfg: dict, row: dict, space: str = "") -> dict:
+    cid = str(cfg.get("id") or "")
+    pid = str(row.get("id") or "")
+    title = str(row.get("title") or "")
+    sp = str((row.get("space") or {}).get("key") or space or cfg.get("defaultRepo") or "")
+    ver = (row.get("version") or {})
+    desc = " · ".join(x for x in [
+        sp,
+        f"v{ver.get('number')}" if ver.get("number") else "",
+        str(ver.get("when") or "")[:10]] if x)
+    return make_ref(cid, "p", pid, label=title or pid, desc=desc,
+                    url=f"{_base_of(cfg, 'confluence')}/pages/viewpage.action?pageId={pid}" if pid else "",
+                    params={"space": sp, "pageId": pid, "title": title})
+
+
+def _cf_space_ref(cfg: dict, row: dict) -> dict:
+    cid = str(cfg.get("id") or "")
+    key = str(row.get("key") or "")
+    return make_ref(cid, "s", key, label=str(row.get("name") or key),
+                    desc=" · ".join(x for x in [str(row.get("type") or ""),
+                                                str(row.get("status") or "")] if x),
+                    url=f"{_base_of(cfg, 'confluence')}/display/{key}" if key else "",
+                    params={"space": key})
+
+
+def _cf_text(raw: str) -> str:
+    """storage 格式的 HTML 转成能读的纯文本：留段落换行，去掉标签。"""
+    import html as _html
+
+    text = re.sub(r"<br\s*/?>", "\n", str(raw or ""), flags=re.I)
+    text = re.sub(r"</(p|div|li|h[1-6]|tr|table)>", "\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = _html.unescape(text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def _confluence_probe(cfg: dict, secret: dict) -> list[dict]:
+    steps: list[dict] = []
+
+    def step(key: str, label: str, ok, detail: str, ms: int = 0) -> None:
+        steps.append({"key": key, "label": label, "ok": ok, "detail": detail, "ms": ms})
+
+    try:
+        cl = _confluence_client(cfg, secret)
+    except ConnectorError as exc:
+        step("cred", "账号密码", False, exc.message + "｜" + exc.hint)
+        step("auth", "认证", None, "未执行")
+        step("space", "空间", None, "未执行")
+        step("object", "页面", None, "未执行")
+        return steps
+    step("cred", "账号密码", True, f"{cfg.get('user')}（密码已保存）")
+
+    t0 = time.time()
+    try:
+        spaces = _cf_rows(_confluence_guard(cl.get_all_spaces, limit=25))
+        sample = f"，样例：{spaces[0].get('key')}" if spaces else ""
+        step("auth", "认证", True, f"已登录，可见 {len(spaces)} 个空间{sample}",
+             int((time.time() - t0) * 1000))
+    except ConnectorError as exc:
+        step("auth", "认证", False, exc.message + "｜" + exc.hint)
+        step("space", "空间", None, "未执行")
+        step("object", "页面", None, "未执行")
+        return steps
+
+    space = str(cfg.get("defaultRepo") or "")
+    if not space:
+        step("space", "空间", None, "没填默认空间")
+        step("object", "页面", None, "未执行")
+        return steps
+    t0 = time.time()
+    try:
+        info = _confluence_guard(cl.get_space, space)
+        step("space", "空间", True, f"{space}（{info.get('name') or ''}）",
+             int((time.time() - t0) * 1000))
+    except ConnectorError as exc:
+        step("space", "空间", False, exc.message + "｜" + exc.hint)
+        step("object", "页面", None, "未执行")
+        return steps
+
+    t0 = time.time()
+    try:
+        found = _confluence_guard(cl.cql, f'space="{space}" and type=page', limit=3,
+                                  expand="space,version")
+        rows = _cf_rows(found)
+        total = found.get("totalSize") if isinstance(found, dict) else None
+        sample = f"，样例：{rows[0].get('title')}" if rows else ""
+        step("object", "页面", True,
+             f"读到 {total if total is not None else len(rows)} 个页面{sample}",
+             int((time.time() - t0) * 1000))
+    except ConnectorError as exc:
+        step("object", "页面", False, exc.message + "｜" + exc.hint)
+    return steps
+
+
+def _confluence_search(cfg: dict, secret: dict, kind: str, q: str, limit: int = 20) -> list[dict]:
+    cl = _confluence_client(cfg, secret)
+    qs = str(q or "").strip()
+    if kind == "s":
+        rows = _cf_rows(_confluence_guard(cl.get_all_spaces, limit=max(limit * 2, 25)))
+        out = []
+        for r in rows:
+            key = str(r.get("key") or "")
+            name = str(r.get("name") or "")
+            if qs and qs.lower() not in key.lower() and qs.lower() not in name.lower():
+                continue
+            out.append(_cf_space_ref(cfg, r))
+            if len(out) >= limit:
+                break
+        return out
+
+    space = str(cfg.get("defaultRepo") or "")
+    if qs:
+        cql = "type=page and title ~ \"%s\"" % qs.replace('"', "")
+        if space:
+            cql += ' and space="%s"' % space
+        rows = _cf_rows(_confluence_guard(cl.cql, cql, limit=limit, expand="space,version"))
+    else:
+        if not space:
+            raise ConnectorError("connector_need_repo", "还没定在哪个空间里找",
+                                 "在连接器里填默认空间，或按 空间/页面标题 写全")
+        rows = _confluence_guard(
+            lambda: _cf_take(cl.get_all_pages_from_space(space, limit=limit,
+                                                         expand="space,version"), limit))
+    return [_cf_page_ref(cfg, r, space) for r in rows][:limit]
+
+
+def _confluence_resolve(cfg: dict, secret: dict, kind: str, key: str) -> dict:
+    cl = _confluence_client(cfg, secret)
+    if kind == "s":
+        space = str(key or "").strip()
+        if not space:
+            raise ConnectorError("connector_key_empty", "没给空间 key", "例如 @wiki:s:DEV")
+        return _cf_space_ref(cfg, _confluence_guard(cl.get_space, space))
+
+    raw = str(key or "").strip()
+    if not raw:
+        raise ConnectorError("connector_key_empty", "没给页面", "页面 id 或 空间/标题，例如 123456")
+    if raw.isdigit():
+        row = _confluence_guard(cl.get_page_by_id, raw, expand="space,version")
+        return _cf_page_ref(cfg, row or {})
+
+    # 不是 id：按「空间/标题」或连接器的默认空间找唯一页面
+    space, _, title = raw.partition("/")
+    if not title:
+        space, title = str(cfg.get("defaultRepo") or ""), raw
+    cql = 'type=page and title = "%s"' % title.replace('"', "")
+    if space:
+        cql += ' and space="%s"' % space
+    rows = _cf_rows(_confluence_guard(cl.cql, cql, limit=5, expand="space,version"))
+    if not rows:
+        raise ConnectorError("connector_not_found", f"没找到页面「{raw}」",
+                             "先在 @ 菜单里选页面，拿到 id 再引用", 404)
+    return _cf_page_ref(cfg, rows[0], space)
+
+
+def _confluence_detail(cfg: dict, secret: dict, kind: str, key: str,
+                       with_comments: bool = False) -> dict:
+    cl = _confluence_client(cfg, secret)
+    raw = str(key or "").strip()
+    if kind == "s" or not raw.isdigit():
+        obj = _confluence_resolve(cfg, secret, kind, key)
+        if kind == "s":
+            body = f"空间 {obj['key']}：{obj['label']}（{obj['desc'] or '无描述'}）\n" \
+                   f"成员、页面清单请用 @ 菜单或 CLI 检索这个空间。"
+            return {"ref": obj["ref"], "label": obj["label"], "url": obj["url"],
+                    "state": "", "labels": [], "body": body, "comments": []}
+        raw = obj["key"]
+
+    page = _confluence_guard(cl.get_page_by_id, raw,
+                             expand="body.storage,space,version")
+    page = page or {}
+    body_html = str(((page.get("body") or {}).get("storage") or {}).get("value") or "")
+    text = _cf_text(body_html)
+    if len(text) > CONFLUENCE_TEXT:
+        text = text[:CONFLUENCE_TEXT] + "…（正文过长，已截断）"
+    ver = page.get("version") or {}
+    head = " · ".join(x for x in [
+        str((page.get("space") or {}).get("key") or ""),
+        f"v{ver.get('number')}" if ver.get("number") else "",
+        str(ver.get("when") or "")[:10],
+        str((ver.get("by") or {}).get("displayName") or "")] if x)
+    return {
+        "ref": f"{cfg.get('id')}:p:{raw}",
+        "label": str(page.get("title") or raw),
+        "url": f"{_base_of(cfg, 'confluence')}/pages/viewpage.action?pageId={raw}",
+        "state": head,
+        "labels": [str(x) for x in (page.get("metadata", {}).get("labels", {})
+                                    .get("results", []) or []) if x],
+        "body": text or "（这页没正文）",
+        "comments": [],
+    }
+
+
 _ADAPTERS = {
     "gitee": {"probe": _gitee_probe, "search": _gitee_search,
               "resolve": _gitee_resolve, "detail": _gitee_detail},
@@ -1360,6 +1649,8 @@ _ADAPTERS = {
             "resolve": _cnb_resolve, "detail": _cnb_detail},
     "wps": {"probe": _wps_probe, "search": _wps_search,
             "resolve": _wps_resolve, "detail": _wps_detail},
+    "confluence": {"probe": _confluence_probe, "search": _confluence_search,
+                   "resolve": _confluence_resolve, "detail": _confluence_detail},
 }
 
 

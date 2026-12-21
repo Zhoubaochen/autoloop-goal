@@ -224,8 +224,12 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
           <label id="connRepoLabel">默认仓库</label>
           <input id="connRepo" placeholder="owner/repo" autocomplete="off">
         </div>
+        <div id="connUserRow" style="display:none">
+          <label id="connUserLabel">用户名</label>
+          <input id="connUser" autocomplete="off" placeholder="账号">
+        </div>
         <div id="connTokenRow">
-          <label>访问令牌（只写不读）</label>
+          <label id="connTokenLabel">访问令牌（只写不读）</label>
           <input id="connToken" type="password" autocomplete="off" placeholder="留空表示不改">
         </div>
         <label>可引用对象</label>
@@ -896,17 +900,23 @@ async function connApi(url, method, body) {
 }
 
 function connTypeFields(typeId) {
-  // 不同类型要填的东西不一样：SQLite 要的是文件路径，WPS 要的是文件/脚本 ID
+  // 不同类型要填的东西不一样：SQLite 要文件路径，WPS 要文件/脚本 ID，Confluence 要账号密码
   const t = connCache.types.find((x) => x.id === typeId) || {};
   const f = t.fields || {};
   const base = f.baseUrl || {};
   const repo = f.defaultRepo || {};
+  const user = f.user || {};
+  const token = f.token || {};
   $('connBaseLabel').textContent = base.label || '接口地址';
   $('connBase').placeholder = base.placeholder || 'https://gitee.com/api/v5';
   if ($('connRepoLabel')) $('connRepoLabel').textContent = repo.label || '默认仓库';
   $('connRepo').placeholder = repo.placeholder || 'owner/repo';
-  $('connRepoRow').style.display = (repo.hidden) ? 'none' : '';
-  $('connTokenRow').style.display = (f.token && f.token.hidden) ? 'none' : '';
+  $('connRepoRow').style.display = repo.hidden ? 'none' : '';
+  $('connUserRow').style.display = user.hidden || !f.user ? 'none' : '';
+  $('connUserLabel').textContent = user.label || '用户名';
+  $('connUser').placeholder = user.placeholder || '账号';
+  $('connTokenLabel').textContent = token.label || '访问令牌（只写不读）';
+  $('connTokenRow').style.display = token.hidden ? 'none' : '';
 }
 
 function connKindsRender(typeId, picked) {
@@ -927,7 +937,7 @@ function connFormReset() {
   $('connFormTitle').textContent = '新增连接器';
   $('connSave').textContent = '保存并探测';
   $('connReset').style.display = 'none';
-  ['connName', 'connRepo', 'connToken'].forEach((id) => { $(id).value = ''; });
+  ['connName', 'connRepo', 'connUser', 'connToken'].forEach((id) => { $(id).value = ''; });
   $('connHint').textContent = '';
   const t = connCache.types[0];
   $('connType').value = t ? t.id : '';
@@ -944,6 +954,7 @@ function connFormEdit(c) {
   $('connType').value = c.type || '';
   $('connBase').value = c.baseUrl || '';
   $('connRepo').value = c.defaultRepo || '';
+  $('connUser').value = c.user || '';
   $('connToken').value = '';
   $('connHint').textContent = '';
   connKindsRender(c.type || '', c.kinds || []);
@@ -1076,6 +1087,7 @@ $('connSave').onclick = async () => {
     type: $('connType').value,
     baseUrl: $('connBase').value.trim(),
     defaultRepo: $('connRepo').value.trim(),
+    user: $('connUser').value.trim(),
     kinds: kinds,
   };
   const token = $('connToken').value.trim();

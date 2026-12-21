@@ -1,3 +1,18 @@
+## 未发布 — 连接器接入内网 Confluence（账号密码）
+
+- 新增类型 `confluence`：kind `p` 页面 / `s` 空间。站点地址、默认空间、用户名、密码全是配置项，
+  认证就是内网账号 + 密码（基本认证），不是 API Token；底层用 `atlassian-python-api` 的
+  `Confluence(url=..., username=..., password=..., cloud=False)`，走数据中心版 REST v1。
+- 四种对象映射：空间 → key/名称/类型；页面 → 标题、`空间 · v版本 · 更新日`，引用 `@wiki:p:页面id`；
+  也认 `@wiki:p:空间/标题` 这种写不清 id 的写法（走 CQL 精确匹配标题）。
+- 探测四步：账号密码 → 认证（可见空间数）→ 空间 → 页面（CQL 数总数）。库里抛的
+  `requests` 异常按 401/403/404 翻成 `connector_auth` / `connector_not_found`，其余按网络问题报。
+- 正文取 `body.storage` 的 HTML 转纯文本（去标签、留段落），超 4000 字截断。
+- 连接器表单支持「用户名」这类非秘密字段（落 `connector.json`），`fields` 可改它的标签与占位；
+  密码仍只进 `secret.json`。`requirements.txt` 加 `atlassian-python-api>=3.41`。
+- 测试：新增 `tests/test_connectors_confluence.py` 6 条（客户端参数用的是配置里的地址与密码、
+  缺账号口令、探测/检索/解析/正文、401 映射、缺页面与缺空间、长正文截断）。
+
 ## 未发布 — 连接器接入 CNB 与 WPS 云文档（地址可配内网）
 
 - 新增类型 `cnb`：kind `p` 仓库 / `i` Issue / `pr` 合并请求，令牌走 `Authorization: Bearer`，

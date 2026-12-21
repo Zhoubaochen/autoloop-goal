@@ -38,9 +38,11 @@
 - **通知通道**：桌面通知、钉钉、企业微信、飞书、Slack、Discord。
 - **连接器**：把外部对象接进来，会话里 `@` 就能引用，卡片上直接看状态和行数。现在支持
   Gitee（仓库 / Issue / 合并请求）、SQLite（表 / 视图，只读打开、只跑 SELECT）、
-  CNB（仓库 / Issue / 合并请求）和 WPS 云文档（多维表格的数据表，走 AirScript Webhook）。
-  CNB 与 WPS 的地址都是配置项，内网私有部署直接填自家域名（CNB 一般是 `https://<域名>/api`，
-  WPS 一般是 `https://kdocs.<域名>`），代码里没有写死域名。
+  CNB（仓库 / Issue / 合并请求）、WPS 云文档（多维表格的数据表，走 AirScript Webhook）和
+  内网 Confluence（页面 / 空间，账号密码认证，走 `atlassian-python-api`）。
+  CNB、WPS、Confluence 的地址都是配置项，内网私有部署直接填自家域名（CNB 一般是
+  `https://<域名>/api`，WPS 一般是 `https://kdocs.<域名>`，Confluence 是 `https://wiki.<域名>`），
+  代码里没有写死域名。
 - **Skill 目录**：在系统参数里填一个目录，每个子目录算一个 skill（里面放 `SKILL.md`）；
   会话里打 `/` 就能选，发送时把这个 skill 的正文写进 Agent 现场。
 - **回答富文本**：会话里的回答按 Markdown 渲染（标题、列表、代码块、表格、链接），也认
