@@ -600,9 +600,20 @@ kind `p` 页面、`s` 空间，例如 `@wiki:p:101`（落在默认空间里找�
 探测通过后，配置页会把可见空间列出来，点一下即填进默认空间。
 会话里的页面卡显示标题、作者、修改时间，点标题或「跳转到页面」直接打开那一页。
 
-新接一个类型的活，看代码不看文档：`autoloop/connectors.py` 里 `TYPES`（界面元数据、
-`fields` 可改表单标签/隐藏字段）和 `_ADAPTERS`（probe/search/resolve/detail 四个函数），
-照 `sqlite` 或 `gitee` 抄一份即可，`tests/test_connectors.py` 是配套用例。
+连接器是插件：每个类型一个目录，`<连接器目录>/<类型>/connector.py`，主程序只留内核
+（`autoloop/connectors.py`：配置存储、令牌、缓存、引用解析、加载插件）。目录按顺序扫、
+后面的覆盖前面的同名类型：程序自带 `connectors/`（随版本升级）→ `config.json` 的
+`connectorDirs` → 环境变量 `AUTOLOOP_CONNECTOR_DIRS` → 默认 `<数据目录>/connector-plugins`。
+所以自己在用户目录里加的连接器不会被升级覆盖，想改内置的也放个同名目录即可。
+改完在「系统参数 → 连接器」点「重新加载连接器」，或 `POST /api/connector-plugins/reload`，
+`GET /api/connector-plugins` 能看扫了哪些目录、哪个插件加载失败。
+
+插件拿一个 `ctx`：`ctx.cfg` / `ctx.secret` / `ctx.token` / `ctx.base_url()` / `ctx.http()` /
+`ctx.post()` / `ctx.ref(kind,key,label,desc,url,params)` / `ctx.error(code,msg,hint,status)` /
+`ctx.throttle()` / `ctx.home` / `ctx.timeout`。只有 `TYPE` 和 `probe(ctx)` 必须，
+`search/resolve/detail` 缺哪个就报哪个不支持。插件不 import 主程序，抛的异常会被包成
+`connector_plugin_error` 并在界面指到文件。写法照 `connectors/README.md`，
+现有五个类型（gitee / sqlite / cnb / wps / confluence）挑一个抄最省事。
 
 ## 3.7 按用户点名的 skill 做事（Skill 目录）
 

@@ -1298,7 +1298,22 @@ def create_app(source) -> Flask:
                   "fields": meta.get("fields") or {}}
                  for tid, meta in conn.TYPES.items()]
         return jsonify({"ok": True, "connectors": conn.list_connectors(), "types": types,
-                        "cache": conn.cache_stats()})
+                        "cache": conn.cache_stats(),
+                        "pluginDirs": conn.plugin_report()["dirs"]})
+
+    @app.get("/api/connector-plugins")
+    def api_connector_plugins():
+        """连接器插件清单：扫了哪些目录、各有几个类型、哪个加载失败。"""
+        from . import connectors as conn
+        return jsonify({"ok": True, **conn.plugin_report()})
+
+    @app.post("/api/connector-plugins/reload")
+    def api_connector_plugins_reload():
+        """放好新连接器/改完代码后点一下：重新扫目录，不用重启服务。"""
+        from . import connectors as conn
+        loaded = conn.reload_plugins()
+        info("webapp", "重载连接器插件", count=len(loaded))
+        return jsonify({"ok": True, **conn.plugin_report()})
 
     @app.post("/api/connectors/cache/refresh")
     def api_connectors_cache_refresh():

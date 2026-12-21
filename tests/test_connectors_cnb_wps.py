@@ -123,14 +123,20 @@ def fake():
 
 # ---------------------------------------------------------------- 地址可配
 
+def _ctx(type_, **cfg):
+    """插件的运行上下文：地址解析这类逻辑都收在 ctx.base_url() 上。"""
+    return c.PluginCtx({"id": "x", "type": type_, **cfg}, {}, c.TYPES[type_])
+
+
 def test_base_url_comes_from_config_not_code():
-    assert c._base_of({"baseUrl": "https://cnb.corp.com/api"}, "cnb") == "https://cnb.corp.com/api"
-    assert c._base_of({"baseUrl": "cnb.corp.com/api/"}, "cnb") == "https://cnb.corp.com/api"
-    assert c._base_of({}, "cnb") == "https://api.cnb.cool"
-    assert c._base_of({"baseUrl": "https://kdocs.corp.com"}, "wps") == "https://kdocs.corp.com"
+    cnb = c.plugins()["cnb"].module
+    assert _ctx("cnb", baseUrl="https://cnb.corp.com/api").base_url() == "https://cnb.corp.com/api"
+    assert _ctx("cnb", baseUrl="cnb.corp.com/api/").base_url() == "https://cnb.corp.com/api"
+    assert _ctx("cnb").base_url() == "https://api.cnb.cool"
+    assert _ctx("wps", baseUrl="https://kdocs.corp.com").base_url() == "https://kdocs.corp.com"
     # 网页地址从 API 地址推：公网去掉 api.，内网去掉尾部 /api
-    assert c._cnb_web({"baseUrl": "https://api.cnb.cool"}) == "https://cnb.cool"
-    assert c._cnb_web({"baseUrl": "https://cnb.corp.com/api"}) == "https://cnb.corp.com"
+    assert cnb._web(_ctx("cnb", baseUrl="https://api.cnb.cool")) == "https://cnb.cool"
+    assert cnb._web(_ctx("cnb", baseUrl="https://cnb.corp.com/api")) == "https://cnb.corp.com"
 
 
 # ---------------------------------------------------------------- CNB

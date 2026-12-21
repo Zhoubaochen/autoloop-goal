@@ -9,6 +9,11 @@ import pytest
 
 from autoloop import connectors as c
 
+
+def _cf():
+    """连接器已经是插件：改内部函数得按插件模块改。"""
+    return c.plugins()["confluence"].module
+
 SPACES = [{"key": "DEV", "name": "研发", "type": "global", "status": "current"},
           {"key": "OPS", "name": "运维", "type": "global", "status": "current"}]
 PAGES = [{"id": "101", "title": "接入规范", "space": {"key": "DEV"},
@@ -105,10 +110,11 @@ def test_client_uses_configured_url_and_password(home, monkeypatch):
             seen.update(kwargs)
 
     monkeypatch.setattr("atlassian.Confluence", Ctor)
+    cf = _cf()
     item = _save()
     cfg = c.get_connector(item["id"], with_secret=True)
     secret = cfg.pop("_secret")
-    c._confluence_client(cfg, secret)
+    cf._client(c.PluginCtx(cfg, secret))
     assert seen["url"] == "https://wiki.corp.example.com"
     assert seen["username"] == "zhangsan"
     assert seen["password"] == "p@ss"
@@ -130,7 +136,7 @@ def test_missing_credentials_says_what_to_fill(home):
 
 def test_probe_search_resolve_detail(home, monkeypatch):
     fake = FakeConfluence()
-    monkeypatch.setattr(c, "_confluence_client", lambda cfg, secret: fake)
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: fake)
     item = _save()
 
     steps = c.probe_connector(item["id"])["steps"]
@@ -181,7 +187,7 @@ def test_http_errors_map_to_actionable_codes(home, monkeypatch):
         response = Resp()
 
     fake = FakeConfluence(fail={"get_all_spaces": Boom("401 Unauthorized")})
-    monkeypatch.setattr(c, "_confluence_client", lambda cfg, secret: fake)
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: fake)
     item = _save()
     steps = c.probe_connector(item["id"])["steps"]
     by = {s["key"]: s for s in steps}
@@ -191,7 +197,7 @@ def test_http_errors_map_to_actionable_codes(home, monkeypatch):
 
 def test_missing_page_and_empty_space(home, monkeypatch):
     fake = FakeConfluence()
-    monkeypatch.setattr(c, "_confluence_client", lambda cfg, secret: fake)
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: fake)
     item = _save()
 
     with pytest.raises(c.ConnectorError) as err:
@@ -208,10 +214,10 @@ def test_missing_page_and_empty_space(home, monkeypatch):
 
 def test_long_body_is_truncated(home, monkeypatch):
     fake = FakeConfluence(body="<p>" + "很长的一段话。" * 2000 + "</p>")
-    monkeypatch.setattr(c, "_confluence_client", lambda cfg, secret: fake)
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: fake)
     item = _save()
     det = c.detail_ref(f"{item['id']}:p:101")
-    assert len(det["body"]) <= c.CONFLUENCE_TEXT + 30
+    assert len(det["body"]) <= _cf().TEXT_LIMIT + 30
     assert det["body"].endswith("已截断）")
 
 
@@ -220,7 +226,7 @@ def test_ref_with_and_without_space(home, monkeypatch):
     ops_page = {"id": "201", "title": "运维手册", "space": {"key": "OPS"},
                 "version": {"number": 1, "when": "2026-12-01T10:00:00.000+08:00"}}
     fake = FakeConfluence(pages=PAGES + [ops_page])
-    monkeypatch.setattr(c, "_confluence_client", lambda cfg, secret: fake)
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: fake)
     cid = _save()["id"]                       # 默认空间 DEV
 
     assert c.resolve_ref(f"{cid}:p:101")["label"] == "接入规范"
@@ -258,7 +264,7 @@ def test_detail_returns_renderable_html(home, monkeypatch):
             '<p>宏参数别当正文</p></ac:rich-text-body></ac:structured-macro>'
             '<ac:image><ri:attachment ri:filename="flow.png" /></ac:image>'
             '<p><a href="https://wiki.corp.example.com/x">链接</a></p>')
-    monkeypatch.setattr(c, "_confluence_client", lambda cfg, secret: FakeConfluence(body=body))
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: FakeConfluence(body=body))
     item = _save()
 
     det = c.detail_ref(f"{item['id']}:p:101")

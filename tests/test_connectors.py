@@ -12,6 +12,11 @@ import pytest
 from autoloop import connectors as c
 
 
+def _gitee():
+    """连接器已经是插件：改内部函数得按插件模块改。"""
+    return c.plugins()["gitee"].module
+
+
 @pytest.fixture()
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_AUTOLOOP_HOME", str(tmp_path))
@@ -99,7 +104,7 @@ def test_search_maps_gitee_issue_to_object(home, monkeypatch):
                 "assignee": {"login": "zhou"}, "updated_at": "2026-12-20T10:00:00+08:00",
                 "html_url": "https://gitee.com/o/r/issues/IL4HO7"},
                {"number": "PR1", "title": "pr", "pull_request": {"id": 1}}]
-    monkeypatch.setattr(c, "_gitee", lambda cfg, path, params=None, token=None: (payload, {}))
+    monkeypatch.setattr(_gitee(), "_api", lambda cfg, path, params=None, token=None: (payload, {}))
     rows = c.search_objects("gitee", "i", "")
     assert len(rows) == 1                      # PR 不算 issue
     obj = rows[0]
@@ -114,7 +119,7 @@ def test_probe_reports_steps_and_skips(home, monkeypatch):
     def boom(cfg, path, params=None, token=None):
         raise c.ConnectorError("connector_unreachable", "连不上：URLError", "检查网络或代理")
 
-    monkeypatch.setattr(c, "_gitee", boom)
+    monkeypatch.setattr(_gitee(), "_api", boom)
     result = c.probe_connector("gitee")
     assert result["ok"] is False
     assert result["steps"][0]["ok"] is False
@@ -136,7 +141,7 @@ def test_detail_returns_body_and_comments(home, monkeypatch):
     def fake(cfg, path, params=None, token=None):
         return (comments if path.endswith("/comments") else issue), {}
 
-    monkeypatch.setattr(c, "_gitee", fake)
+    monkeypatch.setattr(_gitee(), "_api", fake)
     det = c.detail_ref("gitee:i:IL4I3Y", with_comments=True)
     assert "目录树" in det["body"]
     assert det["labels"] == ["enhancement"]
@@ -149,7 +154,7 @@ def test_context_lines_carry_body_so_agent_need_not_guess(home, monkeypatch):
     issue = {"number": "IL4I3Y", "title": "加文件树", "state": "open",
              "body": "希望直接在页面看到 git 目录和 diff", "labels": [],
              "html_url": "https://gitee.com/o/r/issues/IL4I3Y"}
-    monkeypatch.setattr(c, "_gitee", lambda cfg, path, params=None, token=None: (issue, {}))
+    monkeypatch.setattr(_gitee(), "_api", lambda cfg, path, params=None, token=None: (issue, {}))
     lines = c.context_lines("看下 @gitee:i:IL4I3Y 说了啥")
     joined = "\n".join(lines)
     assert "希望直接在页面看到 git 目录和 diff" in joined

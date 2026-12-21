@@ -1,0 +1,435 @@
+"""内网 Confluence（数据中心版）：页面 / 空间。
+
+站点地址 + 账号 + 密码（基本认证），读走 atlassian-python-api 的 Confluence 类
+（cloud=False 即 Server/DC 的 REST v1）。地址一律来自连接器配置。
+
+引用写法：
+    @wiki:p:123456            默认空间里的这一页
+    @wiki:s:DEV:p:123456      指定空间里的这一页
+    @wiki:s:DEV               空间本身
+    @wiki:p:发布流程           按标题找（默认空间）
+"""
+
+import html as _html
+import re
+import time
+from html.parser import HTMLParser
+
+TYPE = {
+    "label": "Confluence",
+    "host": "",
+    "baseUrl": "https://wiki.example.com",
+    "auth": "password",
+    "tokenHint": "内网 Confluence 用账号密码（不是 API Token）；建议给只读账号",
+    "kinds": [
+        {"id": "p", "label": "页面"},
+        {"id": "s", "label": "空间"},
+    ],
+    "fields": {
+        "baseUrl": {"label": "站点地址", "placeholder": "https://wiki.corp.example.com"},
+        "defaultRepo": {"label": "默认空间", "placeholder": "SPACE"},
+        "user": {"label": "用户名", "placeholder": "域账号，例如 zhangsan"},
+        "token": {"label": "密码", "placeholder": "留空表示不改"},
+    },
+}
+
+TEXT_LIMIT = 4000    # 正文截断，别把提示词撑爆
+HTML_LIMIT = 20000
+
+
+def _client(ctx):
+    try:
+        from atlassian import Confluence
+    except ImportError as exc:  # noqa: BLE001
+        raise ctx.error("connector_dependency", "没装 atlassian-python-api",
+                        "pip install atlassian-python-api（或 pip install -r requirements.txt）",
+                        500) from exc
+    pwd = ctx.token
+    if not ctx.user or not pwd:
+        raise ctx.error("connector_need_credential", "Confluence 要用户名和密码",
+                        "填内网账号和密码（不是 API Token），建议给只读账号")
+    return Confluence(url=ctx.base_url(), username=ctx.user, password=pwd,
+                      cloud=False, timeout=ctx.timeout)
+
+
+def _guard(ctx, fn, *args, **kwargs):
+    """把库里的 HTTP / 连接异常翻成连接器自己的机器码，界面才知道下一步说什么。"""
+    try:
+        return fn(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - 库的异常类型不统一
+        if type(exc).__name__ == "ConnectorError":
+            raise
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        text = f"{type(exc).__name__}: {exc}"[:300]
+        if status is None:
+            # 有的分支只把状态码写进消息里（例如 RuntimeError("HTTP 404 Not Found")）
+            hit = re.search(r"\b(401|403|404)\b", text)
+            status = int(hit.group(1)) if hit else None
+        if status in (401, 403):
+            raise ctx.error("connector_auth", f"认证失败（HTTP {status}）",
+                            "用户名或密码不对，或账号没有读权限", 401) from exc
+        if status == 404:
+            raise ctx.error("connector_not_found", "地址或对象不存在（HTTP 404）",
+                            "站点地址别带 /rest/api；空间 key 和数据中心版一致吗", 404) from exc
+        if status:
+            raise ctx.error("connector_http", f"HTTP {status}：{text}",
+                            "看一眼站点地址和服务状态", 502) from exc
+        raise ctx.error("connector_unreachable", f"连不上：{text}",
+                        "检查内网地址、证书（自签名要换证书或信任）和代理", 502) from exc
+
+
+def _rows(data):
+    if isinstance(data, list):
+        return [r for r in data if isinstance(r, dict)]
+    if isinstance(data, dict):
+        for key in ("results", "spaces", "content", "items"):
+            rows = data.get(key)
+            if isinstance(rows, list):
+                return [r for r in rows if isinstance(r, dict)]
+        if data.get("id") or data.get("key"):
+            return [data]
+    return []
+
+
+def _take(gen, n):
+    out = []
+    for row in gen or []:
+        if isinstance(row, dict):
+            out.append(row)
+        if len(out) >= n:
+            break
+    return out
+
+
+_SPACE_PAGE = re.compile(r"^([^:/\s]+):p:(.+)$")
+
+
+def _parse_page(ctx, key):
+    """页面 key 拆成（空间, 页面）。四种写法都认：
+
+    `123456`、`DEV:p:123456`、`DEV/发布流程`、`发布流程`；
+    没写空间就用连接器的默认空间。
+    """
+    raw = str(key or "").strip()
+    default = ctx.default_repo
+    m = _SPACE_PAGE.match(raw)
+    if m:
+        return m.group(1), m.group(2).strip()
+    if "/" in raw:
+        head, _, tail = raw.partition("/")
+        if head.strip() and tail.strip():
+            return head.strip(), tail.strip()
+    return default, raw
+
+
+def _page_ref(ctx, row, space=""):
+    pid = str(row.get("id") or "")
+    title = str(row.get("title") or "")
+    sp = str((row.get("space") or {}).get("key") or space or ctx.default_repo or "")
+    default = ctx.default_repo
+    ver = (row.get("version") or {})
+    author = str((ver.get("by") or {}).get("displayName")
+                 or (row.get("history") or {}).get("lastUpdated", {})
+                 .get("by", {}).get("displayName") or "")
+    # 2026-12-20T10:00:00.000+08:00 → 2026-12-20 10:00，卡片上就这一行能看
+    when = str(ver.get("when") or "")
+    modified = when[:16].replace("T", " ") if when else ""
+    desc = " · ".join(x for x in [
+        sp,
+        f"v{ver.get('number')}" if ver.get("number") else "",
+        modified[:10]] if x)
+    # 页面不在默认空间时把空间写进引用（@wiki:s:OPS:p:101），否则换个默认空间就取不到了
+    kind, key = ("p", pid) if (not sp or not default or sp == default) else ("s", f"{sp}:p:{pid}")
+    return ctx.ref(kind, key, label=title or pid, desc=desc,
+                   url=f"{ctx.base_url()}/pages/viewpage.action?pageId={pid}" if pid else "",
+                   params={"space": sp, "pageId": pid, "title": title,
+                           "author": author, "modified": modified,
+                           "version": ver.get("number")})
+
+
+def _space_ref(ctx, row):
+    key = str(row.get("key") or "")
+    return ctx.ref("s", key, label=str(row.get("name") or key),
+                   desc=" · ".join(x for x in [str(row.get("type") or ""),
+                                               str(row.get("status") or "")] if x),
+                   url=f"{ctx.base_url()}/display/{key}" if key else "",
+                   params={"space": key})
+
+
+def _text(raw):
+    """storage 格式的 HTML 转成能读的纯文本：留段落换行，去掉标签。"""
+    text = re.sub(r"<br\s*/?>", "\n", str(raw or ""), flags=re.I)
+    text = re.sub(r"</(p|div|li|h[1-6]|tr|table)>", "\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = _html.unescape(text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+# 会话里要把页面画得像 Confluence 里打开的样子，所以留一层白名单 HTML：
+# 段落、标题、列表、表格、代码、引用、链接这些照原样渲染；宏、附件、图片只留占位，
+# 别把 ac:/ri: 那些私有标签直接扔给浏览器。
+_KEEP = {"p", "div", "span", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
+         "strong", "b", "em", "i", "u", "s", "del", "code", "pre", "blockquote",
+         "table", "thead", "tbody", "tfoot", "tr", "th", "td", "a", "sup", "sub",
+         "dl", "dt", "dd"}
+_VOID = {"br", "hr"}
+_ATTRS = {"a": ("href",), "td": ("colspan", "rowspan"), "th": ("colspan", "rowspan")}
+
+
+def _html_safe(raw):
+    """Confluence storage → 能安全渲染的 HTML（够像页面里的样子就行）。"""
+
+    class Reb(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.out = []
+            self.stack = []
+            self.skip = 0
+
+        def handle_starttag(self, tag, attrs):
+            t = tag.lower()
+            d = {k.lower(): (v or "") for k, v in attrs}
+            if t in ("ac:structured-macro", "ac:macro"):
+                self.skip += 1
+                return
+            if self.skip:
+                return
+            if t == "ac:image":
+                return                      # 图片本身交给里面的 ri:attachment / ri:url 说话
+            if t == "ri:attachment":
+                self.out.append('<span class="cf-ph">［附件：%s］</span>'
+                                % _html.escape(d.get("ri:filename", "")))
+                return
+            if t == "ri:url":
+                self.out.append('<span class="cf-ph">［图片］</span>')
+                return
+            if t == "ri:page":
+                title = d.get("ri:content-title") or d.get("ri:page-title") or ""
+                icon = ' class="cf-page"' if title else ""
+                self.out.append('<span%s>［页面：%s］</span>' % (icon, _html.escape(title)))
+                return
+            if t in _VOID:
+                self.out.append("<%s>" % t)
+                return
+            if t not in _KEEP:
+                return
+            keep = []
+            for k in _ATTRS.get(t, ()):
+                if d.get(k):
+                    keep.append('%s="%s"' % (k, _html.escape(d[k], quote=True)))
+            if t == "a" and d.get("href"):
+                keep.append('href="%s" target="_blank" rel="noreferrer"'
+                            % _html.escape(d["href"], quote=True))
+            self.out.append("<%s%s>" % (t, (" " + " ".join(keep)) if keep else ""))
+            self.stack.append(t)
+
+        def handle_startendtag(self, tag, attrs):
+            self.handle_starttag(tag, attrs)
+
+        def handle_endtag(self, tag):
+            t = tag.lower()
+            if t in ("ac:structured-macro", "ac:macro"):
+                self.skip = max(0, self.skip - 1)
+                return
+            if self.skip or t not in self.stack:
+                return
+            while self.stack:
+                last = self.stack.pop()
+                self.out.append("</%s>" % last)
+                if last == t:
+                    break
+
+        def handle_data(self, data):
+            if self.skip:
+                return
+            self.out.append(_html.escape(data))
+
+    p = Reb()
+    try:
+        p.feed(str(raw or ""))
+        p.close()
+    except Exception:  # noqa: BLE001 - HTML 再脏也不该把整条消息拖挂
+        return ""
+    while p.stack:
+        p.out.append("</%s>" % p.stack.pop())
+    return "".join(p.out)[:HTML_LIMIT]
+
+
+def _msg(exc):
+    hint = getattr(exc, "hint", "")
+    msg = getattr(exc, "message", str(exc))
+    return msg + ("｜" + hint if hint else "")
+
+
+def probe(ctx):
+    steps = []
+
+    def step(key, label, ok, detail, ms=0, options=None):
+        one = {"key": key, "label": label, "ok": ok, "detail": detail, "ms": ms}
+        if options:
+            one["options"] = options
+        steps.append(one)
+
+    try:
+        cl = _client(ctx)
+    except Exception as exc:  # noqa: BLE001
+        step("cred", "账号密码", False, _msg(exc))
+        step("auth", "认证", None, "未执行")
+        step("space", "空间", None, "未执行")
+        step("object", "页面", None, "未执行")
+        return steps
+    step("cred", "账号密码", True, f"{ctx.user}（密码已保存）")
+
+    t0 = time.time()
+    try:
+        spaces = _rows(_guard(ctx, cl.get_all_spaces, limit=25))
+        sample = f"，样例：{spaces[0].get('key')}" if spaces else ""
+        # 顺手把可见空间回给界面，点一下就能填成默认空间，不用记 key
+        opts = [{"key": str(s.get("key") or ""), "label": str(s.get("name") or "")}
+                for s in spaces if s.get("key")][:8]
+        step("auth", "认证", True, f"已登录，可见 {len(spaces)} 个空间{sample}",
+             int((time.time() - t0) * 1000), options=opts)
+    except Exception as exc:  # noqa: BLE001
+        step("auth", "认证", False, _msg(exc))
+        step("space", "空间", None, "未执行")
+        step("object", "页面", None, "未执行")
+        return steps
+
+    space = ctx.default_repo
+    if not space:
+        step("space", "空间", None, "没填默认空间")
+        step("object", "页面", None, "未执行")
+        return steps
+    t0 = time.time()
+    try:
+        info = _guard(ctx, cl.get_space, space)
+        step("space", "空间", True, f"{space}（{info.get('name') or ''}）",
+             int((time.time() - t0) * 1000))
+    except Exception as exc:  # noqa: BLE001
+        step("space", "空间", False, _msg(exc))
+        step("object", "页面", None, "未执行")
+        return steps
+
+    t0 = time.time()
+    try:
+        found = _guard(ctx, cl.cql, f'space="{space}" and type=page', limit=3,
+                       expand="space,version,version.by")
+        rows = _rows(found)
+        total = found.get("totalSize") if isinstance(found, dict) else None
+        sample = f"，样例：{rows[0].get('title')}" if rows else ""
+        step("object", "页面", True,
+             f"读到 {total if total is not None else len(rows)} 个页面{sample}",
+             int((time.time() - t0) * 1000))
+    except Exception as exc:  # noqa: BLE001
+        step("object", "页面", False, _msg(exc))
+    return steps
+
+
+def search(ctx, kind, q, limit=20):
+    cl = _client(ctx)
+    qs = str(q or "").strip()
+    if kind == "s":
+        rows = _rows(_guard(ctx, cl.get_all_spaces, limit=max(limit * 2, 25)))
+        out = []
+        for r in rows:
+            key = str(r.get("key") or "")
+            name = str(r.get("name") or "")
+            if qs and qs.lower() not in key.lower() and qs.lower() not in name.lower():
+                continue
+            out.append(_space_ref(ctx, r))
+            if len(out) >= limit:
+                break
+        return out
+
+    space = ctx.default_repo
+    if qs:
+        cql = "type=page and title ~ \"%s\"" % qs.replace('"', "")
+        if space:
+            cql += ' and space="%s"' % space
+        rows = _rows(_guard(ctx, cl.cql, cql, limit=limit, expand="space,version,version.by"))
+    else:
+        if not space:
+            raise ctx.error("connector_need_repo", "还没定在哪个空间里找",
+                            "在连接器里填默认空间，或按 空间/页面标题 写全")
+        rows = _guard(ctx, lambda: _take(cl.get_all_pages_from_space(
+            space, limit=limit, expand="space,version,version.by"), limit))
+    return [_page_ref(ctx, r, space) for r in rows][:limit]
+
+
+def resolve(ctx, kind, key):
+    cl = _client(ctx)
+    raw = str(key or "").strip()
+    if not raw:
+        raise ctx.error("connector_key_empty", "没给对象",
+                        f"例如 @{ctx.id}:s:DEV、@{ctx.id}:p:123456、"
+                        f"@{ctx.id}:s:DEV:p:123456")
+
+    # 空间：@wiki:s:DEV；但 @wiki:s:DEV:p:123456 是「DEV 里的这一页」，
+    # 引用里带空间就是为了指定页面在哪个空间
+    if kind == "s" and not _SPACE_PAGE.match(raw):
+        return _space_ref(ctx, _guard(ctx, cl.get_space, raw))
+
+    space, page = _parse_page(ctx, raw)
+    if page.isdigit():
+        row = _guard(ctx, cl.get_page_by_id, page, expand="space,version,version.by") or {}
+        got = str((row.get("space") or {}).get("key") or "")
+        if space and got and got != space:
+            raise ctx.error("connector_not_found",
+                            f"页面 {page} 在空间 {got}，不在 {space}",
+                            f"写成 @{ctx.id}:s:{got}:p:{page}，或改连接器的默认空间", 404)
+        return _page_ref(ctx, row, space)
+
+    # 不是 id：按标题找，空间限定在写明的空间或默认空间
+    cql = 'type=page and title = "%s"' % page.replace('"', "")
+    if space:
+        cql += ' and space="%s"' % space
+    rows = _rows(_guard(ctx, cl.cql, cql, limit=5, expand="space,version,version.by"))
+    if not rows:
+        where = f"空间 {space} 里" if space else "可见范围里"
+        raise ctx.error("connector_not_found", f"没找到页面「{raw}」",
+                        f"{where}没有这个标题；先在 @ 菜单里选页面，拿到 id 再引用", 404)
+    return _page_ref(ctx, rows[0], space)
+
+
+def detail(ctx, kind, key, with_comments=False):
+    cl = _client(ctx)
+    raw = str(key or "").strip()
+    if kind == "s" and not _SPACE_PAGE.match(raw):
+        obj = resolve(ctx, "s", key)
+        body = f"空间 {obj['key']}：{obj['label']}（{obj['desc'] or '无描述'}）\n" \
+               f"成员、页面清单请用 @ 菜单或 CLI 检索这个空间。"
+        return {"ref": obj["ref"], "label": obj["label"], "url": obj["url"],
+                "state": "", "labels": [], "body": body, "comments": []}
+
+    # 页面：可能是 123、DEV:p:123、DEV/标题、标题，统一先解析成具体页面
+    obj = resolve(ctx, "p", key)
+    pid = str((obj.get("params") or {}).get("pageId") or obj.get("key") or raw)
+
+    page = _guard(ctx, cl.get_page_by_id, pid,
+                  expand="body.storage,space,version,version.by") or {}
+    body_html = str(((page.get("body") or {}).get("storage") or {}).get("value") or "")
+    text = _text(body_html)
+    if len(text) > TEXT_LIMIT:
+        text = text[:TEXT_LIMIT] + "…（正文过长，已截断）"
+    ver = page.get("version") or {}
+    head = " · ".join(x for x in [
+        str((page.get("space") or {}).get("key") or ""),
+        f"v{ver.get('number')}" if ver.get("number") else "",
+        str(ver.get("when") or "")[:10],
+        str((ver.get("by") or {}).get("displayName") or "")] if x)
+    return {
+        "ref": obj.get("ref") or f"{ctx.id}:p:{pid}",
+        "label": str(page.get("title") or pid),
+        "url": f"{ctx.base_url()}/pages/viewpage.action?pageId={pid}",
+        "state": head,
+        "labels": [str(x) for x in (page.get("metadata", {}).get("labels", {})
+                                    .get("results", []) or []) if x],
+        "body": text or "（这页没正文）",
+        # 会话里的页面卡按这个渲染，观感对齐 Confluence 页面
+        "bodyHtml": _html_safe(body_html),
+        "format": "confluence-storage",
+        "space": str((page.get("space") or {}).get("key") or ""),
+        "comments": [],
+    }

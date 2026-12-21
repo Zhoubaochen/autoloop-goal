@@ -1,3 +1,22 @@
+## 未发布 — 连接器改成热插拔插件（一个类型一个目录）
+
+- 适配代码从 `autoloop/connectors.py` 搬出去了：现在 `<目录>/<类型>/connector.py` 就是一个连接器，
+  主程序只剩内核（配置存储、令牌、缓存限速、引用解析、插件加载）。内置的 Gitee / SQLite /
+  CNB / WPS 云文档 / Confluence 全部改成插件，放在程序自带的 `connectors/` 下。
+- 目录可配，按顺序扫描、后面的覆盖前面的同名类型：程序自带 `connectors/` → `config.json` 的
+  `connectorDirs`（字符串或数组）→ 环境变量 `AUTOLOOP_CONNECTOR_DIRS` → 默认 `<数据目录>/
+  connector-plugins`。所以自己的连接器放用户目录，升级覆盖不到；想改内置某个连接器，放个同名
+  目录覆盖即可，主程序一行不用动。
+- 插件只拿一个 `ctx`：`ctx.cfg` / `ctx.secret` / `ctx.token` / `ctx.base_url()` / `ctx.http()` /
+  `ctx.post()` / `ctx.ref()` / `ctx.error()` / `ctx.home` / `ctx.timeout`。插件不 import 主程序，
+  主程序重构带不坏它；插件里抛的异常统一包成 `connector_plugin_error` 并指到文件。
+- 加载失败只影响它自己：坏插件不进类型列表，`GET /api/connector-plugins` 与错误提示里点名
+  哪个目录错在哪；`POST /api/connector-plugins/reload` 重新扫目录，不用重启。
+- 管理端「连接器」页底部显示连接器代码目录（自定义/内置）与「重新加载连接器」按钮，加载失败的
+  插件把报错直接列出来。新增 `connectors/README.md`：放哪、`TYPE` 怎么写、四个函数、ctx 速查。
+- 测试：新增 `tests/test_connector_plugins.py` 6 条（用户目录插件可用、config 目录生效、同名覆盖
+  内置、坏插件只坏自己、插件异常被包成机器码、热重载）；原有连接器测试改成按插件模块注入假对象。
+
 ## 未发布 — 连接器接入内网 Confluence（账号密码）
 
 - 新增类型 `confluence`：kind `p` 页面 / `s` 空间。站点地址、默认空间、用户名、密码全是配置项，

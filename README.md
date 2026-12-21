@@ -45,6 +45,11 @@
   代码里没有写死域名。Confluence 用账号密码认证，填好默认空间后 `@wiki:p:页面id` 直接就能用，
   `@wiki:s:空间:p:页面id` 可以指定别的空间；会话里的页面卡显示标题、作者、修改时间，
   点标题或「跳转到页面」就去 Confluence 那一页。
+  **连接器是热插拔插件**：一个类型就是 `<连接器目录>/<类型>/connector.py` 一个目录，
+  主程序只留内核。目录按顺序扫、后面的覆盖同名类型：程序自带 `connectors/` →
+  `config.json` 的 `connectorDirs` → 环境变量 `AUTOLOOP_CONNECTOR_DIRS` →
+  默认 `<数据目录>/connector-plugins`。自己的连接器放用户目录，升级覆盖不到；改内置的
+  也只要放个同名目录。改完点「重新加载连接器」即生效，写法见 `connectors/README.md`。
 - **Skill 目录**：在系统参数里填一个目录，每个子目录算一个 skill（里面放 `SKILL.md`）；
   会话里打 `/` 就能选，发送时把这个 skill 的正文写进 Agent 现场。
 - **回答富文本**：会话里的回答按 Markdown 渲染（标题、列表、代码块、表格、链接），也认

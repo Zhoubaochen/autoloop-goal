@@ -1,0 +1,88 @@
+# 连接器（插件）
+
+这里每个文件夹是一个连接器类型，`connector.py` 就是全部实现。主程序不认识任何具体系统，
+只负责：读配置、存令牌、缓存、解析 `@连接器:种类:对象`、把插件挂上去。
+
+## 放哪里
+
+按顺序扫描，后面的覆盖前面的同名类型（想改内置的 Confluence，就在用户目录里放一个
+`confluence/connector.py`，主程序升级不会动它）：
+
+| 顺序 | 目录 | 说明 |
+| --- | --- | --- |
+| 1 | `<程序目录>/connectors` | 就是本目录，随版本发布/覆盖 |
+| 2 | `config.json` 的 `connectorDirs`（字符串或数组） | 内网/共享盘常用 |
+| 3 | 环境变量 `AUTOLOOP_CONNECTOR_DIRS`（按系统路径分隔符拆） | 临时试验 |
+| 4 | `<数据目录>/connector-plugins` | 默认用户目录，最省事 |
+
+改完在「系统参数 → 连接器」点「重新加载连接器」，不用重启服务。
+
+## 一个连接器长什么样
+
+```
+<目录>/你的类型名/connector.py
+```
+
+```python
+TYPE = {
+    "label": "内部工单",                 # 界面上显示的名字
+    "baseUrl": "https://its.corp.com/api",  # 默认地址，用户可以在表单里改
+    "auth": "token",                     # token / password / none
+    "tokenHint": "只读令牌即可",           # 表单里的提示
+    "kinds": [{"id": "t", "label": "工单"}, {"id": "s", "label": "服务"}],
+    "fields": {                          # 可选：换表单标签 / 藏掉某项
+        "baseUrl": {"label": "服务地址", "placeholder": "https://its.corp.com"},
+        "defaultRepo": {"label": "默认项目", "placeholder": "ITS"},
+        "token": {"hidden": True},
+    },
+}
+
+
+def probe(ctx):
+    """探测：返回步骤列表，ok=False 表示这一步断了。"""
+    return [{"key": "reach", "label": "连通", "ok": True, "detail": "HTTP 200", "ms": 12}]
+
+
+def search(ctx, kind, q, limit=20):
+    """@ 菜单里列出对象。"""
+    return [ctx.ref(kind, "123", label="打印机坏了", desc="open")]
+
+
+def resolve(ctx, kind, key):
+    """按引用取一条对象。"""
+    return ctx.ref(kind, key, label="打印机坏了", url="https://its.corp.com/t/123")
+
+
+def detail(ctx, kind, key, with_comments=False):
+    """可选：正文，给 Agent 读。"""
+    return {"ref": f"{ctx.id}:{kind}:{key}", "label": "打印机坏了", "url": "",
+            "state": "open", "labels": ["硬件"], "body": "三楼打印机…", "comments": []}
+```
+
+只有 `TYPE` 和 `probe` 是必须的，另外三个函数缺哪个就报「不支持检索/引用/读正文」。
+
+## ctx 里有什么
+
+插件只依赖 `ctx`，不 import 主程序的任何模块，主程序怎么改都带不坏插件。
+
+| 用法 | 说明 |
+| --- | --- |
+| `ctx.cfg` / `ctx.secret` | 连接器配置（baseUrl、defaultRepo、user…）与密钥（`ctx.token`） |
+| `ctx.id` / `ctx.type` / `ctx.name` / `ctx.user` / `ctx.default_repo` | 常用字段的快捷取法 |
+| `ctx.base_url()` | 配置里的地址，留空取 `TYPE["baseUrl"]`，没写协议自动补 https |
+| `ctx.http(url, params, headers)` | GET，返回 `(json, headers)`，错误已翻成机器码 |
+| `ctx.post(url, payload, headers)` | JSON POST |
+| `ctx.throttle()` | 同一个连接器两次请求的最小间隔 |
+| `ctx.ref(kind, key, label, desc, url, params)` | 造一条标准对象 |
+| `ctx.error(code, message, hint, status)` | 造一个带机器码的异常（界面拿 code 决定怎么说） |
+| `ctx.home` / `ctx.timeout` | 数据目录 / 请求超时 |
+
+出错直接 `raise ctx.error("connector_not_found", "没找到", "检查编号", 404)`；
+抛别的异常也行，主程序会包成 `connector_plugin_error` 并在界面指到你这份文件。
+
+## 约定
+
+- 目录名就是类型名（`@你的类型名:种类:对象`），只能用字母数字下划线横线。
+- 只读：写操作不进连接器。
+- 密钥只从 `ctx.secret`（就是 `secret.json` 的 `token` 字段）拿，别往配置文件里写明文。
+- 站点地址一律走配置，别在代码里写死域名——内网、私有部署都靠这个。
