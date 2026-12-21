@@ -583,6 +583,15 @@ SQLite 连接器只认一个 `.db` 文件，只读打开（`mode=ro`），只跑
 - 写语句一定被拒——这不是权限没配好，是设计如此；要改数据得换文件或用别的工具
 - 新增库不用改代码：系统参数 → 连接器 → 类型选 SQLite，把文件路径填在「数据库文件」
 
+CNB（`cnb`）走 OpenAPI，kind `p` 仓库、`i` Issue、`pr` 合并请求，例如 `@cnb:i:12`；
+地址填 API 端点，**内网是自家域名 + `/api`**，不写协议就按 https 补。令牌走 Bearer。
+
+WPS 云文档（`wps`）走 AirScript Webhook，对象是多维表格里的数据表，kind `t`，
+例如 `@wps:t:订单表`。「文件ID/脚本ID」填 `file_id/script_id`，服务地址可换内网域名；
+脚本必须 `return JSON.stringify({code,msg,data})`，结果在 `data.result`。
+
+两个类型的地址都只来自连接器配置，代码里没有写死域名——换环境只改这一栏。
+
 新接一个类型的活，看代码不看文档：`autoloop/connectors.py` 里 `TYPES`（界面元数据、
 `fields` 可改表单标签/隐藏字段）和 `_ADAPTERS`（probe/search/resolve/detail 四个函数），
 照 `sqlite` 或 `gitee` 抄一份即可，`tests/test_connectors.py` 是配套用例。

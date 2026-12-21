@@ -1,3 +1,21 @@
+## 未发布 — 连接器接入 CNB 与 WPS 云文档（地址可配内网）
+
+- 新增类型 `cnb`：kind `p` 仓库 / `i` Issue / `pr` 合并请求，令牌走 `Authorization: Bearer`，
+  路径按 OpenAPI（`/{repo}/-/issues`、`/{repo}/-/pulls`）。探测四步：连通 → 认证（看可见仓库数）
+  → 仓库 → 对象（issue 总数，含样例号）。检索用 `keyword` 交给服务端搜，正文取描述 + 评论。
+- 新增类型 `wps`：对象是多维表格里的数据表（kind `t`）。地址 `{服务地址}/api/v3/ide/
+  file/{file_id}/script/{script_id}/sync_task`，令牌走 `AirScript-Token`，POST
+  `{"Context":{"argv":{...}}}`，解 `data.result` 里的 `{code,msg,data}`。探测三步：令牌 →
+  文件/脚本 → 数据表；正文是字段清单 + 前 5 行样例。
+- **内网 URL 是配置，不是常量**：两个类型都把地址存在连接器的「接口地址」里，没写协议按 https
+  补全；CNB 网页链接从 API 地址推（`api.` 去掉、尾部 `/api` 去掉）。`fields` 让表单按类型换标签：
+  CNB 填「API 地址 / 默认仓库」，WPS 填「服务地址 / 文件ID/脚本ID」。管理端表单跟着改：
+  `defaultRepo` 的标签和占位符也随类型变，连接器表头「默认仓库」改成「默认对象」。
+- 顺手把 HTTP 层拆出 `_http_post`（AirScript 只吃 POST，GET 是 405）与共用的 `_send`。
+- 测试：新增 `tests/test_connectors_cnb_wps.py` 7 条，用本地假服务按真实返回形状顶替
+  （CNB 的 `X-CNB-Total`、WPS 的 `data.result` 字符串），覆盖地址补全/内网域名、探测、检索、
+  取正文、评论、错误分支（连不上、没填 ID、令牌错、表不存在）。
+
 ## 未发布 — 上下文预算：可配窗口大小与压缩阈值
 
 - 系统参数新增两项：**Agent 上下文大小（token，默认 128000）** 与 **压缩阈值（%，默认 75）**，

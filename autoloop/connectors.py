@@ -59,6 +59,40 @@ TYPES = {
             "token": {"hidden": True},
         },
     },
+    # CNB 公网是 api.cnb.cool，内网是自家域名 + /api：地址一律走配置，不写死
+    "cnb": {
+        "label": "CNB",
+        "host": "cnb.cool",
+        "baseUrl": "https://api.cnb.cool",
+        "auth": "token",
+        "tokenHint": "只读令牌就够（repo-issue:r / repo-pull:r）；内网实例把地址改成 https://<你的域名>/api",
+        "kinds": [
+            {"id": "p", "label": "仓库"},
+            {"id": "i", "label": "Issue"},
+            {"id": "pr", "label": "合并请求"},
+        ],
+        "fields": {
+            "baseUrl": {"label": "API 地址",
+                        "placeholder": "https://api.cnb.cool 或内网 https://cnb.corp.com/api"},
+            "defaultRepo": {"label": "默认仓库", "placeholder": "组织/仓库"},
+        },
+    },
+    # WPS 云文档走 AirScript Webhook：地址、文件 ID、脚本 ID 全是配置项
+    "wps": {
+        "label": "WPS 云文档",
+        "host": "kdocs.cn",
+        "baseUrl": "https://www.kdocs.cn",
+        "auth": "token",
+        "tokenHint": "AirScript 脚本令牌（脚本页「生成 API 令牌」）；内网把地址改成 https://kdocs.corp.com",
+        "kinds": [
+            {"id": "t", "label": "数据表"},
+        ],
+        "fields": {
+            "baseUrl": {"label": "服务地址",
+                        "placeholder": "https://www.kdocs.cn 或内网 https://kdocs.corp.com"},
+            "defaultRepo": {"label": "文件ID/脚本ID", "placeholder": "file_id/script_id"},
+        },
+    },
 }
 
 
@@ -305,6 +339,21 @@ def _http(url: str, params: dict | None = None, headers: dict | None = None) -> 
     req = urllib.request.Request(url, headers={"User-Agent": "autoloop-connector",
                                                "Accept": "application/json",
                                                **(headers or {})})
+    return _send(req)
+
+
+def _http_post(url: str, payload: dict, headers: dict | None = None) -> tuple[object, dict]:
+    """JSON POST：AirScript 的 sync_task 只吃 POST，GET 一律 405。"""
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST",
+                                 headers={"User-Agent": "autoloop-connector",
+                                          "Accept": "application/json",
+                                          "Content-Type": "application/json",
+                                          **(headers or {})})
+    return _send(req)
+
+
+def _send(req: urllib.request.Request) -> tuple[object, dict]:
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             body = resp.read().decode("utf-8", errors="replace")
@@ -786,11 +835,531 @@ def _sqlite_detail(cfg: dict, secret: dict, kind: str, key: str,
         conn.close()
 
 
+# ---------------------------------------------------------------- CNB
+#
+# CNB 的 OpenAPI 是 /{repo}/-/issues、/{repo}/-/pulls 这一套，令牌走 Bearer。
+# 公网端点是 api.cnb.cool，内网是「自家域名 + /api」——所以地址、默认仓库
+# 全部来自连接器配置，代码里不留死域名。
+
+CNB_PAGE = 50
+
+
+def _base_of(cfg: dict, typ: str) -> str:
+    """地址没写协议就补 https：内网常常只填一个域名。"""
+    raw = str(cfg.get("baseUrl") or TYPES[typ]["baseUrl"]).strip().rstrip("/")
+    if raw and not re.match(r"^https?://", raw, re.I):
+        raw = "https://" + raw
+    return raw
+
+
+def _cnb_web(cfg: dict) -> str:
+    """从 API 地址推网页地址：api.cnb.cool → cnb.cool，xxx/api → xxx。"""
+    base = _base_of(cfg, "cnb")
+    base = re.sub(r"/api$", "", base)
+    return re.sub(r"^(https?://)api\.", r"\1", base, flags=re.I)
+
+
+def _cnb(cfg: dict, path: str, params: dict | None = None,
+         token: str | None = None) -> tuple[object, dict]:
+    headers = {"X-CNB-Client": "autoloop"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    _throttle(str(cfg.get("id") or "cnb"))
+    return _http(_base_of(cfg, "cnb") + path, params, headers)
+
+
+def _cnb_rows(data) -> list[dict]:
+    if isinstance(data, list):
+        return [r for r in data if isinstance(r, dict)]
+    if isinstance(data, dict):
+        for key in ("data", "list", "items", "records"):
+            rows = data.get(key)
+            if isinstance(rows, list):
+                return [r for r in rows if isinstance(r, dict)]
+        if data.get("number") or data.get("title"):
+            return [data]
+    return []
+
+
+def _cnb_total(data, headers: dict) -> int | None:
+    for raw in ((headers or {}).get("x-cnb-total"), (data or {}).get("total") if isinstance(data, dict) else None):
+        try:
+            if raw not in (None, ""):
+                return int(raw)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _cnb_who(obj: dict) -> str:
+    for key in ("username", "name", "login", "nickname"):
+        val = obj.get(key)
+        if isinstance(val, str) and val:
+            return val
+    return ""
+
+
+def _cnb_author(row: dict) -> str:
+    for key in ("author", "creator", "user"):
+        who = _cnb_who(row.get(key) or {}) if isinstance(row.get(key), dict) else str(row.get(key) or "")
+        if who:
+            return who
+    return ""
+
+
+def _cnb_labels(row: dict) -> list[str]:
+    out = []
+    for item in row.get("labels") or []:
+        if isinstance(item, dict):
+            name = str(item.get("name") or item.get("title") or "").strip()
+        else:
+            name = str(item or "").strip()
+        if name:
+            out.append(name)
+    return out
+
+
+def _cnb_repo_of(cfg: dict, key: str = "") -> tuple[str, str]:
+    """「org/repo#12」拆成 (org/repo, 12)；不带仓库就用默认仓库。"""
+    raw = str(key or "").strip()
+    if "#" in raw:
+        repo, _, num = raw.partition("#")
+        return repo.strip() or str(cfg.get("defaultRepo") or ""), num.strip()
+    return str(cfg.get("defaultRepo") or ""), raw
+
+
+def _cnb_need_repo(cfg: dict) -> str:
+    repo = str(cfg.get("defaultRepo") or "").strip()
+    if not repo:
+        raise ConnectorError("connector_need_repo", "还没定在哪个仓库里找",
+                             "在连接器里填默认仓库，或按 组织/仓库#编号 写全")
+    return repo
+
+
+def _cnb_issue_ref(cfg: dict, row: dict, kind: str) -> dict:
+    cid = str(cfg.get("id") or "")
+    repo = str(row.get("repo") or cfg.get("defaultRepo") or "")
+    num = str(row.get("number") or row.get("id") or "")
+    title = str(row.get("title") or "")
+    head = "#" if kind == "i" else "!"
+    desc = " · ".join(x for x in [
+        str(row.get("state") or ""),
+        _cnb_author(row) or "未指派",
+        str(row.get("updated_at") or row.get("updatedAt") or "")[:10]] if x)
+    return make_ref(cid, kind, num,
+                    label=f"{head}{num} {title}".strip(),
+                    desc=desc,
+                    url=f"{_cnb_web(cfg)}/{repo}/-/{'issues' if kind == 'i' else 'pulls'}/{num}"
+                        if repo and num else "",
+                    params={"repo": repo, "number": num})
+
+
+def _cnb_probe(cfg: dict, secret: dict) -> list[dict]:
+    token = str((secret or {}).get("token") or "")
+    steps: list[dict] = []
+
+    def step(key: str, label: str, ok, detail: str, ms: int = 0) -> None:
+        steps.append({"key": key, "label": label, "ok": ok, "detail": detail, "ms": ms})
+
+    t0 = time.time()
+    try:
+        _cnb(cfg, "/user/repos", {"page": 1, "page_size": 1})
+        reach = "HTTP 200"
+    except ConnectorError as exc:
+        # 401/403 也算连通：网络是通的，只是没带令牌
+        if exc.code in ("connector_auth", "connector_not_found"):
+            reach = f"HTTP {401 if exc.code == 'connector_auth' else 404}"
+            if exc.code == "connector_not_found":
+                reach = "HTTP 404（地址路径可能不对，内网一般是 域名/api）"
+        else:
+            step("reach", "连通", False, exc.message)
+            step("auth", "认证", None, "未执行")
+            step("repo", "仓库", None, "未执行")
+            step("object", "对象", None, "未执行")
+            return steps
+    step("reach", "连通", True, reach, int((time.time() - t0) * 1000))
+
+    if not token:
+        step("auth", "认证", None, "没配令牌，只能读公开仓库")
+    else:
+        t0 = time.time()
+        try:
+            data, headers = _cnb(cfg, "/user/repos", {"page": 1, "page_size": 1}, token)
+            total = _cnb_total(data, headers)
+            step("auth", "认证", True, f"令牌可用，可见 {total if total is not None else len(_cnb_rows(data))} 个仓库",
+                 int((time.time() - t0) * 1000))
+        except ConnectorError as exc:
+            step("auth", "认证", False, exc.message + "｜" + exc.hint)
+            step("repo", "仓库", None, "未执行")
+            step("object", "对象", None, "未执行")
+            return steps
+
+    repo = str(cfg.get("defaultRepo") or "")
+    if not repo:
+        step("repo", "仓库", None, "没填默认仓库")
+        step("object", "对象", None, "未执行")
+        return steps
+    t0 = time.time()
+    try:
+        _cnb(cfg, f"/{repo}/-/issues", {"page": 1, "page_size": 1}, token)
+        step("repo", "仓库", True, repo, int((time.time() - t0) * 1000))
+    except ConnectorError as exc:
+        step("repo", "仓库", False, exc.message + "｜" + exc.hint)
+        step("object", "对象", None, "未执行")
+        return steps
+
+    t0 = time.time()
+    try:
+        data, headers = _cnb(cfg, f"/{repo}/-/issues", {"page": 1, "page_size": 3}, token)
+        rows = _cnb_rows(data)
+        total = _cnb_total(data, headers)
+        sample = f"，样例：#{rows[0].get('number')}" if rows else ""
+        step("object", "对象", True,
+             f"读到 {total if total is not None else len(rows)} 条 issue{sample}",
+             int((time.time() - t0) * 1000))
+    except ConnectorError as exc:
+        step("object", "对象", False, exc.message + "｜" + exc.hint)
+    return steps
+
+
+def _cnb_search(cfg: dict, secret: dict, kind: str, q: str, limit: int = 20) -> list[dict]:
+    token = str((secret or {}).get("token") or "")
+    ql = str(q or "").strip()
+    out: list[dict] = []
+
+    if kind == "p":
+        if not token:
+            raise ConnectorError("connector_need_token", "列仓库要令牌",
+                                 "填一个只读令牌，或直接写 组织/仓库 全名引用")
+        data, _ = _cnb(cfg, "/user/repos", {"page": 1, "page_size": 100}, token)
+        for r in _cnb_rows(data):
+            full = str(r.get("path") or r.get("full_name") or r.get("name") or "")
+            if ql and ql.lower() not in full.lower():
+                continue
+            out.append(make_ref(cfg["id"], "p", full, label=full,
+                                desc=" · ".join(x for x in [
+                                    "私有" if r.get("private") else "公开",
+                                    str(r.get("description") or "")[:40]] if x),
+                                url=f"{_cnb_web(cfg)}/{full}" if full else "",
+                                params={"repo": full}))
+            if len(out) >= limit:
+                break
+        return out
+
+    repo = _cnb_need_repo(cfg)
+    path = f"/{repo}/-/issues" if kind == "i" else f"/{repo}/-/pulls"
+    params = {"page": 1, "page_size": min(100, max(CNB_PAGE, limit))}
+    if kind == "i" and ql:
+        params["keyword"] = ql          # 服务端模糊搜标题+正文，省得翻页
+    data, _ = _cnb(cfg, path, params, token)
+    for r in _cnb_rows(data):
+        num = str(r.get("number") or r.get("id") or "")
+        title = str(r.get("title") or "")
+        if ql and kind != "i" and ql.lower() not in num.lower() and ql.lower() not in title.lower():
+            continue
+        row = dict(r)
+        row["repo"] = repo
+        out.append(_cnb_issue_ref(cfg, row, kind))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _cnb_resolve(cfg: dict, secret: dict, kind: str, key: str) -> dict:
+    token = str((secret or {}).get("token") or "")
+    cid = str(cfg.get("id") or "")
+    if kind == "p":
+        repo = str(key or "").strip()
+        if not repo:
+            raise ConnectorError("connector_key_empty", "没给仓库名", "写成 组织/仓库")
+        if not token:
+            raise ConnectorError("connector_need_token", "查仓库要令牌", "填一个只读令牌")
+        data, _ = _cnb(cfg, f"/user/repos", {"page": 1, "page_size": 100}, token)
+        hit = next((r for r in _cnb_rows(data)
+                    if repo in (str(r.get("path") or ""), str(r.get("full_name") or ""),
+                                str(r.get("name") or ""))), None)
+        if not hit:
+            raise ConnectorError("connector_not_found", f"令牌下看不到仓库 {repo}",
+                                 "确认仓库全名，或换一个能读它的令牌", 404)
+        return make_ref(cid, "p", repo, label=str(hit.get("path") or hit.get("name") or repo),
+                        desc=" · ".join(x for x in ["私有" if hit.get("private") else "公开",
+                                                    str(hit.get("description") or "")[:40]] if x),
+                        url=f"{_cnb_web(cfg)}/{repo}", params={"repo": repo})
+
+    repo, num = _cnb_repo_of(cfg, key)
+    if not repo:
+        _cnb_need_repo(cfg)
+    if not num:
+        raise ConnectorError("connector_key_empty", "没给编号", "例如 @cnb:i:12")
+    path = f"/{repo}/-/issues/{num}" if kind == "i" else f"/{repo}/-/pulls/{num}"
+    data, _ = _cnb(cfg, path, {}, token)
+    rows = _cnb_rows(data)
+    row = rows[0] if rows else (data if isinstance(data, dict) else {})
+    row = dict(row)
+    row.setdefault("repo", repo)
+    row.setdefault("number", num)
+    return _cnb_issue_ref(cfg, row, kind)
+
+
+def _cnb_detail(cfg: dict, secret: dict, kind: str, key: str,
+                with_comments: bool = False) -> dict:
+    token = str((secret or {}).get("token") or "")
+    cid = str(cfg.get("id") or "")
+    repo, num = _cnb_repo_of(cfg, key)
+    if not repo:
+        _cnb_need_repo(cfg)
+    if not num:
+        raise ConnectorError("connector_key_empty", "没给编号", "例如 @cnb:i:12")
+    is_issue = kind != "pr"
+    path = f"/{repo}/-/issues/{num}" if is_issue else f"/{repo}/-/pulls/{num}"
+    data, _ = _cnb(cfg, path, {}, token)
+    rows = _cnb_rows(data)
+    row = rows[0] if rows else (data if isinstance(data, dict) else {})
+    out = {
+        "ref": f"{cid}:{kind}:{num}",
+        "label": str(row.get("title") or f"#{num}"),
+        "url": f"{_cnb_web(cfg)}/{repo}/-/{'issues' if is_issue else 'pulls'}/{num}",
+        "state": str(row.get("state") or ""),
+        "labels": _cnb_labels(row),
+        "body": str(row.get("body") or row.get("description") or ""),
+        "comments": [],
+    }
+    if with_comments and is_issue:
+        try:
+            data, _ = _cnb(cfg, f"/{repo}/-/issues/{num}/comments",
+                           {"page": 1, "page_size": 30}, token)
+            for r in _cnb_rows(data)[:20]:
+                out["comments"].append({
+                    "user": _cnb_author(r),
+                    "at": str(r.get("created_at") or "")[:19].replace("T", " "),
+                    "body": str(r.get("body") or ""),
+                })
+        except ConnectorError:
+            # 评论取不到不算失败：正文已经拿到了
+            pass
+    return out
+
+
+# ---------------------------------------------------------------- WPS 云文档
+#
+# 对象是多维表格里的「数据表」：读表靠 AirScript Webhook（sync_task），
+# 地址 = {服务地址}/api/v3/ide/file/{file_id}/script/{script_id}/sync_task，
+# 令牌走 AirScript-Token 头，脚本必须 return JSON 字符串，结果在 data.result。
+
+WPS_ROWS = 5           # 正文里给几行样例
+WPS_CELL = 60
+
+
+def _wps_ids(cfg: dict) -> tuple[str, str]:
+    raw = str(cfg.get("defaultRepo") or "").strip()
+    parts = [p for p in re.split(r"[/#|,\s]+", raw) if p]
+    if len(parts) < 2:
+        raise ConnectorError("connector_need_repo", "文件ID和脚本ID 还没填全",
+                             "按 file_id/script_id 填；两个 ID 都能从 Webhook 地址里抄")
+    return parts[0], parts[1]
+
+
+def _wps_call(cfg: dict, secret: dict, argv: dict) -> object:
+    fid, sid = _wps_ids(cfg)
+    token = str((secret or {}).get("token") or "")
+    url = f"{_base_of(cfg, 'wps')}/api/v3/ide/file/{fid}/script/{sid}/sync_task"
+    headers = {"AirScript-Token": token} if token else {}
+    _throttle(str(cfg.get("id") or "wps"))
+    resp, _ = _http_post(url, {"Context": {"argv": argv}}, headers)
+    if not isinstance(resp, dict):
+        raise ConnectorError("connector_http", "AirScript 返回的不是 JSON 对象",
+                             "确认地址是 Webhook 地址（…/sync_task）", 502)
+    code = resp.get("code")
+    if code not in (0, "0", None):
+        raise ConnectorError("connector_wps_error", f"脚本返回 {code}：{resp.get('msg') or ''}".strip(),
+                             "先确认脚本能跑通（脚本页点「运行」）", 502)
+    data = resp.get("data")
+    if isinstance(data, dict) and "result" in data:
+        data = data.get("result")
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except json.JSONDecodeError:
+            return data
+    # 脚本自己包的 {code,msg,data}
+    if isinstance(data, dict) and "code" in data:
+        inner = data.get("code")
+        if inner not in (0, "0", None):
+            raise ConnectorError("connector_wps_error",
+                                 f"脚本内部返回 {inner}：{data.get('msg') or ''}".strip(),
+                                 "看一眼脚本里的 action 分支有没有实现这一种", 502)
+        return data.get("data")
+    return data
+
+
+def _wps_sheets(cfg: dict, secret: dict) -> list[dict]:
+    data = _wps_call(cfg, secret, {"action": "sheets"})
+    rows = data if isinstance(data, list) else (
+        data.get("sheets") if isinstance(data, dict) else []) or []
+    out = []
+    for r in rows:
+        if isinstance(r, str):
+            out.append({"name": r, "id": r, "rows": None, "cols": None})
+        elif isinstance(r, dict):
+            name = str(r.get("name") or r.get("sheetName") or r.get("title") or r.get("id") or "")
+            out.append({"name": name,
+                        "id": str(r.get("id") or r.get("sheetId") or name),
+                        "rows": r.get("rowCount") or r.get("rows"),
+                        "cols": r.get("colCount") or r.get("columns")})
+    return [x for x in out if x["name"]]
+
+
+def _wps_sheet(cfg: dict, secret: dict, key: str) -> dict:
+    want = str(key or "").strip()
+    sheets = _wps_sheets(cfg, secret)
+    hit = next((s for s in sheets if want in (s["name"], s["id"])), None)
+    if not hit:
+        names = "、".join(s["name"] for s in sheets[:8]) or "（空）"
+        raise ConnectorError("connector_not_found", f"表里没有 {want}",
+                             f"现有的表：{names}", 404)
+    return hit
+
+
+def _wps_fields(cfg: dict, secret: dict, sheet: dict) -> list[dict]:
+    data = _wps_call(cfg, secret, {"action": "fields", "sheetId": sheet["id"],
+                                   "sheetName": sheet["name"]})
+    rows = data if isinstance(data, list) else (
+        data.get("fields") if isinstance(data, dict) else []) or []
+    out = []
+    for r in rows:
+        if isinstance(r, str):
+            out.append({"name": r, "type": ""})
+        elif isinstance(r, dict):
+            out.append({"name": str(r.get("name") or r.get("title") or r.get("id") or ""),
+                        "type": str(r.get("type") or r.get("fieldType") or "")})
+    return [x for x in out if x["name"]]
+
+
+def _wps_records(cfg: dict, secret: dict, sheet: dict, limit: int = WPS_ROWS) -> list[dict]:
+    data = _wps_call(cfg, secret, {"action": "list", "sheetId": sheet["id"],
+                                   "sheetName": sheet["name"], "pageSize": limit})
+    rows = data if isinstance(data, list) else (
+        data.get("records") if isinstance(data, dict) else []) or []
+    out = []
+    for r in rows[:limit]:
+        if isinstance(r, dict):
+            vals = r.get("fields") if isinstance(r.get("fields"), dict) else r
+            out.append({"id": str(r.get("id") or r.get("recordId") or ""), "fields": vals})
+    return out
+
+
+def _wps_desc(sheet: dict) -> str:
+    bits = ["数据表"]
+    if sheet.get("rows") not in (None, ""):
+        bits.append(f"{sheet['rows']} 行")
+    if sheet.get("cols") not in (None, ""):
+        bits.append(f"{sheet['cols']} 列")
+    return " · ".join(bits)
+
+
+def _wps_probe(cfg: dict, secret: dict) -> list[dict]:
+    steps: list[dict] = []
+
+    def step(key: str, label: str, ok, detail: str, ms: int = 0) -> None:
+        steps.append({"key": key, "label": label, "ok": ok, "detail": detail, "ms": ms})
+
+    token = str((secret or {}).get("token") or "")
+    if not token:
+        step("auth", "令牌", False, "没填 AirScript 令牌", 0)
+        step("target", "文件/脚本", None, "未执行")
+        step("object", "数据表", None, "未执行")
+        return steps
+
+    # 先看文件+脚本这对 ID 能不能对上：对不上时 sync_task 直接 404
+    t0 = time.time()
+    try:
+        fid, sid = _wps_ids(cfg)
+    except ConnectorError as exc:
+        step("target", "文件/脚本", False, exc.message + "｜" + exc.hint)
+        step("object", "数据表", None, "未执行")
+        return steps
+
+    t0 = time.time()
+    try:
+        sheets = _wps_sheets(cfg, secret)
+        step("target", "文件/脚本", True, f"{fid}/{sid} 可调用", int((time.time() - t0) * 1000))
+    except ConnectorError as exc:
+        step("target", "文件/脚本", False, exc.message + "｜" + exc.hint)
+        step("object", "数据表", None, "未执行")
+        return steps
+
+    t0 = time.time()
+    if not sheets:
+        step("object", "数据表", False, "脚本里没读到任何数据表", int((time.time() - t0) * 1000))
+    else:
+        step("object", "数据表", True,
+             f"读到 {len(sheets)} 张表，样例：{sheets[0]['name']}",
+             int((time.time() - t0) * 1000))
+    return steps
+
+
+def _wps_search(cfg: dict, secret: dict, kind: str, q: str, limit: int = 20) -> list[dict]:
+    ql = str(q or "").strip().lower()
+    out = []
+    for s in _wps_sheets(cfg, secret):
+        if ql and ql not in s["name"].lower():
+            continue
+        out.append(make_ref(cfg["id"], "t", s["name"], label=s["name"], desc=_wps_desc(s),
+                            params={"sheet": s["name"], "sheetId": s["id"]}))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _wps_resolve(cfg: dict, secret: dict, kind: str, key: str) -> dict:
+    sheet = _wps_sheet(cfg, secret, key)
+    desc = _wps_desc(sheet)
+    try:
+        fields = _wps_fields(cfg, secret, sheet)
+        if fields:
+            desc += f" · {len(fields)} 字段"
+    except ConnectorError:
+        fields = []
+    return make_ref(cfg.get("id") or "", "t", sheet["name"], label=sheet["name"], desc=desc,
+                    params={"sheet": sheet["name"], "sheetId": sheet["id"],
+                            "fields": [f["name"] for f in fields]})
+
+
+def _wps_detail(cfg: dict, secret: dict, kind: str, key: str,
+                with_comments: bool = False) -> dict:
+    sheet = _wps_sheet(cfg, secret, key)
+    lines: list[str] = []
+    try:
+        fields = _wps_fields(cfg, secret, sheet)
+        if fields:
+            lines.append("字段（%d）：" % len(fields) + "、".join(
+                f"{f['name']}({f['type']})" if f["type"] else f["name"] for f in fields))
+    except ConnectorError as exc:
+        lines.append(f"字段没读到：{exc.message}")
+    try:
+        rows = _wps_records(cfg, secret, sheet)
+        if rows:
+            lines.append(f"前 {len(rows)} 行：")
+            for r in rows:
+                cells = [f"{k}={str(v)[:WPS_CELL]}" for k, v in (r["fields"] or {}).items()]
+                lines.append("  " + " | ".join(cells))
+        else:
+            lines.append("这张表没有数据")
+    except ConnectorError as exc:
+        lines.append(f"取样例失败：{exc.message}")
+    return {"ref": f"{cfg.get('id')}:t:{sheet['name']}", "label": sheet["name"],
+            "url": "", "state": "", "labels": [], "body": "\n".join(lines), "comments": []}
+
+
 _ADAPTERS = {
     "gitee": {"probe": _gitee_probe, "search": _gitee_search,
               "resolve": _gitee_resolve, "detail": _gitee_detail},
     "sqlite": {"probe": _sqlite_probe, "search": _sqlite_search,
                "resolve": _sqlite_resolve, "detail": _sqlite_detail},
+    "cnb": {"probe": _cnb_probe, "search": _cnb_search,
+            "resolve": _cnb_resolve, "detail": _cnb_detail},
+    "wps": {"probe": _wps_probe, "search": _wps_search,
+            "resolve": _wps_resolve, "detail": _wps_detail},
 }
 
 

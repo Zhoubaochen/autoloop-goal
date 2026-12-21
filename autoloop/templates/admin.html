@@ -221,7 +221,7 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
           <input id="connBase" placeholder="https://gitee.com/api/v5" autocomplete="off">
         </div>
         <div id="connRepoRow">
-          <label>默认仓库</label>
+          <label id="connRepoLabel">默认仓库</label>
           <input id="connRepo" placeholder="owner/repo" autocomplete="off">
         </div>
         <div id="connTokenRow">
@@ -896,13 +896,16 @@ async function connApi(url, method, body) {
 }
 
 function connTypeFields(typeId) {
-  // 不同类型要填的东西不一样：SQLite 要的是文件路径，没有仓库也没有令牌
+  // 不同类型要填的东西不一样：SQLite 要的是文件路径，WPS 要的是文件/脚本 ID
   const t = connCache.types.find((x) => x.id === typeId) || {};
   const f = t.fields || {};
   const base = f.baseUrl || {};
+  const repo = f.defaultRepo || {};
   $('connBaseLabel').textContent = base.label || '接口地址';
   $('connBase').placeholder = base.placeholder || 'https://gitee.com/api/v5';
-  $('connRepoRow').style.display = (f.defaultRepo && f.defaultRepo.hidden) ? 'none' : '';
+  if ($('connRepoLabel')) $('connRepoLabel').textContent = repo.label || '默认仓库';
+  $('connRepo').placeholder = repo.placeholder || 'owner/repo';
+  $('connRepoRow').style.display = (repo.hidden) ? 'none' : '';
   $('connTokenRow').style.display = (f.token && f.token.hidden) ? 'none' : '';
 }
 
