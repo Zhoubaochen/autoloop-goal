@@ -1003,9 +1003,102 @@ def api_skills():
                     "items": sk.list_skills(dirpath) if exists else []})
 
 
+# 内部对象引用：@目标:xxx / @任务:xxx / @项目:xxx / @工单:xxx。
+# 中文和英文界面插进输入框的 token 不一样（TOK 会跟着语言切），两边都认。
+_INTERNAL_KINDS = {
+    "目标": "goal", "goals": "goal",
+    "任务": "task", "tasks": "task",
+    "项目": "project", "projects": "project",
+    "工单": "ticket", "tickets": "ticket",
+}
+_INTERNAL_LABEL = {"goal": "目标", "task": "任务", "project": "项目", "ticket": "工单"}
+
+
+def _internal_ref_object(ref: str):
+    """把 @项目:autoloop-ui 这种内部引用取成「标题 + 应用内链接」。
+
+    会话里的引用行对内部对象也给一行：点一下直接跳到那个项目/工单/目标/自动化页面，
+    省去从左边导航一层层点下去。找不到对象时不报错，退回到该类的列表页。
+    """
+    raw = str(ref or "").strip().lstrip("@")
+    parts = raw.split(":")
+    if len(parts) < 2:
+        return None
+    kind = _INTERNAL_KINDS.get(parts[0])
+    if not kind:
+        return None
+    # @项目:<pid> 后面可能还带一个空的第三段（菜单里按了「接着挑工单」），把它当工单号
+    key = ":".join(parts[1:]).strip(":")
+    if not key:
+        return None
+    pid, tid = key, ""
+    if kind == "project" and ":" in key:
+        pid, tid = key.split(":", 1)
+    elif kind == "ticket":
+        # @工单:issue_X 只给单号，项目得自己找；写成 @工单:<pid>:<tid> 才带项目
+        if ":" in key:
+            pid, tid = key.split(":", 1)
+            key = tid
+        else:
+            pid, tid = "", ""
+
+    label, url = key, ""
+    try:
+        svc = _svc()
+        if kind == "project":
+            project = svc.store.load_project(pid)
+            if project:
+                label = str(project.get("name") or pid)
+                url = "/factory/#/p/" + pid
+                if tid:
+                    label = label + " / " + tid
+                    url = url + "/t/" + tid
+            else:
+                url = "/factory/"
+        elif kind == "ticket":
+            found = None
+            if pid:
+                found = (pid, svc.store.load_ticket(pid, key))
+            else:
+                for p in svc.store.list_projects() or []:
+                    p_id = str(p.get("id") or "")
+                    if not p_id:
+                        continue
+                    t = svc.store.load_ticket(p_id, key)
+                    if t:
+                        found = (p_id, t)
+                        break
+            if found and found[1]:
+                label = str(found[1].get("title") or key)
+                url = "/factory/#/p/" + found[0] + "/t/" + key
+            else:
+                url = "/factory/"
+        elif kind == "goal":
+            gid = key
+            for g in _goals_brief():
+                if key in (g.get("id"), g.get("label")):
+                    gid = str(g.get("id") or key)
+                    label = str(g.get("label") or key)
+                    break
+            url = "/v3/?goal=" + gid
+        elif kind == "task":
+            for r in _tasks_brief():
+                if key in (r.get("id"), r.get("label")):
+                    label = str(r.get("label") or key)
+                    break
+            url = "/?panel=rules"
+    except Exception:  # noqa: BLE001 - 取不到就退回列表页，别把整行弄成错误
+        url = {"goal": "/v3/", "task": "/?panel=rules"}.get(kind, "/factory/")
+    return {"ref": raw, "connector": "internal", "kind": _INTERNAL_LABEL[kind],
+            "key": key, "label": label, "url": url, "internal": True}
+
+
 @bp.post("/api/chat-mentions/resolve")
 def api_chat_mentions_resolve():
-    """把 @gitee:i:IL4HO7 这样的引用取成标准对象：会话里的引用行靠它拿标题和跳转链接。"""
+    """把 @gitee:i:IL4HO7 这样的引用取成标准对象：会话里的引用行靠它拿标题和跳转链接。
+
+    内部对象（目标 / 任务 / 项目 / 工单）在这里就地解析成应用内链接，外部对象交给连接器。
+    """
     from .. import connectors as conn
 
     body = request.get_json(silent=True) or {}
@@ -1018,7 +1111,18 @@ def api_chat_mentions_resolve():
                         "objects": [], "errors": []}), 400
     # refresh=true 是「刷新卡片」：跳过缓存直接打接口
     refresh = bool(body.get("refresh")) or str(request.args.get("refresh") or "") in ("1", "true")
-    return jsonify(conn.resolve_refs(refs, refresh=refresh))
+    outside = []
+    inner = []
+    for ref in refs:
+        obj = _internal_ref_object(ref)
+        if obj is not None:
+            inner.append(obj)
+        else:
+            outside.append(ref)
+    out = conn.resolve_refs(outside, refresh=refresh) if outside else {"ok": True, "objects": [], "errors": []}
+    out["objects"] = inner + list(out.get("objects") or [])
+    out["ok"] = True
+    return jsonify(out)
 
 
 @bp.post("/api/chat-mentions/detail")

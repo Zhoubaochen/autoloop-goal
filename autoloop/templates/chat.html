@@ -814,9 +814,12 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // ---------- 连接器引用：只负责「认得出是哪个对象 + 一点就跳」 ----------
   // 会话里不再铺对象正文/状态/页内排版：要看内容由 Agent 按 skill 自己去取，
   // 人要看就点链接去源站。一行一个对象，尽量不打断对话。
+  // 内部对象（目标/任务/项目/工单）同样一行，但链接指向本应用对应页面。
+  var INNER_TOK = {'目标':1,'任务':1,'项目':1,'工单':1,
+                   'goals':1,'tasks':1,'projects':1,'tickets':1};
   function refLine(o){
     var row = document.createElement('div');
-    row.className = 'ch-ref';
+    row.className = 'ch-ref' + (o.internal ? ' inner' : '');
     var tag = document.createElement('span');
     tag.className = 'tag';
     tag.textContent = kindName(o.connector, o.kind);
@@ -830,7 +833,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       a.target = '_blank';
       a.rel = 'noreferrer';
       a.textContent = text;
-      a.title = o.url;
+      a.title = (o.internal ? (EN ? 'Open in app: ' : '打开：') : '') + o.url;
       ti.appendChild(a);
     } else {
       ti.textContent = text;
@@ -839,7 +842,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (o.url) {
       var go = document.createElement('span');
       go.className = 'go';
-      go.textContent = '\u2197';
+      // 内部对象给个「在应用里」的箭头，跟源站外链区分开
+      go.textContent = o.internal ? '\u2192' : '\u2197';
       row.appendChild(go);
     }
     var id = document.createElement('span');
@@ -872,16 +876,22 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     down();
   }
   function renderRefCards(el, text, snap){
-    var re = /@([A-Za-z0-9_-]+):([a-z]{1,4}):([^\s@，。、；：！？]+)/g, m, refs = [];
+    // 两种写法都要认：外部 @连接器:种类:key，内部 @项目:pid / @目标:标题（只有两段）。
+    // 以前只认三段，句子里的 @工单:issue_XX 就被整条漏掉，底下什么也不显示。
+    var re = /@([A-Za-z0-9_\u4e00-\u9fa5-]+):([^\s@，。、；：！？]+)/g, m, refs = [];
     var said = String(text || '');
     while ((m = re.exec(said))) {
-      var ref = m[1] + ':' + m[2] + ':' + m[3];
+      var ref = m[1] + ':' + m[2].replace(/[.,;:]+$/, '');
       if (refs.indexOf(ref) < 0) refs.push(ref);
     }
     if (!refs.length) return;
     loadMent().then(function(){
-      // 只认已经配好的连接器，普通 @ 别误当外部引用
-      var real = refs.filter(function(r){ return !!connOf(r.split(':')[0]); });
+      // 外部的只认已配好的连接器；内部的（目标 / 任务 / 项目 / 工单）照收——
+      // 它们不指向源站，而是回到本应用对应页面。
+      var real = refs.filter(function(r){
+        var tok = r.split(':')[0];
+        return !!connOf(tok) || !!INNER_TOK[tok];
+      });
       if (!real.length) return;
       // 这条消息存过快照：照快照画，不再打接口（历史消息里标题/链接也不会变样）
       if (snap && (snap.objects || snap.errors)) {

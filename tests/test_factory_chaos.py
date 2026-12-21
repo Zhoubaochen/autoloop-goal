@@ -334,7 +334,9 @@ def test_chat_with_huge_text_and_bad_agent_still_answers(tmp_path):
     with pytest.raises(FactoryError) as e:
         handle(svc, "随便聊聊" * 2000, "p1", use_agent=True)
     assert e.value.code == "not_understood"
-    assert "能这么写" in e.value.hint
+    # Agent 有回复但没给出 JSON 计划：要说是「Agent 没接上」并给下一步，
+    # 不能笼统说「我没认出你要做什么」——那样人不知道该换 Agent 还是换说法。
+    assert "换个 Agent" in e.value.hint
 
 
 def test_chat_on_empty_factory_explains_instead_of_exploding(tmp_path):

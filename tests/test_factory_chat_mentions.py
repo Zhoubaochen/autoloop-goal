@@ -55,3 +55,35 @@ def test_mentions_lists_projects_and_tickets(tmp_path):
 
         bad = c.get("/factory/api/chat-mentions?project=missing").get_json()
         assert bad["ok"] is False and bad["tickets"] == []
+
+
+def test_resolve_internal_refs_to_app_links(tmp_path):
+    """@项目 / @工单 这些内部引用要解析成应用内链接，别当成外部连接器。"""
+    app, svc, repo = _app(tmp_path)
+    svc.create_project({"id": "p1", "name": "演示项目", "repo": str(repo)})
+    t = svc.create_ticket("p1", {"title": "把输入框加上 @ 引用"})
+
+    with app.test_client() as c:
+        d = c.post("/factory/api/chat-mentions/resolve",
+                   json={"refs": ["项目:p1", "工单:" + t["id"]]}).get_json()
+        assert d["ok"] is True and d["errors"] == []
+        objs = {o["ref"]: o for o in d["objects"]}
+        proj = objs["项目:p1"]
+        assert proj["connector"] == "internal" and proj["internal"] is True
+        assert proj["kind"] == "项目" and proj["label"] == "演示项目"
+        assert proj["url"] == "/factory/#/p/p1"
+        tick = objs["工单:" + t["id"]]
+        assert tick["label"] == "把输入框加上 @ 引用"
+        # 只给单号也要能找到所属项目，链接里必须带 pid
+        assert tick["url"] == "/factory/#/p/p1/t/" + t["id"]
+
+
+def test_resolve_unknown_internal_ref_falls_back_to_list(tmp_path):
+    """内部对象被删了也别报错：退回到列表页，少一行跳转总比整行变报错强。"""
+    app, svc, repo = _app(tmp_path)
+    with app.test_client() as c:
+        d = c.post("/factory/api/chat-mentions/resolve",
+                   json={"refs": ["项目:gone"]}).get_json()
+        objs = d["objects"]
+        assert len(objs) == 1 and objs[0]["internal"] is True
+        assert objs[0]["url"] == "/factory/"
