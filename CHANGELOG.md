@@ -1,3 +1,15 @@
+## 未发布 — `@` 引用写错连接器 id 不再无声无息
+
+- `@conf:p:101` 这类把**类型名**当实例 id 写的引用，以前在 `find_refs` 里被直接丢掉：消息里
+  看不到对象卡、Agent 也不知道有人 @ 过东西。现在 `connectors.unknown_refs()` 会把它挑出来，
+  `context_lines()` 直接给 Agent 一行说明（`@conf` 不是已配置的连接器，现有实例是哪些、第一段
+  要写实例 id），Agent 才能在人问「@ 了怎么没反应」时给出正确原因。
+- 引用解析也改成同一份正则（`_REF_RE`），避免两处规则漂移。
+- `skills/autoloop/SKILL.md` 3.6 明确「`@` 第一段是实例 id 不是类型名」，并列出页面三种写法
+  （`@id:p:123` / `@id:s:DEV:p:123` / `@id:p:DEV/标题`）。
+- 测试：`tests/test_connectors.py` 新增 1 条（未知 id 被点名、已知 id 与纯文本不误报、
+  无引用的句子仍然返回空现场）。
+
 ## 未发布 — 把「用哪个 Python」写死给 Agent：health 报解释器、包装脚本优先 venv、SKILL 加第零步
 
 - `GET /v1/health` 多了 `python`（hub 当前解释器的绝对路径）、`venv`（是不是虚拟环境）、

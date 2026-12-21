@@ -1148,16 +1148,35 @@ def resolve_refs(refs: list[str], refresh: bool = False) -> dict:
     return {"ok": True, "objects": ok, "errors": bad}
 
 
+_REF_RE = re.compile(r"@([A-Za-z0-9_-]{1,32}):([a-z]{1,4}):([^\s@]+)")
+
+
 def find_refs(text: str) -> list[str]:
     """从一句话里揪出所有 @连接器:种类:key（只认已经配置过的连接器）。"""
     ids = {c["id"] for c in list_connectors() if c.get("enabled", True)}
     out: list[str] = []
-    for m in re.finditer(r"@([A-Za-z0-9_-]{1,32}):([a-z]{1,4}):([^\s@]+)", str(text or "")):
+    for m in _REF_RE.finditer(str(text or "")):
         # 句末的标点不算 key 的一部分：@wiki:p:101。 / @wiki:s:DEV:p:101，
         ref = m.group(0)[1:].rstrip("。，、；：！？,;:!?")
         if m.group(1) in ids and ref not in out:
             out.append(ref)
     return out
+
+
+def unknown_refs(text: str) -> list[str]:
+    """句子里 @xxx:kind:key 的 xxx 不是已配置连接器的那几个。
+
+    这些引用以前被无声丢掉，人只看到「@ 了但什么也没发生」。第一段必须是**实例 id**
+    （`GET /api/connectors` 里的 id），不是类型名——写成类型名是最常见的一脚踩空。
+    """
+    ids = {c["id"] for c in list_connectors()}
+    out: list[str] = []
+    for m in _REF_RE.finditer(str(text or "")):
+        cid = m.group(1)
+        if cid not in ids and cid not in out:
+            out.append(cid)
+    return out
+
 
 
 def detail_ref(ref: str, with_comments: bool = False, refresh: bool = False) -> dict:
@@ -1217,8 +1236,15 @@ def context_lines(text: str, limit: int = 0, refresh: bool = False,
     """
     cap_refs, cap_total, cap_body = _ctx_limits()
     refs = find_refs(text)[:limit or cap_refs]
+    unknown = unknown_refs(text)
+    hint = ""
+    if unknown:
+        have = "、".join(c["id"] for c in list_connectors()) or "一个都没配"
+        hint = ("用户写的 @%s 不是已配置的连接器（现有实例：%s）。引用第一段必须是连接器"
+                "**实例 id**，不是类型名；没有对应实例要先在「系统参数 → 连接器」建一个。"
+                % (unknown[0], have))
     if not refs:
-        return []
+        return [hint] if hint else []
     jobs: dict[futures.Future, tuple[str, str]] = {}
     pool = futures.ThreadPoolExecutor(max_workers=min(8, max(2, len(refs) * 2)))
     try:
@@ -1247,6 +1273,8 @@ def context_lines(text: str, limit: int = 0, refresh: bool = False,
 
     lines = ["用户引用了以下外部系统对象（连接器只读，参数已解析；正文只给摘要，"
              "要全文按下面的命令自己取，别让整篇进上下文）："]
+    if hint:
+        lines.append("- " + hint)
     used = 0
     for idx, ref in enumerate(refs):
         try:

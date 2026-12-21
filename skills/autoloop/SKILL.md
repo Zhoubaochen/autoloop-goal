@@ -615,6 +615,13 @@ POST /factory/api/assistant            {"text":"...","project":"...","ticket":".
 会话里 `@` 到的东西，跟 CLI 取的是同一套：一个连接器实例（`@` 的第一层）、几类对象
 （第二层，如 Gitee 的 `p/i/mr`、SQLite 的 `t/v`）、一个具体 key（第三层，如 issue 号、表名）。
 
+**`@` 后面第一段必须写连接器实例 id，不是类型名。** 类型叫 `confluence` 不代表引用能写
+`@confluence:p:101`——要看建实例时落下的 id（`connector list` 的第一列，或
+`GET /api/connectors` 里 `connectors[].id`，常见是 `wiki`、`gitee`、`sqlite`）。
+id 不对时那句话里的 `@` 不会变成对象卡片，只是普通文字；用户抱怨「@ 了没反应」先查这个。
+页面引用三种写法：`@<id>:p:123456`（默认空间里按 id）、`@<id>:s:DEV:p:123456`（指定空间）、
+`@<id>:p:DEV/发布流程`（空间/标题）。
+
 - 先看有哪些：`python -m autoloop.cli connector list`
 - 再取正文：`python -m autoloop.cli connector get "@<id>:<kind>:<key>"`
 

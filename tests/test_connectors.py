@@ -264,3 +264,17 @@ def test_sqlite_empty_path_and_missing_file(home):
     with pytest.raises(c.ConnectorError) as err:
         c.search_objects(ghost["id"], "t", "", 10)
     assert err.value.code == "connector_not_found"
+
+
+def test_unknown_connector_in_ref_gets_told_instead_of_silence(home):
+    """@conf:p:101 这种把**类型名**当实例 id 写的引用，以前被无声丢掉。"""
+    c.save_connector({"name": "Gitee 主仓", "type": "gitee"})
+    assert c.find_refs("@conf:p:101 看这个页面") == []
+    assert c.unknown_refs("@conf:p:101 看这个页面") == ["conf"]
+    lines = c.context_lines("@conf:p:101 看这个页面")
+    assert len(lines) == 1
+    assert "conf" in lines[0] and "实例 id" in lines[0]
+    # 认得的 id 不进 unknown；纯文本也不报
+    assert c.unknown_refs("@gitee:i:IL4HO7") == []
+    assert c.unknown_refs("没有引用的一句话") == []
+    assert c.context_lines("没有引用的一句话") == []
