@@ -400,6 +400,7 @@
         <label>工单源</label>
         <div>
           <div id="pSrcRows" class="src-rows"></div>
+          <datalist id="srcConnList"></datalist>
           <button class="btn" type="button" onclick="addSrcRow()" style="margin-top:6px">＋ 添加一个源</button>
           <div id="pTokenHint" style="font-size:12px;color:var(--muted);margin-top:6px"></div>
         </div>
@@ -2436,6 +2437,8 @@ function openProjForm(){
     $('pDocPaths').value='';
     S.ws=[];}
   renderSrcRows();
+  /* 候选连接器只填 datalist，不重绘行，免得把正在输入的仓库名冲掉 */
+  loadIssueConnectors();
   renderWsBox();
 }
 function closeProjForm(){$('projForm').hidden=true;}
@@ -2445,6 +2448,18 @@ function projectSrcRows(p){
   if(rows.length)return rows;
   if(p.issueSource||p.issueRepo)return [{source:p.issueSource||'gitee',repo:p.issueRepo||'',token:p.issueToken||''}];
   return [];
+}
+/* 能当工单源用的连接器：进项目表单时取一次，给「连接器」那行做候选 */
+function loadIssueConnectors(){
+  if(S.issueConnectors)return Promise.resolve(S.issueConnectors);
+  return api('/factory/api/issue-sources').then(d=>{
+    S.issueConnectors=d.connectors||[];
+    const box=$('srcConnList');
+    if(box)box.innerHTML=S.issueConnectors.map(c=>
+      '<option value="'+esc(c.id)+'">'+esc((c.name||c.id)+' · '+c.label+(c.repo?' · '+c.repo:''))+'</option>'
+      +(c.repo?'<option value="'+esc(c.id+'#'+c.repo)+'">'+esc(c.id+'#'+c.repo)+'</option>':'')).join('');
+    return S.issueConnectors;
+  }).catch(()=>{S.issueConnectors=[];return [];});
 }
 function renderSrcRows(){
   const box=$('pSrcRows');if(!box)return;
@@ -2458,6 +2473,7 @@ function renderSrcRows(){
         '<option value="gitee">Gitee issue</option>'+
         '<option value="github">GitHub issue</option>'+
         '<option value="excel">'+T('本地 Excel / CSV','Local Excel / CSV')+'</option>'+
+        '<option value="connector">'+T('连接器（推荐，不用再填令牌）','Connector (recommended, no token here)')+'</option>'+
       '</select>'+
       '<input data-i="'+i+'" data-k="repo" placeholder="'+T('owner/repo 或仓库地址；Excel/CSV 填文件绝对路径','owner/repo or repo URL; for Excel/CSV use the file path')+'">'+
       '<input data-i="'+i+'" data-k="token" placeholder="'+T('令牌（可留空）','Token (optional)')+'">'+
@@ -2471,9 +2487,12 @@ function renderSrcRows(){
     line.querySelectorAll('input,select').forEach(el=>{
       el.oninput=el.onchange=()=>{
         S.srcRows[Number(el.dataset.i)][el.dataset.k]=el.value;
+        /* 切到连接器：地址改成实例 id，令牌框直接锁掉——凭证在连接器里，别让人以为还要再填一份 */
+        if(el.dataset.k==='source')applySrcRowShape(line,S.srcRows[Number(el.dataset.i)]);
         syncSrcHint();
       };
     });
+    applySrcRowShape(line,row);
     line.querySelector('.src-del').onclick=()=>{
       S.srcRows.splice(i,1);
       if(!S.srcRows.length)S.srcRows=[{source:'gitee',repo:'',token:''}];
@@ -2481,6 +2500,27 @@ function renderSrcRows(){
     };
   });
   syncSrcHint();
+}
+/* 每行按源的类型换掉提示、候选和能不能填令牌 */
+function applySrcRowShape(line,row){
+  if(!line)return;
+  const repo=line.querySelector('[data-k=repo]');
+  const token=line.querySelector('[data-k=token]');
+  const isConn=(row&&row.source)==='connector';
+  if(repo){
+    repo.placeholder=isConn
+      ? T('连接器实例 id，如 gitee；换仓库写 gitee#owner/repo','Connector id, e.g. gitee; or gitee#owner/repo')
+      : T('owner/repo 或仓库地址；Excel/CSV 填文件绝对路径','owner/repo or repo URL; for Excel/CSV use the file path');
+    if(isConn)repo.setAttribute('list','srcConnList');
+    else repo.removeAttribute('list');
+  }
+  if(token){
+    token.disabled=isConn;
+    token.placeholder=isConn
+      ? T('凭证在连接器里，这里不用填','Credentials live in the connector')
+      : T('令牌（可留空）','Token (optional)');
+    if(isConn)token.value='';
+  }
 }
 function addSrcRow(){
   S.srcRows.push({source:'gitee',repo:'',token:'',label:''});
@@ -2498,6 +2538,8 @@ function syncSrcHint(){
     'GitHub: public repos work without a token (60 req/h); private ones need repo read'));
   if(kinds.includes('gitee'))parts.push(T('Gitee 必须有令牌：填在行里，或写进 remote 地址，或设 GITEE_TOKEN',
     'Gitee requires a token: in the row, in the remote URL, or GITEE_TOKEN'));
+  if(kinds.includes('connector'))parts.push(T('连接器：地址和令牌都在「系统参数 → 连接器」里配过了，这行只写实例 id（如 gitee），换仓库写 gitee#owner/repo',
+    'Connector: base URL and token are configured under Settings → Connectors; put the connector id here (e.g. gitee), or gitee#owner/repo for another repo'));
   hint.textContent=parts.join('；')||'';
 }
 function saveProject(){
@@ -2513,6 +2555,8 @@ function saveProject(){
     if(dup.has(w.path)){toast(T('工程路径重复：'+w.path,'Duplicate workspace path: '+w.path));return;}
     dup.add(w.path);
   }
+  const badConn=(S.srcRows||[]).find(r=>(r.source||'')==='connector'&&!String(r.repo||'').trim());
+  if(badConn){toast(T('连接器源要写连接器 id，例如 gitee','Connector source needs a connector id, e.g. gitee'));return;}
   const srcRows=(S.srcRows||[]).map(r=>({source:r.source||'gitee',
     repo:String(r.repo||'').trim(),token:String(r.token||'').trim(),label:String(r.label||'').trim()}))
     .filter(r=>r.repo||r.source==='gitee');

@@ -227,6 +227,40 @@ def resolve(ctx, kind, key):
     raise ctx.error("connector_kind_unknown", f"这个连接器没有对象种类 {kind}")
 
 
+def issues(ctx, repo="", state="open", page=1, per_page=20):
+    """按状态分页列 issue。给「别的模块借连接器办事」用（软件工厂的工单源）。
+
+    返回的是 Gitee 原样的 dict 列表：number / title / body / state / labels / user /
+    assignee / updated_at / html_url 都在，调用方自己映射成它要的字段。
+    """
+    token = ctx.token
+    repo = str(repo or "").strip() or ctx.default_repo
+    if not repo:
+        raise ctx.error("connector_need_repo", "还没定在哪个仓库里找",
+                        "在连接器里填默认仓库，或按 owner/repo 写全")
+    state = state if state in {"open", "closed", "all"} else "open"
+    data, _ = _api(ctx, f"/repos/{repo}/issues",
+                   {"state": state, "page": max(1, int(page or 1)),
+                    "per_page": min(50, max(1, int(per_page or 20))),
+                    "sort": "updated", "direction": "desc"}, token)
+    # Gitee 的 issues 接口会把合并请求也混进来，工单台只要 issue
+    return [r for r in (data or []) if isinstance(r, dict) and not r.get("pull_request")]
+
+
+def issue(ctx, repo, number):
+    """取单条 issue 原样数据（工单同步用）。"""
+    token = ctx.token
+    repo = str(repo or "").strip() or ctx.default_repo
+    num = str(number or "").strip().lstrip("#").strip()
+    if not repo:
+        raise ctx.error("connector_need_repo", "还没定在哪个仓库里找",
+                        "在连接器里填默认仓库，或按 owner/repo 写全")
+    if not num:
+        raise ctx.error("connector_key_empty", "没给编号", "例如 12")
+    data, _ = _api(ctx, f"/repos/{repo}/issues/{num}", {}, token)
+    return dict(data or {})
+
+
 def detail(ctx, kind, key, with_comments=False):
     token = ctx.token
     if kind == "p":

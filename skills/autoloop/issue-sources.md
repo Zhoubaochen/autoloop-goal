@@ -5,13 +5,22 @@
 
 ## 零、先别写代码：现成源够不够
 
-内置三个源，能覆盖就不要新写：
+内置四个源，能覆盖就不要新写：
 
 | 源 | 什么时候用 | 项目里怎么配 |
 |---|---|---|
-| `gitee` | Gitee 仓库的 issue | 工单地址留空走 remote，或填 `owner/repo`；令牌必填 |
-| `github` | GitHub 仓库的 issue | 同上；令牌可空（匿名 60 次/小时） |
+| `connector` | **首选**：仓库地址和令牌已经在「系统参数 → 连接器」里配过 | 工单源选「连接器」，地址填连接器实例 id（如 `gitee`），要换仓库写 `gitee#owner/repo`；令牌留空 |
+| `gitee` | 还没建连接器，只在项目里临时拉 Gitee issue | 工单地址留空走 remote，或填 `owner/repo`；令牌必填 |
+| `github` | 同上，GitHub | 同上；令牌可空（匿名 60 次/小时） |
 | `excel` | 本地 `.xlsx` / `.csv` 台账 | 工单源选「本地 Excel / CSV」，工单地址填文件绝对路径 |
+
+`connector` 只借用连接器的地址和令牌，渠道是插件的 `issues()` / `issue()`：所以**换一个接口系统
+（GitLab、CNB、Jira 插件）只要补这两个函数，工单源不用再写一套**。插件没实现时明确报
+`connector_unsupported`，不会拿搜索结果冒充列表。项目配置里因此不再需要令牌：
+
+```json
+"issueSources": [{"source": "connector", "repo": "gitee"}]
+```
 
 用户说「把 D:\data\tickets.xlsx 接成工单源」这种，**一句话就够**：
 

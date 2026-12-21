@@ -1271,6 +1271,26 @@ def _ctx_for(cfg: dict, secret: dict) -> tuple[Plugin, PluginCtx]:
     return plugin, PluginCtx(cfg, secret, plugin.meta)
 
 
+def plugin_call(cid: str, name: str, *args, **kwargs):
+    """拿一个连接器实例去调插件里的函数，凭证由内核注入，调用方拿不到令牌。
+
+    给「别的模块借连接器办事」用：软件工厂的工单源就是这么把连接器当 issue 源使的，
+    不用再让用户为每个项目重填一遍令牌。插件没这个能力时抛 ConnectorError，
+    免得调用方把「类型不支持」误当成网络故障去重试。
+    """
+    cfg = get_connector(cid, with_secret=True)
+    secret = cfg.pop("_secret", {})
+    plugin, ctx = _ctx_for(cfg, secret)
+    fn = plugin.fn(name)
+    if fn is None:
+        raise ConnectorError(
+            "connector_unsupported",
+            f"连接器「{cid}」（类型 {cfg.get('type')}）不支持 {name}()",
+            "换一个支持这个能力的连接器类型，或让这个插件的作者补上该函数",
+            400)
+    return fn(ctx, *args, **kwargs)
+
+
 def probe_connector(cid: str) -> dict:
     cfg = get_connector(cid, with_secret=True)
     secret = cfg.pop("_secret", {})

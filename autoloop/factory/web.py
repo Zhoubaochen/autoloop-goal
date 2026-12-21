@@ -1103,8 +1103,13 @@ def api_merge(pid: str, tid: str):
 
 @bp.get("/api/issue-sources")
 def api_issue_sources():
-    """项目编辑里的「工单源」下拉：注册了哪些源就返回哪些。"""
-    return jsonify(_tr_payload({"ok": True, "sources": _svc().issue_sources()}))
+    """项目编辑里的「工单源」下拉：注册了哪些源就返回哪些。
+
+    `connectors` 是能直接当工单源用的连接器实例（插件实现了 issues()），
+    选 connector 源时前端拿它做候选，省得人去记实例 id。
+    """
+    return jsonify(_tr_payload({"ok": True, "sources": _svc().issue_sources(),
+                                "connectors": _svc().issue_connectors()}))
 
 
 @bp.get("/api/projects/<pid>/issues")

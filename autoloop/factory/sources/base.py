@@ -75,7 +75,7 @@ def normalise(source: str, raw: dict) -> dict:
         "state": str(raw.get("state") or "").strip().lower()[:12],
         "state_text": state_text,
         "updated_at": str(raw.get("updated_at") or raw.get("created_at") or "").strip()[:40],
-        "url": str(raw.get("html_url") or "").strip()[:300],
+        "url": str(raw.get("html_url") or raw.get("url") or "").strip()[:300],
         "labels": names[:6],
         # 表格式来源可能直接给一列人名，不一定是 Gitee 那种 {"login": ...} 对象
         "user": person_name(user)[:60],

@@ -1972,6 +1972,28 @@ class FactoryService:
         """给前端下拉用。"""
         return sources.available()
 
+    @staticmethod
+    def issue_connectors() -> list:
+        """能当工单源用的连接器实例，给项目设置里的候选。
+
+        只列出插件真的实现了 `issues()` 的：列出来却拉不到东西，比不列更糟。
+        """
+        out = []
+        try:
+            from .. import connectors as _conn
+            plugs = _conn.plugins()
+            for cfg in _conn.list_connectors():
+                plugin = plugs.get(str(cfg.get("type") or ""))
+                if plugin is None or not plugin.ok or plugin.fn("issues") is None:
+                    continue
+                out.append({"id": cfg.get("id") or "", "name": cfg.get("name") or "",
+                            "type": cfg.get("type") or "", "label": plugin.label,
+                            "repo": cfg.get("defaultRepo") or ""})
+        except Exception:  # noqa: BLE001 - 连接器模块有问题不该让项目表单打不开
+            return []
+        return out
+
+
     def project_sources(self, project: dict) -> list:
         """项目配了哪些工单源（一个项目可以配多个）。
 

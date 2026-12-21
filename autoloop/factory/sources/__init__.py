@@ -46,7 +46,10 @@ def names() -> list[str]:
 from .gitee import GiteeSource  # noqa: E402 - 先定义注册表再注册，避免循环导入
 from .github import GitHubSource  # noqa: E402
 from .excel import ExcelSource  # noqa: E402
+from .connector import ConnectorSource  # noqa: E402
 
 register("gitee", GiteeSource())
 register("github", GitHubSource())
 register("excel", ExcelSource())
+# 借连接器取 issue：地址和令牌只在连接器里配一次，项目里只写「实例 id[#仓库]」
+register("connector", ConnectorSource())
