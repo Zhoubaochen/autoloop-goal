@@ -182,6 +182,30 @@
 .ch-send:hover{background:var(--blue-deep)}
 .ch-send:disabled{background:#D5D9E0;cursor:default}
 .ch-send svg{width:16px;height:16px}
+/* 展开大屏：长段落不该挤在一条输入框里 */
+.ch-tools-r{display:flex;align-items:center;gap:6px}
+.ch-expand{width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:var(--faint);
+  display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .14s,color .14s}
+.ch-expand:hover{background:var(--surface-2);color:var(--ink)}
+.ch-expand svg{width:14px;height:14px}
+.ch-big{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+  padding:24px;background:rgba(17,24,39,.34)}
+.ch-big.on{display:flex}
+.ch-big-box{display:flex;flex-direction:column;width:min(1040px,92vw);height:78vh;overflow:hidden;
+  background:var(--surface);border-radius:14px;box-shadow:0 18px 60px rgba(15,23,42,.22)}
+.ch-big-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink-2)}
+.ch-big-hd .kbd{font-size:12px;color:var(--faint)}
+.ch-big textarea{flex:1;min-height:0;border:0;outline:none;resize:none;padding:14px 16px;
+  font:inherit;font-size:14px;line-height:1.7;color:var(--ink);background:var(--surface)}
+.ch-big textarea::placeholder{color:var(--faint)}
+.ch-big-ft{display:flex;align-items:center;justify-content:flex-end;gap:8px;
+  padding:10px 16px;border-top:1px solid var(--line)}
+.ch-big-ft button{font:inherit;font-size:13px;padding:6px 14px;border-radius:8px;cursor:pointer}
+.ch-big-ft .ghost{border:1px solid var(--line-strong);background:var(--surface);color:var(--ink-2)}
+.ch-big-ft .ghost:hover{background:var(--surface-2)}
+.ch-big-ft .prime{border:0;background:var(--blue);color:#fff}
+.ch-big-ft .prime:hover{background:var(--blue-deep)}
 .ch-send.stop{background:var(--red,#B3231C)}
 .ch-send.stop:hover{background:#8E1B16}
 .ch-send.stop svg{width:11px;height:11px}
@@ -280,12 +304,33 @@
             placeholder="{{ 'Say what you want to do — create a ticket, run a goal, sync issues…' if ui_lang == 'en' else '说一句要干什么：建个工单、跑一下目标、同步 issue…' }}"></textarea>
           <div class="ch-tools">
             <select id="chatAgent" title="{{ 'Which agent understands the sentence' if ui_lang == 'en' else '这句话交给谁来理解' }}"></select>
-            <button class="ch-send" id="sendBtn" type="button" title="{{ 'Send (Enter)' if ui_lang == 'en' else '发送（Enter）' }}">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.4M3.6 7.8 8 3.4l4.4 4.4"/></svg>
-            </button>
+            <div class="ch-tools-r">
+              <button class="ch-expand" id="expandBtn" type="button"
+                title="{{ 'Expand to full screen for long text' if ui_lang == 'en' else '展开成大屏，方便写长内容' }}">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg>
+              </button>
+              <button class="ch-send" id="sendBtn" type="button" title="{{ 'Send (Enter)' if ui_lang == 'en' else '发送（Enter）' }}">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.4M3.6 7.8 8 3.4l4.4 4.4"/></svg>
+              </button>
+            </div>
           </div>
         </div>
         <div class="ch-hint">{{ 'Enter to send · Shift+Enter for a new line · @ to reference a goal, task or project · / for a skill' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行 · @ 引用目标 / 任务 / 项目 · / 引用 skill' }}</div>
+      </div>
+
+      <div class="ch-big" id="bigEdit">
+        <div class="ch-big-box">
+          <div class="ch-big-hd">
+            <span>{{ 'Edit long text' if ui_lang == 'en' else '展开编辑' }}</span>
+            <span class="kbd">{{ 'Ctrl / ⌘ + Enter sends · Esc collapses' if ui_lang == 'en' else 'Ctrl / ⌘ + Enter 发送 · Esc 收起' }}</span>
+          </div>
+          <textarea id="bigInput" spellcheck="false"
+            placeholder="{{ 'Write it out — same content as the input box below' if ui_lang == 'en' else '在这儿把话写全，内容跟下面那个输入框是同一份' }}"></textarea>
+          <div class="ch-big-ft">
+            <button class="ghost" id="bigClose" type="button">{{ 'Collapse' if ui_lang == 'en' else '收起' }}</button>
+            <button class="prime" id="bigSend" type="button">{{ 'Send' if ui_lang == 'en' else '发送' }}</button>
+          </div>
+        </div>
       </div>
     </section>
   </div>
@@ -1116,6 +1161,34 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     input.style.height = Math.min(input.scrollHeight, 160) + 'px';
   }
   input.addEventListener('input', function(){ autoGrow(); updateMent(); });
+
+  // ---------- 展开大屏：写长段落别挤在这一条里 ----------
+  // 两边共用同一份内容：边写边回写 input，所以「收起」和「发送」都不用另外取值；
+  // 大屏里不做 @ 补全（补全面板挂在下面那个盒子上），这是有意的取舍。
+  var bigBtn = document.getElementById('expandBtn');
+  var bigWrap = document.getElementById('bigEdit');
+  var bigTa = document.getElementById('bigInput');
+  function bigTake(){ input.value = bigTa.value; autoGrow(); }
+  function bigOpen(){
+    bigTa.value = input.value;
+    bigWrap.classList.add('on');
+    bigTa.focus();
+    bigTa.setSelectionRange(bigTa.value.length, bigTa.value.length);
+  }
+  function bigHide(){ bigWrap.classList.remove('on'); }
+  function bigCollapse(){ bigTake(); bigHide(); input.focus(); }
+  function bigSendIt(){ bigTake(); bigHide(); send(); }
+  if (bigBtn) bigBtn.onclick = bigOpen;
+  if (bigTa) {
+    bigTa.addEventListener('input', bigTake);
+    bigTa.addEventListener('keydown', function(e){
+      if (e.key === 'Escape') { e.preventDefault(); bigCollapse(); }
+      else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); bigSendIt(); }
+    });
+  }
+  document.getElementById('bigClose').onclick = bigCollapse;
+  document.getElementById('bigSend').onclick = bigSendIt;
+  bigWrap.addEventListener('click', function(e){ if (e.target === bigWrap) bigCollapse(); });
 
   // ---------- @ 引用：目标 / 任务 / 项目 / 工单 ----------
   // 打 @ 就列类别，选类别接着列条目；选项目还能再下一层挑这个项目的工单。
