@@ -438,11 +438,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       m = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
       if (m) {
         var ordered = /\d/.test(m[1]), items = [];
+        // 列表被代码块截断后，Agent 常常接着从「3.」往下写；照原编号续上，
+        // 不然每段都从 1 开始，读起来像重复了三遍第一步。
+        var first = ordered ? parseInt(m[1], 10) || 1 : 0;
         while (i < lines.length && (m2 = lines[i].match(/^\s*([-*+]|\d+[.)])\s+(.*)$/))) {
           items.push('<li>' + mdInline(m2[2]) + '</li>');
           i++;
         }
-        out.push('<' + (ordered ? 'ol' : 'ul') + '>' + items.join('') + '</' + (ordered ? 'ol' : 'ul') + '>');
+        var open = ordered ? (first > 1 ? '<ol start="' + first + '">' : '<ol>') : '<ul>';
+        out.push(open + items.join('') + (ordered ? '</ol>' : '</ul>'));
         continue;
       }
       var para = [];
