@@ -2074,8 +2074,7 @@ function syncToastText(){
   if(t.failed)parts.push(`${t.failed} ${T('条失败','failed')}`);
   if(!t.changed&&t.same)parts.push(`${t.same} ${T('条已是最新','up to date')}`);
   return parts.length?parts.join(' · '):T('没有可同步的 issue 工单','No issue tickets to sync');
-}
-function closeSyncRows(){S.syncRows=null;S.syncCounts=null;render();}
+}function closeSyncRows(){S.syncRows=null;S.syncCounts=null;render();}
 function syncRowsHtml(){
   const rows=S.syncRows||[];if(!rows.length)return '';
   const t=syncTally();
@@ -2083,15 +2082,27 @@ function syncRowsHtml(){
   const label={updated:T('已更新','updated'),unchanged:T('没变化','unchanged'),
     conflict:T('本地改过，没覆盖','local edits kept'),skipped:T('跳过','skipped'),
     failed:T('失败','failed')};
-  // 卡片头部只说一句结论，明细列表里逐条写「这条改了什么」
-  const head=t.changed
-    ? `${t.total} ${T('条 issue 工单','issue tickets')} · ${t.changed} ${T('条有变化','changed')}`+
+  // 卡片头部只说一句结论，明细列表里逐条写「这条改了什么」。
+  // 「一条没改成」不等于「都是最新」：全失败、部分失败都得照实说，不然头一行说没事、
+  // 底下一排红字，谁也不知道到底同步成没成。
+  const bad=t.failed+t.conflict;
+  let head;
+  if(t.changed){
+    head=`${t.total} ${T('条 issue 工单','issue tickets')} · ${t.changed} ${T('条有变化','changed')}`+
       (t.same?` · ${t.same} ${T('条没变化','unchanged')}`:'')+
       (t.conflict?` · ${t.conflict} ${T('条本地改过','local edits')}`:'')+
-      (t.failed?` · ${t.failed} ${T('条失败','failed')}`:'')
-    : `${t.total} ${T('条都已是最新，没有要同步的改动','issue tickets, all up to date')}`+
+      (t.failed?` · ${t.failed} ${T('条失败','failed')}`:'');
+  }else if(bad&&!t.same){
+    head=`${t.total} ${T('条全都没同步成','issue tickets failed')}`+
       (t.conflict?` · ${t.conflict} ${T('条本地改过','local edits')}`:'')+
       (t.failed?` · ${t.failed} ${T('条失败','failed')}`:'');
+  }else if(bad){
+    head=`${t.total} ${T('条 issue 工单','issue tickets')} · ${t.same} ${T('条已是最新','up to date')}`+
+      (t.conflict?` · ${t.conflict} ${T('条本地改过','local edits')}`:'')+
+      (t.failed?` · ${t.failed} ${T('条失败','failed')}`:'');
+  }else{
+    head=`${t.total} ${T('条都已是最新，没有要同步的改动','issue tickets, all up to date')}`;
+  }
   const shown=rows.filter(r=>r.outcome!=='unchanged'&&r.outcome!=='updated');
   const changed=rows.filter(r=>r.outcome==='updated');
   return `<div class="fx-card" style="margin:12px 0;border-left:3px solid ${color}">
@@ -2108,11 +2119,14 @@ function syncRowsHtml(){
         <span style="flex:0 0 auto;color:#2A7A4B">${T('更新了','updated')} ${esc(names)}</span>
       </div>`;}).join('')}
     ${shown.map(r=>
-      `<div style="display:flex;gap:10px;padding:6px 14px;border-top:1px solid var(--line);font-size:12px">
+      `<div style="display:flex;gap:10px;padding:6px 14px;border-top:1px solid var(--line);font-size:12px;flex-wrap:wrap">
         <span style="color:var(--muted);flex:0 0 96px">${esc(r.ticket)}</span>
         <span style="flex:1;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.title||'')}</span>
         <span style="flex:0 0 auto;color:${r.outcome==='failed'?'#D83931':'#9C6B1F'}">${esc(label[r.outcome]||r.outcome)}</span>
         <span style="flex:1.4;color:var(--muted);text-align:right">${esc(r.message||'')}</span>
+        ${r.outcome==='failed'&&r.hint
+          ? `<div style="flex:1 0 100%;color:var(--faint);font-size:11.5px;line-height:1.6;padding-left:106px">${esc(r.hint)}</div>`
+          : ''}
       </div>`).join('')}
   </div>`;
 }

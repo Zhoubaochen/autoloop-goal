@@ -2017,14 +2017,17 @@ class FactoryService:
             hit = next((r for r in rows if r["key"] == key), None)
             if not hit:
                 raise _err("issue_source_missing", f"项目里已经没有这个工单源（{key}）",
-                           "在项目设置里重新加一个源，或者改这条工单的来源")
+                           "这条工单记的源被删或换掉了：在项目设置的「工单源」里把它加回来，"
+                           "或者改指到现有的源（换成连接器后重新导入这条 issue 会自动认）")
             return hit
         name = str(source or "").strip().lower()
         if name and name != "all":
             hit = next((r for r in rows if r["source"] == name), None)
             if not hit:
-                raise _err("issue_source_missing", f"项目没配 {name} 源",
-                           "在项目设置的「工单源」里加一条")
+                have = "、".join(r["source"] for r in rows) or "一个都没有"
+                raise _err("issue_source_missing", f"项目里没有 {name} 这类源（现有：{have}）",
+                           f"这条工单是从 {name} 那类源建的，项目里的源被换掉了。"
+                           f"要么在「工单源」里加回 {name}，要么把这条工单改指到现有的源")
             return hit
         if not rows:
             raise _err("issue_source_missing", "项目还没配工单源", "先在项目设置里加一个源")
@@ -2374,7 +2377,8 @@ class FactoryService:
                 rows.append({"ticket": ticket["id"], "title": title, "key": skey, "source_label": slabel,
                              "outcome": "failed", "error": exc.code,
                              "conflict": False, "fields": [],
-                             "message": exc.message or exc.code})
+                             "message": exc.message or exc.code,
+                             "hint": exc.hint or ""})
                 continue
             conflict = bool(result.get("conflict"))
             # 负责人/issue 状态也是源字段，算进「变了什么」里，不然只刷这两个字段的单会被报成没变化

@@ -99,7 +99,8 @@ class ChatPageTest(NavChatBase):
         body = self.html("/factory/chat")
         self.assertIn("factory/api/assistant", body)
         self.assertIn("id=\"chatInput\"", body)
-        self.assertIn("仍然不开放", body)      # 能力边界：做不到的要先讲清
+        # 输入框下方的用法提示：@ 引对象、/ 引 skill（能力边界那句话已从这里移进提示词）
+        self.assertIn("引用 skill", body)
 
     def test_chat_page_lists_goals_and_rules(self):
         body = self.html("/factory/chat")

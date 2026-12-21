@@ -24,7 +24,8 @@ def test_unknown_source_lists_available():
 
 def test_available_has_gitee_and_github():
     rows = sources.available()
-    assert [r["name"] for r in rows] == ["gitee", "github", "excel"]
+    # connector 是「借连接器实例当工单源」，跟内置的 gitee/github/excel 并列
+    assert [r["name"] for r in rows] == ["gitee", "github", "excel", "connector"]
     assert all(r["label"] for r in rows)
 
 
