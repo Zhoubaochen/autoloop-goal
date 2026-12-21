@@ -1,3 +1,16 @@
+## 未发布 — 把「用哪个 Python」写死给 Agent：health 报解释器、包装脚本优先 venv、SKILL 加第零步
+
+- `GET /v1/health` 多了 `python`（hub 当前解释器的绝对路径）、`venv`（是不是虚拟环境）、
+  `version`。以前只有 `{"ok":true}`，Agent 想知道该往哪个环境装依赖只能猜，于是经常装进系统 Python。
+- `bin/agent-autoloop.cmd` 改成优先用 `..\.venv\Scripts\python.exe`，找不到才退回 PATH 上的
+  `python`——之前它无脑调 `python`，包装脚本自己就跳过了 venv。
+- `skills/autoloop/SKILL.md` 新增「第零步：先定用哪个 python」硬规则：从 `/v1/health` 取路径、
+  PowerShell / bash 两种写法、`pip install` 只能装进那个解释器、装完必须重启、`venv:false` 时先问用户；
+  3.6 连接器段补「插件第三方包只有这一条装法」，并修掉正文里旧的 `/opt/aa-venv` 指代。
+- 文档：`README.md` 增「用哪个 Python（别装错地方）」一节；`connectors/README.md` 增
+  「第三方依赖装在哪」；`skills/autoloop/SKILL.md` 同步。
+- 测试：`tests/test_webapp_routes.py` 新增 1 条，锁住 `/v1/health` 里的 `python` 是绝对路径。
+
 ## 未发布 — 备份补上近期新增数据（聊天记录、连接器配置、连接器代码）
 
 - 备份范围加了 `connectors/`（连接器实例配置与 `secret.json` 口令）、`connector-plugins/`

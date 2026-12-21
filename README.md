@@ -126,11 +126,11 @@ cd autoloop-goal
 ./scripts/install.sh --offline --wheels ./wheels
 ```
 
-也可以手动用 venv 跑：
+也可以手动用 venv 跑（这个 venv 就是 hub 和连接器共用的那个，依赖都装它里面）：
 
 ```bash
 python3 -m venv /opt/aa-venv
-/opt/aa-venv/bin/pip install flask
+/opt/aa-venv/bin/pip install -r requirements.txt
 cd /opt/autoloop-goal
 /opt/aa-venv/bin/python -m autoloop up
 ```
@@ -161,6 +161,32 @@ autoloop.bat status
 autoloop.bat logs
 autoloop.bat stop
 ```
+
+### 用哪个 Python（别装错地方）
+
+hub 和连接器插件跑在**同一个**解释器里（插件是进程内 import 的，不是子进程）。默认就是安装脚本
+建的那个 venv，发布包里是 `.venv`。要确认是哪一个，直接问 hub：
+
+```bash
+curl -s http://127.0.0.1:4177/v1/health
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.59"}
+```
+
+跑 CLI、装依赖都用这个路径：
+
+```powershell
+& .\.venv\Scripts\python.exe -m autoloop.cli connector doctor
+& .\.venv\Scripts\python.exe -m pip install 包名
+```
+
+Windows 也可以直接用包装脚本（自己优先 `..\.venv`，找不到才退回 PATH 上的 `python`）：
+
+```powershell
+bin\agent-autoloop.cmd connector doctor
+```
+
+装进系统 Python 或 `--user` 里 hub 是看不见的；装完要 `autoloop.bat restart` 才生效。
+`venv` 字段是 `false` 说明 hub 本身就跑在系统 Python 上，装依赖前先跟用户确认。
 
 ## 配置 Agent
 

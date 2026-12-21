@@ -93,11 +93,11 @@ Offline install:
 ./scripts/install.sh --offline --wheels ./wheels
 ```
 
-You can also run it manually in a venv:
+You can also run it manually in a venv (this is the venv the hub and its connectors share):
 
 ```bash
 python3 -m venv /opt/aa-venv
-/opt/aa-venv/bin/pip install flask
+/opt/aa-venv/bin/pip install -r requirements.txt
 cd /opt/autoloop-goal
 /opt/aa-venv/bin/python -m autoloop up
 ```
@@ -128,6 +128,34 @@ autoloop.bat status
 autoloop.bat logs
 autoloop.bat stop
 ```
+
+### Which Python (do not install into the wrong one)
+
+The hub and its connector plugins run in the **same** interpreter — plugins are imported in-process, not
+spawned as subprocesses. That is the venv created by the installer (`.venv` in the release package).
+Ask the hub which one it is:
+
+```bash
+curl -s http://127.0.0.1:4177/v1/health
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.59"}
+```
+
+Use that path for the CLI and for installing dependencies:
+
+```powershell
+& .\.venv\Scripts\python.exe -m autoloop.cli connector doctor
+& .\.venv\Scripts\python.exe -m pip install some-package
+```
+
+On Windows you can also use the wrapper, which prefers `..\.venv` and only falls back to `python` on PATH:
+
+```powershell
+bin\agent-autoloop.cmd connector doctor
+```
+
+Packages installed into the system Python or with `--user` are invisible to the hub; restart with
+`autoloop.bat restart` after installing. If `venv` is `false`, the hub itself is running on system
+Python — check with the user before installing anything.
 
 ## Configure an Agent
 

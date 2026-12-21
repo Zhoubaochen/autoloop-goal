@@ -8,6 +8,43 @@ description: 当用户要建/改一个「目标（Goal）」——写清成败�
 你不只是"告诉用户怎么配"，而是**直接把定时任务和目标定义建好**：
 调用本机 `agent-autoloop` hub 的 HTTP API（默认 `http://127.0.0.1:4177`），成功后读回确认。
 
+## 第零步：先定「用哪个 python」（硬规则，先读这段）
+
+这台机器上不止一个 Python。hub 跑在一个 venv 里，**连接器插件是被 hub 用 importlib 加载到同一个
+进程里的**，所以插件要的第三方包也必须在这个 venv 里。用错解释器的典型症状：
+`ModuleNotFoundError: No module named 'flask' / 'atlassian'`、`connector doctor` 说插件加载失败、
+“明明 pip 装过了还不认”。
+
+取解释器路径（唯一正解，别猜、别 `where python`）：
+
+```bash
+curl -s http://127.0.0.1:4177/v1/health
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.59"}
+```
+
+Windows 上同一字段形如 `C:\...\autoloop-goal-0.22.34\.venv\Scripts\python.exe`。
+
+本文后面所有 `python -m autoloop...` 一律指这个解释器：
+
+| 场景 | 写法 |
+|---|---|
+| PowerShell | `$PY = "C:\...\.venv\Scripts\python.exe"; & $PY -m autoloop.cli connector list` |
+| bash / 麒麟 | `PY=/opt/autoloop-goal/.venv/bin/python; "$PY" -m autoloop.cli connector list` |
+| Windows 包装脚本 | `bin\agent-autoloop.cmd connector list`（脚本自己优先 `..\.venv`，可省掉拼路径） |
+
+装依赖也只有一条路——装进 health 里那个 python：
+
+```powershell
+& $PY -m pip install 包名
+```
+
+- 不要 `pip install` 到系统 Python，不要 `--user`，不要因为“装完还报错”就换一个解释器试。
+- 装完必须重启 hub（`.\autoloop.ps1 restart` / `agent-autoloop restart`）：插件在进程内 import，不重启拿不到新包。
+- health 里 `venv` 是 `false`，说明 hub 本身就跑在系统 Python 上（安装脚本没建 venv 或被人改过）。
+  这时**先告诉用户**，别自己往系统 Python 里装东西。
+- 找不到 `.venv` 时引导用户跑 `scripts\install.ps1` / `scripts/install.sh` 建环境；起服务、装依赖
+  这类动作先问用户，不要擅自做。
+
 ## 一、定时任务（/api/rules）
 
 ### 什么时候用
@@ -78,8 +115,8 @@ PY
 ```
 
 - 返回 `{"ok": true}` → hub 在跑，继续。
-- `HUB_NOT_RUNNING` → 告诉用户需要先起服务（`agent-autoloop up` 或 venv 的
-  `/opt/aa-venv/bin/python -m autoloop up`），**不要擅自帮用户起/装**，先问。
+- `HUB_NOT_RUNNING` → 告诉用户需要先起服务（`agent-autoloop up`，或第零步那个解释器
+  `"$PY" -m autoloop up`），**不要擅自帮用户起/装**，先问。
 
 ## 第三步：创建（优先 python3 方式，避免中文和引号被 shell 吃掉）
 
@@ -573,6 +610,8 @@ POST /factory/api/assistant            {"text":"...","project":"...","ticket":".
 
 ## 3.6 看外部对象和本项目库（连接器）
 
+本节命令里的 `python` 都是「第零步」从 `/v1/health` 拿到的那个解释器，不要用系统 python。
+
 会话里 `@` 到的东西，跟 CLI 取的是同一套：一个连接器实例（`@` 的第一层）、几类对象
 （第二层，如 Gitee 的 `p/i/mr`、SQLite 的 `t/v`）、一个具体 key（第三层，如 issue 号、表名）。
 
@@ -645,6 +684,9 @@ zip 认「哪个目录里有 connector.py」（套一层 `xxx-main/` 也行，�
 - 内核请求已带退避重试：429/500/502/503/504 与瞬时网络错误自动重试两次（先看 `Retry-After`，
   否则 0.4s/0.8s，最长等 5 秒），429 重试完仍被限流报 `connector_rate_limited`。
   插件里不用自己再写重试。
+- **插件要的第三方包**（`atlassian-python-api`、`requests` 之类）只有一条装法：装进 hub 那个
+  venv（第零步），装完重启。插件没有自己的环境、也不是子进程，换解释器装等于没装。
+  新增依赖顺手写进 `requirements.txt`，免得下次换机器又踩一遍。
 
 ## 3.7 按用户点名的 skill 做事（Skill 目录）
 

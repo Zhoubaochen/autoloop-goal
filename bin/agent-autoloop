@@ -5,12 +5,48 @@
   1) 把整个 autoloop-goal 目录拷到内网机，如 /opt/autoloop-goal
   2) 创建软链：sudo ln -s /opt/autoloop-goal/bin/agent-autoloop /usr/local/bin/agent-autoloop
   3) 或直接：python3 -m autoloop <命令>（在项目目录内）
+
+解释器：程序目录下如果有 .venv，就自动用它重新执行一遍（hub 跑在那个 venv 里，连接器插件
+也在同一个进程里 import，用系统 python3 会缺 flask / atlassian 这类包）。
+不想切换时设 AUTOLOOP_NO_REEXEC=1。
 """
 
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _venv_python():
+    if os.name == "nt":
+        path = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
+    else:
+        path = os.path.join(ROOT, ".venv", "bin", "python")
+    return path if os.path.exists(path) else None
+
+
+def _ensure_venv():
+    if os.environ.get("AUTOLOOP_NO_REEXEC"):
+        return
+    target = _venv_python()
+    if not target:
+        return
+    try:
+        if os.path.samefile(sys.executable, target):
+            return
+    except OSError:
+        if os.path.abspath(sys.executable) == os.path.abspath(target):
+            return
+    os.environ["AUTOLOOP_NO_REEXEC"] = "1"
+    try:
+        os.execv(target, [target, os.path.abspath(__file__)] + sys.argv[1:])
+    except OSError:
+        pass  # 换不过去就按当前解释器跑，至少还能给出错误信息
+
+
+_ensure_venv()
+
+sys.path.insert(0, ROOT)
 
 from autoloop.cli import main  # noqa: E402
 

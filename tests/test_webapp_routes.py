@@ -98,6 +98,15 @@ class WebappBase(unittest.TestCase):
 
 
 class WebappPageTest(WebappBase):
+    def test_health_tells_which_python(self):
+        """Agent 靠这个字段决定往哪个解释器装依赖，缺了就又会装到系统 Python 里。"""
+        r = self.get("/v1/health")
+        body = r.get_json()
+        self.assertTrue(body["ok"])
+        self.assertTrue(os.path.isabs(body["python"]), body)
+        self.assertTrue(os.path.basename(body["python"]).lower().startswith("python"), body)
+        self.assertIsInstance(body["venv"], bool)
+
     def test_read_only_pages(self):
         for path in ["/", "/admin", "/api/state", "/api/dashboard", "/api/answers",
                      "/api/jobs", "/api/rules", "/api/tokens", "/api/filewatch",

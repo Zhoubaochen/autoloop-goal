@@ -38,6 +38,7 @@ import os
 import re
 import secrets
 import socket
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -3944,7 +3945,11 @@ def create_app(source) -> Flask:
     # ---------------- 兼容旧 /v1/* 端点 ----------------
     @app.get("/v1/health")
     def v1_health():
-        return jsonify({"ok": True})
+        # python 字段是 hub 自己的解释器：Agent 在命令行里跑 autoloop CLI（以及给连接器插件
+        # 装依赖）必须用这一个，否则缺 flask / atlassian 之类的包，插件也用不上装到别处的依赖。
+        return jsonify({"ok": True, "python": sys.executable,
+                        "venv": sys.prefix != getattr(sys, "base_prefix", sys.prefix),
+                        "version": __version__})
 
     @app.post("/v1/events")
     def v1_events():

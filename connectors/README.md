@@ -114,6 +114,15 @@ def detail(ctx, kind, key, with_comments=False):
 出错直接 `raise ctx.error("connector_not_found", "没找到", "检查编号", 404)`；
 抛别的异常也行，主程序会包成 `connector_plugin_error` 并在界面指到你这份文件。
 
+## 第三方依赖装在哪
+
+插件不是独立进程，是 hub 用 `importlib` 加载进**同一个解释器**的模块，所以 `import atlassian`、
+`import requests` 找的是 hub 那个 venv 的 site-packages，插件目录里放依赖不会被加载。
+
+- 装法只有一条：装进 hub 的解释器（`GET /v1/health` 的 `python` 字段），然后重启 hub。
+- 别装到系统 Python，别 `--user`，别在插件里往 `sys.path` 塞别处的 site-packages 去凑。
+- 新依赖顺手写进仓库根的 `requirements.txt`，换机器时 `scripts\install.ps1` 会一起装上。
+
 ## 约定
 
 - 目录名就是类型名（`@你的类型名:种类:对象`），只能用字母数字下划线横线。
