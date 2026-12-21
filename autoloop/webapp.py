@@ -1299,7 +1299,8 @@ def create_app(source) -> Flask:
                  for tid, meta in conn.TYPES.items()]
         return jsonify({"ok": True, "connectors": conn.list_connectors(), "types": types,
                         "cache": conn.cache_stats(),
-                        "pluginDirs": conn.plugin_report()["dirs"]})
+                        "pluginDirs": conn.plugin_report()["dirs"],
+                        "installDir": str(conn.install_dir())})
 
     @app.get("/api/connector-plugins")
     def api_connector_plugins():
@@ -1314,6 +1315,33 @@ def create_app(source) -> Flask:
         loaded = conn.reload_plugins()
         info("webapp", "重载连接器插件", count=len(loaded))
         return jsonify({"ok": True, **conn.plugin_report()})
+
+    @app.post("/api/connector-plugins/import")
+    def api_connector_plugins_import():
+        """装一套连接器代码：传 zip，或给一个本机目录路径。
+
+        装进用户插件目录（<数据目录>/connector-plugins 或 config.json 的
+        connectorDirs），装完立刻加载，返回每个新类型成没成。
+        """
+        from . import connectors as conn
+        request.max_content_length = (conn.INSTALL_MAX_BYTES) + (1 << 20)
+        try:
+            upload = request.files.get("file")
+            if upload is not None and upload.filename:
+                data = upload.read()
+                result = conn.install_plugin_zip(data, upload.filename)
+                how = upload.filename
+            else:
+                body = request.get_json(silent=True) or {}
+                path = str(body.get("path") or "").strip()
+                result = conn.install_plugin_path(path, str(body.get("type") or ""))
+                how = path
+            result = conn.installed_report(result)
+        except conn.ConnectorError as exc:
+            return jsonify(exc.as_dict()), getattr(exc, "status", 400)
+        info("webapp", "导入连接器插件", source=how,
+             types=[x["type"] for x in result.get("installed", [])])
+        return jsonify({"ok": True, **result})
 
     @app.post("/api/connectors/cache/refresh")
     def api_connectors_cache_refresh():

@@ -462,7 +462,7 @@ def plugin_report() -> dict:
     for root, source in plugin_dirs():
         rows.append({"dir": str(root), "source": source, "exists": root.is_dir()})
     return {"dirs": rows, "plugins": [p.as_dict() for p in load_plugins().values()],
-            "errors": list(_DIR_ERRORS)}
+            "errors": list(_DIR_ERRORS), "installDir": str(install_dir())}
 
 
 def plugin_for(cfg: dict) -> Plugin:
@@ -473,6 +473,162 @@ def plugin_for(cfg: dict) -> Plugin:
                              f"{typ or '（空）'} 的适配还没实现",
                              "看连接器目录里有没有这个类型的文件夹；没有就自己写一个")
     return plugin
+
+
+# ---------------------------------------------------------------- 插件：装代码
+#
+# 管理端可以直接把一套连接器代码塞进用户目录（zip 包，或本机上的一个目录），
+# 装完立刻加载，不用手动拷文件、也不用重启。
+
+PLUGIN_ENTRY = "connector.py"
+INSTALL_MAX_BYTES = 8 << 20        # zip 体积上限
+INSTALL_MAX_UNZIPPED = 32 << 20    # 解压后总量上限
+_SKIP_DIRS = {"__pycache__", ".git", ".idea", ".vscode", "node_modules"}
+
+
+def install_dir() -> Path:
+    """新代码装哪：配置里的第一个用户目录；没配就是 <home>/connector-plugins。"""
+    for raw in _config_dirs():
+        return Path(raw).expanduser()
+    return home_dir() / DEFAULT_USER_DIRNAME
+
+
+def _check_type_name(name: str) -> str:
+    type_ = str(name or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}", type_):
+        raise ConnectorError(
+            "connector_plugin_bad_name",
+            f"目录名 {type_ or '（空）'} 不能当连接器类型名",
+            "类型名用字母、数字、下划线、横线，最长 40 个字符")
+    return type_
+
+
+def _copy_tree(src: Path, dest: Path) -> None:
+    """拷一份插件目录过去；目标已存在就先清掉（同名即覆盖）。"""
+    import shutil
+    if dest.exists():
+        shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns(*_SKIP_DIRS, "*.pyc"))
+
+
+def _install_one(src: Path, type_: str, dest_root: Path | None = None) -> dict:
+    type_ = _check_type_name(type_)
+    entry = src / PLUGIN_ENTRY
+    if not entry.is_file():
+        raise ConnectorError("connector_plugin_bad_package",
+                             f"{type_} 里没有 {PLUGIN_ENTRY}",
+                             f"一个连接器就是一个目录，目录里必须有 {PLUGIN_ENTRY}")
+    root = dest_root or install_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    dest = root / type_
+    replaced = dest.is_dir()
+    _copy_tree(src, dest)
+    return {"type": type_, "dir": str(dest), "replaced": replaced}
+
+
+def _loaded_state(types: list[str]) -> list[dict]:
+    """装完立刻加载，把每个类型的状态（成了/为什么没成）回给界面。"""
+    plugins = reload_plugins()
+    out = []
+    for type_ in types:
+        found = plugins.get(type_)
+        if found is None:
+            out.append({"type": type_, "ok": False, "error": "没有扫到这个目录"})
+            continue
+        out.append({"type": type_, "ok": found.ok, "error": found.error,
+                    "label": found.label, "dir": str(found.path.parent)})
+    return out
+
+
+def _zip_members(zf) -> list[str]:
+    names = []
+    for info in zf.infolist():
+        if info.is_dir():
+            continue
+        raw = info.filename.replace("\\", "/")
+        parts = [p for p in raw.split("/") if p not in ("", ".")]
+        if not parts or raw.startswith("/") or ".." in parts:
+            raise ConnectorError("connector_plugin_bad_package",
+                                 f"压缩包里有不安全的路径：{info.filename}",
+                                 "重新打个干净的 zip：一个类型一个目录")
+        names.append("/".join(parts))
+    return names
+
+
+def install_plugin_zip(data: bytes, name: str = "",
+                       dest_root: Path | None = None) -> dict:
+    """装 zip：包里能有一个或多个 <类型>/connector.py。
+
+    认的是「哪个目录里有 connector.py」，所以 GitHub 那种套了一层的包也能装。
+    只有根目录一个 connector.py 时，拿 zip 文件名当类型名。
+    """
+    import io
+    import tempfile
+    import zipfile
+
+    if not data:
+        raise ConnectorError("connector_plugin_bad_package", "没收到文件", "选一个 zip")
+    if len(data) > INSTALL_MAX_BYTES:
+        raise ConnectorError("connector_plugin_too_big",
+                             f"包有 {len(data) // 1024} KB，超过 {INSTALL_MAX_BYTES >> 20} MB",
+                             "连接器代码只有一两个文件，别把整个仓库打进来")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise ConnectorError("connector_plugin_bad_package", f"不是有效的 zip：{exc}",
+                             "换个压缩包，或用「从本机目录导入」") from exc
+    _zip_members(zf)          # 只为校验路径安全
+    total = sum(getattr(i, "file_size", 0) for i in zf.infolist())
+    if total > INSTALL_MAX_UNZIPPED:
+        raise ConnectorError("connector_plugin_too_big",
+                             f"解压后 {total >> 20} MB，太大了", "只放连接器需要的文件")
+    stem = re.sub(r"[^A-Za-z0-9_.-]", "-", Path(str(name or "plugin")).stem) or "plugin"
+    installed: list[dict] = []
+    with tempfile.TemporaryDirectory(prefix="al-conn-") as tmp:
+        tmp_path = Path(tmp)
+        zf.extractall(str(tmp_path))
+        found = sorted(p for p in tmp_path.rglob(PLUGIN_ENTRY) if p.is_file())
+        for entry in found:
+            parent = entry.parent
+            type_ = stem if parent == tmp_path else parent.name
+            installed.append(_install_one(parent, type_, dest_root))
+    if not installed:
+        raise ConnectorError("connector_plugin_bad_package",
+                             "包里没有找到 connector.py",
+                             "压缩包里应该是 <类型>/connector.py")
+    return {"installed": installed, "dir": str(dest_root or install_dir())}
+
+
+def install_plugin_path(path: str, type_: str = "", dest_root: Path | None = None) -> dict:
+    """从本机已有的目录导入：给插件目录本身，或给装着若干插件目录的上一级。"""
+    src = Path(str(path or "").strip()).expanduser()
+    if not str(path or "").strip():
+        raise ConnectorError("connector_plugin_bad_package", "没填路径", "填一个本机绝对路径")
+    if not src.exists():
+        raise ConnectorError("connector_plugin_bad_package", f"路径不存在：{src}",
+                             "确认是本机能访问到的目录")
+    if not src.is_dir():
+        raise ConnectorError("connector_plugin_bad_package", f"不是目录：{src}", "给目录，别给文件")
+    installed: list[dict] = []
+    if (src / PLUGIN_ENTRY).is_file():
+        installed.append(_install_one(src, type_ or src.name, dest_root))
+    else:
+        for child in sorted(src.iterdir()):
+            if child.is_dir() and (child / PLUGIN_ENTRY).is_file():
+                installed.append(_install_one(child, child.name, dest_root))
+    if not installed:
+        raise ConnectorError("connector_plugin_bad_package",
+                             f"{src} 里没有 {PLUGIN_ENTRY}",
+                             "给插件目录本身，或给它上一层（里面有若干 <类型>/connector.py）")
+    return {"installed": installed, "dir": str(dest_root or install_dir())}
+
+
+def installed_report(result: dict) -> dict:
+    """装完立刻加载，并把每个新类型的状态贴回结果里（界面靠这个报成没成）。"""
+    types = [x["type"] for x in result.get("installed", [])]
+    result["plugins"] = _loaded_state(types)
+    result["installDir"] = str(install_dir())
+    return result
 
 
 class _TypesView(Mapping):

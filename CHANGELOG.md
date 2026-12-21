@@ -1,3 +1,19 @@
+## 未发布 — 连接器页可直接导入插件代码，并给出「让 Agent 写连接器」的提示词
+
+- 管理端「连接器」页新增「添加连接器代码」：传 zip 或填本机目录路径，装进用户插件目录
+  （有 `connectorDirs` 就用第一个，否则 `<数据目录>/connector-plugins`），装完自动重新加载并逐条
+  报「哪个类型加载成功 / 失败原因」，同名类型覆盖时会明说覆盖了谁。
+- `POST /api/connector-plugins/import`：multipart `file`（zip）或 JSON `{"path": "C:\\..."}`。
+  zip 认「哪个目录里有 connector.py」，套一层 `xxx-main/` 的包也能装；整个包只有根目录一个
+  `connector.py` 时用包名当类型名。拒绝路径穿越、超 8 MB 的包、没有 connector.py 的包。
+  目录导入既可以直接给插件目录，也可以给装着多个插件目录的上一层（批量导入）。
+- 连接器页给出可复制的提示词（含当前插件目录、`TYPE`/`probe`/`search`/`resolve`/`detail` 契约、
+  「地址不许写死、内网 http 也要能用、错误翻成人话」），让人直接丢给 Agent 生成或修改连接器代码。
+- `GET /api/connectors`、`plugin_report()` 多返回 `installDir`，界面据此显示装到哪。
+- `connectors/README.md` 补「导入」一段；`skills/autoloop/SKILL.md` 补导入与提示词的用法。
+- 测试：`tests/test_connector_plugins.py` 新增 5 条（zip 装完即可用、套一层/单文件包、同名覆盖、
+  本机目录（单个与批量）、坏包与路径穿越被拒）。
+
 ## 未发布 — 连接器改成热插拔插件（一个类型一个目录）
 
 - 适配代码从 `autoloop/connectors.py` 搬出去了：现在 `<目录>/<类型>/connector.py` 就是一个连接器，

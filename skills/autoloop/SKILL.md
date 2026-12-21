@@ -615,6 +615,15 @@ kind `p` 页面、`s` 空间，例如 `@wiki:p:101`（落在默认空间里找�
 `connector_plugin_error` 并在界面指到文件。写法照 `connectors/README.md`，
 现有五个类型（gitee / sqlite / cnb / wps / confluence）挑一个抄最省事。
 
+用户让你「加个连接器 / 改某个连接器」时，落盘位置就是 `installDir`
+（`GET /api/connectors` 里的 `installDir`，即 `connectorDirs` 的第一个或
+`<数据目录>/connector-plugins`）：新建 `<installDir>/<类型>/connector.py` 后点页面上的
+「重新加载连接器」（或 `POST /api/connector-plugins/reload`）即可，主程序代码一行不用改。
+如果用户手上有现成的 zip 或目录，也可以让他自己走管理端「添加连接器代码」：
+`POST /api/connector-plugins/import`，multipart 传 `file`（zip），或 JSON `{"path": "C:\\..."}`；
+zip 认「哪个目录里有 connector.py」（套一层 `xxx-main/` 也行，根目录单个 `connector.py`
+用包名当类型名），装进 `installDir` 后立刻加载，返回每个类型的加载结果。
+
 ## 3.7 按用户点名的 skill 做事（Skill 目录）
 
 用户可以配一个 Skill 目录（系统参数 → Skill 目录，绝对路径），约定很原始：

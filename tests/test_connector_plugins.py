@@ -149,3 +149,83 @@ def test_reload_picks_up_new_plugin_without_restart(home):
     _write_plugin(home / "connector-plugins", "demo", FAKE)
     c.reload_plugins()
     assert "demo" in c.TYPES
+
+
+# ---------------------------------------------------------------- 管理端导入代码
+
+
+def _zip_bytes(files: dict[str, str]) -> bytes:
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, text in files.items():
+            zf.writestr(name, text)
+    return buf.getvalue()
+
+
+def test_import_zip_installs_and_loads(home):
+    """人在管理端传一个 zip：装进用户插件目录，立刻能选到这种类型。"""
+    data = _zip_bytes({"demo/connector.py": FAKE, "demo/NOTES.md": "顺手带的说明"})
+    res = c.installed_report(c.install_plugin_zip(data, "demo.zip"))
+
+    assert [p["type"] for p in res["plugins"]] == ["demo"]
+    assert res["plugins"][0]["ok"] is True
+    installed = home / "connector-plugins" / "demo"
+    assert (installed / "connector.py").is_file()
+    assert (installed / "NOTES.md").is_file()      # 同目录的附带文件一起过去
+    assert "demo" in c.TYPES
+
+
+def test_import_zip_with_wrapper_dir_and_root_entry(home):
+    """GitHub 那种套一层的 zip 认得出来；只有根目录一个 connector.py 就用包名当类型名。"""
+    nested = _zip_bytes({"demo-main/demo/connector.py": FAKE})
+    res = c.install_plugin_zip(nested, "whatever.zip")
+    assert [x["type"] for x in res["installed"]] == ["demo"]
+
+    flat = _zip_bytes({"connector.py": FAKE.replace('"label": "Demo 库"',
+                                                    '"label": "单文件包"')})
+    res = c.install_plugin_zip(flat, "jira-conn.zip")
+    assert [x["type"] for x in res["installed"]] == ["jira-conn"]
+    c.reload_plugins()
+    assert c.TYPES["jira-conn"]["label"] == "单文件包"
+
+
+def test_import_overwrites_same_type(home):
+    """同名再导一次就是升级：覆盖旧代码，并且明确告诉人覆盖了。"""
+    _write_plugin(home / "connector-plugins", "demo", FAKE)
+    data = _zip_bytes({"demo/connector.py": FAKE.replace("Demo 库", "Demo 库 v2")})
+    res = c.install_plugin_zip(data, "demo.zip")
+    assert res["installed"][0]["replaced"] is True
+    c.reload_plugins()
+    assert c.TYPES["demo"]["label"] == "Demo 库 v2"
+
+
+def test_import_from_local_dir(home):
+    """本机已经写好一个目录：指一下路径就装进去（直接给目录，或给上一层）。"""
+    src = _write_plugin(home / "mine", "demo", FAKE)
+    res = c.install_plugin_path(str(src))
+    assert [x["type"] for x in res["installed"]] == ["demo"]
+    assert (home / "connector-plugins" / "demo" / "connector.py").is_file()
+
+    parent = home / "more"
+    _write_plugin(parent, "alpha", FAKE)
+    _write_plugin(parent, "beta", FAKE)
+    res = c.install_plugin_path(str(parent))
+    assert [x["type"] for x in res["installed"]] == ["alpha", "beta"]
+
+
+def test_import_rejects_bad_packages(home):
+    """路径穿越和“包里没有 connector.py”都要挡在门外，别把别人的文件写到别处。"""
+    evil = _zip_bytes({"../evil/connector.py": FAKE})
+    with pytest.raises(c.ConnectorError) as err:
+        c.install_plugin_zip(evil, "evil.zip")
+    assert err.value.code == "connector_plugin_bad_package"
+
+    with pytest.raises(c.ConnectorError) as err:
+        c.install_plugin_zip(_zip_bytes({"demo/readme.md": "没代码"}), "empty.zip")
+    assert "connector.py" in err.value.message
+
+    with pytest.raises(c.ConnectorError) as err:
+        c.install_plugin_path(str(home))          # 空目录，里面没有插件
+    assert err.value.code == "connector_plugin_bad_package"
