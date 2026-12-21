@@ -1445,17 +1445,41 @@ def _cf_take(gen, n: int) -> list[dict]:
     return out
 
 
+_CF_SPACE_PAGE = re.compile(r"^([^:/\s]+):p:(.+)$")
+
+
+def _cf_parse_page(key: str, cfg: dict) -> tuple[str, str]:
+    """页面 key 拆成（空间, 页面）。四种写法都认：
+
+    `123456`、`DEV:p:123456`、`DEV/发布流程`、`发布流程`；
+    没写空间就用连接器的默认空间。
+    """
+    raw = str(key or "").strip()
+    default = str(cfg.get("defaultRepo") or "").strip()
+    m = _CF_SPACE_PAGE.match(raw)
+    if m:
+        return m.group(1), m.group(2).strip()
+    if "/" in raw:
+        head, _, tail = raw.partition("/")
+        if head.strip() and tail.strip():
+            return head.strip(), tail.strip()
+    return default, raw
+
+
 def _cf_page_ref(cfg: dict, row: dict, space: str = "") -> dict:
     cid = str(cfg.get("id") or "")
     pid = str(row.get("id") or "")
     title = str(row.get("title") or "")
     sp = str((row.get("space") or {}).get("key") or space or cfg.get("defaultRepo") or "")
+    default = str(cfg.get("defaultRepo") or "").strip()
     ver = (row.get("version") or {})
     desc = " · ".join(x for x in [
         sp,
         f"v{ver.get('number')}" if ver.get("number") else "",
         str(ver.get("when") or "")[:10]] if x)
-    return make_ref(cid, "p", pid, label=title or pid, desc=desc,
+    # 页面不在默认空间时把空间写进引用（@wiki:s:OPS:p:101），否则换个默认空间就取不到了
+    kind, key = ("p", pid) if (not sp or not default or sp == default) else ("s", f"{sp}:p:{pid}")
+    return make_ref(cid, kind, key, label=title or pid, desc=desc,
                     url=f"{_base_of(cfg, 'confluence')}/pages/viewpage.action?pageId={pid}" if pid else "",
                     params={"space": sp, "pageId": pid, "title": title})
 
@@ -1486,8 +1510,12 @@ def _cf_text(raw: str) -> str:
 def _confluence_probe(cfg: dict, secret: dict) -> list[dict]:
     steps: list[dict] = []
 
-    def step(key: str, label: str, ok, detail: str, ms: int = 0) -> None:
-        steps.append({"key": key, "label": label, "ok": ok, "detail": detail, "ms": ms})
+    def step(key: str, label: str, ok, detail: str, ms: int = 0,
+             options: list[dict] | None = None) -> None:
+        one = {"key": key, "label": label, "ok": ok, "detail": detail, "ms": ms}
+        if options:
+            one["options"] = options
+        steps.append(one)
 
     try:
         cl = _confluence_client(cfg, secret)
@@ -1503,8 +1531,11 @@ def _confluence_probe(cfg: dict, secret: dict) -> list[dict]:
     try:
         spaces = _cf_rows(_confluence_guard(cl.get_all_spaces, limit=25))
         sample = f"，样例：{spaces[0].get('key')}" if spaces else ""
+        # 顺手把可见空间回给界面，点一下就能填成默认空间，不用记 key
+        opts = [{"key": str(s.get("key") or ""), "label": str(s.get("name") or "")}
+                for s in spaces if s.get("key")][:8]
         step("auth", "认证", True, f"已登录，可见 {len(spaces)} 个空间{sample}",
-             int((time.time() - t0) * 1000))
+             int((time.time() - t0) * 1000), options=opts)
     except ConnectorError as exc:
         step("auth", "认证", False, exc.message + "｜" + exc.hint)
         step("space", "空间", None, "未执行")
@@ -1575,30 +1606,36 @@ def _confluence_search(cfg: dict, secret: dict, kind: str, q: str, limit: int = 
 
 def _confluence_resolve(cfg: dict, secret: dict, kind: str, key: str) -> dict:
     cl = _confluence_client(cfg, secret)
-    if kind == "s":
-        space = str(key or "").strip()
-        if not space:
-            raise ConnectorError("connector_key_empty", "没给空间 key", "例如 @wiki:s:DEV")
-        return _cf_space_ref(cfg, _confluence_guard(cl.get_space, space))
-
     raw = str(key or "").strip()
     if not raw:
-        raise ConnectorError("connector_key_empty", "没给页面", "页面 id 或 空间/标题，例如 123456")
-    if raw.isdigit():
-        row = _confluence_guard(cl.get_page_by_id, raw, expand="space,version")
-        return _cf_page_ref(cfg, row or {})
+        raise ConnectorError("connector_key_empty", "没给对象",
+                             "例如 @wiki:s:DEV、@wiki:p:123456、@wiki:s:DEV:p:123456")
 
-    # 不是 id：按「空间/标题」或连接器的默认空间找唯一页面
-    space, _, title = raw.partition("/")
-    if not title:
-        space, title = str(cfg.get("defaultRepo") or ""), raw
-    cql = 'type=page and title = "%s"' % title.replace('"', "")
+    # 空间：@wiki:s:DEV；但 @wiki:s:DEV:p:123456 是「DEV 里的这一页」，
+    # 引用里带空间就是为了指定页面在哪个空间
+    if kind == "s" and not _CF_SPACE_PAGE.match(raw):
+        return _cf_space_ref(cfg, _confluence_guard(cl.get_space, raw))
+
+    space, page = _cf_parse_page(raw, cfg)
+    if page.isdigit():
+        row = _confluence_guard(cl.get_page_by_id, page, expand="space,version") or {}
+        got = str((row.get("space") or {}).get("key") or "")
+        if space and got and got != space:
+            raise ConnectorError("connector_not_found",
+                                 f"页面 {page} 在空间 {got}，不在 {space}",
+                                 f"写成 @{cfg.get('id')}:s:{got}:p:{page}，或改连接器的默认空间",
+                                 404)
+        return _cf_page_ref(cfg, row, space)
+
+    # 不是 id：按标题找，空间限定在写明的空间或默认空间
+    cql = 'type=page and title = "%s"' % page.replace('"', "")
     if space:
         cql += ' and space="%s"' % space
     rows = _cf_rows(_confluence_guard(cl.cql, cql, limit=5, expand="space,version"))
     if not rows:
-        raise ConnectorError("connector_not_found", f"没找到页面「{raw}」",
-                             "先在 @ 菜单里选页面，拿到 id 再引用", 404)
+        where = f"空间 {space} 里" if space else "可见范围里"
+        raise ConnectorError("connector_not_found", f"没找到页面「{raw}」", 
+                             f"{where}没有这个标题；先在 @ 菜单里选页面，拿到 id 再引用", 404)
     return _cf_page_ref(cfg, rows[0], space)
 
 
@@ -1606,14 +1643,16 @@ def _confluence_detail(cfg: dict, secret: dict, kind: str, key: str,
                        with_comments: bool = False) -> dict:
     cl = _confluence_client(cfg, secret)
     raw = str(key or "").strip()
-    if kind == "s" or not raw.isdigit():
-        obj = _confluence_resolve(cfg, secret, kind, key)
-        if kind == "s":
-            body = f"空间 {obj['key']}：{obj['label']}（{obj['desc'] or '无描述'}）\n" \
-                   f"成员、页面清单请用 @ 菜单或 CLI 检索这个空间。"
-            return {"ref": obj["ref"], "label": obj["label"], "url": obj["url"],
-                    "state": "", "labels": [], "body": body, "comments": []}
-        raw = obj["key"]
+    if kind == "s" and not _CF_SPACE_PAGE.match(raw):
+        obj = _confluence_resolve(cfg, secret, "s", key)
+        body = f"空间 {obj['key']}：{obj['label']}（{obj['desc'] or '无描述'}）\n" \
+               f"成员、页面清单请用 @ 菜单或 CLI 检索这个空间。"
+        return {"ref": obj["ref"], "label": obj["label"], "url": obj["url"],
+                "state": "", "labels": [], "body": body, "comments": []}
+
+    # 页面：可能是 123、DEV:p:123、DEV/标题、标题，统一先解析成具体页面
+    obj = _confluence_resolve(cfg, secret, "p", key)
+    raw = str((obj.get("params") or {}).get("pageId") or obj.get("key") or raw)
 
     page = _confluence_guard(cl.get_page_by_id, raw,
                              expand="body.storage,space,version")
@@ -1629,7 +1668,7 @@ def _confluence_detail(cfg: dict, secret: dict, kind: str, key: str,
         str(ver.get("when") or "")[:10],
         str((ver.get("by") or {}).get("displayName") or "")] if x)
     return {
-        "ref": f"{cfg.get('id')}:p:{raw}",
+        "ref": obj.get("ref") or f"{cfg.get('id')}:p:{raw}",
         "label": str(page.get("title") or raw),
         "url": f"{_base_of(cfg, 'confluence')}/pages/viewpage.action?pageId={raw}",
         "state": head,
@@ -1760,8 +1799,10 @@ def find_refs(text: str) -> list[str]:
     ids = {c["id"] for c in list_connectors() if c.get("enabled", True)}
     out: list[str] = []
     for m in re.finditer(r"@([A-Za-z0-9_-]{1,32}):([a-z]{1,4}):([^\s@]+)", str(text or "")):
-        if m.group(1) in ids and m.group(0)[1:] not in out:
-            out.append(m.group(0)[1:])
+        # 句末的标点不算 key 的一部分：@wiki:p:101。 / @wiki:s:DEV:p:101，
+        ref = m.group(0)[1:].rstrip("。，、；：！？,;:!?")
+        if m.group(1) in ids and ref not in out:
+            out.append(ref)
     return out
 
 

@@ -137,6 +137,9 @@ def test_probe_search_resolve_detail(home, monkeypatch):
     by = {s["key"]: s for s in steps}
     assert by["cred"]["ok"] is True and "zhangsan" in by["cred"]["detail"]
     assert by["auth"]["ok"] is True and "2 个空间" in by["auth"]["detail"]
+    # 探测把可见空间回给界面，默认空间可以点着选，不用记 key
+    assert [o["key"] for o in by["auth"]["options"]] == ["DEV", "OPS"]
+    assert by["auth"]["options"][0]["label"] == "研发"
     assert by["space"]["ok"] is True and "DEV" in by["space"]["detail"]
     assert by["object"]["ok"] is True and "页面" in by["object"]["label"]
 
@@ -210,3 +213,37 @@ def test_long_body_is_truncated(home, monkeypatch):
     det = c.detail_ref(f"{item['id']}:p:101")
     assert len(det["body"]) <= c.CONFLUENCE_TEXT + 30
     assert det["body"].endswith("已截断）")
+
+
+def test_ref_with_and_without_space(home, monkeypatch):
+    """@wiki:p:101 走默认空间；@wiki:s:OPS:p:201 显式指定空间。"""
+    ops_page = {"id": "201", "title": "运维手册", "space": {"key": "OPS"},
+                "version": {"number": 1, "when": "2026-12-01T10:00:00.000+08:00"}}
+    fake = FakeConfluence(pages=PAGES + [ops_page])
+    monkeypatch.setattr(c, "_confluence_client", lambda cfg, secret: fake)
+    cid = _save()["id"]                       # 默认空间 DEV
+
+    assert c.resolve_ref(f"{cid}:p:101")["label"] == "接入规范"
+    assert c.resolve_ref(f"{cid}:s:DEV:p:102")["label"] == "发布流程"
+    # 标题三种写法：空间/标题、空间:p:标题、只写标题（落默认空间）
+    assert c.resolve_ref(f"{cid}:p:DEV/发布流程")["key"] == "102"
+    assert c.resolve_ref(f"{cid}:s:DEV:p:发布流程")["key"] == "102"
+    assert c.resolve_ref(f"{cid}:p:发布流程")["key"] == "102"
+
+    # 页面不在默认空间：说清楚它在哪个空间，并给出能用的写法
+    with pytest.raises(c.ConnectorError) as err:
+        c.resolve_ref(f"{cid}:p:201")
+    assert err.value.code == "connector_not_found"
+    assert "OPS" in err.value.message and f"@{cid}:s:OPS:p:201" in err.value.hint
+
+    obj = c.resolve_ref(f"{cid}:s:OPS:p:201")
+    assert obj["label"] == "运维手册"
+    # 跨空间的页面引用自带空间，之后换默认空间也还取得回来
+    assert obj["ref"] == f"{cid}:s:OPS:p:201"
+    assert c.detail_ref(f"{cid}:s:OPS:p:201")["body"].startswith("接入规范")
+
+    # 纯空间引用不只带冒号时照旧是空间
+    assert c.resolve_ref(f"{cid}:s:OPS")["label"] == "运维"
+
+    # 句末标点不算 key
+    assert c.find_refs(f"看下 @{cid}:s:DEV:p:102。") == [f"{cid}:s:DEV:p:102"]

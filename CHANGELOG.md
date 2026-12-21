@@ -8,6 +8,11 @@
 - 探测四步：账号密码 → 认证（可见空间数）→ 空间 → 页面（CQL 数总数）。库里抛的
   `requests` 异常按 401/403/404 翻成 `connector_auth` / `connector_not_found`，其余按网络问题报。
 - 正文取 `body.storage` 的 HTML 转纯文本（去标签、留段落），超 4000 字截断。
+- 引用两种写法都认：`@wiki:p:页面id` 落在默认空间里找（页面其实在别的空间时报错，
+  并直接给出能用的 `@wiki:s:那个空间:p:页面id`）；`@wiki:s:空间:p:页面id` 指定空间。
+  `空间/标题`、`空间:p:标题`、只写标题（落默认空间）也都行；跨空间的页面，引用会自动带上空间，
+  以后换默认空间也不丢。句末标点（`。`、`，`）不再被当成 key 的一部分。
+- 探测通过后把可见空间带回来，配置页直接点一下就能填成默认空间，不用记 key。
 - 连接器表单支持「用户名」这类非秘密字段（落 `connector.json`），`fields` 可改它的标签与占位；
   密码仍只进 `secret.json`。`requirements.txt` 加 `atlassian-python-api>=3.41`。
 - 测试：新增 `tests/test_connectors_confluence.py` 6 条（客户端参数用的是配置里的地址与密码、

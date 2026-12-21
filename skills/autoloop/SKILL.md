@@ -593,9 +593,11 @@ WPS 云文档（`wps`）走 AirScript Webhook，对象是多维表格里的数�
 两个类型的地址都只来自连接器配置，代码里没有写死域名——换环境只改这一栏。
 
 Confluence（`confluence`，内网数据中心版）走 `atlassian-python-api`，账号 + 密码基本认证：
-kind `p` 页面、`s` 空间，例如 `@wiki:p:101`（`@wiki:p:DEV/发布流程` 也行，走 CQL 精确匹配标题）；
+kind `p` 页面、`s` 空间，例如 `@wiki:p:101`（落在默认空间里找；页面在别的空间会直接告诉你写成
+`@wiki:s:那个空间:p:101`）、`@wiki:s:DEV:p:101`（指定空间）、`@wiki:p:DEV/发布流程`（空间/标题）；
 站点地址填 `https://wiki.<域名>`，表单里填「用户名 / 密码」两项，密码只落 `secret.json`。
 探测四步：账号密码 → 认证 → 空间 → 页面；401/403/404 会翻成「认证失败 / 对象不存在」。
+探测通过后，配置页会把可见空间列出来，点一下即填进默认空间。
 
 新接一个类型的活，看代码不看文档：`autoloop/connectors.py` 里 `TYPES`（界面元数据、
 `fields` 可改表单标签/隐藏字段）和 `_ADAPTERS`（probe/search/resolve/detail 四个函数），

@@ -960,11 +960,20 @@ function connFormEdit(c) {
   connKindsRender(c.type || '', c.kinds || []);
 }
 
-function renderProbe(name, d) {
+function renderProbe(name, d, cid) {
   const box = $('connProbe');
   const steps = (d && d.steps) || [];
   if (!steps.length) { box.style.display = 'none'; return; }
   const head = d.ok ? '<span class="badge ok">探测通过</span>' : '<span class="badge err">探测未通过</span>';
+  // 探测顺手带回来的可选项（现在只有 Confluence 的可见空间）：点一下就填成默认空间
+  const opts = [];
+  steps.forEach((s) => { (s.options || []).forEach((o) => { if (o && o.key) opts.push(o); }); });
+  const pick = opts.length
+    ? '<div class="st skip" style="align-items:center"><b>可选</b><span>默认空间：'
+      + opts.map((o) => '<button class="btn sm" data-space="' + esc(o.key) + '">'
+          + esc(o.key) + (o.label ? ' ' + esc(o.label) : '') + '</button>').join(' ')
+      + '<span class="muted"> 点一下设成默认空间</span></span></div>'
+    : '';
   box.style.display = '';
   box.innerHTML = '<h4>' + esc(name) + ' ' + head + (d.ms ? ' <span class="muted">' + d.ms + ' ms</span>' : '') + '</h4>'
     + steps.map((s) => {
@@ -972,7 +981,24 @@ function renderProbe(name, d) {
       const tag = s.ok === true ? '通过' : (s.ok === false ? '失败' : '未执行');
       return '<div class="st ' + cls + '"><b>' + tag + '</b><span>' + esc(s.label) + '：' + esc(s.detail || '') + '</span>'
         + (s.ms ? '<i>' + s.ms + ' ms</i>' : '') + '</div>';
-    }).join('');
+    }).join('') + pick;
+  box.querySelectorAll('[data-space]').forEach((b) => {
+    b.onclick = async () => {
+      if (!cid) return;
+      const key = b.getAttribute('data-space');
+      b.disabled = true;
+      $('connHint').textContent = '把默认空间设成 ' + key + '…';
+      try {
+        await connApi('/api/connectors/' + encodeURIComponent(cid), 'PATCH', { defaultRepo: key });
+        $('connHint').textContent = '默认空间已设为 ' + key + '，正在复测…';
+        await loadConnectors();
+        await probeConn(cid);
+      } catch (e) {
+        b.disabled = false;
+        $('connHint').textContent = '设默认空间失败：' + e.message;
+      }
+    };
+  });
 }
 
 function baseName(p) {
@@ -1063,7 +1089,7 @@ async function probeConn(cid) {
   $('connHint').textContent = '正在探测 ' + cid + '…';
   try {
     const d = await connApi('/api/connectors/' + encodeURIComponent(cid) + '/test', 'POST');
-    renderProbe((c && c.name) || cid, d);
+    renderProbe((c && c.name) || cid, d, cid);
     $('connHint').textContent = d.ok ? '探测通过' : '探测未通过，按上面的说明改';
     await loadConnectors();
   } catch (e) {
