@@ -50,10 +50,10 @@
   border-radius:6px;padding:3px 8px;background:var(--surface);width:min(420px,58vw);outline:none}
 .ch-room-hd .sub{font-size:12px;color:var(--faint);margin-top:2px}
 .ch-scroll{flex:1;min-height:0;overflow:auto;scroll-behavior:smooth}
-.ch-thread{max-width:760px;margin:0 auto;padding:22px 24px 8px;display:flex;flex-direction:column;gap:13px;min-height:100%;box-sizing:border-box}
+.ch-thread{max-width:760px;margin:0 auto;padding:22px 24px 34px;display:flex;flex-direction:column;gap:13px;min-height:100%;box-sizing:border-box}
 
 /* 消息：用户的靠右浅蓝气泡，助手的靠左浅灰底纹（不套壳就跟背景糊成一片） */
-.m{display:flex;flex-direction:column;gap:6px;max-width:100%}
+.m{display:flex;flex-direction:column;gap:6px;max-width:100%;position:relative}
 .m.me{align-items:flex-end}
 .m .body{font-size:14px;line-height:1.78;color:var(--ink);white-space:pre-wrap;word-break:break-word}
 .m.me .body{background:var(--blue-soft);color:var(--ink);padding:10px 14px;border-radius:14px 14px 4px 14px;
@@ -99,10 +99,13 @@
 /* 时间戳和耗时：看历史时一眼知道这句是什么时候问的、Agent 想了多久 */
 .m .stamp{font-size:12px;color:var(--faint);line-height:1.6}
 .m.me .stamp{text-align:right}
-/* 每条消息的操作：一排灰色小图标，hover 才露出来，平时连高度都不占（否则每条消息凭空多 25px 空白） */
-.m .acts{display:flex;gap:2px;opacity:0;height:0;overflow:hidden;margin-top:0;transition:opacity .12s}
-.m:hover .acts,.m:focus-within .acts{opacity:1;height:auto;overflow:visible;margin-top:4px}
-.m.me .acts{justify-content:flex-end}
+/* 每条消息的操作：一排灰色小图标，hover 才露出来。**浮在消息下方的缝里，不占布局**——
+   以前用 height:auto 撑开，鼠标一划过整列消息往下跳，来回抖 */
+.m .acts{position:absolute;top:100%;left:12px;z-index:6;display:flex;gap:2px;
+  padding:1px 3px;border-radius:9px;background:rgba(255,255,255,.94);
+  box-shadow:var(--shadow-1);opacity:0;pointer-events:none;transition:opacity .12s}
+.m:hover .acts,.m:focus-within .acts{opacity:1;pointer-events:auto}
+.m.me .acts{left:auto;right:12px}
 .act{display:flex;align-items:center;justify-content:center;width:26px;height:25px;
   border:0;background:transparent;color:var(--faint);border-radius:7px;cursor:pointer;padding:0;
   transition:background .1s,color .1s}
@@ -112,7 +115,9 @@
 .act:active{transform:scale(.94)}
 .act.ok{color:#1a7f37}
 .act.on{background:var(--surface-2);color:var(--ink)}   /* 切到「源码」时那颗按钮保持按下态 */
-@media (hover:none){.m .acts{opacity:.85;height:auto;overflow:visible;margin-top:4px}.tt-edit{opacity:.75}}
+/* 触屏没有 hover：干脆一直摆在消息下面占位（静态高度恒定，同样不会跳） */
+@media (hover:none){.m .acts{position:static;opacity:.9;pointer-events:auto;background:transparent;
+  box-shadow:none;padding:0;margin-top:2px}.tt-edit{opacity:.75}}
 .m-edit{width:100%;min-width:280px;box-sizing:border-box;border:1px solid var(--line-strong);
   border-radius:10px;padding:9px 11px;font:inherit;font-size:13.8px;line-height:1.62;resize:vertical;
   min-height:64px;max-height:220px;background:var(--surface);color:var(--ink);outline:none}
