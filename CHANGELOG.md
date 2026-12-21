@@ -2,6 +2,37 @@
 
 版本号沿用 0.3.23 → 0.22.60 的线。
 
+### 会话左侧锚点：聊过几句一眼看到，点一下就跳过去
+
+- 会话区左侧新增一列刻度（`.ch-marks`）：每条「我说过的话」一根短横线，当前视口对应的
+  那根加长变深；悬停在其中一根上，旁边浮出这句话的前 90 字；点一下平滑滚到那句话。
+  只有 2 句以上才出现，不打扰短会话。
+- 刻度跟着 `#thread` 的增删自己重建（`MutationObserver`），流式输出、重新生成、切会话
+  都不用另外调用；高亮按消息位置在滚动时回算，不额外存状态。
+- 顺手修掉「往上翻历史被拽回底部」：用户自己上滚（wheel / 触摸）或点了锚点之后，
+  `down()` 不再强制滚到底，滚回底部或自己再发一句就恢复跟随。
+
+### 会话里的连接器只留「认 id + 给链接」：不再渲染对象内容
+
+- **砍掉正文/大纲注入**：`connectors.context_lines()` 重写成纯指针——每个对象一行
+  `@连接器:种类:id「标题」跳转链接`（Gitee issue/代码页、Confluence 页面 url 直接可点）。
+  正文、大纲、标签、评论一个字都不进上下文；`CTX_BODY_CHARS`/`CTX_MODES`/
+  `CTX_DESC_CHARS`/`_seen_before`/`_mark_seen` 及 `connectorCtx.mode`/`bodyChars` 一并废弃。
+  只留 `connectorCtx.refs`/`chars` 两个预算旋钮。
+- **会话页不再出对象卡**：删掉 `cardNode`/`attachDoc`/`paintDoc`/`drawCards`/「刷新」按钮
+  和 Confluence 页面正文渲染，改成 `.ch-refs` 一行一个小字条目（种类 · 可点标题 · `@id`），
+  取不到时只留一行红字说明。顺带删掉 `.ch-card`/`.ch-doc`/`.ch-rf` 三组样式。
+- **落库快照瘦身**：`refs` 快照只存 `ref/connector/kind/key/label/url` 六个字段，
+  历史消息里不再带状态、作者、参数、正文 HTML。
+- **读不读正文交给 skill**：`env_for()` 照旧给 `AUTOLOOP_CONN_<ID>_BASE/_TOKEN/_USER`，
+  现场里只写「读和写都交给对应 skill」。`/api/chat-mentions/detail` 保留给外部调用方
+  取正文（会话已不再调用），`connector get --outline/--offset/--limit/--comments` 不变。
+- 测试按新语义重写：`test_context_lines_are_pointer_only`（只打一次 resolve、正文不进上下文、
+  url 在）、`test_context_lines_ignore_body_mode_in_config`（老配置不生效）、
+  `test_context_lines_survive_a_broken_object`（一条坏不连累别的）、
+  `test_context_lines_gives_page_url_not_body`（Confluence 给页面链接）、
+  `test_wps_ref_flows_into_context_as_pointer`（WPS 行数据不进上下文）。
+
 ### 会话能真把活干完：新增 task 通道，不再「一轮一个动作」
 
 - 新增动作 `task`：用户要的是「某件具体的事被做成」（改代码、修 bug、跑命令、写文档、

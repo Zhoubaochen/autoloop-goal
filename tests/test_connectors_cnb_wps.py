@@ -232,11 +232,12 @@ def test_wps_missing_ids_and_bad_token_stay_actionable(home, fake):
     assert steps[0]["key"] == "target"
 
 
-def test_wps_ref_flows_into_context(home, fake):
-    (home / "config.json").write_text(json.dumps({"connectorCtx": {"mode": "body"}}),
-                                      encoding="utf-8")
+def test_wps_ref_flows_into_context_as_pointer(home, fake):
+    """WPS 表进上下文的只有 id 和标题：行数据一条都不许跟着进（读由 skill 自己取）。"""
     item = c.save_connector({"name": "WPS", "type": "wps", "baseUrl": fake,
                              "defaultRepo": "F1/S1", "token": "wps-token"})
     lines = c.context_lines("看下 @%s:t:订单表 里有啥" % item["id"])
     joined = "\n".join(lines)
-    assert "订单表=A-1" in joined or "订单号=A-1" in joined
+    assert "订单表" in joined
+    assert "connector get" in joined
+    assert "订单表=A-1" not in joined and "订单号=A-1" not in joined

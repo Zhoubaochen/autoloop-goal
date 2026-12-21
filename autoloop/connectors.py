@@ -132,7 +132,6 @@ def clear_cache(ref: str = "") -> int:
         if not ref:
             n = len(_cache)
             _cache.clear()
-            _SEEN_REFS.clear()      # 「这条给过没」的账也一起清，别让旧判断串到新上下文
             return n
         keys = [k for k in _cache if ref in k]
         for k in keys:
@@ -1457,52 +1456,31 @@ def detail_ref(ref: str, with_comments: bool = False, refresh: bool = False) -> 
     return det
 
 
-CTX_REFS = 6              # 一句话最多展开几个引用
-CTX_TOTAL_CHARS = 900     # 整段引用现场的字数上限（不含最后那句用法提示）
-CTX_BODY_CHARS = 200      # 单个对象正文最多注入多少字
-CTX_DESC_CHARS = 80
-CTX_MODES = ("list", "outline", "body")
-CTX_SEEN_TTL = 1800       # 同一个引用在这段时间内第二次出现，正文不再重复注入
+CTX_REFS = 6              # 一句话最多认几个引用
+CTX_TOTAL_CHARS = 900     # 整段引用指针的字数上限
+CTX_TITLE_CHARS = 60      # 标题只当「这条是哪个对象」的识别符
 
 
-def _ctx_limits() -> tuple[int, int, int, str]:
-    """config.json 可调：connectorCtx = {"mode": "list", "refs": 6, "chars": 900, "bodyChars": 200}。
+def _ctx_limits() -> tuple[int, int]:
+    """config.json 可调：connectorCtx = {"refs": 6, "chars": 900}。
 
-    mode 三档：list 只给身份证（id/标题/状态/链接）、outline 再加标题层级、
-    body 才注入一小段正文。默认 list —— 预取正文的 token 花得最不值。
+    只控制「一句话最多认几个对象、这段指针最多多长」。对象内容一律不进上下文
+    ——以前那套 mode/bodyChars（list/outline/body 三档注入正文）已废弃，配了也不生效。
     """
     try:
         raw = load_json(home_dir() / "config.json") or {}
         conf = raw.get("connectorCtx") or {}
     except Exception:  # noqa: BLE001 - 配置坏了按默认值来
         conf = {}
+
     def num(key: str, default: int, lo: int, hi: int) -> int:
         try:
             val = int(conf.get(key, default))
         except (TypeError, ValueError):
             return default
         return max(lo, min(hi, val))
-    mode = str(conf.get("mode") or "list").strip().lower()
-    if mode not in CTX_MODES:
-        mode = "list"
-    return num("refs", CTX_REFS, 1, 20), num("chars", CTX_TOTAL_CHARS, 200, 8000), \
-        num("bodyChars", CTX_BODY_CHARS, 0, 2000), mode
 
-
-_SEEN_REFS: dict[str, float] = {}
-
-
-def _seen_before(ref: str) -> bool:
-    """这个引用最近是否已经完整注入过一次（跨轮去重，超时就重新给）。"""
-    ts = _SEEN_REFS.get(ref)
-    return bool(ts) and (time.time() - ts) < CTX_SEEN_TTL
-
-
-def _mark_seen(ref: str) -> None:
-    _SEEN_REFS[ref] = time.time()
-    if len(_SEEN_REFS) > 256:      # 别让它无限长，清掉最老的一批
-        for k in sorted(_SEEN_REFS, key=_SEEN_REFS.get)[:128]:
-            _SEEN_REFS.pop(k, None)
+    return num("refs", CTX_REFS, 1, 20), num("chars", CTX_TOTAL_CHARS, 200, 8000)
 
 
 def outline_ref(ref: str, refresh: bool = False) -> dict:
@@ -1532,20 +1510,17 @@ def outline_ref(ref: str, refresh: bool = False) -> dict:
 
 def context_lines(text: str, limit: int = 0, refresh: bool = False,
                   budget: float = 1.5) -> list[str]:
-    """给 Agent 的引用现场：这句话里 @ 到的外部对象，只给「够认出来」的那一点。
+    """给 Agent 的引用指针：这句话里 @ 到的外部对象，只给 id + 标题 + 直达 url。
 
-    一个引用要打两次接口（对象 + 正文），串行会把这句「理解」拖慢一两秒，
-    所以并发去取，并且给一个总预算：超时的部分不阻塞对话，只说明没取到。
+    一行一个对象，正文/大纲/评论**一律不进上下文**——那是 skill 该干的事：
+    会话只负责让模型认出「用户指的是哪个对象」，以及点一下就能跳到源站。
+    要读内容时，模型按 `skill_context_lines` 给的 skill / 环境变量自己去取，
+    或走 CLI（`connector get`）。这样一句 @ 不会把窗口撑爆，也不会把一份
+    已经过时的快照当成事实。
 
-    正文按字符数硬截断（默认每个 200 字、整段 900 字），超出的不注入，
-    只给「有多长 + 怎么按需取」——外部文档、表格、长 Issue 直接把全文塞进
-    上下文，很容易一句 @ 就把窗口撑爆。
-
-    三档由 connectorCtx.mode 决定：list 只给身份证（默认，一次正文接口都不打）、
-    outline 再加标题层级、body 才注入一小段正文。同一个引用 30 分钟内第二次出现
-    只留一行 id，不重复占预算。
+    只打一次 resolve（并发、有总预算），超时的引用不阻塞对话，只说明没取到。
     """
-    cap_refs, cap_total, cap_body, mode = _ctx_limits()
+    cap_refs, cap_total = _ctx_limits()
     refs = find_refs(text)[:limit or cap_refs]
     unknown = unknown_refs(text)
     hint = ""
@@ -1556,115 +1531,62 @@ def context_lines(text: str, limit: int = 0, refresh: bool = False,
                 % (unknown[0], have))
     if not refs:
         return [hint] if hint else []
-    jobs: dict[futures.Future, tuple[str, str]] = {}
-    pool = futures.ThreadPoolExecutor(max_workers=min(8, max(2, len(refs) * 2)))
+    objs: dict[str, dict] = {}
+    errs: dict[str, ConnectorError] = {}
+    pool = futures.ThreadPoolExecutor(max_workers=min(8, max(2, len(refs))))
+    jobs: dict[futures.Future, str] = {}
     try:
         for ref in refs:
-            jobs[pool.submit(resolve_ref, ref, refresh)] = ("resolve", ref)
-        # list 档不碰正文接口：省一次往返，也省掉大概率用不上的 token
-        for ref in ([] if mode == "list" else [r for r in refs if not _seen_before(r)]):
-            if mode == "outline":
-                jobs[pool.submit(outline_ref, ref, refresh)] = ("extra", ref)
-            else:
-                jobs[pool.submit(detail_ref, ref, False, refresh)] = ("extra", ref)
+            jobs[pool.submit(resolve_ref, ref, refresh)] = ref
         done, pending = futures.wait(list(jobs), timeout=budget)
         for fut in pending:
             fut.cancel()
     finally:
         pool.shutdown(wait=False)
-
-    objs: dict[str, dict] = {}
-    dets: dict[str, dict] = {}
-    errs: dict[str, ConnectorError] = {}
     for fut in done:
-        kind, ref = jobs[fut]
+        ref = jobs[fut]
         try:
-            val = fut.result()
+            objs[ref] = fut.result()
         except ConnectorError as exc:
-            errs.setdefault(ref, exc)
-            continue
+            errs[ref] = exc
         except Exception:  # noqa: BLE001 - 连接器出什么事都不该让对话挂掉
             continue
-        (objs if kind == "resolve" else dets)[ref] = val
 
-    lines = ["用户引用了以下外部系统对象（连接器只读，参数已解析；正文按需取，"
-             "别让整篇进上下文）："]
+    lines = ["用户 @ 了这些外部系统对象（这里只给 id 和直达链接；要看内容按下面的 "
+             "skill 自己取，别凭标题猜正文）："]
     if hint:
         lines.append("- " + hint)
     used = 0
-    seen_here: list[str] = []
-    for idx, ref in enumerate(refs):
-        try:
-            obj = objs.get(ref)
-            if not obj:
-                exc = errs.get(ref)
-                if exc:
-                    lines.append(f"- {ref} 取不到：{exc.message}（{exc.code}）")
-                else:
-                    lines.append(f"- {ref} 这次没取到（超时），先按引用名理解，"
-                                 "需要细节用 CLI 取")
-                continue
-            label = str(obj.get("label") or "")
-            desc = str(obj.get("desc") or "").strip()
-            if len(desc) > CTX_DESC_CHARS:
-                desc = desc[:CTX_DESC_CHARS] + "…"
-            head = (f"- {obj['connector']} {obj['kind']} {obj['key']}「{label}」"
-                    f"{(' ' + desc) if desc else ''} {obj.get('url') or ''}"
-                    f"（参数 {json.dumps(obj.get('params') or {}, ensure_ascii=False)}）")
-            if used + len(head) > cap_total:
-                lines.append(f"- {ref}（引用太多，这一条只留 id；用 "
-                             f"`python -m autoloop.cli connector get {ref}` 取）")
-                continue
-            lines.append(head)
-            used += len(head)
-            if mode == "list":
-                continue
-            if _seen_before(ref):
-                lines.append("  （这条本会话之前给过，正文不再重复；要细节用 CLI 取）")
-                continue
-            det = dets.get(ref)
-            if not det:
-                continue
-            if mode == "outline":
-                notes = [s for s in (det.get("lines") or []) if str(s).strip()][:12]
-                size = det.get("chars") or 0
-                if notes:
-                    line = "  大纲：" + "；".join(str(x) for x in notes)
-                    if used + len(line) <= cap_total:
-                        lines.append(line + (f"（全文 {size} 字）" if size else ""))
-                        used += len(line)
-                        seen_here.append(ref)
-                    continue
-            body = re.sub(r"\s+\n", "\n", str(det.get("body") or "")).strip()
-            labels = [x for x in (det.get("labels") or []) if x][:8]
-            if labels:
-                line = "  标签：" + "、".join(labels)
-                if used + len(line) <= cap_total:
-                    lines.append(line)
-                    used += len(line)
-            if not body:
-                continue
-            if len(body) > cap_body or used + min(len(body), cap_body) > cap_total:
-                lines.append(f"  正文 {len(body)} 字，太长没放进上下文；要大纲执行 "
-                             f"`connector get {ref} --outline`，要全文加 `--offset/--limit`")
-                continue
-            lines.append(f"  正文（前 {len(body)} 字）：{body}")
-            used += len(body)
-            seen_here.append(ref)
-        except Exception:  # noqa: BLE001 - 单条坏了不能连累整段现场
+    for ref in refs:
+        obj = objs.get(ref)
+        if not obj:
+            exc = errs.get(ref)
+            if exc:
+                lines.append(f"- @{ref} 取不到：{exc.message}（{exc.code}）")
+            else:
+                lines.append(f"- @{ref} 这次没取到（超时），先用 id 指代，"
+                             "要细节按 skill 或 CLI 自己取")
             continue
-    for ref in seen_here:
-        _mark_seen(ref)
+        label = str(obj.get("label") or "").strip()
+        if len(label) > CTX_TITLE_CHARS:
+            label = label[:CTX_TITLE_CHARS] + "…"
+        url = str(obj.get("url") or "").strip()
+        line = f"- @{ref}" + (f"「{label}」" if label else "") + (f" {url}" if url else "")
+        if used + len(line) > cap_total:
+            lines.append(f"- @{ref}（引用太多，这条只留 id）")
+            continue
+        lines.append(line)
+        used += len(line)
     skill_lines = skill_context_lines(text)
     if skill_lines:
-        lines.append("这些对象背后是外部系统，读由连接器负责、写交给 skill：")
+        lines.append("这些对象背后是外部系统，读和写都交给对应 skill（会话只认 id、给链接）：")
         for line in skill_lines:
             if used + len(line) > cap_total + 400:      # 指针行很短，给一点余量
                 lines.append("  （skill 提示太长没放）")
                 break
             lines.append(line)
             used += len(line)
-    lines.append("上面的正文都是截断/摘要；需要完整内容、评论或翻页，用 "
+    lines.append("要看对象内容：按上面的 skill 自己取，或用 "
                  f"`python -m autoloop.cli connector get {refs[0]}`（`--comments` 带评论，"
-                 "`--outline` 只看结构，`--offset/--limit` 分段读）自己取。")
+                 "`--outline` 只看结构，`--offset/--limit` 分段读）。")
     return lines

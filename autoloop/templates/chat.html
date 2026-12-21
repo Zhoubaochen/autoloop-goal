@@ -49,7 +49,24 @@
 .tt-input{font:inherit;font-size:14.5px;font-weight:600;color:var(--ink);border:1px solid var(--blue);
   border-radius:6px;padding:3px 8px;background:var(--surface);width:min(420px,58vw);outline:none}
 .ch-room-hd .sub{font-size:12px;color:var(--faint);margin-top:2px}
+.ch-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .ch-scroll{flex:1;min-height:0;overflow:auto;scroll-behavior:smooth}
+/* 左侧锚点：每条「我说的话」一根短横线，当前视口那条加长变深，点一下就跳过去 */
+.ch-marks{position:absolute;top:16px;bottom:16px;left:max(0px,calc(50% - 420px));width:36px;
+  display:none;flex-direction:column;justify-content:center;overflow:hidden;z-index:3}
+.ch-marks.on{display:flex}
+/* 点到的是 36×18 的整块，看得见的只有中间那根短横线——手不用瞄准 */
+.ch-tick{display:flex;align-items:center;width:36px;height:20px;flex:0 0 auto;padding:0;
+  border:0;background:transparent;cursor:pointer}
+.ch-tick::before{content:"";display:block;width:16px;height:2.5px;border-radius:2px;
+  background:var(--line-strong);opacity:.72;
+  transition:width .18s cubic-bezier(.2,.7,.3,1),background .18s,opacity .18s}
+.ch-tick:hover::before{width:24px;background:var(--ink-2);opacity:1}
+.ch-tick.on::before{width:28px;background:var(--ink-2);opacity:1}
+.ch-mark-tip{position:absolute;left:max(40px,calc(50% - 378px));display:none;max-width:300px;
+  padding:5px 9px;border-radius:8px;background:var(--ink);color:#fff;font-size:12px;line-height:1.5;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;z-index:4;opacity:.94}
+.ch-mark-tip.on{display:block}
 .ch-thread{max-width:760px;margin:0 auto;padding:22px 24px 34px;display:flex;flex-direction:column;gap:13px;min-height:100%;box-sizing:border-box}
 
 /* 消息：用户的靠右浅蓝气泡，助手的靠左浅灰底纹（不套壳就跟背景糊成一片） */
@@ -185,58 +202,19 @@
 .ch-ment .it .d{flex:0 0 auto;font-size:11.5px;color:var(--faint);max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ch-ment .emp{padding:8px;font-size:12px;color:var(--faint)}
 
-/* 对话里的连接器对象卡：正文里 @ 了外部系统对象时，正文下面挂一张卡 */
-.ch-cards{margin-top:8px;display:flex;flex-direction:column;gap:8px;max-width:660px}
-.ch-card{border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);padding:10px 12px}
-.ch-card .hd{display:flex;align-items:baseline;gap:8px}
-.ch-card .tag{flex:0 0 auto;font-size:11.5px;padding:1px 8px;border-radius:4px;background:var(--surface-2);color:var(--muted)}
-.ch-card .ti{flex:1 1 auto;min-width:0;font-size:13.5px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ch-card .id{flex:0 0 auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:var(--faint)}
-.ch-card .meta{margin-top:4px;font-size:12px;color:var(--muted)}
-.ch-card .meta .kv{display:inline-flex;align-items:baseline;gap:4px;margin-right:14px}
-.ch-card .meta .kv i{font-style:normal;font-size:11.5px;color:var(--faint)}
-.ch-card .meta .kv.dim{color:var(--faint)}
-.ch-card .ti a{color:inherit;text-decoration:none}
-.ch-card .ti a:hover{color:var(--blue,#3370FF);text-decoration:underline}
-.ch-card .ft{margin-top:8px;display:flex;align-items:center;gap:10px;font-size:12px}
-.ch-card .ft a{color:var(--blue,#3370FF);text-decoration:none}
-.ch-card .ft .ref{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--faint)}
-.ch-card.bad{border-color:#E7C4C1;background:#FDF3F2}
-.ch-card.bad .tag{background:#F8E3E1;color:#B3231C}
-/* Confluence 页面卡：正文按页面里的样子排，标题/列表/表格/代码/引用都照原样 */
-.ch-doc{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
-.ch-doc .bd{position:relative;max-height:300px;overflow:hidden;font-size:13px;line-height:1.75;color:var(--ink)}
-.ch-doc .bd.open{max-height:none}
-.ch-doc .bd.clip::after{content:'';position:absolute;left:0;right:0;bottom:0;height:52px;
-  background:linear-gradient(rgba(255,255,255,0),var(--surface))}
-.ch-doc .bd>:first-child{margin-top:0}
-.ch-doc h1{font-size:19px;line-height:1.4;margin:14px 0 8px;font-weight:600}
-.ch-doc h2{font-size:16px;line-height:1.45;margin:13px 0 7px;font-weight:600}
-.ch-doc h3{font-size:14px;margin:11px 0 6px;font-weight:600}
-.ch-doc h4,.ch-doc h5,.ch-doc h6{font-size:13px;margin:10px 0 5px;font-weight:600}
-.ch-doc p{margin:0 0 9px}
-.ch-doc ul,.ch-doc ol{margin:0 0 9px;padding-left:20px}
-.ch-doc li{margin:2px 0}
-.ch-doc dl{margin:0 0 9px}
-.ch-doc dt{font-weight:600}
-.ch-doc table{display:block;width:100%;border-collapse:collapse;margin:9px 0;font-size:12.5px;overflow-x:auto}
-.ch-doc th,.ch-doc td{border:1px solid var(--line-strong);padding:5px 9px;text-align:left;vertical-align:top}
-.ch-doc th{background:var(--surface-2);font-weight:600}
-.ch-doc code{background:var(--surface-2);border-radius:3px;padding:1px 4px;
-  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
-.ch-doc pre{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
-  padding:9px 11px;overflow:auto;margin:9px 0}
-.ch-doc pre code{background:none;padding:0}
-.ch-doc blockquote{margin:9px 0;padding:2px 0 2px 11px;border-left:3px solid var(--line-strong);color:var(--muted)}
-.ch-doc a{color:var(--blue,#3370FF);text-decoration:none}
-.ch-doc .cf-ph{display:inline-block;font-size:12px;color:var(--muted);background:var(--surface-2);
-  border-radius:4px;padding:1px 6px;margin:0 2px}
-.ch-doc .cf-page{color:var(--blue,#3370FF)}
-.ch-doc .wait{font-size:12px;color:var(--faint)}
-.ch-doc .more{margin-top:6px;border:0;background:none;padding:0;cursor:pointer;font-size:12px;color:var(--blue,#3370FF)}
-.ch-rf{display:flex;justify-content:flex-end}
-.ch-rf button{border:0;background:none;padding:0;cursor:pointer;font-size:11.5px;color:var(--faint)}
-.ch-rf button:hover{color:var(--muted)}
+/* 对话里的连接器引用：一行一个，点标题直接跳源站。正文不在会话里铺——要看内容
+   Agent 自己按 skill 去取，人要看就点链接。 */
+.ch-refs{margin-top:8px;display:flex;flex-direction:column;gap:2px;max-width:660px}
+.ch-ref{display:flex;align-items:baseline;gap:8px;font-size:12px;line-height:1.85;min-width:0}
+.ch-ref .tag{flex:0 0 auto;font-size:11px;color:var(--faint)}
+.ch-ref .ti{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.ch-ref .ti a{color:var(--muted);text-decoration:underline;text-decoration-color:var(--line-strong);
+  text-underline-offset:2px}
+.ch-ref .ti a:hover{color:var(--blue,#3370FF);text-decoration-color:var(--blue,#3370FF)}
+.ch-ref .go{flex:0 0 auto;font-size:11px;color:var(--faint)}
+.ch-ref .ti a:hover + .go{color:var(--blue,#3370FF)}
+.ch-ref .id{flex:0 0 auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--faint)}
+.ch-ref.bad .ti{color:#B3231C}
 .ch-fix{margin-top:6px;display:flex;gap:8px}
 .ch-fix button{border:1px solid var(--line-strong);background:var(--surface);border-radius:6px;
   padding:3px 10px;font-size:12px;color:var(--muted);cursor:pointer}
@@ -287,8 +265,12 @@
         </div>
       </header>
 
-      <div class="ch-scroll" id="scroller">
-        <div class="ch-thread" id="thread"></div>
+      <div class="ch-scroll-wrap">
+        <div class="ch-marks" id="rail"></div>
+        <div class="ch-mark-tip" id="railTip"></div>
+        <div class="ch-scroll" id="scroller">
+          <div class="ch-thread" id="thread"></div>
+        </div>
       </div>
 
       <div class="ch-composer">
@@ -324,7 +306,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var roomSub = document.getElementById('roomSub');
   var agentPick = null;
   try { agentPick = localStorage.getItem('autoloop.chatAgent'); } catch (e) {}
-  var S = {chat: null, busy: false, list: [], chats: [], turn: '', stopping: false};
+  var S = {chat: null, busy: false, list: [], chats: [], turn: '', stopping: false, pin: false};
 
   function agentValue(){
     if (agentPick !== null) return agentPick;
@@ -545,9 +527,82 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   }
   function down(force){
+    // 人自己往上翻着看历史（或点了左侧锚点）就别把人拽回底部，等滚回底部再自动跟
+    if (S.pin) return;
     if (force === false && !nearBottom()) return;
     scroller.scrollTop = scroller.scrollHeight;
   }
+
+  // ---------- 左侧锚点：一眼看到聊过几句，点一下直接跳过去 ----------
+  // DOM 就是唯一数据源：跟着 thread 的增删自己重建，流式、重新生成、切会话都不用另调。
+  var rail = document.getElementById('rail');
+  var railTip = document.getElementById('railTip');
+  var railItems = [];
+  function railPaint(){
+    if (!railItems.length) return;
+    var line = scroller.getBoundingClientRect().top + 80;
+    var cur = railItems[0];
+    railItems.forEach(function(it){
+      if (it.msg.getBoundingClientRect().top <= line) cur = it;
+    });
+    railItems.forEach(function(it){ it.tick.classList.toggle('on', it === cur); });
+  }
+  function railJump(el){
+    S.pin = true;                       // 交给用户看，别让流式收尾把人拽走
+    railTip.classList.remove('on');      // 点了就把预览收起来，别糊在正文上
+    var top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+            + scroller.scrollTop - 18;
+    scroller.scrollTo({top: Math.max(0, top), behavior: 'smooth'});
+    setTimeout(railPaint, 320);          // 平滑滚动收尾后再校一次高亮
+  }
+  function railBuild(){
+    var list = thread.querySelectorAll('.m.me');
+    rail.innerHTML = '';
+    railItems = [];
+    rail.classList.toggle('on', list.length > 1);
+    Array.prototype.forEach.call(list, function(el, i){
+      var t = document.createElement('button');
+      t.type = 'button';
+      t.className = 'ch-tick';
+      var said = (bodyText(el) || '').replace(/\s+/g, ' ').trim();
+      t.dataset.say = said.slice(0, 90);
+      t.title = EN ? 'Message ' + (i + 1) : '第 ' + (i + 1) + ' 句';
+      t.addEventListener('click', function(){ railJump(el); });
+      rail.appendChild(t);
+      railItems.push({tick: t, msg: el});
+    });
+    railPaint();
+  }
+  var railBuildQueued = false, railPaintQueued = false;
+  if (window.MutationObserver) {
+    new MutationObserver(function(){
+      if (railBuildQueued) return;
+      railBuildQueued = true;
+      requestAnimationFrame(function(){ railBuildQueued = false; railBuild(); });
+    }).observe(thread, {childList: true});
+  }
+  railBuild();
+  rail.addEventListener('mouseover', function(e){
+    var t = e.target;
+    if (!t || !t.classList || !t.classList.contains('ch-tick')) return;
+    if (!t.dataset.say) return;
+    railTip.textContent = t.dataset.say;
+    var box = document.querySelector('.ch-scroll-wrap').getBoundingClientRect();
+    var r = t.getBoundingClientRect();
+    railTip.style.top = Math.max(0, r.top - box.top - 8) + 'px';
+    railTip.classList.add('on');
+  });
+  rail.addEventListener('mouseout', function(){ railTip.classList.remove('on'); });
+  scroller.addEventListener('scroll', function(){
+    if (nearBottom()) S.pin = false;
+    if (railPaintQueued) return;
+    railPaintQueued = true;
+    requestAnimationFrame(function(){ railPaintQueued = false; railPaint(); });
+  }, {passive: true});
+  // 只认用户自己的滚动意图：wheel 向上 / 触摸 / 拖滚动条时才钉住位置
+  scroller.addEventListener('wheel', function(e){ if (e.deltaY < 0) S.pin = true; }, {passive: true});
+  scroller.addEventListener('touchmove', function(){ S.pin = true; }, {passive: true});
+
 
   // ---------- 渲染一条消息 ----------
   function bodyText(el){
@@ -708,118 +763,65 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     return el;
   }
 
-  // ---------- 连接器对象卡：正文里 @ 到的外部对象，下面挂卡 ----------
-  function cardNode(o){
-    var card = document.createElement('div');
-    var p = o.params || {};
-    // Confluence 页面：标题、作者、修改时间、跳转链接，别只给一串「DEV · v3 · 日期」
-    var who = p.author || '';
-    var when = p.modified || '';
-    var hasKv = !!(who || when);
-    card.className = 'ch-card';
-    card.innerHTML = '<div class="hd"><span class="tag"></span><span class="ti"></span>' +
-                     '<span class="id"></span></div>' +
-                     ((o.desc || hasKv) ? '<div class="meta"></div>' : '') +
-                     '<div class="ft"><span class="link"></span><span class="ref"></span></div>';
-    card.querySelector('.tag').textContent = kindName(o.connector, o.kind);
-    var titleEl = card.querySelector('.ti');
-    titleEl.textContent = o.label || o.key;
+  // ---------- 连接器引用：只负责「认得出是哪个对象 + 一点就跳」 ----------
+  // 会话里不再铺对象正文/状态/页内排版：要看内容由 Agent 按 skill 自己去取，
+  // 人要看就点链接去源站。一行一个对象，尽量不打断对话。
+  function refLine(o){
+    var row = document.createElement('div');
+    row.className = 'ch-ref';
+    var tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = kindName(o.connector, o.kind);
+    row.appendChild(tag);
+    var ti = document.createElement('span');
+    ti.className = 'ti';
+    var text = o.label || o.key;
     if (o.url) {
-      // 标题本身就是跳转入口，点标题就去 Confluence 那一页
-      var t = document.createElement('a');
-      t.href = o.url;
-      t.target = '_blank';
-      t.rel = 'noreferrer';
-      t.textContent = titleEl.textContent;
-      t.title = o.url;
-      titleEl.textContent = '';
-      titleEl.appendChild(t);
-    }
-    card.querySelector('.id').textContent = p.space ? (p.space + ' · ' + o.key) : o.key;
-    var metaEl = card.querySelector('.meta');
-    if (metaEl) {
-      if (hasKv) {
-        var rows = [];
-        if (who) rows.push('<span class="kv"><i>' + (EN ? 'By' : '作者') + '</i>' + esc(who) + '</span>');
-        if (when) rows.push('<span class="kv"><i>' + (EN ? 'Updated' : '修改') + '</i>' + esc(when) + '</span>');
-        metaEl.innerHTML = rows.join('');
-      } else {
-        metaEl.textContent = o.desc || '';
-      }
-    }
-    var slot = card.querySelector('.link');
-    if (o.url && !hasKv) {
       var a = document.createElement('a');
       a.href = o.url;
       a.target = '_blank';
       a.rel = 'noreferrer';
-      a.textContent = EN ? 'Open' : '打开原页面';
-      slot.appendChild(a);
-    } else if (o.url) {
-      var b = document.createElement('a');
-      b.href = o.url;
-      b.target = '_blank';
-      b.rel = 'noreferrer';
-      b.textContent = EN ? 'Open page' : '跳转到页面';
-      slot.appendChild(b);
+      a.textContent = text;
+      a.title = o.url;
+      ti.appendChild(a);
+    } else {
+      ti.textContent = text;
     }
-    card.querySelector('.ref').textContent = '@' + o.ref;
-    attachDoc(card, o);
-    return card;
+    row.appendChild(ti);
+    if (o.url) {
+      var go = document.createElement('span');
+      go.className = 'go';
+      go.textContent = '\u2197';
+      row.appendChild(go);
+    }
+    var id = document.createElement('span');
+    id.className = 'id';
+    id.textContent = '@' + o.ref;
+    row.appendChild(id);
+    return row;
   }
-  // ---------- Confluence 页面卡：把正文按页面里的排版铺开，观感对齐 Confluence ----------
-  var DOC_CACHE = {};
-  function attachDoc(card, o){
-    var c = connOf(o.connector);
-    if (!c || c.type !== 'confluence' || o.kind !== 'p') return;
+  function badRefLine(e){
+    var row = document.createElement('div');
+    row.className = 'ch-ref bad';
+    var ti = document.createElement('span');
+    ti.className = 'ti';
+    ti.textContent = (e.message || e.error || '取不到') + (e.hint ? '｜' + e.hint : '');
+    row.appendChild(ti);
+    var id = document.createElement('span');
+    id.className = 'id';
+    id.textContent = '@' + (e.ref || '');
+    row.appendChild(id);
+    return row;
+  }
+  function drawRefs(el, data){
+    var objs = (data && data.objects) || [], errs = (data && data.errors) || [];
+    if (!objs.length && !errs.length) return;
     var box = document.createElement('div');
-    box.className = 'ch-doc';
-    box.innerHTML = '<div class="bd"><div class="wait"></div></div>';
-    box.querySelector('.wait').textContent = EN ? 'Loading page…' : '正在取页面正文…';
-    card.appendChild(box);
-    if (DOC_CACHE[o.ref]) { paintDoc(box, DOC_CACHE[o.ref]); return; }
-    fetch('/factory/api/chat-mentions/detail', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ref: o.ref})
-    }).then(function(r){ return r.json(); }).then(function(d){
-      if (!d || !d.ok || !d.detail) throw new Error((d && d.message) || 'no detail');
-      DOC_CACHE[o.ref] = d.detail;
-      paintDoc(box, d.detail);
-    }).catch(function(){
-      box.innerHTML = '<div class="bd"><div class="wait"></div></div>';
-      box.querySelector('.wait').textContent = EN ? 'Body unavailable' : '正文取不到，点「打开原页面」看';
-    });
-  }
-  function paintDoc(box, det){
-    var html = det.bodyHtml || ('<p>' + esc(det.body || '') + '</p>');
-    box.innerHTML = '<div class="bd"></div>';
-    var bd = box.querySelector('.bd');
-    bd.innerHTML = html;
-    // 长页面先折起来，别把对话顶走
-    if (bd.scrollHeight > 320) {
-      bd.classList.add('clip');
-      var btn = document.createElement('button');
-      btn.className = 'more';
-      btn.type = 'button';
-      btn.textContent = EN ? 'Show full page' : '展开全文';
-      btn.onclick = function(){
-        var open = bd.classList.toggle('open');
-        bd.classList.toggle('clip', !open);
-        btn.textContent = open ? (EN ? 'Collapse' : '收起') : (EN ? 'Show full page' : '展开全文');
-      };
-      box.appendChild(btn);
-    }
-  }
-  function errNode(e){
-    var card = document.createElement('div');
-    card.className = 'ch-card bad';
-    card.innerHTML = '<div class="hd"><span class="tag"></span><span class="ti"></span>' +
-                     '<span class="id"></span></div><div class="meta"></div>';
-    card.querySelector('.tag').textContent = EN ? 'Unavailable' : '取不到';
-    card.querySelector('.ti').textContent = e.message || e.error || '';
-    card.querySelector('.id').textContent = e.ref || '';
-    card.querySelector('.meta').textContent = e.hint || '';
-    return card;
+    box.className = 'ch-refs';
+    objs.forEach(function(o){ box.appendChild(refLine(o)); });
+    errs.forEach(function(e){ box.appendChild(badRefLine(e)); });
+    el.appendChild(box);
+    down();
   }
   function renderRefCards(el, text, snap){
     var re = /@([A-Za-z0-9_-]+):([a-z]{1,4}):([^\s@，。、；：！？]+)/g, m, refs = [];
@@ -833,64 +835,18 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       // 只认已经配好的连接器，普通 @ 别误当外部引用
       var real = refs.filter(function(r){ return !!connOf(r.split(':')[0]); });
       if (!real.length) return;
-      // 这条消息存过快照：照快照画，不再打接口（线上后面改了也不影响这条历史）
+      // 这条消息存过快照：照快照画，不再打接口（历史消息里标题/链接也不会变样）
       if (snap && (snap.objects || snap.errors)) {
-        drawCards(el, real, snap);
+        drawRefs(el, snap);
         return;
       }
       return fetch('/factory/api/chat-mentions/resolve', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({refs: real})
       }).then(function(r){ return r.json(); }).then(function(d){
-        drawCards(el, real, d);
+        drawRefs(el, d);
       });
     }).catch(function(){});
-  }
-  // 卡片区：先照手里的数据画，右上角留一个「刷新」——人想看最新状态时自己点一下，
-  // 只刷这一块，不动整段对话。
-  function drawCards(el, refs, data){
-    var objs = (data && data.objects) || [], errs = (data && data.errors) || [];
-    if (!objs.length && !errs.length) return;
-    var box = document.createElement('div');
-    box.className = 'ch-cards';
-    var bar = document.createElement('div');
-    bar.className = 'ch-rf';
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = EN ? 'Refresh' : '刷新';
-    btn.title = EN ? 'Fetch the latest from the source' : '去源站重新取一次最新状态';
-    bar.appendChild(btn);
-    // 只换卡片，刷新按钮那颗不动：清空整块会把按钮自己一起摘掉
-    function paint(d){
-      Array.prototype.forEach.call(box.querySelectorAll('.ch-card'),
-        function(n){ n.parentNode.removeChild(n); });
-      var frag = document.createDocumentFragment();
-      ((d && d.objects) || []).forEach(function(o){ frag.appendChild(cardNode(o)); });
-      ((d && d.errors) || []).forEach(function(e){ frag.appendChild(errNode(e)); });
-      box.insertBefore(frag, bar);
-    }
-    // 按钮先挂进容器，paint 才有「插在按钮前面」这个位置可参照
-    box.appendChild(bar);
-    paint(data);
-    btn.addEventListener('click', function(){
-      if (btn.disabled) return;
-      btn.disabled = true;
-      btn.textContent = EN ? 'Refreshing…' : '刷新中…';
-      fetch('/factory/api/chat-mentions/resolve', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({refs: refs, refresh: true})
-      }).then(function(r){ return r.json(); }).then(function(d){
-        paint(d);
-      }).catch(function(){
-        // 取不到就保留原来的卡片，别把已有的信息也弄丢
-      }).then(function(){
-        btn.disabled = false;
-        btn.textContent = EN ? 'Refresh' : '刷新';
-        down();
-      });
-    });
-    el.appendChild(box);
-    down();
   }
 
   // ---------- 编辑一句话：改完从这儿往后重发 ----------
@@ -1094,6 +1050,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       if (!(d.messages || []).length) renderEmpty();
       setHeader(d.chat);
       renderList();
+      S.pin = false;
       down();
       input.focus();
     }).catch(function(){});
@@ -1579,6 +1536,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     meObj.ts = nw.getFullYear() + '-' + pad2(nw.getMonth() + 1) + '-' + pad2(nw.getDate())
              + 'T' + pad2(nw.getHours()) + ':' + pad2(nw.getMinutes()) + ':' + pad2(nw.getSeconds());
     if (echo) push('me', text, '', false, meObj);
+    S.pin = false;                    // 刚发了话，视线要跟着新消息走
     setBusy(true);    var node = botNode();
     var stageEl = node.querySelector('.stage');
     var stageTxt = node.querySelector('.txt');

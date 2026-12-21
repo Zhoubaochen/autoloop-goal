@@ -478,7 +478,7 @@ def detail(ctx, kind, key, with_comments=False):
         "labels": [str(x) for x in (page.get("metadata", {}).get("labels", {})
                                     .get("results", []) or []) if x],
         "body": text or "（这页没正文）",
-        # 会话里的页面卡按这个渲染，观感对齐 Confluence 页面
+        # 页面 HTML：给需要原样排版的调用方（会话只显示一行链接，不再渲染它）
         "bodyHtml": _html_safe(body_html),
         "format": "confluence-storage",
         "space": str((page.get("space") or {}).get("key") or ""),

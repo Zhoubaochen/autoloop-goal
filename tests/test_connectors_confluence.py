@@ -256,7 +256,7 @@ def test_ref_with_and_without_space(home, monkeypatch):
 
 
 def test_detail_returns_renderable_html(home, monkeypatch):
-    """会话里的页面卡按 bodyHtml 渲染，样式接近 Confluence 里打开的样子。"""
+    """detail 仍然给页面 HTML（供外部调用方按原样排版；会话已不再渲染它）。"""
     body = ('<h1>接入规范</h1><p>先申请 <strong>只读</strong> 账号。</p>'
             '<ul><li>第一步</li></ul>'
             '<table><tbody><tr><th>项</th><th>值</th></tr><tr><td>a</td><td>b</td></tr></tbody></table>'
@@ -328,15 +328,14 @@ def test_outline_gives_headings_not_full_text(home, monkeypatch):
     assert len("\n".join(out["lines"])) < 200        # 大纲本身很小
 
 
-def test_context_lines_in_outline_mode_stays_small(home, monkeypatch):
-    """mode=outline：进上下文的是大纲，不是正文。"""
-    (home / "config.json").write_text('{"connectorCtx": {"mode": "outline"}}',
-                                      encoding="utf-8")
+def test_context_lines_gives_page_url_not_body(home, monkeypatch):
+    """引用现场给的是页面链接：标题留一个认出对象用的，正文/大纲都不进上下文。"""
     body = "<h1>接入规范</h1><p>" + "正文内容" * 300 + "</p><h2>联调</h2>"
     monkeypatch.setattr(_cf(), "_client", lambda ctx: FakeConfluence(body=body))
     item = _save()
     joined = "\n".join(c.context_lines("看 @%s:p:101 讲了啥" % item["id"]))
-    assert "大纲：接入规范" in joined
-    assert "正文内容正文内容" not in joined
-    # 大纲 + 一行 skill 指针（这个连接器没配 skill）；仍然远小于一页正文
+    assert "「接入规范」" in joined
+    assert "pageId=101" in joined                 # 点一下就到那一页
+    assert "正文内容正文内容" not in joined         # 正文没进上下文
+    assert "大纲：" not in joined
     assert len(joined) < 650

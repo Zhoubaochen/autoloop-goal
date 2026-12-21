@@ -773,15 +773,20 @@ def api_assistant_stream():
         acts = result.get("actions") or []
         # 底下那行小字只说「做了什么」，不拼工单号/项目 id：那些在回复正文里已经有了
         meta = _acts_line(acts)
-        # 引用快照：这一轮 @ 到哪些外部对象、当时取到的标题/状态/链接，一起落库。
-        # 刷新页面照快照画卡，不用再打一次接口，线上后来改了也不会让历史对话变样。
+        # 引用快照：这一轮 @ 到哪些外部对象，只存 id/标题/链接这一层（会话里就渲染成
+        # 一行可点链接）。正文不落库——要看内容由 Agent 按 skill 现取，避免把过时快照
+        # 当成事实，也让历史消息保持一条轻量指针。
         snap: dict = {}
         try:
             from .. import connectors as _conn
             got_refs = _conn.find_refs(text) + _conn.find_refs(reply)
             if got_refs:
-                snap = _conn.resolve_refs(list(dict.fromkeys(got_refs)))
-        except Exception:  # noqa: BLE001 - 取不到卡片不该让这句话存不下来
+                raw = _conn.resolve_refs(list(dict.fromkeys(got_refs)))
+                snap = {"ok": True, "errors": raw.get("errors") or [],
+                        "objects": [{k: o.get(k) for k in
+                                     ("ref", "connector", "kind", "key", "label", "url")}
+                                    for o in (raw.get("objects") or [])]}
+        except Exception:  # noqa: BLE001 - 取不到引用不该让这句话存不下来
             snap = {}
         saved_meta = (chats.dumps_meta({"line": meta, "refs": snap})
                       if (snap.get("objects") or snap.get("errors")) else meta)
@@ -1000,7 +1005,7 @@ def api_skills():
 
 @bp.post("/api/chat-mentions/resolve")
 def api_chat_mentions_resolve():
-    """把 @gitee:i:IL4HO7 这样的引用取成标准对象，给对话里的对象卡用。"""
+    """把 @gitee:i:IL4HO7 这样的引用取成标准对象：会话里的引用行靠它拿标题和跳转链接。"""
     from .. import connectors as conn
 
     body = request.get_json(silent=True) or {}
@@ -1018,7 +1023,11 @@ def api_chat_mentions_resolve():
 
 @bp.post("/api/chat-mentions/detail")
 def api_chat_mentions_detail():
-    """取一条引用的正文，给会话里的页面卡渲染用（Confluence 页面直接出 bodyHtml）。"""
+    """取一条引用的正文（Confluence 页面还会给 bodyHtml）。
+
+    会话页已经不再用它——会话只认 id、给链接，读正文由 skill / CLI 自己决定。
+    留着是给外部调用方和排查用的：`POST {"ref": "gitee:i:IL4HO7"}`。
+    """
     from .. import connectors as conn
 
     body = request.get_json(silent=True) or {}

@@ -149,23 +149,8 @@ def test_detail_returns_body_and_comments(home, monkeypatch):
     assert det["comments"][0]["user"] == "zhou"
 
 
-def test_context_lines_carry_body_so_agent_need_not_guess(home, monkeypatch):
-    """mode=body 时引用现场必须带正文：只给标题，Agent 只能回「我这只有标题」。"""
-    (home / "config.json").write_text(
-        json.dumps({"connectorCtx": {"mode": "body"}}), encoding="utf-8")
-    c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
-    issue = {"number": "IL4I3Y", "title": "加文件树", "state": "open",
-             "body": "希望直接在页面看到 git 目录和 diff", "labels": [],
-             "html_url": "https://gitee.com/o/r/issues/IL4I3Y"}
-    monkeypatch.setattr(_gitee(), "_api", lambda cfg, path, params=None, token=None: (issue, {}))
-    lines = c.context_lines("看下 @gitee:i:IL4I3Y 说了啥")
-    joined = "\n".join(lines)
-    assert "希望直接在页面看到 git 目录和 diff" in joined
-    assert "autoloop.cli connector get" in joined
-
-
-def test_context_lines_default_is_id_only(home, monkeypatch):
-    """默认 list 档：一次正文接口都不打，只给身份证 + 怎么自己取。"""
+def test_context_lines_are_pointer_only(home, monkeypatch):
+    """引用现场只给 id + 标题 + 链接：正文一个字都不进上下文，读由 skill 自己决定。"""
     c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
     issue = {"number": "IL4I3Y", "title": "加文件树", "state": "open",
              "body": "希望直接在页面看到 git 目录和 diff", "labels": [],
@@ -178,19 +163,32 @@ def test_context_lines_default_is_id_only(home, monkeypatch):
 
     monkeypatch.setattr(_gitee(), "_api", fake)
     joined = "\n".join(c.context_lines("看下 @gitee:i:IL4I3Y 说了啥"))
-    assert "「#IL4I3Y 加文件树」" in joined                # 标题还在，模型认得出是什么
-    assert "希望直接在页面看到 git 目录和 diff" not in joined  # 正文没进上下文
-    assert not any("/issues/IL4I3Y" == p.rstrip("/") for p in calls)  # 也没去取正文
+    assert "@gitee:i:IL4I3Y" in joined
+    assert "加文件树" in joined
+    assert "https://gitee.com/o/r/issues/IL4I3Y" in joined      # 一点就跳源站
+    assert "希望直接在页面看到 git 目录和 diff" not in joined     # 正文没进上下文
+    # 只打 resolve 一次（取标题和链接），正文/评论接口一次都没打
+    assert calls == ["/repos/o/r/issues/IL4I3Y"], calls
     assert "connector get" in joined
-    # 一条引用 + 一行 skill 指针（`connector skill` 命令 + 凭据变量名），仍是几百字的量级
-    assert "connector skill" in joined
     assert len(joined) < 500
 
 
-def test_context_lines_never_dump_a_long_body(home, monkeypatch):
-    """长正文（wiki 页、长 Issue）不许整篇进上下文：只给长度和怎么自己取。"""
+def test_context_lines_ignore_body_mode_in_config(home, monkeypatch):
+    """老配置里的 connectorCtx.mode 已废弃：配了 body 也照样只给指针。"""
     (home / "config.json").write_text(
-        json.dumps({"connectorCtx": {"mode": "body"}}), encoding="utf-8")
+        json.dumps({"connectorCtx": {"mode": "body", "bodyChars": 200}}), encoding="utf-8")
+    c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
+    issue = {"number": "IL4I3Y", "title": "加文件树", "state": "open",
+             "body": "希望直接在页面看到 git 目录和 diff", "labels": ["bug"],
+             "html_url": "https://gitee.com/o/r/issues/IL4I3Y"}
+    monkeypatch.setattr(_gitee(), "_api", lambda cfg, path, params=None, token=None: (issue, {}))
+    joined = "\n".join(c.context_lines("看下 @gitee:i:IL4I3Y 说了啥"))
+    assert "希望直接在页面看到 git 目录和 diff" not in joined
+    assert "https://gitee.com/o/r/issues/IL4I3Y" in joined
+
+
+def test_context_lines_never_dump_a_long_body(home, monkeypatch):
+    """长正文（wiki 页、长 Issue）连一个字都不进上下文：只给链接和怎么自己取。"""
     c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
     long_body = "这是一段很长的正文。" * 300          # 3000 字
     issue = {"number": "IL4I3Y", "title": "长文", "state": "open", "body": long_body,
@@ -198,38 +196,37 @@ def test_context_lines_never_dump_a_long_body(home, monkeypatch):
     monkeypatch.setattr(_gitee(), "_api", lambda cfg, path, params=None, token=None: (issue, {}))
     joined = "\n".join(c.context_lines("@gitee:i:IL4I3Y 总结一下"))
 
-    assert "这是一段很长的正文。这是一段很长" not in joined     # 正文一个字都没塞进去
-    assert "长没放进上下文" in joined
-    assert "connector get gitee:i:IL4I3Y" in joined             # 告诉 Agent 自己去取
-    assert len(joined) < 600                                    # 整段现场仍然很小
+    assert "这是一段很长的正文。" not in joined          # 正文一个字都没塞进去
+    assert "connector get gitee:i:IL4I3Y" in joined       # 告诉 Agent 自己去取
+    assert len(joined) < 500
 
 
-def test_context_lines_skip_body_it_already_gave(home, monkeypatch):
-    """同一句里的同一引用第二次出现，正文不再重复占预算。"""
-    (home / "config.json").write_text(
-        json.dumps({"connectorCtx": {"mode": "body"}}), encoding="utf-8")
+def test_context_lines_survive_a_broken_object(home, monkeypatch):
+    """一条取不到不许连累别的：坏的那条只说明取不到，好的照常给链接。"""
     c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
-    issue = {"number": "IL4I3Y", "title": "加文件树", "state": "open",
-             "body": "正文在这里", "labels": [],
-             "html_url": "https://gitee.com/o/r/issues/IL4I3Y"}
-    monkeypatch.setattr(_gitee(), "_api", lambda cfg, path, params=None, token=None: (issue, {}))
-    first = "\n".join(c.context_lines("@gitee:i:IL4I3Y 看看"))
-    second = "\n".join(c.context_lines("@gitee:i:IL4I3Y 再看看"))
-    assert "正文在这里" in first
-    assert "正文在这里" not in second
-    assert "之前给过" in second
+    issue = {"number": "IL4I3Y", "title": "好的那条", "state": "open", "body": "",
+             "labels": [], "html_url": "https://gitee.com/o/r/issues/IL4I3Y"}
+
+    def fake(cfg, path, params=None, token=None):
+        if path.endswith("/NOPE"):
+            raise c.ConnectorError("connector_not_found", "没有这条", "换个 id")
+        return (issue, {})
+
+    monkeypatch.setattr(_gitee(), "_api", fake)
+    joined = "\n".join(c.context_lines("@gitee:i:NOPE @gitee:i:IL4I3Y"))
+    assert "取不到" in joined
+    assert "好的那条" in joined
 
 
 def test_context_lines_budget_is_configurable(home, monkeypatch):
-    """引用一多就按总字数收口：放不下的只留 id，逼 Agent 自己去取。"""
+    """引用一多就按总字数收口：放不下的只留 id，逼 Agent 自己按 skill 去取。"""
     (home / "config.json").write_text(
-        json.dumps({"connectorCtx": {"mode": "body", "chars": 220, "bodyChars": 60}}),
-        encoding="utf-8")
+        json.dumps({"connectorCtx": {"chars": 200}}), encoding="utf-8")
     c.save_connector({"name": "主仓", "type": "gitee", "defaultRepo": "o/r"})
 
     def fake(cfg, path, params=None, token=None):
         num = path.rstrip("/").split("/")[-1]
-        return ({"number": num, "title": "第 " + num + " 条", "state": "open",
+        return ({"number": num, "title": "第 " + num + " 条" + "很长的标题" * 8, "state": "open",
                  "body": "正文" * 40, "labels": ["bug", "p0"],
                  "html_url": "https://gitee.com/o/r/issues/" + num}, {})
 

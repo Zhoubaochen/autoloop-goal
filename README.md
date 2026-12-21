@@ -82,11 +82,11 @@
   怎么验的、还差什么），不解析 JSON、也不限一轮一个动作。项目没配仓库时落在 `<home>/workspace`。
 - **上下文预算**：系统参数里填「Agent 上下文大小」和「压缩阈值」，所有调 Agent 的地方
   （工厂轮次、规则任务、会话问答）都按这两个值判断；超了就压缩历史和中段内容，留头和尾，
-  多轮交互不会把窗口顶爆。连接器引用另有硬上限：默认 6 个引用、整段 900 字，**正文默认
-  根本不进上下文**——只给 `连接器 种类 key「标题」状态 链接`，要读正文让 Agent 自己用
-  `connector get <ref>` 取（`--outline` 只看大纲、`--offset/--limit` 分段读、`--comments`
-  带评论）。`config.json` 的 `connectorCtx.mode` 可切三档：`list`（默认）/`outline`（加标题
-  层级）/`body`（给一小段正文），一句 @ 不会把整篇 wiki 或长 Issue 灌进窗口。
+  多轮交互不会把窗口顶爆。连接器引用另有硬上限：默认 6 个引用、整段 900 字，**上下文里
+  只有 `@连接器:种类:id「标题」跳转链接` 这一行指针**——正文、大纲、评论一律不进上下文，
+  会话页也只渲染成一行可点链接。要不要读对象、读多少，交给关联的 skill（或 Agent 自己用
+  `connector get <ref>`：`--outline` 只看大纲、`--offset/--limit` 分段读、`--comments` 带评论）。
+  `config.json` 的 `connectorCtx` 只剩 `refs`/`chars` 两个数（老的 `mode`/`bodyChars` 已废弃）。
 - **备份与恢复**：管理端一键打包成 zip，带 `manifest.json` 和逐文件 sha256，恢复前先校验。
   范围是「丢了会心疼的全部」：`config.json`/`rules.json`、`autoloop.db`（目标与工单）、
   `chat.sqlite3`（会话记录）、`tokens.json`、目标/工单附件、技能、模板、工厂数据，以及

@@ -624,7 +624,10 @@ JSON、也不限一步一个动作——约束交给 Agent 自己的执行循环
 **`@` 后面第一段必须写连接器实例 id，不是类型名。** 类型叫 `confluence` 不代表引用能写
 `@confluence:p:101`——要看建实例时落下的 id（`connector list` 的第一列，或
 `GET /api/connectors` 里 `connectors[].id`，常见是 `wiki`、`gitee`、`sqlite`）。
-id 不对时那句话里的 `@` 不会变成对象卡片，只是普通文字；用户抱怨「@ 了没反应」先查这个。
+id 不对时那句话里的 `@` 不会变成引用行（默认只认已配置的实例 id），只是普通文字；
+用户抱怨「@ 了没反应」先查这个。
+会话里 @ 到对象后**只给一行指针**：`@<id>:<kind>:<key>「标题」跳转链接`。正文不在会话里铺
+（页面上也不出对象卡），要读就用下面的 `connector get` 或对应 skill。
 页面引用三种写法：`@<id>:p:123456`（默认空间里按 id）、`@<id>:s:DEV:p:123456`（指定空间）、
 `@<id>:p:DEV/发布流程`（空间/标题）。
 
@@ -752,16 +755,17 @@ zip 认「哪个目录里有 connector.py」（套一层 `xxx-main/` 也行，�
 - 会话侧多一层轮次级压缩（`compress_turns`）：留最近 12 轮，更早的收成要点行。
 - 估算不是真 tokenizer：中文按字、英文按 4 字符 1 token，宁松不紧。
 - 要排查「是不是被压了」：`context_budget.report(text)` 回 `{tokens, limit, window, ratio, over}`。
-- 连接器引用现场单独收口（`connectors.context_lines`）：默认最多 6 个引用、整段 900 字。
-  **正文默认不入上下文**——`connectorCtx.mode` 三档：
-  - `list`（默认）：只给 `连接器 种类 key「标题」状态 链接`，一次正文接口都不打；
-  - `outline`：再加一行「大纲：标题层级」（`outline_ref`，Confluence 会回 h1–h6 和全文字数）；
-  - `body`：才注入一小段正文（默认 200 字），超长的只留「多少字 + 自己取」。
-  同一个引用 30 分钟内第二次出现只留一行 id，不重复占预算（`_seen_before`）。
-  真要读长文档、长 Issue：自己去 CLI 取，别指望 @ 一句就把全文带进来——
-  `connector get <ref>`（全文）、`--outline`（只看结构）、`--offset/--limit`（分段读）、
-  `--comments`（带评论）。`config.json` 里
-  `"connectorCtx": {"mode": "list", "refs": 6, "chars": 900, "bodyChars": 200}`
-  （`chars` 200–8000，`bodyChars` 0–2000）。
+- 连接器引用现场只给**指针**（`connectors.context_lines`）：默认最多 6 个引用、整段 900 字，
+  每个对象一行 `@连接器:种类:id「标题」跳转链接`。
+  正文、大纲、评论**一律不进上下文**——会话只负责让你认出「用户指的是哪个对象」，
+  以及点一下就能跳到源站（Gitee issue/代码页、Confluence 页面）。
+  要不要读、读多少，是**关联 skill 的事**：`env_for()` 给好
+  `AUTOLOOP_CONN_<ID>_BASE/_TOKEN/_USER`，skill 自己按它的手册去取。
+  自己动手取也行：`connector get <ref>`（全文）、`--outline`（只看结构）、
+  `--offset/--limit`（分段读）、`--comments`（带评论）。
+  `config.json` 里 `"connectorCtx": {"refs": 6, "chars": 900}`（`chars` 200–8000）；
+  老的 `mode`/`bodyChars`（list/outline/body 三档注入正文）已废弃，配了也不生效。
+- 会话页也不再渲染对象正文/状态卡：正文里的 @ 引用只显示一行小字 + 可点链接，
+  「刷新」按钮和 Confluence 页面卡都已去掉。`/api/chat-mentions/detail` 仍可外部调用取正文。
 
 
