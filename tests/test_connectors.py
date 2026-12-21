@@ -182,7 +182,9 @@ def test_context_lines_default_is_id_only(home, monkeypatch):
     assert "希望直接在页面看到 git 目录和 diff" not in joined  # 正文没进上下文
     assert not any("/issues/IL4I3Y" == p.rstrip("/") for p in calls)  # 也没去取正文
     assert "connector get" in joined
-    assert len(joined) < 400
+    # 一条引用 + 一行 skill 指针（`connector skill` 命令 + 凭据变量名），仍是几百字的量级
+    assert "connector skill" in joined
+    assert len(joined) < 500
 
 
 def test_context_lines_never_dump_a_long_body(home, monkeypatch):

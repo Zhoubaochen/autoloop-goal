@@ -108,6 +108,35 @@ def explain(ctx, kind, q, error=None):
     return "只在默认空间 DEV 里按标题搜；页面在别的空间就搜不到，知道 id 直接写 @id:p:123"
 ```
 
+## 写操作靠同目录的 SKILL.md
+
+连接器只负责「把对象认出来」：`@gitee:i:IL4HO7` 给标题、状态、链接。**改东西不写在这里**，
+写在同一个目录的 `SKILL.md` 里，并在 `TYPE` 里挂上名字：
+
+```python
+TYPE = {
+    "label": "Gitee",
+    "baseUrl": "https://gitee.com/api/v5",
+    "auth": "token",
+    "skill": "gitee",        # = 同目录的 SKILL.md，目录名就是 skill 名
+    "kinds": [{"id": "i", "label": "工单"}, {"id": "p", "label": "PR"}],
+}
+```
+
+会话里 @ 到这台连接器的对象时，会发生三件事：
+
+1. 上下文里多一行指针：用哪个 skill、手册怎么取、凭据变量叫什么；
+2. Agent 进程多三个环境变量：`AUTOLOOP_CONN_<实例ID大写>_BASE / _TOKEN / _USER`
+   （令牌只进环境，不进 prompt、不进历史、不进日志）；
+3. Agent 动手前跑 `python -m autoloop.cli connector skill <实例id>` 取手册正文。
+
+所以 `SKILL.md` 要写清：接口路径、必填字段、幂等要求、批量操作前先列清单、401/403/404/429
+怎么判断。令牌一律用 `$AUTOLOOP_CONN_…_TOKEN` 引用，别打印。
+
+`TYPE` 里不写 `skill` 的连接器就是纯只读：@ 它能看，改它得自己想办法，上下文也不会给手册指针。
+实例上可以用 `skill` 字段覆盖类型默认；名字写错（目录里没有对应 `SKILL.md`）时管理端会显红字
+「文件缺失」，不会偷偷退回别的 skill。
+
 ## ctx 里有什么
 
 插件只依赖 `ctx`，不 import 主程序的任何模块，主程序怎么改都带不坏插件。
@@ -139,6 +168,6 @@ def explain(ctx, kind, q, error=None):
 ## 约定
 
 - 目录名就是类型名（`@你的类型名:种类:对象`），只能用字母数字下划线横线。
-- 只读：写操作不进连接器。
+- 只读：写操作不进连接器，写进同目录的 `SKILL.md`，由 Agent 拿着凭据去调接口。
 - 密钥只从 `ctx.secret`（就是 `secret.json` 的 `token` 字段）拿，别往配置文件里写明文。
 - 站点地址一律走配置，别在代码里写死域名——内网、私有部署都靠这个。

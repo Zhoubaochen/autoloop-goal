@@ -57,8 +57,14 @@
   装完想确认没装残，点「自检」或跑 `python -m autoloop.cli connector doctor`：插件缺哪个函数、
   实例指向没加载的类型、没配口令，一次列全。请求遇到 429/5xx 会自己退避重试两次。
   想写新插件，直接复制 `connectors/_template/`（骨架 + 离线自测脚手架）。
+  **连接器只管认对象，改东西交给 skill**：插件目录里放一份 `SKILL.md`（写操作手册），
+  `TYPE` 里写 `"skill": "<名字>"` 挂上。会话里 @ 到这台连接器的对象时，Agent 拿到的是
+  一行指路（用哪份手册、`connector skill <实例id>` 怎么取）加上三个环境变量
+  `AUTOLOOP_CONN_<实例ID大写>_BASE / _TOKEN / _USER`——令牌只进进程环境，不进 prompt、
+  不进历史、不进日志。管理端连接器列表会标出 `skill gitee ✓`／`✗ 文件缺失`／`未关联 skill`。
 - **Skill 目录**：在系统参数里填一个目录，每个子目录算一个 skill（里面放 `SKILL.md`）；
-  会话里打 `/` 就能选，发送时把这个 skill 的正文写进 Agent 现场。
+  会话里打 `/` 就能选，发送时把这个 skill 的正文写进 Agent 现场。连接器目录里自带的
+  `SKILL.md` 也能这样用（`/gitee`），不用再往 skill 目录复制一份。
 - **回答富文本**：会话里的回答按 Markdown 渲染（标题、列表、代码块、表格、链接），也认
   安全的 HTML 片段；每条回答右下角能一键切到「源码」，看到 Agent 吐的原文。给 Agent 的
   提示词也按这个口径写：一句话能说完就一句话，要分点、分步骤、贴命令、做对比时用 Markdown。

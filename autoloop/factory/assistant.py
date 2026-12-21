@@ -1337,11 +1337,14 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
     ctx = _context(svc, pid, ticket_id)
     # 这句话里 @ 了外部系统的对象：把取到的标题/状态/链接/参数一并写进现场，
     # 免得 Agent 只看到一个 @gitee:i:IL4HO7 却不知道它是什么。
+    conn_env: dict[str, str] = {}
     try:
         from .. import connectors as _conn
         extra = _conn.context_lines(text, refresh=refresh)
         if extra:
             ctx = ctx + "\n" + "\n".join(extra)
+        # 凭据走环境变量交给 Agent，让它能按 skill 真去操作；不进 prompt、不进历史
+        conn_env = _conn.env_for(text)
     except Exception:  # noqa: BLE001 - 连接器读不到不该让整句话失败
         pass
     # 这句话里 / 了某个 skill：把这个 skill 的 SKILL.md 正文写进现场，
@@ -1375,7 +1378,7 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
         raise FactoryError("agent_unknown", f"没有叫「{agent}」的 Agent",
                            "能用来对话的有：" + ("、".join(chatty) or "（一个都没配）"))
     res = svc._agent(shim, cwd, f"chat-{int(time.time() * 1000)}", agent=agent,
-                     timeout=timeout, on_line=on_line)
+                     timeout=timeout, on_line=on_line, extra_env=conn_env or None)
     if not res.get("ok"):
         raise FactoryError("agent_failed", str(res.get("error") or "Agent 调用失败")[:200],
                            "检查设置页里的 Agent 是否可用", 502)

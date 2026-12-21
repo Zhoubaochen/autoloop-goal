@@ -1088,11 +1088,18 @@ function connRowsRender() {
         + stale
         + '<div class="muted" style="font-size:11.5px">' + esc(String(probe.at || '').slice(5, 16)) + '</div>'
       : '<span class="badge">未探测</span>';
+    const skillLine = c.skill
+      ? (c.skillFile
+        ? '<div class="muted" style="font-size:11.5px">skill ' + esc(c.skill) + ' ✓</div>'
+        : '<div class="muted" style="font-size:11.5px" title="找不到 ' + esc(c.skill) + '/SKILL.md">skill '
+          + esc(c.skill) + ' ✗ 文件缺失</div>')
+      : '<div class="muted" style="font-size:11.5px">未关联 skill（只能读，不能改）</div>';
     return '<tr><td><b>' + esc(c.name) + '</b>'
       + '<div class="muted" title="@' + esc(c.id) + ' · ' + esc(c.baseUrl || '') + '"'
       + ' style="font-size:11.5px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">@'
       + esc(c.id) + ' · ' + (c.hasSecret ? '令牌 ' + esc(c.secretHint)
-        : (c.auth === 'none' ? esc(baseName(c.baseUrl) || '未填文件') : '未配令牌')) + '</div></td>'
+        : (c.auth === 'none' ? esc(baseName(c.baseUrl) || '未填文件') : '未配令牌')) + '</div>'
+      + skillLine + '</td>'
       + '<td style="white-space:nowrap">' + esc(c.typeLabel || c.type) + '</td>'
       + '<td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(c.defaultRepo || '') + '">' + esc(c.defaultRepo || '—') + '</td>'
       + '<td style="white-space:nowrap">' + probeCell + '</td>'
@@ -1254,6 +1261,10 @@ let connImport = {
       '5. 地址、令牌、用户名、默认空间/仓库一律从 ctx.base_url() / ctx.token / ctx.user / ctx.cfg 取，不许写死；内网 http 地址也要能用。',
       '6. 401/403/404/超时/JSON 解析失败都要翻成人话：用 ctx.error("代码", "发生了什么", "该怎么办") 抛。',
       '7. 写完告诉我：目录路径 + 连接器表单要填哪些字段；我回管理端「重新加载连接器」再建连接器。',
+      '8. 同一个目录里再写一份 SKILL.md，并在 TYPE 里写 "skill": "<类型>"：会话里 @ 到这个连接器的对象时，会自动把这份 skill 交给 Agent。',
+      '   SKILL.md 负责「怎么改」：认证读环境变量 $AUTOLOOP_CONN_<实例ID大写>_BASE / _TOKEN / _USER（别把令牌打印出来），',
+      '   写清改状态、发评论、建分支这些写操作的具体命令或接口，以及幂等和失败重试的注意事项。',
+      '   连接器只读，写操作一律走这份 skill；不要让 Agent 猜接口。',
       '',
       '参考写法：仓库里的 connectors/README.md 和 connectors/gitee/connector.py。',
       '改已有连接器：直接改 ' + dir + '\\<类型>\\connector.py 再点「重新加载连接器」。'

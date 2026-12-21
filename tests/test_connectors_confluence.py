@@ -338,4 +338,5 @@ def test_context_lines_in_outline_mode_stays_small(home, monkeypatch):
     joined = "\n".join(c.context_lines("看 @%s:p:101 讲了啥" % item["id"]))
     assert "大纲：接入规范" in joined
     assert "正文内容正文内容" not in joined
-    assert len(joined) < 500
+    # 大纲 + 一行 skill 指针（这个连接器没配 skill）；仍然远小于一页正文
+    assert len(joined) < 650

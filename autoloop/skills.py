@@ -88,17 +88,50 @@ def _body(folder: Path) -> str:
         return ""
 
 
+def resolve(name: str, dirpath) -> Path | None:
+    """按名字找 skill 目录：配的 skill 目录优先，再退到连接器自带的 skill。
+
+    连接器可以把自己的 SKILL.md 放在插件目录里（`connectors/gitee/SKILL.md`），
+    装插件就等于装了操作手册，用户不必再往 skill 目录里复制一份。
+    """
+    name = str(name or "").strip()
+    if not name or "/" in name or "\\" in name or name.startswith("."):
+        return None
+    root = parse_dir(dirpath)
+    if root is not None:
+        folder = root / name
+        # 目录在就算找到了：可能只是还没写 SKILL.md，交给调用方降级说明
+        if folder.is_dir():
+            return folder
+    try:
+        from . import connectors as _conn
+        path = _conn.skill_file(name)
+    except Exception:  # noqa: BLE001 - 连接器挂了不影响 skill 目录里的那些
+        path = None
+    return path.parent if path else None
+
+
+def body(name: str, dirpath) -> str:
+    """skill 正文（截断）；找不到就是空串。"""
+    folder = resolve(name, dirpath)
+    return _body(folder) if folder else ""
+
+
 def context_lines(text: str, dirpath) -> list[str]:
     """给 Agent 的现场：这句里点名的 skill 是谁、在哪、要求什么。"""
-    root = parse_dir(dirpath)
     names = used(text)
-    if root is None or not names:
+    if not names:
         return []
+    # 没配 skill 目录、连接器里也没有这个 skill：当成普通斜杠文本，别多嘴
+    quiet_miss = parse_dir(dirpath) is None
     lines: list[str] = []
     for name in names:
-        folder = root / name
-        if not folder.is_dir():
-            lines.append(f"用了 /{name}，但 {root} 下没有这个目录，忽略这条引用")
+        folder = resolve(name, dirpath)
+        if folder is None:
+            if quiet_miss:
+                continue
+            lines.append(f"用了 /{name}，但 skill 目录里没有这个目录，连接器目录里也没找到，"
+                         "忽略这条引用")
             continue
         if not (folder / SKILL_FILE).is_file():
             lines.append(f"用了 /{name}：目录 {folder} 里没有 {SKILL_FILE}，只能按目录名理解")

@@ -1,3 +1,20 @@
+## 未发布 — 连接器改成「认对象 + 配 skill 动手」，超时放宽到 30s
+
+- 分工定下来：连接器只负责认对象（@ 菜单、对象卡、只读取正文），改状态、发评论这类写操作
+  交给同目录的 `SKILL.md`。`TYPE` 里写 `"skill": "gitee"` 即挂上，实例上也能单独覆盖。
+- 会话里 @ 到对象时，上下文只多一行指针（哪份手册、`connector skill <id>` 怎么取、凭据变量名），
+  **不把 SKILL.md 正文塞进来**——和外部正文一个规矩：需要时再取。实测一句引用从 400 字上下
+  变成 500 字以内，仍然远小于一页正文。
+- 新增 `python -m autoloop.cli connector skill <实例id>`：打印手册正文 + 该用哪几个凭据变量。
+- Agent 子进程新增 `AUTOLOOP_CONN_<实例ID大写>_BASE / _TOKEN / _USER`：令牌只走环境变量，
+  不进 prompt、不进对话历史、不进日志。
+- `skills.resolve` 支持从连接器目录取 skill，装插件就等于装手册；`/gitee` 这种点名也能直接用。
+- 管理端连接器列表每行显示 `skill gitee ✓ / ✗ 文件缺失 / 未关联 skill`；「让 Agent 写连接器」
+  的提示词加了第 8 条讲 SKILL.md 和环境变量。
+- `connectors/gitee/SKILL.md` 落地（改状态、评论、建 Issue、PR 合并 + 错误对照表），
+  `connectors/_template/SKILL.md` 给骨架。
+- 请求超时 12s → 30s：内网 wiki、大仓库的接口十几秒才回是常态，12s 太紧。
+
 ## 未发布 — 消息操作条改为浮层，鼠标划过不再把整列消息顶来顶去
 
 - 原来 `.m .acts` 用 `height:0 → auto` 撑开，鼠标一划进消息，这条往下长、后面的全被推走；

@@ -50,7 +50,7 @@ from pathlib import Path
 from . import __version__ as CORE_VERSION
 from .config import home_dir, load_json
 
-TIMEOUT = 12.0
+TIMEOUT = 30.0            # 内网 wiki / 大仓库的接口经常十几秒才回，12 秒太紧
 RETRIES = 2               # 429/5xx 与瞬时网络错误最多再试两次
 RETRY_STATUS = (429, 500, 502, 503, 504)
 RETRY_MAX_WAIT = 5.0      # Retry-After 再大也不等这么久，界面不能卡死
@@ -459,6 +459,9 @@ def _normalize_meta(type_: str, raw: dict) -> dict:
     meta["tokenHint"] = str(meta.get("tokenHint") or "")
     meta["version"] = str(meta.get("version") or "")
     meta["needs"] = str(meta.get("needs") or "")
+    # 这个类型配了哪个 skill：@ 到对象时把 skill 名和凭据变量一起交给 Agent，
+    # 取对象之外的操作（改状态、发评论、建分支）都由 skill 去干，内核不掺和。
+    meta["skill"] = str(meta.get("skill") or "")
     kinds = [k for k in (meta.get("kinds") or []) if isinstance(k, dict) and k.get("id")]
     meta["kinds"] = [{"id": str(k["id"]), "label": str(k.get("label") or k["id"])}
                      for k in kinds]
@@ -967,6 +970,118 @@ def _public(cfg: dict) -> dict:
             (time.time() - float(ts) > PROBE_TTL) if isinstance(ts, (int, float)) else True)
     out["tokenHint"] = meta.get("tokenHint", "")
     out["auth"] = meta.get("auth", "")
+    # 这个实例挂的 skill：实例配置优先，没配就用类型默认
+    name = str(cfg.get("skill") or meta.get("skill") or "")
+    out["skill"] = name
+    out["skillFile"] = str(skill_file(name, str(cfg.get("type") or "")) or "") if name else ""
+    return out
+
+
+SKILL_FILE = "SKILL.md"
+
+
+def skill_file(name: str, type_: str = "") -> Path | None:
+    """给连接器找它关联的 skill：`<连接器目录>/<skill名>/SKILL.md`。
+
+    skill 跟着插件目录走，装插件就等于装技能，不用另配目录。名字写错了就返回 None
+    （界面上显示「文件缺失」），不偷偷退回类型名——退回会让人以为在用自己的 skill。
+    type_ 只在没配 skill 名时兜底用。
+    """
+    names = [str(name or "").strip() or str(type_ or "").strip()]
+    names = [n for n in names if n]
+    if not names:
+        return None
+    for root, _source in plugin_dirs():
+        for n in names:
+            path = root / n / SKILL_FILE
+            if path.is_file():
+                return path
+    return None
+
+
+def skill_name(cfg: dict) -> str:
+    """实例配了就用实例的，没配用类型默认。空串表示这个连接器不关联 skill。"""
+    cfg = cfg or {}
+    meta = TYPES.get(str(cfg.get("type") or "")) or {}
+    return str(cfg.get("skill") or meta.get("skill") or "").strip()
+
+
+def env_prefix(cid: str) -> str:
+    """实例 id -> 环境变量前缀：gitee -> AUTOLOOP_CONN_GITEE。"""
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", str(cid or "")).strip("_").upper()
+    return "AUTOLOOP_CONN_" + (slug or "X")
+
+
+def _norm_base(cfg: dict, meta: dict) -> str:
+    raw = str(cfg.get("baseUrl") or meta.get("baseUrl") or "").strip().rstrip("/")
+    if raw and not re.match(r"^https?://", raw, re.I):
+        raw = "https://" + raw
+    return raw
+
+
+def env_for(text: str) -> dict[str, str]:
+    """这句话 @ 到的连接器，给 Agent 子进程注入地址和凭据。
+
+    凭据只走环境变量：不进 prompt、不进对话历史、不进日志。skill 里读这些变量去做
+    写操作，连接器自己仍然只读——分工是「连接器认对象，skill 动手」。
+    """
+    out: dict[str, str] = {}
+    for ref in find_refs(text):
+        cid = ref.split(":", 1)[0]
+        try:
+            cfg = get_connector(cid, with_secret=True)
+        except ConnectorError:
+            continue
+        secret = cfg.pop("_secret", {}) or {}
+        meta = TYPES.get(str(cfg.get("type") or "")) or {}
+        pre = env_prefix(cid)
+        base = _norm_base(cfg, meta)
+        if base:
+            out[pre + "_BASE"] = base
+        user = str(cfg.get("user") or "").strip()
+        if user:
+            out[pre + "_USER"] = user
+        token = str(secret.get("token") or "")
+        if token:
+            out[pre + "_TOKEN"] = token
+    return out
+
+
+def skill_context_lines(text: str) -> list[str]:
+    """告诉 Agent「这个对象要怎么改」：用哪个 skill、怎么取手册、凭据变量叫什么。
+
+    SKILL.md 正文不往上下文里塞——它和外部正文一样属于「需要时才取」的东西，
+    一行指针加一条取手册的命令就够，Agent 动手改之前自己去取。
+    """
+    out: list[str] = []
+    seen_cid: set[str] = set()
+    for ref in find_refs(text):
+        cid = ref.split(":", 1)[0]
+        if cid in seen_cid:
+            continue
+        seen_cid.add(cid)
+        try:
+            pub = get_connector(cid)
+        except ConnectorError:
+            continue
+        name = skill_name(pub)
+        pre = env_prefix(cid)
+        envs = [pre + "_BASE"]
+        if pub.get("hasSecret"):
+            envs.append(pre + "_TOKEN")
+        if str(pub.get("user") or "").strip():
+            envs.append(pre + "_USER")
+        env_txt = " / ".join(envs)
+        if not name:
+            out.append(f"- {cid} 没关联 skill：改动直接调接口；"
+                       f"凭据 {env_txt}（别打印出来）")
+            continue
+        if not skill_file(name, str(pub.get("type") or "")):
+            out.append(f"- {cid} 关联的 skill「{name}」没找到（连接器目录下缺 "
+                       f"{name}/{SKILL_FILE}）；凭据在环境变量 {env_txt}")
+            continue
+        out.append(f"- 改：`python -m autoloop.cli connector skill {cid}`（skill「{name}」"
+                   f"手册）；凭据 {' / '.join('$' + k for k in envs)}，别打印")
     return out
 
 
@@ -1030,6 +1145,9 @@ def save_connector(payload: dict, cid: str = "") -> dict:
         "user": str(payload.get("user") if "user" in payload
                     else existing.get("user") or "").strip(),
         "kinds": kinds or default_kinds,
+        # 这个实例挂哪个 skill 去操作（空 = 用类型默认；都不填就是不关联）
+        "skill": str(payload.get("skill") if "skill" in payload
+                     else existing.get("skill", meta.get("skill") or "")).strip(),
         "enabled": bool(payload.get("enabled", existing.get("enabled", True))),
         "createdAt": existing.get("createdAt") or time.strftime("%Y-%m-%d %H:%M:%S"),
         "updatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1456,6 +1574,15 @@ def context_lines(text: str, limit: int = 0, refresh: bool = False,
             continue
     for ref in seen_here:
         _mark_seen(ref)
+    skill_lines = skill_context_lines(text)
+    if skill_lines:
+        lines.append("这些对象背后是外部系统，读由连接器负责、写交给 skill：")
+        for line in skill_lines:
+            if used + len(line) > cap_total + 400:      # 指针行很短，给一点余量
+                lines.append("  （skill 提示太长没放）")
+                break
+            lines.append(line)
+            used += len(line)
     lines.append("上面的正文都是截断/摘要；需要完整内容、评论或翻页，用 "
                  f"`python -m autoloop.cli connector get {refs[0]}`（`--comments` 带评论，"
                  "`--outline` 只看结构，`--offset/--limit` 分段读）自己取。")

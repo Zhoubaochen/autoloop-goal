@@ -1407,7 +1407,7 @@ class FactoryService:
         return {"prompts": rounds}
 
     def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "",
-               timeout: int = 0, on_line=None) -> dict:
+               timeout: int = 0, on_line=None, extra_env: dict | None = None) -> dict:
         cancel = getattr(_TL, "cancel", None)
         if self._runner is not None:
             try:
@@ -1419,7 +1419,7 @@ class FactoryService:
         from ..agent import run_agent  # 延迟导入，测试可以换成假 runner
         receipt = run_agent(cfg, prompt, cwd=cwd, timeout=int(timeout or self.timeout),
                             job_id=job_id, agent_type="Code",
-                            cancel=cancel,
+                            cancel=cancel, extra_env=extra_env,
                             capture_session=True, allow_repair=False,
                             on_line=on_line)
         return {

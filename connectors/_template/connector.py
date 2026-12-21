@@ -21,6 +21,9 @@ TYPE = {
     "baseUrl": "https://example.internal/api",
     "auth": "token",              # token / basic / none，决定表单上要不要填口令
     "tokenHint": "只读权限即可",
+    # 同目录放一份 SKILL.md（写操作手册），这里写上它的名字：
+    # 会话里 @ 到对象时，会把这个 skill 和凭据环境变量一起交给 Agent
+    "skill": "<类型名>",
     "version": "1.0.0",
     "needs": "0.22.50",
     "kinds": [

@@ -10,6 +10,8 @@ TYPE = {
     "host": "gitee.com",
     "baseUrl": "https://gitee.com/api/v5",
     "auth": "token",
+    # 写操作交给 skill：会话里 @ 到对象时，这套说明会连同凭据环境变量一起给 Agent
+    "skill": "gitee",
     "tokenHint": "只读就好：令牌只勾 projects 的读权限，别给全权限",
     "kinds": [
         {"id": "p", "label": "仓库"},

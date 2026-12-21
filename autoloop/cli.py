@@ -613,7 +613,7 @@ def build_parser() -> argparse.ArgumentParser:
     ag.add_argument("name", nargs="?", default="")
     sub.add_parser("templates", help="列出目标验收模板")
     cn = sub.add_parser("connector", help="连接器：看对象正文、自检插件")
-    cn.add_argument("action", choices=["list", "get", "doctor", "plugins"])
+    cn.add_argument("action", choices=["list", "get", "doctor", "plugins", "skill"])
     cn.add_argument("ref", nargs="?", default="", help="引用，例如 @gitee:i:IL4HO7")
     cn.add_argument("--comments", action="store_true", help="连评论一起取")
     cn.add_argument("--outline", action="store_true", help="只看结构（标题层级/字段清单）")
@@ -703,6 +703,32 @@ def main(argv=None) -> int:
                     for r in rows:
                         print(f"{r['id']}  {r['name']}  ({r['type']})  "
                               f"仓库={r.get('defaultRepo') or '-'}")
+                return 0
+            if args.action == "skill":
+                # 连接器只读；改状态、发评论这类操作靠这份手册 + 环境变量里的凭据
+                cid = str(args.ref or "").lstrip("@").strip()
+                if not cid:
+                    print("要给一个连接器 id，例如：connector skill gitee", file=sys.stderr)
+                    return 2
+                pub = _conn.get_connector(cid)
+                name = _conn.skill_name(pub)
+                path = _conn.skill_file(name, str(pub.get("type") or "")) if name else None
+                pre = _conn.env_prefix(cid)
+                envs = [pre + "_BASE"]
+                if pub.get("hasSecret"):
+                    envs.append(pre + "_TOKEN")
+                if str(pub.get("user") or "").strip():
+                    envs.append(pre + "_USER")
+                if not name:
+                    print(f"{cid} 没关联 skill。凭据：{' / '.join(envs)}", file=sys.stderr)
+                    return 1
+                if not path:
+                    print(f"{cid} 关联的 skill「{name}」没找到（连接器目录下缺 {name}/SKILL.md）",
+                          file=sys.stderr)
+                    return 1
+                print(f"# {cid} · skill「{name}」· {path}")
+                print(f"# 凭据（别打印出来）：{' / '.join(envs)}\n")
+                print(path.read_text(encoding="utf-8").strip())
                 return 0
             if not args.ref:
                 print("要给一个引用，例如：connector get @gitee:i:IL4HO7", file=sys.stderr)

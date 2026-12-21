@@ -624,6 +624,14 @@ id 不对时那句话里的 `@` 不会变成对象卡片，只是普通文字；
 
 - 先看有哪些：`python -m autoloop.cli connector list`
 - 再取正文：`python -m autoloop.cli connector get "@<id>:<kind>:<key>"`
+- 要动它之前：`python -m autoloop.cli connector skill <id>` 取写操作手册
+
+**连接器只读，写操作走 skill。** 会话里 @ 到某台连接器的对象时，现场会告诉你这台连接器
+挂了哪份 skill（`connector skill <id>` 能取正文），以及三个环境变量
+`AUTOLOOP_CONN_<实例ID大写>_BASE / _TOKEN / _USER`。改状态、发评论、建 Issue 这类动作
+照手册里的接口和字段做，别自己猜路径；令牌只用变量引用，**不要 echo、不要写进回答**。
+手册说令牌权限不够（401/403）就停下报告，换令牌是人的事。没挂 skill 的连接器要改，
+就先说明没有手册，别硬试。
 
 回的是人/Agent 都能直接读的东西：标题、状态、标签、正文；SQLite 是列清单、建表语句、
 前 5 行样例。**别自己拼 SQL 去猜结构**，先 `connector get` 一次看清楚再说。
