@@ -147,6 +147,16 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
         <small>软件工厂同时跑几个轮次，默认 5；超出的单排在该工位下面，腾出空位自动开工。</small>
       </div>
       <div class="cfg-item">
+        <label for="agentContextWindow">Agent 上下文大小（token）</label>
+        <input id="agentContextWindow" type="number" min="2000" max="2000000" step="1000" value="128000">
+        <small>按这个上限判断提示词会不会撑爆窗口，默认 128000。按你实际用的模型填，别填大。</small>
+      </div>
+      <div class="cfg-item">
+        <label for="agentCompressAt">压缩阈值（%）</label>
+        <input id="agentCompressAt" type="number" min="10" max="95" step="5" value="75">
+        <small>用到上下文的这个比例就把多轮历史和中间内容收起来，默认 75%。</small>
+      </div>
+      <div class="cfg-item">
         <label for="retentionDays">执行记录保留天数</label>
         <input id="retentionDays" type="number" min="0" max="3650" step="1" value="30">
         <small>0 = 永不清理；下次启动时清理。</small>
@@ -395,6 +405,16 @@ async function loadConfig() {
       if (d.factoryMaxRunsMax) $('factoryMaxRuns').max = d.factoryMaxRunsMax;
     }
     setVal('retentionDays', d.retentionDays == null ? 30 : d.retentionDays);
+    setVal('agentContextWindow', d.agentContextWindow == null ? 128000 : d.agentContextWindow);
+    if ($('agentContextWindow')) {
+      if (d.agentContextWindowMin) $('agentContextWindow').min = d.agentContextWindowMin;
+      if (d.agentContextWindowMax) $('agentContextWindow').max = d.agentContextWindowMax;
+    }
+    setVal('agentCompressAt', d.agentCompressAt == null ? 75 : d.agentCompressAt);
+    if ($('agentCompressAt')) {
+      if (d.agentCompressAtMin) $('agentCompressAt').min = d.agentCompressAtMin;
+      if (d.agentCompressAtMax) $('agentCompressAt').max = d.agentCompressAtMax;
+    }
     setVal('backupKeep', d.backupKeep || 30);
     setVal('logLevel', d.logLevel || 'info');
     setVal('negativeOptions', (d.negativeOptions || []).join(', '));
@@ -431,6 +451,14 @@ $('cfgSave').onclick = async () => {
   if (isNaN(keep) || keep < 1) { $('cfgHint').textContent = '备份保留份数至少为 1'; return; }
   const neg = ($('negativeOptions').value || '').trim()
     ? $('negativeOptions').value.split(/[,，、]/).map(s => s.trim()).filter(Boolean) : [];
+  const ctxWin = parseInt(($('agentContextWindow') || {}).value, 10);
+  const ctxAt = parseInt(($('agentCompressAt') || {}).value, 10);
+  if (isNaN(ctxWin) || ctxWin < 2000 || ctxWin > 2000000) {
+    $('cfgHint').textContent = '上下文大小要在 2000 到 2000000 token 之间'; return;
+  }
+  if (isNaN(ctxAt) || ctxAt < 10 || ctxAt > 95) {
+    $('cfgHint').textContent = '压缩阈值要在 10% 到 95% 之间'; return;
+  }
   const body = {
     maxConcurrent: n,
     agentTimeout: timeout,
@@ -440,6 +468,8 @@ $('cfgSave').onclick = async () => {
     logLevel: $('logLevel').value,
     requireAuth: $('cfgAuth').value !== 'off',
     negativeOptions: neg,
+    agentContextWindow: ctxWin,
+    agentCompressAt: ctxAt,
     skillDir: ($('skillDir') ? $('skillDir').value : '').trim()
   };
   if (cfgCache) {

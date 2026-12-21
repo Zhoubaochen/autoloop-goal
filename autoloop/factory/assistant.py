@@ -1223,8 +1223,12 @@ def _prompt(text: str, ctx: str, history: list[dict] | None = None) -> str:
     told_inner = ""
     turns = [h for h in (history or []) if str(h.get("content") or "").strip()]
     if turns:
-        lines = []
-        for h in turns[-12:]:
+        from .. import context_budget as _budget
+        # 多轮聊久了历史会越来越长：留最近 12 轮，更早的收成几行要点，
+        # 具体阈值跟系统参数里的「上下文大小 × 压缩阈值」保持一致。
+        kept, digest = _budget.compress_turns(turns)
+        lines = [digest] if digest else []
+        for h in kept[-12:]:
             who = "用户" if h.get("role") == "user" else "系统"
             said = " ".join(str(h.get("content") or "").split())
             lines.append(f"{who}：{said[:300]}")

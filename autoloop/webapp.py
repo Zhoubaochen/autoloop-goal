@@ -73,6 +73,8 @@ from . import attachments
 from .config import (AGENT_TIMEOUT_MAX, BACKUP_KEEP, BACKUP_KEEP_LIMIT, save_filewatch,
                      CHECK_TIMEOUT_MAX, CHECK_TIMEOUT_MIN,
                      FACTORY_MAX_RUNS_DEFAULT, FACTORY_MAX_RUNS_MAX, FACTORY_MAX_RUNS_MIN,
+                     AGENT_CONTEXT_WINDOW_DEFAULT, AGENT_CONTEXT_WINDOW_MIN, AGENT_CONTEXT_WINDOW_MAX,
+                     AGENT_COMPRESS_AT_DEFAULT, AGENT_COMPRESS_AT_MIN, AGENT_COMPRESS_AT_MAX,
                      DEFAULT_RETRY_DELAY, FAIL_LIMIT_MAX, RETRY_DELAY_LIMIT,
                      RETRY_LIMIT,
                      DEFAULT_AGENT_TIMEOUT, ICODE_AGENTS, LOG_LEVELS,
@@ -1707,6 +1709,14 @@ def create_app(source) -> Flask:
                                   or FACTORY_MAX_RUNS_DEFAULT),
             "factoryMaxRunsMin": FACTORY_MAX_RUNS_MIN,
             "factoryMaxRunsMax": FACTORY_MAX_RUNS_MAX,
+            "agentContextWindow": int(getattr(cfg, "agent_context_window",
+                                              AGENT_CONTEXT_WINDOW_DEFAULT) or AGENT_CONTEXT_WINDOW_DEFAULT),
+            "agentContextWindowMin": AGENT_CONTEXT_WINDOW_MIN,
+            "agentContextWindowMax": AGENT_CONTEXT_WINDOW_MAX,
+            "agentCompressAt": int(getattr(cfg, "agent_compress_at", AGENT_COMPRESS_AT_DEFAULT)
+                                   or AGENT_COMPRESS_AT_DEFAULT),
+            "agentCompressAtMin": AGENT_COMPRESS_AT_MIN,
+            "agentCompressAtMax": AGENT_COMPRESS_AT_MAX,
             "logLevel": str(getattr(cfg, "log_level", "") or ""),
             "logLevels": list(LOG_LEVELS),
             "requireAuth": bool(guard.require_auth),
@@ -1748,7 +1758,7 @@ def create_app(source) -> Flask:
         supported = ("maxConcurrent", "retentionDays", "agentTimeout",
                      "negativeOptions", "backupKeep", "logLevel", "requireAuth",
                      "systemPrompt", "promptTemplates", "pythonVenv", "checkTimeout",
-                     "factoryMaxRuns", "skillDir")
+                     "factoryMaxRuns", "skillDir", "agentContextWindow", "agentCompressAt")
         if not any(k in body for k in supported):
             return jsonify({"ok": False,
                             "error": "没有可改的配置项（支持 " + " / ".join(supported) + "）"}), 400
@@ -1943,6 +1953,34 @@ def create_app(source) -> Flask:
                     app.logger.exception("保存轮次上限后补位失败")
             changed["factoryMaxRuns"] = n
             msgs.append(f"工厂同时在跑 {n} 个轮次，正在跑的排队单会立刻补位")
+        if "agentContextWindow" in body:
+            raw = body.get("agentContextWindow")
+            try:
+                n = int(raw)
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "error": "Agent 上下文大小要传整数（token）"}), 400
+            if n < AGENT_CONTEXT_WINDOW_MIN or n > AGENT_CONTEXT_WINDOW_MAX:
+                return jsonify({"ok": False,
+                                "error": f"Agent 上下文大小要在 {AGENT_CONTEXT_WINDOW_MIN}～"
+                                         f"{AGENT_CONTEXT_WINDOW_MAX} token 之间"}), 400
+            save_config_value(home_dir(), "agentContextWindow", n)
+            cfg.agent_context_window = n
+            changed["agentContextWindow"] = n
+            msgs.append(f"Agent 上下文按 {n} token 算，下一次调用 Agent 就按这个判断要不要压缩")
+        if "agentCompressAt" in body:
+            raw = body.get("agentCompressAt")
+            try:
+                n = int(raw)
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "error": "压缩阈值要传整数百分比"}), 400
+            if n < AGENT_COMPRESS_AT_MIN or n > AGENT_COMPRESS_AT_MAX:
+                return jsonify({"ok": False,
+                                "error": f"压缩阈值要在 {AGENT_COMPRESS_AT_MIN}%～"
+                                         f"{AGENT_COMPRESS_AT_MAX}% 之间"}), 400
+            save_config_value(home_dir(), "agentCompressAt", n)
+            cfg.agent_compress_at = n
+            changed["agentCompressAt"] = n
+            msgs.append(f"压缩阈值 {n}%：用量超过 {n}% 就把多轮上下文收起来")
         if "logLevel" in body:
             lv = str(body.get("logLevel") or "").strip().lower()
             if lv not in LOG_LEVELS:

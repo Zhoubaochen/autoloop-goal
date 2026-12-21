@@ -1,3 +1,17 @@
+## 未发布 — 上下文预算：可配窗口大小与压缩阈值
+
+- 系统参数新增两项：**Agent 上下文大小（token，默认 128000）** 与 **压缩阈值（%，默认 75）**，
+  存 `config.json` 的 `agentContextWindow` / `agentCompressAt`；`GET /api/config` 回值并带
+  上下限（2000～2000000 token、10%～95%），越界直接 400。
+- 新增 `autoloop/context_budget.py`：粗估 token（中文按字、英文按 4 字符 1 token）、
+  超预算就把提示词中间收起来留头留尾并插一行「已压缩多少字、上限多少 token、要细节就让我重读」；
+  历史对话留最近 12 轮，更早的收成要点行。配置读取带 mtime 缓存，不占调用路径。
+- 闸门放在 `agent.run_agent`：所有调 Agent 的路径（工厂轮次、规则任务、会话问答）都过这一道，
+  不再各写一份判断；对话侧另外对历史做轮次级压缩。
+- 页面上改成这两项即时生效，下一次调 Agent 就按新值判断。
+- 测试：新增 `tests/test_context_budget.py` 9 条（估算、未超不动、超了留头尾、历史压缩、
+  配置读值与越界夹取、report 判定、Config 加载新字段）。
+
 ## 未发布 — 会话提示词要求按 Markdown 回答
 
 - 会话提示词（`factory/assistant.py` 里给对话 Agent 的那段）新增「reply 怎么排版」：一句话

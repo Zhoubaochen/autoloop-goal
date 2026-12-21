@@ -717,6 +717,10 @@ def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
     note = "" if agent_cfg.get("plainPrompt") else _venv.prompt_note()
     if note and note not in (prompt or ""):
         prompt = (note + "\n\n" + prompt) if prompt else note
+    # 最后一道闸：不管哪个调用方拼的提示词，超过「上下文大小 × 压缩阈值」就先收一收，
+    # 否则多轮交互（尤其带一堆历史/产物）会把窗口顶爆，Agent 直接报超长或答非所问。
+    from . import context_budget
+    prompt = context_budget.compress(prompt)
     argv = resolve_argv(agent_cfg, prompt, agent_type=agent_type, cwd=cwd,
                         session_id=session_id, json_output=capture_session)
     # 配置里的 timeout 是上限，但调用方明确要更短就该更短：对话这种一问一答

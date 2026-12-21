@@ -616,3 +616,19 @@ SQLite 连接器只认一个 `.db` 文件，只读打开（`mode=ro`），只跑
 - 解析时只去掉开头包住 JSON 的 ``` 围栏，reply 里的代码块原样保留（`_plan_from`），
   用例在 `tests/test_chat_prompt.py`。
 
+## 3.9 上下文预算（别把窗口顶爆）
+
+系统参数里有两项：**Agent 上下文大小**（`agentContextWindow`，token）和 **压缩阈值**
+（`agentCompressAt`，百分比）。两者相乘就是这一轮允许的提示词上限。
+
+- 闸门只有一处：`agent.run_agent` 在任何 Agent 进程起来之前调
+  `context_budget.compress(prompt)`；工厂轮次、规则任务、会话问答全部经过它，别再在别处
+  各写一份判断。
+- 超限时留头（规则/现场说明）和尾（这次要干的活），中间换成一行
+  「上下文超了上限，中间 N 字已压缩掉…需要细节就说一句让我重读」。所以写提示词时，
+  关键约束要放头或尾，别夹在中间一大段里。
+- 会话侧多一层轮次级压缩（`compress_turns`）：留最近 12 轮，更早的收成要点行。
+- 估算不是真 tokenizer：中文按字、英文按 4 字符 1 token，宁松不紧。
+- 要排查「是不是被压了」：`context_budget.report(text)` 回 `{tokens, limit, window, ratio, over}`。
+
+

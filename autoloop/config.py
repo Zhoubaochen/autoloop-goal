@@ -764,6 +764,35 @@ FACTORY_MAX_RUNS_DEFAULT = 5
 FACTORY_MAX_RUNS_MIN = 1
 FACTORY_MAX_RUNS_MAX = 16
 
+AGENT_CONTEXT_WINDOW_DEFAULT = 128000   # Agent 上下文大小（token）
+AGENT_CONTEXT_WINDOW_MIN = 2000
+AGENT_CONTEXT_WINDOW_MAX = 2_000_000
+AGENT_COMPRESS_AT_DEFAULT = 75          # 压缩阈值（百分比）：用到窗口的这个比例就开始压
+AGENT_COMPRESS_AT_MIN = 10
+AGENT_COMPRESS_AT_MAX = 95
+
+
+def _agent_context_window(value) -> int:
+    """上下文大小：填 0 或乱写就回默认值，别让一个数字把 Agent 卡死。"""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return AGENT_CONTEXT_WINDOW_DEFAULT
+    if n <= 0:
+        return AGENT_CONTEXT_WINDOW_DEFAULT
+    return max(AGENT_CONTEXT_WINDOW_MIN, min(AGENT_CONTEXT_WINDOW_MAX, n))
+
+
+def _agent_compress_at(value) -> int:
+    """压缩阈值百分比：10～95 之间，超范围夹住。"""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return AGENT_COMPRESS_AT_DEFAULT
+    if n <= 0:
+        return AGENT_COMPRESS_AT_DEFAULT
+    return max(AGENT_COMPRESS_AT_MIN, min(AGENT_COMPRESS_AT_MAX, n))
+
 
 def _factory_max_runs(value) -> int:
     """软件工厂同时在跑的轮次上限：默认 5，超出范围就夹住，别让一个手抖的数字把工厂锁死。"""
@@ -821,6 +850,8 @@ class Config:
     factory_max_runs: int = FACTORY_MAX_RUNS_DEFAULT  # 软件工厂同时在跑的轮次上限
     system_prompt: str = DEFAULT_SYSTEM_PROMPT  # 全局系统提示词，放在所有任务最前面
     prompt_templates: dict = field(default_factory=default_prompt_templates)  # 四段可维护任务模板
+    agent_context_window: int = AGENT_CONTEXT_WINDOW_DEFAULT  # Agent 上下文大小（token）
+    agent_compress_at: int = AGENT_COMPRESS_AT_DEFAULT  # 压缩阈值：用到窗口的这个百分比就压
     language: str = "zh"  # 管理端与运行日志默认语言：zh / en（启动时读取）
 
     def default_agent(self) -> str:
@@ -904,6 +935,8 @@ class Config:
             factory_max_runs=_factory_max_runs(data.get("factoryMaxRuns")),
             system_prompt=system_prompt,
             prompt_templates=prompt_templates,
+            agent_context_window=_agent_context_window(data.get("agentContextWindow")),
+            agent_compress_at=_agent_compress_at(data.get("agentCompressAt")),
             language=language,
         )
         from . import venv as _venv
