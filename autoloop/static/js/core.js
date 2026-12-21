@@ -127,10 +127,13 @@ function copyErrorToast(){
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
 // Agent 回复里写的链接让它在页面上也能点（先转义再包 <a>，只认 http(s)）
+// 中文、全角标点都算边界：以前 [^\s<>）)】\]，。；] 会把后面那串中文吞进 href，点开打不开
 function linkify(s){
-  return esc(s).replace(/(https?:\/\/[^\s<>）)】\]，。；]+)/g, function(m){
-    const url = m.replace(/&amp;/g, '&');
-    return '<a href="'+url+'" target="_blank" rel="noopener">'+m+'</a>';
+  return esc(s).replace(/(https?:\/\/[^\s<>()（）"'，。、；：！？《》「」【】\u4e00-\u9fff\u3000-\u303f\uff00-\uffef\u2026]+)/g, function(m){
+    const url = m.replace(/[.,;:!?'"”’]+$/, '');
+    if(!url || url === 'http://' || url === 'https://') return m;
+    const tail = m.slice(url.length);
+    return '<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+url+'</a>'+tail;
   });
 }
 

@@ -403,11 +403,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       return '<img alt="' + esc(alt) + '" src="' + esc(url) + '">';
     });
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function(_, t, url){
-      return '<a href="' + esc(url) + '">' + esc(t) + '</a>';
+      return '<a href="' + esc(url) + '" target="_blank" rel="noreferrer">' + esc(t) + '</a>';
     });
-    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()]+[^\s<>().,;:!?])/g, function(_, p, u){
-      return p + '<a href="' + esc(u) + '">' + esc(u) + '</a>';
-    });
+    // 裸链接：中文和全角标点必须当边界。以前用 [^\s<>()]+ 会把后面那串中文一起吞进 href，
+    // 点开就是 404。这里把 CJK、全角标点、引号和常见尾标点都排除，再削掉结尾的 . , ; 等。
+    s = s.replace(/(^|[\s(（])(https?:\/\/[^\s<>()（）"'，。、；：！？《》「」【】\u4e00-\u9fff\u3000-\u303f\uff00-\uffef\u2026]+)/g,
+      function(_, p, u){
+        u = u.replace(/[.,;:!?'"”’]+$/, '');
+        if (!u || u === 'http://' || u === 'https://') return p + u;
+        return p + '<a href="' + esc(u) + '" target="_blank" rel="noreferrer">' + esc(u) + '</a>';
+      });
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
     s = s.replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
@@ -502,6 +507,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     try { return mdSanitize(mdBlocks(src)); }
     catch (e) { return esc(src); }
   }
+  // 给自动化验收留个口子（渲染链路的一致性就这么验，别另写一份正则）
+  window.__mdRender = mdRender;
   // 渲染一条回答；原文留在 dataset.raw，切「源码」时直接吐原样
   function paintBody(el, raw){
     var body = el.querySelector('.body');

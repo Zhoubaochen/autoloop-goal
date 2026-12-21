@@ -1,3 +1,14 @@
+## 未发布 — 会话里的裸链接不再连后面的中文一起变成 href
+
+- `chat.html` 的自动链接正则原来用 `[^\s<>()]+`，`https://gitee.com/a/b详情说明` 会把
+  「详情说明」也算进 URL，点开就是 404。中文、全角标点、引号、《》「」【】、省略号现在都算
+  边界，结尾的 `.` `,` `;` `:` `!` `?` 再削一道。
+- `core.js` 的 `linkify()`（任务页、看板用的那份）同一个毛病，一起改；链接统一
+  `target="_blank" rel="noopener noreferrer"`，尾巴文字留在 `<a>` 外面。
+- 加了 `window.__mdRender` 方便自动化验收直接用页面上真正跑的那套渲染。
+- 测试 `tests/test_chat_markdown_links.py` 从 `chat.html` 里把正则抠出来跑（不另写一份），
+  锁住「中文尾巴不进链接、全角标点断句、英文尾标点被削」。
+
 ## 未发布 — `@` 引用默认只给身份证，正文改按需取；@ 菜单候选带 id 和标题、能按标题搜
 
 - `connectors.context_lines` 加 `connectorCtx.mode` 三档：`list`（默认，只给
