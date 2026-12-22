@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>{{ ('分享已失效 · ' if gone else ticket.title ~ ' · ') }}{{ project.name if project else 'AutoLoop' }}</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f7f9;color:#1f2329;
+  font:14px/1.62 -apple-system,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif}
+a{color:#2f6bff;text-decoration:none}
+a:hover{text-decoration:underline}
+.top{background:#fff;border-bottom:1px solid #e5e6eb;padding:12px 0}
+.top .in{max-width:980px;margin:0 auto;padding:0 20px;display:flex;align-items:center;gap:10px;
+  font-size:12.5px;color:#8a919c}
+.top b{color:#1f2329;font-weight:600}
+.wrap{max-width:980px;margin:0 auto;padding:22px 20px 56px}
+h1{font-size:23px;line-height:1.35;margin:14px 0 8px;font-weight:650}
+.meta{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:12.5px;color:#8a919c}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;
+  border:1px solid #e5e6eb;background:#fff;color:#4e5969;white-space:nowrap}
+.pill.ok{color:#0d7a4a;background:#eafaf1;border-color:#bfe9d3}
+.pill.bad{color:#b4232a;background:#fdeef0;border-color:#f7cdd2}
+.pill.wait{color:#8a5b00;background:#fff7e6;border-color:#f5dfae}
+.card{background:#fff;border:1px solid #e5e6eb;border-radius:10px;margin-top:16px;overflow:hidden}
+.card>.hd{padding:13px 18px;border-bottom:1px solid #f0f1f3;display:flex;align-items:baseline;
+  gap:10px;font-weight:600;font-size:14px}
+.card>.hd .n{font-size:12px;color:#8a919c;font-weight:400}
+.card>.bd{padding:14px 18px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:#e5e6eb;
+  border:1px solid #e5e6eb;border-radius:10px;overflow:hidden;margin-top:18px}
+.stats div{background:#fff;padding:13px 16px}
+.stats .k{font-size:11.5px;color:#8a919c}
+.stats .v{font-size:20px;font-weight:650;margin-top:2px;font-variant-numeric:tabular-nums}
+.brief{white-space:pre-wrap;margin:0}
+ol.acc{margin:10px 0 0;padding-left:22px}
+ol.acc li{margin:5px 0}
+.chk{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-top:1px dashed #f0f1f3}
+.chk:first-child{border-top:0}
+.chk .id{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;color:#4e5969;min-width:44px}
+.chk .ob{color:#4e5969;font-size:13px}
+.file{border-top:1px solid #f0f1f3}
+.file:first-child{border-top:0}
+.file>summary{cursor:pointer;padding:9px 18px;display:flex;gap:10px;align-items:baseline;
+  font:12.5px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;list-style:none}
+.file>summary::-webkit-details-marker{display:none}
+.file>summary:hover{background:#fafbfc}
+.file .p{flex:1;word-break:break-all}
+.file .a{color:#0d7a4a}
+.file .d{color:#b4232a}
+.file .st{font-size:11px;color:#8a919c;border:1px solid #e5e6eb;border-radius:4px;padding:0 5px}
+pre.diff{margin:0;padding:0 0 10px;background:#fbfcfd;border-top:1px solid #f0f1f3;
+  font:11.5px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;overflow:auto;max-height:520px}
+pre.diff i{display:block;padding:0 16px;white-space:pre-wrap;word-break:break-all;font-style:normal}
+pre.diff i.h{color:#8a919c;background:#f2f4f7}
+pre.diff i.a{color:#0d7a4a;background:#f2fbf6}
+pre.diff i.d{color:#b4232a;background:#fdf3f4}
+.empty{color:#8a919c;font-size:13px}
+.foot{margin-top:22px;font-size:12px;color:#a9afb8;text-align:center}
+.gone{max-width:520px;margin:64px auto;background:#fff;border:1px solid #e5e6eb;
+  border-radius:10px;padding:26px 24px;text-align:center}
+.gone h2{margin:0 0 8px;font-size:18px}
+.gone p{margin:0;color:#8a919c;font-size:13px}
+@media (max-width:640px){
+  .stats{grid-template-columns:repeat(2,1fr)}
+  h1{font-size:20px}
+}
+</style>
+</head>
+<body>
+{% if gone %}
+  <div class="gone">
+    <h2>这个分享页已经失效了</h2>
+    <p>{{ message or '链接被撤下了，或者工单已经删掉。' }}</p>
+    {% if hint %}<p style="margin-top:8px">{{ hint }}</p>{% endif %}
+  </div>
+{% else %}
+<div class="top"><div class="in">
+  <b>{{ project.name }}</b><span>·</span><span>工单验收分享</span>
+  <span style="flex:1"></span>
+  <span>只读 · 内部链接</span>
+</div></div>
+<div class="wrap">
+  <h1>{{ ticket.title }}</h1>
+  <div class="meta">
+    <span class="pill">{{ ticket.status_label }}</span>
+    {% if attempt.attempt %}<span>第 {{ attempt.attempt }} 轮</span>{% endif %}
+    {% if attempt.stage %}<span>· {{ attempt.stage }}</span>{% endif %}
+    {% if ticket.author %}<span>· {{ ticket.author }}</span>{% endif %}
+    {% if ticket.created_at %}<span>· 建单 {{ ticket.created_at[:16].replace('T',' ') }}</span>{% endif %}
+    {% if attempt.commit %}<span>· 提交 <code>{{ attempt.commit[:7] }}</code></span>{% endif %}
+    {% if attempt.branch %}<span>· {{ attempt.branch }}</span>{% endif %}
+  </div>
+
+  <div class="stats">
+    <div><div class="k">改动文件</div><div class="v">{{ stat.files }}</div></div>
+    <div><div class="k">新增行</div><div class="v" style="color:#0d7a4a">+{{ stat.add }}</div></div>
+    <div><div class="k">删除行</div><div class="v" style="color:#b4232a">-{{ stat.del }}</div></div>
+    <div><div class="k">检查</div><div class="v">{{ checks|length }}</div></div>
+  </div>
+
+  {% if ticket.brief or ticket.acceptance %}
+  <div class="card">
+    <div class="hd">说明 {% if ticket.acceptance %}<span class="n">{{ ticket.acceptance|length }} 条验收</span>{% endif %}</div>
+    <div class="bd">
+      {% if ticket.brief %}<p class="brief">{{ ticket.brief }}</p>{% endif %}
+      {% if ticket.acceptance %}
+        <ol class="acc">{% for a in ticket.acceptance %}<li>{{ a }}</li>{% endfor %}</ol>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if checks %}
+  <div class="card">
+    <div class="hd">门禁结果
+      {% if ci.verdict %}<span class="n">{{ ci.verdict }}</span>{% endif %}
+    </div>
+    <div class="bd">
+      {% for c in checks %}
+      <div class="chk">
+        <span class="id">{{ c.id }}</span>
+        <span class="pill {{ 'ok' if c.status == 'pass' else ('bad' if c.status in ('fail','error') else 'wait') }}">{{ c.status }}</span>
+        <span class="ob">{{ c.observed or '' }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <div class="hd">改了什么
+      {% if attempt.duration_sec %}<span class="n">这一轮跑了 {{ attempt.duration_sec|round(0)|int }} 秒 · 共 {{ attempt.rounds }} 轮</span>{% endif %}
+    </div>
+    {% if files %}
+      {% for f in files %}
+      <details class="file">
+        <summary>
+          <span class="p">{{ f.path }}</span>
+          {% if f.add %}<span class="a">+{{ f.add }}</span>{% endif %}
+          {% if f.del %}<span class="d">-{{ f.del }}</span>{% endif %}
+          {% if f.status == 'added' %}<span class="st">新</span>{% elif f.status == 'deleted' %}<span class="st">删</span>{% endif %}
+        </summary>
+        {% if f.patch %}
+        <pre class="diff">{% for line in f.patch.splitlines() %}<i class="{{ 'h' if line.startswith('@@') else ('a' if line.startswith('+') else ('d' if line.startswith('-') else '')) }}">{{ line }}</i>{% endfor %}{% if f.truncated %}<i class="h">… 补丁太长，后面省略了</i>{% endif %}</pre>
+        {% else %}
+        <div class="bd"><span class="empty">这一轮没有留下补丁内容</span></div>
+        {% endif %}
+      </details>
+      {% endfor %}
+    {% else %}
+      <div class="bd"><span class="empty">这一轮还没改代码</span></div>
+    {% endif %}
+  </div>
+
+  <div class="foot">
+    由 AutoLoop 生成 · 这个链接随时可以被撤下 · 只在内网可访问
+  </div>
+</div>
+{% endif %}
+</body>
+</html>

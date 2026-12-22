@@ -40,6 +40,9 @@ _PBKDF2_WAIT = 0.8
 # 完全不校验口令的路径：登录页本身、图标。
 # 健康检查不在这里——设了口令以后 /v1/health 也要口令，否则它就是个公开探测入口。
 OPEN_PATHS = ("/login", "/favicon.ico")
+# 内网分享页：/s/<slug>，只读。链接里那串 slug 是随机的，猜不到就等于钥匙；
+# 收链接的同事不该再去申请口令，所以这一层免认证，但只放 GET/HEAD。
+SHARE_PREFIX = "/s/"
 
 
 def is_loopback(host: str) -> bool:
@@ -437,6 +440,10 @@ class Guard:
                 and not self.origin_ok(headers):
             return 403, "跨站请求被挡：写操作必须来自本页"
         if base in OPEN_PATHS:
+            return None
+        # 内网分享页：给同事看的只读页，靠不可猜的 slug 当钥匙。
+        # 只放 GET/HEAD，写操作仍然要口令；slug 撤销后这里只会拿到 404。
+        if base.startswith(SHARE_PREFIX) and method.upper() in ("GET", "HEAD"):
             return None
         # 本机免登录（回环且没设口令）时健康检查也公开，监控照常用；
         # 一旦设了口令，它和别的接口一样要带口令。

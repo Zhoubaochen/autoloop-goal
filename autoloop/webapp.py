@@ -707,6 +707,9 @@ def create_app(source) -> Flask:
             return urlunsplit((parts.scheme or request.scheme, netloc, "", "", ""))
         return configured or current
 
+    # 工厂的分享链接也要用同一个「对外地址」口径，放在 extensions 里共用
+    app.extensions["al_link_base"] = _link_base_url
+
     # 会话票（Cookie 里只有 sid，不存口令）与一次性邀请码，都在内存里
     sessions = SessionStore()
     codes = CodeStore()
@@ -4132,5 +4135,8 @@ def create_app(source) -> Flask:
 
     from .factory.web import bp as factory_bp
     app.register_blueprint(factory_bp)
+    # 内网分享页 /s/<slug>：不挂 /factory，也不要求口令（见 security.SHARE_PREFIX）
+    from .factory.web import share_bp
+    app.register_blueprint(share_bp)
 
     return app

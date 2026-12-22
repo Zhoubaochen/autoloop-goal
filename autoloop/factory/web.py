@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -14,8 +15,10 @@ from flask import (Blueprint, Response, current_app, jsonify, make_response,
 
 from autoloop import __version__
 from autoloop import attachments
+from autoloop import authkey
 from autoloop import i18n
-from autoloop.config import home_dir
+from autoloop.config import home_dir, load_json, save_config_value
+from autoloop.log import info as log_info
 from autoloop.security import role_allows
 
 from . import calendar_view, msg_en
@@ -25,6 +28,8 @@ from .chats import ChatStore
 from .service import FactoryError, FactoryService, _TL
 
 bp = Blueprint("factory", __name__, url_prefix="/factory")
+# 分享页不挂 /factory 前缀：链接要短、要好念，/s/<slug> 就够了。
+share_bp = Blueprint("share", __name__)
 
 # 正在跑的对话轮次：轮次号 → 取消开关。页面上点「终止」就 set 一下，Agent 进程会被收掉
 _CHAT_CANCEL: dict[str, threading.Event] = {}
@@ -289,6 +294,173 @@ def api_ticket_file(pid: str, tid: str):
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify({"ok": True, **payload})
+
+
+@bp.get("/api/projects/<pid>/tickets/<tid>/share")
+def api_share_get(pid: str, tid: str):
+    """这条工单的分享状态：开没开、链接是什么、别人能不能连到本机。"""
+    try:
+        return jsonify({"ok": True, **_share_state(_svc().share_info(pid, tid))})
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+
+
+@bp.post("/api/projects/<pid>/tickets/<tid>/share")
+def api_share_on(pid: str, tid: str):
+    """生成（或取回）分享链接；重复点不会换链接。"""
+    try:
+        info = _svc().share_enable(pid, tid)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    state = _share_state(info)
+    log_info("factory", "生成了工单分享链接", ticket=tid, url=state.get("url", ""))
+    return jsonify({"ok": True, **state})
+
+
+@bp.delete("/api/projects/<pid>/tickets/<tid>/share")
+def api_share_off(pid: str, tid: str):
+    """撤下分享：清掉 slug，旧链接立刻失效。"""
+    try:
+        _svc().share_disable(pid, tid)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "on": False, "url": ""})
+
+
+@bp.get("/api/share/lan")
+def api_share_lan_get():
+    """内网访问能力：现在只听本机还是全网可达、有没有口令。"""
+    return jsonify({"ok": True, **_lan_state()})
+
+
+@bp.post("/api/share/lan")
+def api_share_lan_set():
+    """开/关内网访问：改 hub.host 并落盘，重启后生效。"""
+    body = request.get_json(silent=True) or {}
+    on = bool(body.get("on"))
+    home = home_dir()
+    try:
+        data = load_json(home / "config.json") if (home / "config.json").exists() else {}
+        hub = dict(data.get("hub") or {})
+        hub["host"] = "0.0.0.0" if on else "127.0.0.1"
+        token = ""
+        if not on:
+            # 改回只听本机就不必再拦口令，顺手把开关放下，省得用户又被登录页挡住
+            hub["requireAuth"] = False
+            save_config_value(home, "hub", hub)
+        elif hub.get("requireAuth") and hub.get("accessTokenHash"):
+            # 本来就用口令登录，沿用旧口令，只把监听地址改掉
+            save_config_value(home, "hub", hub)
+        else:
+            # 之前是免口令的本机用法，那个哈希对应的明文谁也不知道。
+            # 开内网等于把管理页暴露给全网，这里重新生成一个口令，明文只回这一次。
+            token = secrets.token_urlsafe(24)
+            authkey.save_hash(home, hub, token, require_auth=True)
+    except Exception as exc:  # noqa: BLE001
+        current_app.logger.exception("改内网访问开关失败")
+        return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), 500
+    return jsonify({"ok": True, "on": on, "restart": True, "token": token,
+                    **_lan_state()})
+
+
+@share_bp.get("/s/<slug>")
+def share_page(slug: str):
+    """内网分享页：只读、单页、按 slug 查。撤下或写错都是 404。"""
+    try:
+        payload = _svc().share_payload(slug)
+        body = render_template("share.html", gone=False, **payload)
+        code = 200
+    except FactoryError as exc:
+        body = render_template("share.html", gone=True, message=exc.message,
+                               hint=exc.hint, project={}, ticket={}, attempt={},
+                               files=[], checks=[], ci={}, stat={})
+        code = exc.status if exc.status in (404, 410) else 404
+    resp = make_response(body, code)
+    # 分享链接不进搜索引擎、不进缓存：撤掉之后不该还被人翻出来
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
+def _bind_host() -> str:
+    source = current_app.extensions.get("al_source")
+    return str(getattr(source, "host", "") or "")
+
+
+def _bind_port() -> int:
+    source = current_app.extensions.get("al_source")
+    try:
+        return int(getattr(source, "port", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _lan_ip() -> str:
+    """本机的局域网 IPv4；连不上外网也没关系，退化成 hostname 解析。"""
+    import socket
+    s = None
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.25)
+        s.connect(("8.8.8.8", 80))          # 不发包，只让系统挑默认出口网卡
+        ip = str(s.getsockname()[0] or "")
+        if ip and not ip.startswith(("127.", "0.0.0.0", "169.254.")):
+            return ip
+    except OSError:
+        pass
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except OSError:
+                pass
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            if ip and not ip.startswith(("127.", "169.254.")):
+                return ip
+    except OSError:
+        pass
+    return ""
+
+
+def _lan_state() -> dict:
+    bind = _bind_host()
+    lan = _lan_ip()
+    guard = current_app.extensions.get("al_guard")
+    loopback = bind in ("", "127.0.0.1", "localhost", "::1")
+    # 配置里想开内网、但进程还听着回环：得重启才生效，界面要如实说清楚
+    pending = False
+    try:
+        home = home_dir()
+        cfg = load_json(home / "config.json") if (home / "config.json").exists() else {}
+        want = str((cfg.get("hub") or {}).get("host") or "")
+        want_lan = want not in ("", "127.0.0.1", "localhost", "::1")
+        pending = want_lan != (not loopback)
+    except Exception:                     # 读配置失败就当没有待生效的改动
+        pending = False
+    return {"bind": bind, "lan": lan, "loopback": loopback, "pending": pending,
+            "port": _bind_port(),
+            "tokenSet": bool(guard.has_token()) if guard is not None else False}
+
+
+def _share_state(info: dict) -> dict:
+    """把 slug 拼成能直接发出去的地址。只听本机时给不出对方能打开的链接。"""
+    slug = str(info.get("slug") or "")
+    state = _lan_state()
+    url = ""
+    if slug and not state["loopback"]:
+        base = ""
+        fn = current_app.extensions.get("al_link_base")
+        if callable(fn):
+            try:
+                base = str(fn() or "").rstrip("/")
+            except Exception:             # 算地址失败就退回当前请求的 host
+                base = ""
+        base = base or request.host_url.rstrip("/")
+        url = f"{base}/s/{slug}"
+    return {"on": bool(info.get("on")), "slug": slug, "at": info.get("at", ""),
+            "url": url, **state}
 
 
 @bp.get("/api/projects/<pid>/tickets/<tid>/gate-log")

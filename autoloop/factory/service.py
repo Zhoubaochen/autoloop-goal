@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -1228,6 +1229,167 @@ class FactoryService:
         return {"attempt": n, "path": clean, "commit": commit, "ref": marker,
                 "text": text[:self._CODE_MAX], "truncated": truncated,
                 "lines": text[:self._CODE_MAX].count("\n") + 1}
+
+    # ---------------- 内网分享 ----------------
+    # 分享页只读、单一工单、靠随机 slug 当钥匙。撤下就是清掉 slug，旧链接立刻 404。
+    SHARE_PATCH_MAX = 120 * 1024      # 单个文件补丁展示上限
+    SHARE_TOTAL_MAX = 400 * 1024      # 整页补丁总量上限，超了就不再展开后面的
+
+    def _share_index(self) -> dict:
+        """slug → (pid, tid)。进程内缓存，撤下/新建时局部更新，找不到就重建一次。"""
+        idx = getattr(self, "_share_map", None)
+        return idx if isinstance(idx, dict) else {}
+
+    def _share_rebuild(self) -> dict:
+        idx: dict[str, tuple[str, str]] = {}
+        for project in self.store.list_projects():
+            pid = str(project.get("id") or "")
+            if not pid:
+                continue
+            for ticket in self.store.list_tickets(pid):
+                slug = str((ticket.get("share") or {}).get("slug") or "")
+                if slug:
+                    idx[slug] = (pid, str(ticket.get("id") or ""))
+        self._share_map = idx
+        return idx
+
+    def _share_put(self, slug: str, pid: str, tid: str) -> None:
+        idx = self._share_index()
+        if not isinstance(getattr(self, "_share_map", None), dict):
+            self._share_map = idx
+        self._share_map[slug] = (pid, tid)
+
+    def _share_drop(self, slug: str) -> None:
+        idx = self._share_index()
+        if isinstance(getattr(self, "_share_map", None), dict):
+            self._share_map.pop(slug, None)
+
+    def share_info(self, pid: str, tid: str) -> dict:
+        ticket = self.store.load_ticket(pid, tid)
+        if not ticket:
+            raise _err("ticket_missing", "工单不存在", "刷新列表", 404)
+        share = dict(ticket.get("share") or {})
+        return {"on": bool(share.get("slug")), "slug": str(share.get("slug") or ""),
+                "at": str(share.get("at") or "")}
+
+    def share_enable(self, pid: str, tid: str) -> dict:
+        """生成分享链接；已经有就原样返回，重复点是幂等的。"""
+        ticket = self.store.load_ticket(pid, tid)
+        if not ticket:
+            raise _err("ticket_missing", "工单不存在", "刷新列表", 404)
+        share = dict(ticket.get("share") or {})
+        if not share.get("slug"):
+            share = {"slug": secrets.token_urlsafe(9), "at": clock.now_iso()}
+            ticket["share"] = share
+            self.store.save_ticket(ticket)
+            self._share_put(share["slug"], pid, tid)
+        return {"on": True, "slug": share["slug"], "at": share.get("at", "")}
+
+    def share_disable(self, pid: str, tid: str) -> dict:
+        ticket = self.store.load_ticket(pid, tid)
+        if not ticket:
+            raise _err("ticket_missing", "工单不存在", "刷新列表", 404)
+        old = dict(ticket.get("share") or {})
+        if ticket.pop("share", None) is not None:
+            self.store.save_ticket(ticket)
+        if old.get("slug"):
+            self._share_drop(old["slug"])
+        return {"on": False}
+
+    def share_payload(self, slug: str) -> dict:
+        """按 slug 找工单并拼出分享页要的全部内容；找不到/已撤下都是 404。"""
+        slug = str(slug or "").strip()
+        if not slug:
+            raise _err("share_missing", "分享链接不完整", "让同事把整条链接发过来", 404)
+        hit = self._share_index().get(slug)
+        if not hit:
+            hit = self._share_rebuild().get(slug)
+        if not hit:
+            raise _err("share_gone", "这个分享页已经撤下了", "让同事在工单里重新生成一条", 404)
+        pid, tid = hit
+        project = self.store.load_project(pid)
+        ticket = self.store.load_ticket(pid, tid)
+        if not project or not ticket:
+            raise _err("share_gone", "这个分享页已经撤下了", "让同事在工单里重新生成一条", 404)
+        return self._share_build(project, ticket)
+
+    def _share_build(self, project: dict, ticket: dict) -> dict:
+        pid = str(project.get("id") or "")
+        tid = str(ticket.get("id") or "")
+        rows = self.store.list_attempts(pid, tid)
+        # 取「最近一次真的改了代码」的那轮：最后一轮常常是测试/文档段，没有补丁，
+        # 分享出去给同事看的时候光看到「没改代码」没有意义。
+        patch, row = "", rows[-1] if rows else {}
+        for cand in reversed(rows):
+            n0 = _int(cand.get("attempt"))
+            if not n0:
+                continue
+            try:
+                text = (self.store.attempt_dir(pid, tid, n0) / "diff.patch").read_text(
+                    encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            if text.strip():
+                patch, row = text, cand
+                break
+        last = row
+        n = _int(last.get("attempt"))
+        files: list[dict] = []
+        budget = self.SHARE_TOTAL_MAX
+        if n:
+            for section in _split_patch(patch):
+                info = _patch_file(section)
+                if not info:
+                    continue
+                cut = min(self.SHARE_PATCH_MAX, max(0, budget))
+                info["patch"] = section[:cut]
+                info["truncated"] = len(section) > cut
+                budget -= len(info["patch"])
+                files.append(info)
+            if not files:
+                for path in last.get("changes") or []:
+                    if isinstance(path, str):
+                        files.append({"path": path, "add": 0, "del": 0,
+                                      "status": "modified", "patch": "",
+                                      "truncated": False})
+        # 门禁结果取最近一次真跑过检查的轮次：改代码那轮可能还没跑门禁，
+        # 而门禁一般在后一轮（测试段）落结果。
+        ci_row = {}
+        for cand in reversed(rows):
+            if (cand.get("ci") or {}).get("checks"):
+                ci_row = cand
+                break
+        ci = dict((ci_row or last).get("ci") or {})
+        checks = [c for c in (ci.get("checks") or []) if isinstance(c, dict)]
+        status = str(ticket.get("status") or "")
+        return {
+            "project": {"id": pid, "name": str(project.get("name") or pid),
+                        "repo": str(project.get("repo") or "")},
+            "ticket": {"id": tid, "title": str(ticket.get("title") or ""),
+                       "brief": str(ticket.get("brief") or ""),
+                       "acceptance": [str(x) for x in (ticket.get("acceptance") or [])],
+                       "status": status,
+                       "status_label": self._STATUS_LABEL.get(status, status or "未开工"),
+                       "author": str(ticket.get("author") or ""),
+                       "created_at": str(ticket.get("created_at") or ""),
+                       "merge": dict(ticket.get("merge") or {})},
+            "attempt": {"attempt": n, "stage": str(last.get("stage") or ""),
+                        "commit": str(last.get("commit") or ""),
+                        "branch": str(last.get("branch") or ""),
+                        "base": str(last.get("base") or ""),
+                        "started_at": str(last.get("started_at") or ""),
+                        "ended_at": str(last.get("ended_at") or ""),
+                        "duration_sec": last.get("duration_sec") or 0,
+                        "rounds": len(rows)},
+            "files": files,
+            "checks": checks,
+            "ci": {"status": str(ci.get("status") or ""),
+                   "verdict": str(ci.get("verdict") or "")},
+            "stat": {"files": len(files),
+                     "add": sum(_int(f.get("add")) for f in files),
+                     "del": sum(_int(f.get("del")) for f in files)},
+            "at": str((ticket.get("share") or {}).get("at") or ""),
+        }
 
     def ticket_gate_log(self, pid: str, tid: str, attempt: int = 0,
                         check: str = "") -> dict:

@@ -651,6 +651,10 @@ function sheetSig(){
     S.gateAttempt||0,S.gateCheck||'',
     S.gateLog?('log'+String((S.gateLog||{}).text||'').length):'',
     S.gateErr?('err'+(S.gateErr.code||S.gateErr.message||'')):'',
+    /* 分享弹层的状态也要进签名，否则生成了链接界面不刷新 */
+    S.shareErr?('serr'+(S.shareErr.code||S.shareErr.message||'')):'',
+    S.shareBusy?'busy':'',S.shareOpen?'open':'',
+    S.share?[S.share.on?'1':'0',S.share.url||'',S.share.loopback?'1':'0'].join(':'):'',
     (S.detail||{}).updated_at||'',(S.attach||[]).length].join('|');
 }
 function render(){
@@ -662,7 +666,7 @@ function render(){
   const ssig=sheetSig();
   if(ssig!==S._sheetSig){
     S._sheetSig=ssig;
-    $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():S.sheet==='ticketEdit'?renderEditSheet():S.sheet==='prompts'?renderPromptsSheet():S.sheet==='outputs'?renderOutputsSheet():S.sheet==='gatelog'?renderGateLogSheet():renderSheet()):'';
+    $('sheet').innerHTML=S.sheet?(S.sheet==='issue'?renderIssueSheet():S.sheet==='ticketEdit'?renderEditSheet():S.sheet==='shareSheet'?renderShareSheet():S.sheet==='prompts'?renderPromptsSheet():S.sheet==='outputs'?renderOutputsSheet():S.sheet==='gatelog'?renderGateLogSheet():renderSheet()):'';
   }
   renderCrumb();
   const sel=$('actorSelect');
@@ -1023,6 +1027,7 @@ function renderTicket(){
       ${t.scope?`<span class="fx-tag blue" title="${t.scopeAuto?T('从工单文字或改动文件里认出来的，可以在编辑里改','Inferred from the ticket text or changed files; edit to override'):T('门禁和起服务只针对这个工程','gate and run target this workspace only')}">${t.scopeAuto?T('自动 · ','auto · '):''}${esc(t.scope)}</span>`:''}
       <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')}</span>
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
+      <button class="btn" type="button" onclick="openShareSheet()">${T('分享验收页','Share')}</button>
       <button class="btn danger" type="button" onclick="delTicket('${esc(t.id)}')" ${running?'disabled':''}>${T('删除工单','Delete')}</button>
       ${srcOf(t)&&te.status!=='merged'?`<button class="btn" type="button" onclick="syncTicket()" ${running?'disabled':''}>${T('同步','Sync')}</button>`:''}
       <button class="btn" type="button" onclick="runAttempt('${esc(t.id)}',this)" ${(te.status==='merged'||te.status==='awaiting_gate'||running||waiting)?'disabled':''}>${T('再跑一轮','Run again')}</button>
@@ -1773,6 +1778,10 @@ function fallbackCopy(txt,done){
   ta.select();try{document.execCommand('copy');done();}catch(e){toast(T('复制失败，请手动选中','Copy failed, select manually'));}
   document.body.removeChild(ta);
 }
+function copyText(txt,done){
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done).catch(()=>fallbackCopy(txt,done));}
+  else{fallbackCopy(txt,done);}
+}
 function currentPrompt(){
   const items=(S.promptRounds[0]||{}).items||[];
   return items.find(x=>x.label===S.promptLabel)||items[0]||{};
@@ -2230,6 +2239,86 @@ function delTicket(tid){
 }
 
 /* ---------- 编辑工单面板 ---------- */
+/* 分享：把这条工单的改动、门禁、验收条件做成一个只读页，内网同事打开链接就能看 */
+function openShareSheet(){
+  rememberFocus();
+  S.sheet='shareSheet';S.shareOpen=true;S.share=null;S.shareErr=null;S.shareBusy=false;render();
+  loadShare();
+}
+function closeShareSheet(){S.sheet=false;S.shareOpen=false;S.share=null;S.shareErr=null;S.shareBusy=false;render();}
+function loadShare(){
+  return api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/share`)
+    .then(d=>{S.share=d;S.shareErr=null;if(S.shareOpen)render();})
+    .catch(e=>{S.shareErr=e;if(S.shareOpen)render();});
+}
+function genShare(){
+  if(S.shareBusy)return;
+  S.shareBusy=true;S.shareErr=null;render();
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/share`,{method:'POST',body:'{}'})
+    .then(d=>{S.share=d;S.shareBusy=false;render();
+      if(d.url)copyText(d.url,()=>toast(T('链接已复制','Link copied')));})
+    .catch(e=>{S.shareBusy=false;S.shareErr=e;render();});
+}
+function revokeShare(){
+  S.shareBusy=true;S.shareErr=null;render();
+  api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/share`,{method:'DELETE'})
+    .then(()=>{S.shareBusy=false;toast(T('分享链接已撤下，旧链接失效','Link revoked'));return loadShare();})
+    .catch(e=>{S.shareBusy=false;S.shareErr=e;render();});
+}
+function toggleLan(on){
+  S.shareBusy=true;S.shareErr=null;render();
+  api('/factory/api/share/lan',{method:'POST',body:JSON.stringify({on:!!on})})
+    .then(d=>{
+      S.shareBusy=false;
+      toast(on?T('已写入配置，重启管理端后生效','Saved; restart to apply'):T('已改回只听本机，重启后生效','Back to local only; restart to apply'));
+      render();
+      if(d&&d.token)prompt(T('内网访问口令（只显示这一次，请记下来）','LAN password (shown once)'),d.token);
+      return loadShare();
+    })
+    .catch(e=>{S.shareBusy=false;S.shareErr=e;render();});
+}
+function copyShareUrl(){
+  const u=((S.share||{}).url)||'';
+  if(!u){toast(T('还没有可复制的链接','No link yet'));return;}
+  copyText(u,()=>toast(T('已复制','Copied')));
+}
+function renderShareSheet(){
+  if(!S.shareOpen)return '';
+  const d=S.share||{},err=S.shareErr,busy=S.shareBusy;
+  const loopback=d.loopback!==false;
+  const on=!!d.on,url=d.url||'';
+  const boxStyle='padding:10px 12px;border:1px solid var(--line);border-radius:2px;background:#fbfaf7;font-size:13px';
+  const lanLine=loopback
+    ? `<div style="${boxStyle}">${T('现在只监听本机（127.0.0.1），生成的链接只有这台电脑能打开。要让同网段的同事看，先开内网访问。','Now listening on 127.0.0.1 only; the link works on this machine alone. Enable LAN access to let colleagues on the same network open it.')}</div>`
+    : `<div style="${boxStyle}">${T('内网可访问','Reachable on LAN')}${d.lan?` · ${esc(d.lan)}${d.port?':'+esc(String(d.port)):''}`:''}${d.tokenSet?` · ${T('已设访问口令','password set')}`:''}</div>`;
+  const linkBlock=!on
+    ? `<p style="margin:0 0 10px;font-size:13px;color:var(--muted)">${T('还没生成。生成后任何人拿到链接都能只读打开，不用登录。','Not generated yet. Anyone with the link can open it read-only, no login.')}</p>
+       <button class="btn primary" type="button" onclick="genShare()" ${busy?'disabled':''}>${T('生成分享链接','Generate link')}</button>`
+    : `${url?`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+         <input id="shareUrl" readonly value="${esc(url)}" style="flex:1 1 320px;min-width:260px" onfocus="this.select()">
+         <button class="btn" type="button" onclick="copyShareUrl()">${T('复制','Copy')}</button>
+         <a class="btn" href="${esc(url)}" target="_blank" rel="noreferrer noopener">${T('打开','Open')}</a>
+         <button class="btn danger" type="button" onclick="revokeShare()" ${busy?'disabled':''}>${T('撤下','Revoke')}</button>
+       </div>
+       <div style="font-size:12px;color:var(--muted);margin-top:8px">${T('撤下后旧链接立刻打不开；重新生成会换一个新链接。','After revoking, the old link stops working; generating again makes a new one.')}</div>`
+      : `<p style="margin:0 0 10px;font-size:13px">${T('已生成，但当前只听本机，给不出对方能打开的地址。开内网访问并重启后，这里会变成可分享的链接。','Generated, but the app listens on localhost only, so there is no address others can open. Enable LAN access and restart.')}</p>
+         <button class="btn danger" type="button" onclick="revokeShare()" ${busy?'disabled':''}>${T('撤下','Revoke')}</button>`}`;
+  return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeShareSheet()"><div class="fx-sheet" style="width:720px" onkeydown="if(event.key==='Escape')closeShareSheet()">
+    <div class="sh"><h2>${T('分享验收页','Share review page')}</h2>
+      <div class="sub">${T('只读页：改动文件、逐文件 diff、门禁结果、验收条件','Read-only: changed files, per-file diff, gate results, acceptance')}</div></div>
+    <div style="padding:4px 20px 0">
+      ${err?errorBlock(err.code||'share_failed',err.message||'',err.hint||''):''}
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px">${T('网络','Network')}</div>
+      ${lanLine}
+      ${d.pending?`<div style="font-size:12.5px;color:#8a5a00;margin-top:8px">${T('配置已改，重启管理端后生效；现在这个地址还没对外开。','Config changed; restart the app to apply. Not reachable yet.')}</div>`:''}
+      ${loopback?`<div style="margin-top:8px"><button class="btn" type="button" onclick="toggleLan(true)" ${busy?'disabled':''}>${T('开内网访问','Enable LAN access')}</button></div>`
+        :`<div style="margin-top:8px"><button class="btn" type="button" onclick="toggleLan(false)" ${busy?'disabled':''}>${T('改回只听本机','Back to local only')}</button></div>`}
+      <div style="font-size:12px;color:var(--muted);margin:16px 0 6px">${T('链接','Link')}</div>
+      ${linkBlock}
+    </div>
+    <div class="sf"><button class="btn" type="button" onclick="closeShareSheet()">${T('关闭','Close')}</button></div>
+  </div></div>`;
+}
 function renderEditSheet(){
   const t=S.detail||{},ats=(S.ats||[]).length;
   return `<div class="fx-sheet-wrap" onclick="if(event.target===this)closeEditSheet()"><div class="fx-sheet" onkeydown="if(event.key==='Escape')closeEditSheet()">
@@ -2693,7 +2782,7 @@ function askNotifyOnce(){
 
 /* ---------- 弹层：Esc 关、焦点锁在里面、关完还回去 ---------- */
 const SHEET_CLOSE={prompts:()=>closePrompts(),outputs:()=>closeOutputs(),
-  ticketEdit:()=>closeEditSheet()};
+  ticketEdit:()=>closeEditSheet(),shareSheet:()=>closeShareSheet()};
 function focusables(root){
   return [...root.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')]
     .filter(el=>el.offsetParent!==null||el.getClientRects().length);
