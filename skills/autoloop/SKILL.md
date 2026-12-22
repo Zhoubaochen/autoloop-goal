@@ -19,7 +19,7 @@ description: 当用户要建/改一个「目标（Goal）」——写清成败�
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.62"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.63"}
 ```
 
 Windows 上同一字段形如 `C:\...\autoloop-goal-0.22.34\.venv\Scripts\python.exe`。
@@ -827,5 +827,40 @@ ID 或标题）、`mapping`（`title` 必填、`date` 必填，`time` / `note` /
 
 **错误码**：`source_need_connector` / `source_need_object` / `source_need_title` / `source_need_date`
 （HTTP 400，`preview` 与新建共用同一套校验）；连接器报错原样透传到 `lastSync.error`。
+
+
+## 3.11 提示词输入框里的 @ 引用与 / 技能补全
+
+凡是让用户「写一段话交给 Agent」的输入框，都接了同一套补全组件
+`autoloop/static/js/prompt-input.js`（挂 `window.PromptInput`）。会话页那套是页面内自带的，其余页面用它：
+
+```html
+<script src="/static/js/prompt-input.js?v={{ version }}"></script>
+<script>PromptInput.watch('#f_prompt, #f_assist');</script>
+```
+
+`watch()` 收一个逗号分隔的 CSS 选择器，走 `document` 事件委托，所以对**后渲染出来的**
+输入框（弹层、抽屉、动态用例行）同样有效，不用在每次 render 后重新挂。
+
+**输入约定**
+
+| 打字 | 弹出 |
+| --- | --- |
+| `@` | 目标 / 任务 / 项目 / 待办 + 每个开着的连接器 |
+| `@goal:` `@task:` `@project:` `@todo:` | 该类清单，继续打字即筛选（标题和 id 都参与匹配） |
+| `@gitee:` | 这个连接器能引用的对象种类（仓库 / Issue / 合并请求…） |
+| `@gitee:i:` | 该种类的对象，关键字走后端搜索 |
+| 行首或空格后的 `/` | Skill 目录里的技能（`/autoloop` …） |
+
+选中后写入的是纯文本引用：`@goal:g_xxx`、`@gitee:i:123`、`/autoloop `。
+
+**已知边界**：这套组件只负责「输入方便」。除了会话页（`/api/chat-mentions/resolve` 会把这些引用
+展开成结构化上下文），工厂工单、目标说明、规则提示词这些页面**不会**自动解析引用——写进去的
+`@goal:xxx` 就是一段文字，Agent 读到的是 id 本身。真要让它变成上下文，得在那条链路上另做解析。
+
+**已接的框**：`index.html` 的 `#f_prompt` / `#f_assist`；`factory.html` 的 `#tBrief` / `#tAc` /
+`#eBrief` / `#eAc` / `#addNote` / `.fx-case textarea`；`goal_v3.html` 的 `#f-outcome` / `#dOutcome` /
+`#srcAgentText`。系统级模板（`#systemPrompt`、`#tplContract`、`#tplAutomationDiscipline`）和评价反馈框
+故意没接，插 `@`/`/` 会污染模板语义。
 
 

@@ -471,6 +471,11 @@
 </div>
 <script>window.__UI_LANG = {{ ui_lang|tojson }};</script>
 <script src="/static/js/ui-i18n.js?v={{ version }}"></script>
+<script src="/static/js/prompt-input.js?v={{ version }}"></script>
+<script>
+  // 工单里所有「写给 Agent 的话」都能 @ 引用现成对象、/ 引用技能
+  PromptInput.watch('#tBrief, #tAc, #eBrief, #eAc, #addNote, .fx-case textarea');
+</script>
 <script>
 const ACTOR_KEY='fx_actor';
 const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detail:null,
