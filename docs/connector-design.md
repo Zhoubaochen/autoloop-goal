@@ -1,7 +1,6 @@
 # 连接器设计方案（IL4HO7）
 
-> 本文是连接器的**一期设计稿**，讲「对象怎么接进来、怎么被引用」。通用性与插件层（三层配置 + 薄 adapter、
-> 目录扫描顺序、热插拔）见 [connector-pluginability.md](connector-pluginability.md)；实际行为以代码和 README 为准。
+> 本文讲「对象怎么接进来、怎么被引用」，实现现状以代码和 README 为准。
 
 会话里能接外部系统：系统参数里加「连接器」tab 配好一个系统，之后对话里 `@gitee:i:IL4AMF` 就能把这个对象带给 agent，agent 拿对应 skill 去操作它。
 
@@ -110,17 +109,14 @@ $AGENT_AUTOLOOP_HOME/connectors/
 
 ## 六、插件化：怎么新增一个连接器
 
-> 接入数据库、Confluence、Jira、WPS、CNB 这类多系统时，"每系统写一个 adapter"会线性膨胀。改为 transport / auth / kind 声明三层配置，多数系统零代码接入，详见 `docs/connector-pluginability.md`；本节的三函数写法退为 `hooks.py` 兜底。
+一个类型 = 一个目录，主程序只留内核。`connectors/<类型>/connector.py` 就是全部实现：顶层给
+`TYPE`（label、baseUrl、auth、kinds、可选 version/needs），函数实现 `probe(ctx)`，按需再实现
+`search` / `resolve` / `detail`。同目录可放一份 `SKILL.md` 当写操作手册，`TYPE["skill"]` 指过去。
 
-一个连接器 = 一份配置 + 一个 adapter + 一个 skill，目录按类型分：
-
-```
-autoloop/connectors/
-  base.py               # Adapter 抽象：probe() / search(kind,q) / resolve(kind,key)
-  gitee.py              # 样板实现
-  registry.py           # 扫目录注册、按 id 取实例、健康检查缓存
-skills/connectors/gitee/SKILL.md   # 由脚手架生成，写清怎么读、怎么写、参数从哪来
-```
+扫描顺序：随包发布的 `connectors/` → `config.json` 的 `connectorDirs` → 环境变量
+`AUTOLOOP_CONNECTOR_DIRS` → `<数据目录>/connector-plugins`，后者覆盖同名类型。加载器、探测、
+自检、停用都在 `autoloop/connectors.py`。细节见 `connectors/README.md`，照着 `connectors/_template/`
+复制最快（含离线自测脚手架）。
 
 `Adapter` 只要实现三个方法：
 
