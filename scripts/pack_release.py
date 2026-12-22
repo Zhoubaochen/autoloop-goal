@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""打发布包：只收白名单文件，自动排除缓存/日志/测试产物，并检查体积。"""
+"""打发布包：只收白名单文件，自动排除缓存/日志/测试产物，并检查体积。
+
+`tests/` 不进包：发布包是给人装起来用的，151 个测试文件占了整个包一半的条目，
+谁也不会解个包去跑 pytest。要跑测试请用源码仓。
+"""
 from __future__ import annotations
 
 import fnmatch
@@ -10,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TOP_LEVEL = {
-    "autoloop", "bin", "skills", "scripts", "tests", "examples", "docs",
+    "autoloop", "bin", "skills", "scripts", "examples", "docs",
     "AGENTS.md", "README.md", "CHANGELOG.md", "VERSION", "requirements.txt",
     "autoloop.sh", "autoloop.bat", "autoloop.ps1",
     ".gitignore", ".gitattributes",
@@ -24,10 +28,10 @@ SKIP_FILE_PATTERNS = (
     ".DS_Store", "chaos-report*", "*.db", "*.sqlite", "*.sqlite3",
     "config.json", "hub.pid",
 )
-MAX_BYTES = 3_000_000
-# 到 0.22.62 时仓库本身就有 151 个 tests 文件（没有 .pyc / 日志 / 缓存），
-# 旧的 220 条上限是「确认没混产物」的哨兵，不是体积指标，按实际规模抬上来。
-MAX_FILES = 400
+MAX_BYTES = 2_000_000
+# 去掉 tests 之后是 169 个文件、1.78 MB，其中 666 KB 是 docs 里的界面截图（README 引用的那几张），
+# CHANGELOG 占 153 KB。220 条 / 2 MB 是「确认没混进产物」的哨兵，不是体积目标。
+MAX_FILES = 220
 SKIP_REL = set()
 
 
