@@ -51,9 +51,61 @@
     }
   }
 
+  function ownerOf(pop){
+    return pop && pop.__home ? pop.__home.closest('.opsmenu') : null;
+  }
+
+  // 菜单在打开时被搬到 body 了，details 里查不到它，按 __home 反查回来
+  function popOf(d){
+    var p = d.querySelector(POP);
+    if (p) return p;
+    var found = null;
+    document.querySelectorAll(POP).forEach(function(x){
+      if (!found && x.__home && x.__home.closest && x.__home.closest('.opsmenu') === d) found = x;
+    });
+    return found;
+  }
+
+  // 菜单是挂在 body 上的，按钮那边一旦不可见（切了页签、行被重绘、被隐藏），
+  // 浮层不会自己消失，会孤零零留在屏幕上。所以关掉它所属的 details（走 toggle → reset）。
+  function closeOwner(pop){
+    var d = ownerOf(pop);
+    if (d && d.open) d.open = false;
+    else reset(pop);
+  }
+
+  // 只在菜单打开期间跑，400ms 看一眼锚点还在不在。
+  // 只看「结构性失效」：行被重绘掉、所属面板被隐藏（offsetParent 变 null）。
+  // 不判断锚点是否落在视口内——表格本身高、按钮常需滚动才看得到，
+  // 按视口判会把刚打开的菜单立刻收掉；滚动导致的位移交给 scroll 收起处理。
+  var watcher = null;
+  function startWatch(){
+    if (watcher) return;
+    watcher = setInterval(function(){
+      var alive = 0;
+      document.querySelectorAll(POP + '.floating').forEach(function(p){
+        var home = p.__home;
+        var d = ownerOf(p);
+        var visible = !!(home && home.isConnected && d && d.open &&
+                          home.offsetParent !== null);
+        if (!visible) { closeOwner(p); return; }
+        alive++;
+      });
+      if (!alive && watcher) { clearInterval(watcher); watcher = null; }
+    }, 400);
+  }
+
+  // 切面板、重绘列表时调一下，立刻收掉，不用等 400ms 的巡检
+  window.__closePopMenus = function(){
+    closeAll(null);
+    document.querySelectorAll(POP + '.floating').forEach(function(p){
+      if (!ownerOf(p) || !ownerOf(p).open) reset(p);
+    });
+  };
+
   function place(d){
     var sum = d.querySelector('summary');
-    var pop = d.querySelector(POP);
+    var pop = popOf(d);
     if (!sum || !pop) return;
 
     // 先归位、清掉浮动样式，在原来的布局里量自然尺寸
@@ -101,8 +153,10 @@
     if (d.open) {
       closeAll(d);
       place(d);
+      startWatch();
     } else {
-      var pop = d.querySelector(POP);
+      // 打开时菜单被搬到 body 上了，d.querySelector 找不到它，得按 __home 反查
+      var pop = popOf(d);
       if (pop) reset(pop);
     }
   }, true);

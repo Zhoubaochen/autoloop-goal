@@ -794,6 +794,8 @@ async function loadRules(){
           + '<td class="mono" title="'+esc((r.agent||'默认')+(r.agentType?' -a '+r.agentType:''))+'">'+agentTxt+'</td>'
           + '<td class="ops">'+adminOps+'</td></tr>';
     }).join('');
+    // 表格要整块重绘了，之前挂在 body 上的「更多」菜单跟着失效，先收掉
+    if(window.__closePopMenus) window.__closePopMenus();
     document.getElementById('rulesBox').innerHTML =
       '<div class="ruletable-scroll"><table class="ruletable">'
       + '<colgroup><col style="width:34%"><col style="width:20%"><col style="width:16%">'

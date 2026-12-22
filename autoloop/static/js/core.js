@@ -139,6 +139,8 @@ function linkify(s){
 
 function switchPanel(name){
   if(false){ location.href = '/v3/'; return; }
+  // 「更多」菜单打开时是挂在 body 上的，切页签不点它就不关，会孤零零留在屏幕上
+  if(window.__closePopMenus) window.__closePopMenus();
   // 管理员页面：临时令牌连切都切不过来（后端也会 403）
   if(ROLE !== 'admin' && (name === 'settings' || name === 'tokens')){
     toast('这一页要主口令：临时令牌只能查看任务和回答拍板');
