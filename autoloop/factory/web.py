@@ -905,7 +905,9 @@ def _todos_brief() -> list[dict]:
         if t.get("done"):
             continue
         out.append({"id": t["id"], "label": t["title"],
-                    "desc": t["date"] + (" " + t["time"] if t.get("time") else "")})
+                    "desc": t["date"] + (" " + t["time"] if t.get("time") else "")
+                            + (" · " + todo_store.REPEAT_LABEL.get(t.get("repeat") or "none", "")
+                               if (t.get("repeat") or "none") != "none" else "")})
     return out[:80]
 
 

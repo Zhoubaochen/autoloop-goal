@@ -1,7 +1,11 @@
 """个人待办：会话日历里自己记的事，跟工单、目标、自动化规则分开存。
 
 存在数据目录的 `todos.json` 里（跟 rules.json 平级），一条一个 dict：
-`{id, title, date, time, note, done, created_at, done_at}`。
+`{id, title, date, time, repeat, until, note, done, created_at, done_at}`。
+
+`date` 是起点（第一次落在哪天），`repeat` 是重复粒度：
+`none|daily|weekly|biweekly|monthly|yearly`；`until` 是重复到哪天为止，
+留空表示不设终止（日历只看当前区间，所以不需要真的生成无限多条）。
 
 日期只认本地日期 `YYYY-MM-DD`，时间可空（空就是「这天要做，不定点」）。
 不引入数据库是故意的：待办是随手记的东西，坏了也好手工改回来。
@@ -9,13 +13,14 @@
 
 from __future__ import annotations
 
+import calendar as _calendar
 import json
 import os
 import re
 import tempfile
 import time
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from autoloop import clock
@@ -25,6 +30,18 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 TITLE_MAX = 200
 NOTE_MAX = 2000
+
+# 重复粒度：界面上的选择项就是这套，存的就是这些英文词
+REPEATS = ("none", "daily", "weekly", "biweekly", "monthly", "yearly")
+REPEAT_LABEL = {
+    "none": "仅一次",
+    "daily": "每天",
+    "weekly": "每周",
+    "biweekly": "每两周",
+    "monthly": "每月",
+    "yearly": "每年",
+}
+MAX_OCCURRENCES = 400   # 一条待办在一个区间里最多展开这么多天，防手滑写坏数据把页面拖死
 
 
 class TodoError(Exception):
@@ -89,6 +106,8 @@ def _load() -> list[dict]:
                     "title": title,
                     "date": day,
                     "time": str(r.get("time") or "").strip(),
+                    "repeat": _repeat_or_none(r.get("repeat")),
+                    "until": str(r.get("until") or "").strip(),
                     "note": str(r.get("note") or ""),
                     "done": bool(r.get("done")),
                     "created_at": str(r.get("created_at") or ""),
@@ -133,6 +152,118 @@ def _clean_title(value) -> str:
     return title
 
 
+def _repeat_or_none(value) -> str:
+    text = str(value or "").strip().lower()
+    return text if text in REPEATS else "none"
+
+
+def _clean_repeat(value) -> str:
+    text = str(value or "").strip().lower() or "none"
+    if text not in REPEATS:
+        raise TodoError("bad_repeat",
+                        f"重复方式只支持 {'、'.join(REPEATS)}，收到：{text}")
+    return text
+
+
+def _clean_until(value, start: str) -> str:
+    """结束日期可空；填了必须不早于起点，否则这条待办永远看不见。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if not DATE_RE.match(text):
+        raise TodoError("bad_until", f"结束日期要写成 2026-12-31 这种格式，收到：{text}")
+    try:
+        datetime.strptime(text, "%Y-%m-%d")
+    except ValueError as exc:
+        raise TodoError("bad_until", f"结束日期不是有效日期：{text}") from exc
+    if start and text < start:
+        raise TodoError("bad_until", f"结束日期不能早于开始日期（{start}）")
+    return text
+
+
+def _series_days(row: dict, lo: date, hi: date) -> list[date]:
+    """这条待办在 [lo, hi] 里要落在哪些天。"""
+    try:
+        first = datetime.strptime(row["date"], "%Y-%m-%d").date()
+    except Exception:  # noqa: BLE001 - 存量数据坏了就当一次性，别抛
+        return []
+    until = None
+    raw_until = str(row.get("until") or "").strip()
+    if raw_until:
+        try:
+            until = datetime.strptime(raw_until, "%Y-%m-%d").date()
+        except ValueError:
+            until = None
+    end = min(hi, until) if until else hi
+    if end < lo or first > end:
+        return []
+    repeat = _repeat_or_none(row.get("repeat"))
+
+    if repeat == "none":
+        return [first] if lo <= first <= end else []
+
+    out: list[date] = []
+    step = {"daily": 1, "weekly": 7, "biweekly": 14}.get(repeat)
+    if step:
+        # 从起点按步长跳，先直接跳到区间附近，别一天天爬
+        offset = max(0, (lo - first).days)
+        k = (offset + step - 1) // step
+        cur = first + timedelta(days=k * step)
+        while cur <= end and len(out) < MAX_OCCURRENCES:
+            out.append(cur)
+            cur += timedelta(days=step)
+        return out
+
+    if repeat == "monthly":
+        y, m = first.year, first.month
+        while len(out) < MAX_OCCURRENCES:
+            last = _calendar.monthrange(y, m)[1]
+            if first.day <= last:                 # 31 号遇上小月就跳过这个月
+                try:
+                    cur = date(y, m, first.day)
+                except ValueError:
+                    cur = None
+                if cur and lo <= cur <= end:
+                    out.append(cur)
+            if date(y, m, 1) > end:
+                break
+            m += 1
+            if m > 12:
+                m, y = 1, y + 1
+        return out
+
+    if repeat == "yearly":
+        y = first.year
+        while len(out) < MAX_OCCURRENCES:
+            try:
+                cur = date(y, first.month, first.day)   # 2/29 遇上平年就跳过
+            except ValueError:
+                cur = None
+            if cur and lo <= cur <= end:
+                out.append(cur)
+            if date(y, 1, 1) > end:
+                break
+            y += 1
+        return out
+
+    return out
+
+
+def expand(start: str = "", end: str = "") -> list[dict]:
+    """区间展开：重复待办会按每条命中返回一份（id 不变、date 换成命中那天）。"""
+    lo_text = str(start or "").strip()
+    hi_text = str(end or "").strip()
+    if not lo_text or not hi_text:
+        return [{**r, "on": r["date"]} for r in list_todos()]
+    lo = datetime.strptime(lo_text, "%Y-%m-%d").date()
+    hi = datetime.strptime(hi_text, "%Y-%m-%d").date()
+    out = []
+    for row in _load():
+        for day in _series_days(row, lo, hi):
+            out.append({**row, "on": day.isoformat()})
+    return out
+
+
 def _sort_key(row: dict):
     return (row.get("date") or "", row.get("time") or "", row.get("created_at") or "")
 
@@ -157,15 +288,23 @@ def get_todo(tid: str) -> dict | None:
 
 def add_todo(payload: dict) -> dict:
     payload = payload if isinstance(payload, dict) else {}
-    row = {"id": "td_" + uuid.uuid4().hex[:10],
-           "title": _clean_title(payload.get("title")),
-           "date": _clean_date(payload.get("date") or date.today().isoformat()),
-           "time": _clean_time(payload.get("time")),
-           "note": str(payload.get("note") or "")[:NOTE_MAX],
-           "done": False,
-           "created_at": clock.now_iso(),
-           "done_at": ""}
+    start = _clean_date(payload.get("date") or date.today().isoformat())
     rows = _load()
+    # 撤销删除时把原 id 带回来：会话里 @待办:<id> 的引用才不会断
+    keep_id = str(payload.get("id") or "").strip()
+    if not (re.match(r"^td_[0-9a-zA-Z]{4,32}$", keep_id) and
+            not any(r["id"] == keep_id for r in rows)):
+        keep_id = "td_" + uuid.uuid4().hex[:10]
+    row = {"id": keep_id,
+           "title": _clean_title(payload.get("title")),
+           "date": start,
+           "time": _clean_time(payload.get("time")),
+           "repeat": _clean_repeat(payload.get("repeat")),
+           "until": _clean_until(payload.get("until"), start),
+           "note": str(payload.get("note") or "")[:NOTE_MAX],
+           "done": bool(payload.get("done")),
+           "created_at": clock.now_iso(),
+           "done_at": clock.now_iso() if payload.get("done") else ""}
     rows.append(row)
     _save(rows)
     return row
@@ -184,6 +323,13 @@ def update_todo(tid: str, payload: dict) -> dict:
             row["date"] = _clean_date(payload.get("date"))
         if "time" in payload:
             row["time"] = _clean_time(payload.get("time"))
+        if "repeat" in payload:
+            row["repeat"] = _clean_repeat(payload.get("repeat"))
+        if "until" in payload:
+            row["until"] = _clean_until(payload.get("until"), row.get("date") or "")
+        elif row.get("until"):
+            # 改了起点而结束日没跟着来：结束日若落到新起点之前就报错，别留一条永远看不见的待办
+            row["until"] = _clean_until(row["until"], row.get("date") or "")
         if "note" in payload:
             row["note"] = str(payload.get("note") or "")[:NOTE_MAX]
         if "done" in payload:

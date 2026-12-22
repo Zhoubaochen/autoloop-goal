@@ -7,7 +7,7 @@
 - 目标：落在 `deadline` 那天，没截止日期就不上日历。
 - 工单：落在 `planDate`（拖到某天就是排计划日），没排就按 `created_at` 看「什么时候进来的」。
 - 自动化：按 cron 表达式算出区间内所有命中时刻，一个时刻一条，`time` 精确到分钟。
-- 个人待办：落在自己的 `date` 上。
+- 个人待办：落在自己的 `date` 上；repeat 不是 none 的，按区间把每次命中都摊开。
 """
 
 from __future__ import annotations
@@ -149,14 +149,19 @@ def _rule_items(lo: date, hi: date) -> list[dict]:
 
 def _todo_items(lo: date, hi: date) -> list[dict]:
     out = []
-    for t in todo_store.list_todos(lo.isoformat(), hi.isoformat()):
+    # 重复待办按区间展开：每天/每周的会在区间里落很多天，id 还是同一条
+    for t in todo_store.expand(lo.isoformat(), hi.isoformat()):
         out.append({"kind": "todo", "id": t["id"],
                     "title": t["title"],
-                    "date": t["date"], "time": t.get("time") or "",
+                    "date": t["on"], "time": t.get("time") or "",
                     "status": "done" if t.get("done") else "",
                     "note": t.get("note") or "",
+                    "repeat": t.get("repeat") or "none",
+                    "repeatLabel": todo_store.REPEAT_LABEL.get(t.get("repeat") or "none", ""),
+                    "until": t.get("until") or "",
+                    "baseDate": t["date"],
                     "meta": "",
-                    "url": "/factory/chat#tab=cal&todo=" + t["id"]})
+                    "url": "/factory/chat#tab=cal&date=" + t["on"] + "&todo=" + t["id"]})
     return out
 
 

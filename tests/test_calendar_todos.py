@@ -62,6 +62,88 @@ def test_todo_rejects_bad_input(home):
     assert exc.value.code == "bad_time"
 
 
+def test_todo_repeat_expands_in_calendar(home):
+    """重复待办按区间摊开：id 不变，date 换成每次命中的那天，起点记在 baseDate。"""
+    daily = todo_store.add_todo({"title": "站会", "date": "2026-12-01", "time": "09:30",
+                                "repeat": "daily", "until": "2026-12-05"})
+    weekly = todo_store.add_todo({"title": "周复盘", "date": "2026-12-01", "repeat": "weekly"})
+    once = todo_store.add_todo({"title": "交材料", "date": "2026-12-03"})
+
+    items = [it for it in calendar_view.range_items("2026-12-01", "2026-12-31")["items"]
+             if it["kind"] == "todo"]
+    by_title = {}
+    for it in items:
+        by_title.setdefault(it["title"], []).append(it)
+
+    # 有 until：只到 5 号，六天里 5 天？1..5 共 5 天
+    assert [it["date"] for it in by_title["站会"]] == \
+        ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"]
+    assert {it["id"] for it in by_title["站会"]} == {daily["id"]}
+    assert {it["baseDate"] for it in by_title["站会"]} == {"2026-12-01"}
+    assert by_title["站会"][0]["repeat"] == "daily" and by_title["站会"][0]["repeatLabel"] == "每天"
+
+    # 每周、没有 until：一整个 12 月落在 1/8/15/22/29
+    assert [it["date"] for it in by_title["周复盘"]] == \
+        ["2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22", "2026-12-29"]
+    assert by_title["周复盘"][0]["until"] == ""
+
+    assert [it["date"] for it in by_title["交材料"]] == ["2026-12-03"]
+
+
+def test_todo_repeat_edges(home):
+    """跨月跳步、小月跳过、结束日早于起点报错、以及只能靠 update 改的事。"""
+    # 每月 31 号：2 月没有 31 号就跳过那个月，不许退到 28 号
+    monthly = todo_store.add_todo({"title": "月度结算", "date": "2027-01-31", "repeat": "monthly"})
+    days = [d.isoformat() for d in todo_store._series_days(
+        todo_store.get_todo(monthly["id"]),
+        todo_store.datetime(2027, 1, 1).date(), todo_store.datetime(2027, 5, 31).date())]
+    assert days == ["2027-01-31", "2027-03-31", "2027-05-31"]
+
+    # 每天重复，区间只截一小段：不能从起点一天天爬到区间
+    daily = todo_store.add_todo({"title": "喝水", "date": "2026-01-01", "repeat": "daily"})
+    got = todo_store.expand("2026-12-01", "2026-12-03")
+    assert [r["on"] for r in got if r["id"] == daily["id"]] == \
+        ["2026-12-01", "2026-12-02", "2026-12-03"]
+
+    # 结束日早于起点、重复值不认识：都当场报错
+    with pytest.raises(todo_store.TodoError) as exc:
+        todo_store.add_todo({"title": "x", "date": "2026-12-10", "until": "2026-12-01"})
+    assert exc.value.code == "bad_until"
+    with pytest.raises(todo_store.TodoError) as exc:
+        todo_store.add_todo({"title": "x", "date": "2026-12-10", "repeat": "每小时"})
+    assert exc.value.code == "bad_repeat"
+
+    # 改起点后，老的结束日落到起点之前：改这个字段时就报错，别留一条永远看不见的
+    fix = todo_store.add_todo({"title": "改期", "date": "2026-12-01", "repeat": "weekly",
+                               "until": "2026-12-20"})
+    todo_store.update_todo(fix["id"], {"date": "2026-12-10", "until": "2026-12-24"})
+    assert todo_store.get_todo(fix["id"])["until"] == "2026-12-24"
+    with pytest.raises(todo_store.TodoError) as exc:
+        todo_store.update_todo(fix["id"], {"date": "2026-12-30"})
+    assert exc.value.code == "bad_until"
+
+
+def test_undo_restores_same_id(home):
+    """删了再撤销：id、完成态都按原样回来，会话里的 @待办: 引用不会断。"""
+    row = todo_store.add_todo({"title": "别丢我", "date": "2026-12-24", "time": "08:15",
+                               "repeat": "weekly", "until": "2026-12-31"})
+    todo_store.update_todo(row["id"], {"done": True})
+    snapshot = todo_store.get_todo(row["id"])
+    todo_store.delete_todo(row["id"])
+    assert todo_store.get_todo(row["id"]) is None
+
+    back = todo_store.add_todo({"id": snapshot["id"], "title": snapshot["title"],
+                                "date": snapshot["date"], "time": snapshot["time"],
+                                "repeat": snapshot["repeat"], "until": snapshot["until"],
+                                "done": snapshot["done"]})
+    assert back["id"] == row["id"] and back["done"] is True
+    assert [r["id"] for r in todo_store._load()] == [row["id"]]
+
+    # 想冒用已存在的 id 不被接受：另发一个新号
+    dup = todo_store.add_todo({"id": row["id"], "title": "第二条", "date": "2026-12-25"})
+    assert dup["id"] != row["id"]
+
+
 def test_todo_survives_broken_file(home):
     (home / "todos.json").write_text("{ nope", encoding="utf-8")
     assert todo_store.list_todos() == []

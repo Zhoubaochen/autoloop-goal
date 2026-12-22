@@ -257,7 +257,7 @@
   box-shadow:none;border:1px solid var(--line)}
 
 /* ---- 日历视图 ---- */
-.cal-app{flex:1;min-height:0;display:flex;padding:14px 18px 18px;gap:14px}
+.cal-app{flex:1;min-height:0;display:flex;padding:14px 18px 18px;gap:14px;position:relative}
 .cal-app[hidden]{display:none}
 .cal-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
 .cal-hd{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -332,6 +332,21 @@
 .cal-add .row button{flex:1;border:1px solid var(--blue,#3370FF);background:var(--blue,#3370FF);color:#FFF;
   border-radius:6px;font:inherit;font-size:13px;padding:7px 10px;cursor:pointer;white-space:nowrap}
 .cal-add .row button:disabled{opacity:.5;cursor:default}
+.cal-add .row.r2{align-items:center}
+.cal-add select{flex:0 0 88px;border:1px solid var(--line-strong);border-radius:6px;font:inherit;font-size:12.5px;
+  padding:7px 8px;color:var(--ink);background:var(--surface);outline:none;cursor:pointer}
+.cal-add select:focus{border-color:var(--blue,#3370FF)}
+.cal-add .row input.d{flex:1;min-width:0;font-size:12.5px;color:var(--ink)}
+.cal-add-hint{font-size:11.5px;color:var(--faint);line-height:1.6}
+.cal-toast{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:center;
+  gap:10px;background:#1F2329;color:#FFF;border-radius:8px;padding:9px 12px 9px 14px;font-size:13px;
+  box-shadow:0 6px 20px rgba(0,0,0,.18);z-index:30;max-width:min(520px,88%)}
+.cal-toast[hidden]{display:none}
+.cal-toast button{border:0;background:none;color:#8FB4FF;font:inherit;font-size:13px;cursor:pointer;
+  padding:2px 4px;border-radius:4px}
+.cal-toast button:hover{background:rgba(255,255,255,.12)}
+.cal-row .rp{flex:0 0 auto;font-size:11px;color:#3E6B33;background:#EEF5EC;border-radius:3px;padding:1px 4px}
+.ci .rp{flex:0 0 auto;font-size:10px;line-height:1;color:#3E6B33;opacity:.85;margin-right:2px}
 .cal-err{font-size:12.5px;color:#B3231C;line-height:1.7;padding:2px 0}
 
 @media (max-width:1100px){
@@ -464,7 +479,17 @@
           <input class="t" id="calAddTime" autocomplete="off" placeholder="09:30">
           <button type="submit" id="calAddBtn">{{ 'Add' if ui_lang == 'en' else '加进去' }}</button>
         </div>
+        <div class="row r2">
+          <select id="calAddRepeat" title="{{ 'How often it repeats' if ui_lang == 'en' else '多久重复一次' }}"></select>
+          <input class="t d" id="calAddUntil" type="date"
+                 title="{{ 'Repeat until (optional)' if ui_lang == 'en' else '重复到哪天为止（可空）' }}">
+        </div>
+        <div class="cal-add-hint" id="calAddHint">{{ 'Start = the selected day. Leave the end date empty for no end.' if ui_lang == 'en' else '开始＝选中的那一天；结束日期留空就一直重复' }}</div>
       </form>
+      <div class="cal-toast" id="calToast" hidden>
+        <span id="calToastMsg"></span>
+        <button type="button" id="calToastUndo">{{ 'Undo' if ui_lang == 'en' else '撤销' }}</button>
+      </div>
     </aside>
   </div>
 </div>
@@ -1953,8 +1978,18 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     failNext: EN ? 'Check that the service is running, then retry' : '先确认服务在跑，再点重试',
     retry: EN ? 'Retry' : '重试',
     del: EN ? 'Delete' : '删除',
-    added: EN ? 'To-do added' : '已加进去'
+    added: EN ? 'To-do added' : '已加进去',
+    repeats: [['none', EN ? 'Once' : '仅一次'], ['daily', EN ? 'Every day' : '每天'],
+              ['weekly', EN ? 'Every week' : '每周'], ['biweekly', EN ? 'Every 2 weeks' : '每两周'],
+              ['monthly', EN ? 'Every month' : '每月'], ['yearly', EN ? 'Every year' : '每年']],
+    deleted: function(t){ return (EN ? 'Deleted “' : '已删除「') + t + (EN ? '”' : '」'); },
+    undo: EN ? 'Undo' : '撤销',
+    restored: EN ? 'Restored' : '已恢复',
+    delFail: EN ? 'Delete failed' : '删除失败',
+    undoFail: EN ? 'Could not restore' : '恢复失败'
   };
+  var REPEAT_LABEL = {};
+  for (var ri = 0; ri < T.repeats.length; ri++) REPEAT_LABEL[T.repeats[ri][0]] = T.repeats[ri][1];
   var tabsEl = document.getElementById('chTabs');
   var chatEl = document.querySelector('.ch-app');
   var calEl = document.getElementById('calApp');
@@ -1968,6 +2003,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var formEl = document.getElementById('calAddForm');
   var titleInput = document.getElementById('calAddTitle');
   var timeInput = document.getElementById('calAddTime');
+  var repeatInput = document.getElementById('calAddRepeat');
+  var untilInput = document.getElementById('calAddUntil');
+  var toastEl = document.getElementById('calToast');
+  var toastMsgEl = document.getElementById('calToastMsg');
+  var toastUndoEl = document.getElementById('calToastUndo');
+  repeatInput.innerHTML = T.repeats.map(function(p){
+    return '<option value="' + p[0] + '">' + escQ(p[1]) + '</option>';
+  }).join('');
 
   function escQ(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function pad(n){ return (n < 10 ? '0' : '') + n; }
@@ -2049,11 +2092,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var movable = it.kind === 'todo' || it.kind === 'ticket';
     var hint = it.title + (it.meta ? ' · ' + it.meta : '');
     if (movable) hint += EN ? '\nDrag to another day' : (it.kind === 'ticket' ? '\n拖到某天＝排计划日（Alt+拖＝清掉计划日）' : '\n拖到某天＝改期');
+    if (it.repeat && it.repeat !== 'none') hint += '\n' + (EN ? 'Repeats: ' : '重复：') + (it.repeatLabel || '') +
+      (EN ? '\nDragging moves the whole series start' : '\n拖到别的日子＝整个系列从那天起算');
     return '<div class="' + cls + '" data-id="' + escQ(it.id) + '" data-kind="' + it.kind + '"' +
            (it.pid ? ' data-pid="' + escQ(it.pid) + '"' : '') +
            (movable ? ' data-movable="1"' : '') +
            ' title="' + escQ(hint) + '">' +
            (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
+           (it.repeat && it.repeat !== 'none' ? '<span class="rp" aria-hidden="true">↻</span>' : '') +
            (it.kind === 'ticket' && it.planned ? '<span class="pin" aria-hidden="true"></span>' : '') +
            '<span class="tx">' + escQ(it.title) + '</span></div>';
   }
@@ -2105,9 +2151,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }
     dayListEl.innerHTML = rows.map(function(it){
       if (it.kind === 'todo') {
+        var rp = (it.repeat && it.repeat !== 'none') ? '<span class="rp" title="' + escQ(it.repeatLabel || '') +
+                 (it.until ? ' · ' + escQ(EN ? 'until ' : '到 ') + escQ(it.until) : '') + '">' +
+                 escQ(it.repeatLabel || '') + '</span>' : '';
         return '<div class="cal-row' + (it.status === 'done' ? ' done' : '') + '" data-id="' + escQ(it.id) + '" data-kind="todo">' +
                '<span class="ck' + (it.status === 'done' ? ' on' : '') + '" data-act="done" title="' + escQ(EN ? 'Mark done' : '标记完成') + '"></span>' +
                '<span class="tx" data-act="edit">' + escQ(it.title) + '</span>' +
+               rp +
                (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
                '<button type="button" class="del" data-act="del" title="' + escQ(T.del) + '">×</button>' +
                '</div>';
@@ -2139,15 +2189,38 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var title = (titleInput.value || '').trim();
     if (!title) { titleInput.focus(); return; }
     var time = (timeInput.value || '').trim();
-    api('POST', '/factory/api/todos', {title: title, date: S.sel, time: time})
+    var body = {title: title, date: S.sel, time: time,
+                repeat: repeatInput.value || 'none', until: (untilInput.value || '')};
+    api('POST', '/factory/api/todos', body)
       .then(function(){
         titleInput.value = ''; timeInput.value = '';
+        repeatInput.value = 'none'; untilInput.value = '';
         // 新加的待办可能落在别的月份：把视图对到那天
         S.ym = startOfMonth(parseISO(S.sel));
         return reload();
       })
       .catch(function(e){ alert((EN ? 'Could not add: ' : '没加进去：') + e.message); });
   }
+
+  /* ---- 删除撤销条：删掉后先不说“已删除”就完事，给 8 秒反悔机会 ---- */
+  var S_undo = null, S_undoTimer = 0;
+  function hideToast(){ toastEl.hidden = true; if (S_undoTimer) { clearTimeout(S_undoTimer); S_undoTimer = 0; } }
+  function showUndo(row){
+    S_undo = {id: row.id, title: row.title, date: row.baseDate || row.date, time: row.time || '',
+              note: row.note || '', repeat: row.repeat || 'none', until: row.until || '',
+              done: row.status === 'done'};
+    toastMsgEl.textContent = T.deleted(row.title);
+    toastEl.hidden = false;
+    if (S_undoTimer) clearTimeout(S_undoTimer);
+    S_undoTimer = setTimeout(function(){ hideToast(); S_undo = null; }, 8000);
+  }
+  toastUndoEl.addEventListener('click', function(){
+    if (!S_undo) return;
+    var payload = S_undo;
+    api('POST', '/factory/api/todos', payload)
+      .then(function(){ S_undo = null; hideToast(); return reload(); })
+      .catch(function(e){ toastMsgEl.textContent = T.undoFail + '：' + e.message; });
+  });
 
   /* ---- 事件 ---- */
   tabsEl.addEventListener('click', function(e){
@@ -2264,8 +2337,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       return;
     }
     if (act.act === 'del') {
+      // 先记下整条，删完给撤销条；8 秒内点撤销就按原字段补回去
+      var hit = null;
+      for (var i = 0; i < S.items.length; i++) {
+        if (S.items[i].kind === 'todo' && S.items[i].id === id) hit = S.items[i];
+      }
       api('DELETE', '/factory/api/todos/' + encodeURIComponent(id))
-        .then(reload).catch(function(err){ alert(err.message); });
+        .then(function(){ if (hit) showUndo(hit); return reload(); })
+        .catch(function(err){ alert(T.delFail + '：' + err.message); });
       return;
     }
     if (act.act === 'edit') {
