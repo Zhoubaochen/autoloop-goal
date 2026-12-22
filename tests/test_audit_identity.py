@@ -207,12 +207,11 @@ class AuditAndMeBase(unittest.TestCase):
 
 
 class AuditMiddlewareTest(AuditAndMeBase):
-    def test_page_visit_is_recorded_with_ip(self):
+    def test_plain_page_view_is_not_recorded(self):
+        """翻页面不记：一天几百条访问只会把真正要看的那几条淹掉。"""
         self.client.get("/")
-        log = self.app.extensions["al_audit"]
-        rows = log.query(kind="visit")
-        assert rows and rows[0]["ip"], "打开页面要记 IP"
-        assert rows[0]["action"] == "打开页面"
+        self.client.get("/admin")
+        assert self.app.extensions["al_audit"].query() == []
 
     def test_change_is_recorded(self):
         self.client.post("/factory/api/me", json={"alias": "小周"})
@@ -234,11 +233,11 @@ class AuditMiddlewareTest(AuditAndMeBase):
         assert "#audit" in (resp.headers.get("Location") or "")
 
     def test_audit_api_returns_rows_and_stats(self):
-        self.client.get("/")
+        self.client.post("/factory/api/chats", json={})
         d = self.client.get("/api/admin/audit").get_json()
         assert d["ok"] is True
         assert d["today"]["n"] >= 1
-        assert any("打开页面" in (r["action"] or "") for r in d["rows"]), d["rows"][:2]
+        assert any(r["action"] for r in d["rows"]), d["rows"][:2]
         assert d["ips"]
         only_change = self.client.get("/api/admin/audit?kind=change").get_json()
         assert all(r["kind"] == "change" for r in only_change["rows"])

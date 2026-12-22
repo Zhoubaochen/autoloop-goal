@@ -793,12 +793,15 @@ def create_app(source) -> Flask:
         method = request.method.upper()
         status = int(getattr(resp, "status_code", 200) or 200)
         change = method not in ("GET", "HEAD", "OPTIONS")
-        visit = method in ("GET", "HEAD") and str(getattr(resp, "mimetype", "") or "") == "text/html"
         denied = status in (401, 403)
-        if not (change or visit or denied):
+        # 只看「有人动了东西」：翻页面这种纯读不记，否则一天几百条，真正要看的那几条被淹掉
+        if not (change or denied):
             return resp
-        kind = "denied" if denied else ("change" if change else "visit")
+        kind = "denied" if denied else "change"
         action, target = audit.describe(method, path)
+        if denied and method in ("GET", "HEAD"):
+            # 纯读本来不记，被拦下来的访问还是要留：那是真有人摸门
+            action = "访问被拦下"
         t0 = float(request.environ.get("_al_t0") or 0)
         ms = int((time.time() - t0) * 1000) if t0 else 0
         audit_log.record(ip=str(request.remote_addr or "-"), actor=_audit_who(),

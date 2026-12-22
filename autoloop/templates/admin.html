@@ -84,7 +84,7 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
 .linkbtn{border:0;background:none;padding:0;font-size:11.5px;color:#2563eb;cursor:pointer;white-space:nowrap}
 .linkbtn:hover{text-decoration:underline}
 /* 审计日志：跟其它 tab 用同一套卡片和表格，不另起一套视觉 */
-.audit-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.audit-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
 @media(max-width:760px){.audit-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .audit-stats>div{background:#f8fafc;border:1px solid #eef2f7;border-radius:8px;padding:10px 12px}
 .audit-stats .k{font-size:11.5px;color:#94a3b8}
@@ -93,6 +93,7 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
 .audit-form input,.audit-form select{padding:6px 9px;border:1px solid #dbe3ec;border-radius:7px;font:inherit;
   font-size:13px;background:#fff;box-sizing:border-box}
 .audit-form input[type=search]{flex:1 1 220px;min-width:160px}
+#audHint{margin-left:auto;font-size:12px;color:#94a3b8;white-space:nowrap}
 #auditIps{margin-bottom:4px}
 #auditIps .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569}
 #auditIps li{cursor:pointer}
@@ -442,9 +443,8 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
   <section class="admin-sec asec" data-asec="audit">
     <h2>{{ 'Audit log' if ui_lang == 'en' else '审计日志' }} <span>{{ 'Who came in, who changed what' if ui_lang == 'en' else '谁来过、谁动了什么' }}</span></h2>
     <div class="audit-stats">
-      <div><div class="k">{{ 'Entries today' if ui_lang == 'en' else '今天记了多少条' }}</div><div class="v" id="audN">—</div></div>
+      <div><div class="k">{{ 'Changes recorded today' if ui_lang == 'en' else '今天记了多少条' }}</div><div class="v" id="audN">—</div></div>
       <div><div class="k">{{ 'Source IPs' if ui_lang == 'en' else '几个来源 IP' }}</div><div class="v" id="audIps">—</div></div>
-      <div><div class="k">{{ 'Changes' if ui_lang == 'en' else '增删改操作' }}</div><div class="v" id="audChg">—</div></div>
       <div><div class="k">{{ 'Denied' if ui_lang == 'en' else '被拒绝的请求' }}</div><div class="v" id="audDeny">—</div></div>
     </div>
     <ul class="admin-list" id="auditIps"><li class="empty">{{ 'Loading…' if ui_lang == 'en' else '正在读取…' }}</li></ul>
@@ -452,10 +452,9 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
       <input type="search" id="audQ" placeholder="{{ 'Search action, path, person' if ui_lang == 'en' else '搜动作、路径、操作人' }}" autocomplete="off">
       <input type="text" id="audIp" placeholder="IP" style="width:140px" autocomplete="off">
       <select id="audKind">
-        <option value="">{{ 'All kinds' if ui_lang == 'en' else '全部类型' }}</option>
         <option value="change">{{ 'Changes only' if ui_lang == 'en' else '只看增删改' }}</option>
-        <option value="visit">{{ 'Visits only' if ui_lang == 'en' else '只看访问' }}</option>
         <option value="denied">{{ 'Denied only' if ui_lang == 'en' else '只看被拒绝' }}</option>
+        <option value="">{{ 'Everything (incl. older page views)' if ui_lang == 'en' else '全部（含早期页面访问记录）' }}</option>
       </select>
       <button class="btn primary" id="audGo">{{ 'Filter' if ui_lang == 'en' else '筛选' }}</button>
       <button class="btn" id="audReset">{{ 'Reset' if ui_lang == 'en' else '重置' }}</button>
@@ -475,7 +474,7 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
         <tbody id="auditRows"><tr><td colspan="8" class="muted">{{ 'Loading…' if ui_lang == 'en' else '正在读取…' }}</td></tr></tbody>
       </table>
     </div>
-    <p class="admin-hint">{{ 'Read-only and kept for the last 50,000 entries. Request bodies are never recorded, so passwords and tokens cannot leak here. Static assets and @-mention lookups are skipped.' if ui_lang == 'en' else '只读，只留最近 5 万条；不记请求体，口令和令牌不会落在这里。静态资源和 @ 引用解析不记，免得把有用的淹掉。' }}</p>
+    <p class="admin-hint">{{ 'Only writes are recorded: opening pages is not. Request bodies are never recorded, so passwords and tokens cannot leak here. Kept for the last 50,000 entries.' if ui_lang == 'en' else '只记增删改，翻页面不记——一天几百条访问只会把真正要看的那几条淹掉。不记请求体，口令和令牌不会落在这里；只留最近 5 万条。' }}</p>
   </section>
 </main>
 </div>
@@ -1561,7 +1560,7 @@ const AUD_CLS = { change: 'badge ok', visit: 'badge', denied: 'badge err' };
 async function loadAudit() {
   const q = ($('audQ') && $('audQ').value.trim()) || '';
   const ip = ($('audIp') && $('audIp').value.trim()) || '';
-  const kind = ($('audKind') && $('audKind').value) || '';
+  const kind = ($('audKind') && $('audKind').value) || 'change';
   if ($('audHint')) $('audHint').textContent = T('读取中…', 'Loading…');
   let d;
   try {
@@ -1574,7 +1573,6 @@ async function loadAudit() {
   const t = d.today || {};
   $('audN').textContent = t.n || 0;
   $('audIps').textContent = t.ips || 0;
-  $('audChg').textContent = t.changes || 0;
   $('audDeny').textContent = t.denied || 0;
 
   const ips = d.ips || [];
@@ -1604,7 +1602,7 @@ async function loadAudit() {
 
 $('audGo').addEventListener('click', loadAudit);
 $('audReset').addEventListener('click', () => {
-  $('audQ').value = ''; $('audIp').value = ''; $('audKind').value = ''; loadAudit();
+  $('audQ').value = ''; $('audIp').value = ''; $('audKind').value = 'change'; loadAudit();
 });
 $('audQ').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') loadAudit(); });
 $('audIp').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') loadAudit(); });
