@@ -40,6 +40,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -56,7 +57,9 @@ except ImportError as e:  # pragma: no cover - 由调用方降级
     raise ImportError("需要 flask：pip install flask") from e
 
 from . import __version__
+from . import audit
 from . import authkey
+from . import identity as identity_store
 from . import i18n
 from . import ui_i18n
 from . import watch
@@ -743,6 +746,68 @@ def create_app(source) -> Flask:
     app.extensions["al_guard"] = guard
     app.extensions["al_sessions"] = sessions
     app.extensions["al_source"] = source
+    # 审计：谁从哪个 IP、动了什么东西。出事时这是唯一能回查的东西，所以写盘、不留内存
+    audit_log = audit.AuditLog(home_dir() / "audit.sqlite3")
+    app.extensions["al_audit"] = audit_log
+    # 按 IP 起的昵称：审计和会话共用一份，别开两个库各写各的
+    identities = identity_store.IdentityStore(home_dir() / "chat-identities.sqlite3")
+    app.extensions["al_identities"] = identities
+
+    @app.before_request
+    def _audit_stamp():
+        request.environ["_al_t0"] = time.time()
+
+    def _audit_who() -> str:
+        """谁在动：令牌持有人 > 会话持有人 > 这个 IP 自己起过的名字 > 本机。
+
+        只用于记账，不参与鉴权——换个 IP 不会多出权限。
+        """
+        try:
+            by = str((_requester() or {}).get("by") or "")
+        except Exception:  # noqa: BLE001 - 记账不能把请求搞挂
+            by = ""
+        if by and by not in ("页面操作", "未登录"):
+            return by
+        ip = str(request.remote_addr or "")
+        try:
+            rec = identities.get(ip)
+            if not rec.get("isDefault") and rec.get("label"):
+                return str(rec["label"])
+        except Exception:  # noqa: BLE001
+            pass
+        if by:
+            return by
+        return "本机" if ip in ("127.0.0.1", "::1", "") else "未登录"
+
+    def _audit_request(resp):
+        path = request.path or ""
+        # 静态资源、图标、长连接心跳都不算「有人动了东西」，记下来只会把有用的信息淹掉
+        if (path.startswith("/static/") or path == "/favicon.ico"
+                or path.startswith("/api/watch/events")
+                # 打 @ 时每敲一下都会解析引用，纯查不改；记下来一天几百条，没信息量
+                or path.startswith(("/factory/api/chat-mentions",
+                                    "/api/chat-mentions"))):
+            return resp
+        method = request.method.upper()
+        status = int(getattr(resp, "status_code", 200) or 200)
+        change = method not in ("GET", "HEAD", "OPTIONS")
+        visit = method in ("GET", "HEAD") and str(getattr(resp, "mimetype", "") or "") == "text/html"
+        denied = status in (401, 403)
+        if not (change or visit or denied):
+            return resp
+        kind = "denied" if denied else ("change" if change else "visit")
+        action, target = audit.describe(method, path)
+        t0 = float(request.environ.get("_al_t0") or 0)
+        ms = int((time.time() - t0) * 1000) if t0 else 0
+        audit_log.record(ip=str(request.remote_addr or "-"), actor=_audit_who(),
+                         role=str(request.environ.get("al_role") or ""),
+                         method=method, path=path, action=action, target=target,
+                         status=status, ms=ms,
+                         ua=str(request.headers.get("User-Agent") or "")[:200],
+                         kind=kind)
+        return resp
+
+    app.after_request(_audit_request)
 
     def _client_key() -> str:
         # 本机/反代场景几乎都是 127.0.0.1；不信任 X-Forwarded-For（伪造了就绕过限速）
@@ -1153,6 +1218,21 @@ def create_app(source) -> Flask:
     def admin_page():
         resp = make_response(render_template("admin.html", current_role=_role(),
                                version=__version__, ui_lang=i18n.get_language()))
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        resp.headers["Pragma"] = "no-cache"
+        return resp
+
+    @app.get("/audit")
+    def audit_page():
+        """谁来过、谁动了什么。页面只读，没有清理按钮——审计日志不该被人顺手删掉。"""
+        ip = str(request.args.get("ip") or "").strip()
+        kind = str(request.args.get("kind") or "").strip()
+        q = str(request.args.get("q") or "").strip()
+        rows = audit_log.query(limit=300, ip=ip, q=q, kind=kind)
+        resp = make_response(render_template(
+            "audit.html", current_role=_role(), version=__version__,
+            ui_lang=i18n.get_language(), rows=rows, today=audit_log.today(),
+            ips=audit_log.ips(30), f_ip=ip, f_kind=kind, f_q=q))
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         resp.headers["Pragma"] = "no-cache"
         return resp

@@ -22,10 +22,12 @@ from autoloop.log import info as log_info
 from autoloop.security import role_allows
 
 from . import calendar_view, msg_en
+from . import live
 from . import todos as todo_store
 from . import todo_sources as todo_src
 from .chats import ChatStore
 from .service import FactoryError, FactoryService, _TL
+from ..identity import IdentityStore
 
 bp = Blueprint("factory", __name__, url_prefix="/factory")
 # 分享页不挂 /factory 前缀：链接要短、要好念，/s/<slug> 就够了。
@@ -93,6 +95,35 @@ def _actor() -> str:
     if not raw:
         raw = request.args.get("actor")
     return str(raw or "local").strip()[:64] or "local"
+
+
+def _ip() -> str:
+    return str(request.remote_addr or "").strip()
+
+
+def _identities() -> IdentityStore:
+    key = "factory_identities"
+    if key not in current_app.extensions:
+        # 审计那边也会按 IP 认人，共用同一个实例，别开两个库各写各的
+        shared = current_app.extensions.get("al_identities")
+        current_app.extensions[key] = shared or IdentityStore(
+            home_dir() / "chat-identities.sqlite3")
+    return current_app.extensions[key]
+
+
+def _who() -> dict:
+    """当前这个请求说话的是谁：IP 兜底，允许起个昵称、加条备注。
+
+    命名按 IP 不按账号，因为很多人共用一条邀请链接；权限另行判定，昵称只影响显示。
+    """
+    ip = _ip()
+    try:
+        rec = _identities().get(ip)
+    except Exception:                     # 身份库坏了也不能让会话打不开
+        rec = {"ip": ip, "alias": "", "note": "", "label": ip or "未知来源",
+               "isDefault": True}
+    rec["ip"] = ip
+    return rec
 
 
 def _deny():
@@ -760,7 +791,47 @@ def api_chat_get(cid: str):
     chat = chats.get(cid)
     if not chat:
         return _error(FactoryError("chat_unknown", "没有这段会话", "可能是换了机器或已被删掉", 404))
-    return jsonify(_tr_payload({"ok": True, "chat": chat, "messages": chats.messages(cid)}))
+    return jsonify(_tr_payload({"ok": True, "chat": chat, "messages": chats.messages(cid),
+                                "live": live.get(cid), "me": _who()}))
+
+
+@bp.get("/api/chats/<cid>/sync")
+def api_chat_sync(cid: str):
+    """增量同步：别人说的话、正在跑的那一轮进度。
+
+    多人挤在同一段会话里时，页面靠它补齐自己没看到的部分；切走再回来也靠它
+    把后台还在生成的回答接上——所以 live 里带的是已经生成的那段正文。
+    """
+    chats = _chats()
+    if not chats.exists(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
+    try:
+        after = int(request.args.get("after") or 0)
+    except (TypeError, ValueError):
+        after = 0
+    rows = chats.messages(cid, after=after) if after > 0 else []
+    return jsonify(_tr_payload({"ok": True, "messages": rows,
+                                "last": chats.last_id(cid),
+                                "live": live.get(cid)}))
+
+
+@bp.get("/api/me")
+def api_me():
+    """我是谁：默认拿 IP 当昵称，允许自己起名和写备注（只影响显示）。"""
+    return jsonify(_tr_payload({"ok": True, "me": _who()}))
+
+
+@bp.post("/api/me")
+@bp.put("/api/me")
+def api_me_save():
+    payload = request.get_json(silent=True) or {}
+    try:
+        rec = _identities().set(_ip(), alias=payload.get("alias"),
+                                note=payload.get("note"))
+    except ValueError as exc:
+        return _error(FactoryError("no_ip", str(exc), "在浏览器里改名即可", 400))
+    rec["ip"] = _ip()
+    return jsonify(_tr_payload({"ok": True, "me": rec}))
 
 
 @bp.patch("/api/chats/<cid>")
@@ -900,6 +971,9 @@ def api_assistant_stream():
             return _error(FactoryError("image_save_failed", f"图片存不下去了：{exc}",
                                        "看一下数据目录是不是写满了、或者没有写权限", 500))
     shot_meta = ([{"name": s["name"], "url": s["url"]} for s in shots] or None)
+    # 说话的是谁：昵称存进消息里，别人在同一段会话里才分得清谁说的
+    me = _who()
+    by_name = str(me.get("label") or "")
     # echo=False：这句已经在这段会话里了（编辑后重发、重新生成），别再存一遍
     echo = payload.get("echo", True) is not False
     usermid = 0
@@ -908,7 +982,7 @@ def api_assistant_stream():
         body_text = text or ((f"（发了 {len(shots)} 张图，没写字）" if not _en()
                               else f"(sent {len(shots)} image(s), no text)") if shots else "")
         meta = chats.dumps_meta({"images": shot_meta}) if shot_meta else ""
-        usermid = chats.append(cid, "user", body_text, meta).get("id") or 0
+        usermid = chats.append(cid, "user", body_text, meta, by=by_name).get("id") or 0
 
     actor = _actor()
     env_rules = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") in {"1", "true", "yes"}
@@ -933,10 +1007,14 @@ def api_assistant_stream():
     def emit(kind: str, data: dict) -> None:
         item = {"type": kind}
         item.update(data or {})
+        if kind == "stage":
+            # 进度也要落到内存里：人切走再回来，得能看见「还在读工单」而不是一片空白
+            live.stage(cid, str((data or {}).get("text") or ""))
         q.put(item)
 
     def drop_turn() -> None:
         _TL.cancel = None
+        live.finish(cid)
         if turn:
             with _CHAT_LOCK:
                 _CHAT_CANCEL.pop(turn, None)
@@ -1012,7 +1090,9 @@ def api_assistant_stream():
         saved = chats.append(cid, "bot", reply, saved_meta, dur=dur)
         # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
         for i in range(0, len(reply), _CHUNK):
-            q.put({"type": "delta", "text": reply[i:i + _CHUNK]})
+            piece = reply[i:i + _CHUNK]
+            live.append(cid, piece)          # 进内存：页面回来时先把这段画出来
+            q.put({"type": "delta", "text": piece})
             time.sleep(0.02)
         q.put({"type": "done", "chat": cid, "meta": meta, "mid": saved.get("id"),
                "dur": saved.get("dur"), "ts": saved.get("ts"),
@@ -1023,6 +1103,8 @@ def api_assistant_stream():
         drop_turn()
         q.put(None)
 
+    # 先登记「这一段正在跑」：页面切走再回来，靠这条把后台这一轮接上
+    live.start(cid, turn=turn, by=by_name, ip=_ip(), agent=agent)
     threading.Thread(target=work, daemon=True).start()
 
     def gen():

@@ -49,6 +49,28 @@
 .tt-input{font:inherit;font-size:14.5px;font-weight:600;color:var(--ink);border:1px solid var(--blue);
   border-radius:6px;padding:3px 8px;background:var(--surface);width:min(420px,58vw);outline:none}
 .ch-room-hd .sub{font-size:12px;color:var(--faint);margin-top:2px}
+/* 「我是谁」：多人在同一段会话里说话时，先给自己起个名，别人一看就知道是谁 */
+.me-btn{display:flex;align-items:center;gap:6px;flex:0 0 auto;border:1px solid var(--line-strong);
+  background:var(--surface);color:var(--ink-2);border-radius:999px;padding:4px 11px 4px 8px;
+  font:inherit;font-size:12px;cursor:pointer;max-width:200px;transition:background .1s,border-color .1s}
+.me-btn:hover{background:var(--surface-2);border-color:var(--line-strong)}
+.me-btn .dot{width:6px;height:6px;border-radius:50%;background:#3aa675;flex:0 0 auto}
+.me-btn span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 改名小弹窗：站中间的浅色卡片，跟页面其他卡片一个调子 */
+.me-pop{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:80;width:340px;
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:12px;
+  box-shadow:0 18px 48px rgba(17,17,17,.18);padding:16px 18px 14px;display:flex;
+  flex-direction:column;gap:6px;font-size:13px}
+.me-pop .hd{font-size:14px;font-weight:600;margin-bottom:2px}
+.me-pop .ip{font-family:"Fragment Mono",monospace;font-size:11.5px;color:var(--faint);margin-bottom:6px}
+.me-pop label{font-size:12px;color:var(--faint);margin-top:6px}
+.me-pop input{font:inherit;font-size:13px;padding:7px 10px;border:1px solid var(--line-strong);
+  border-radius:8px;background:var(--surface);color:var(--ink);outline:none}
+.me-pop input:focus{border-color:var(--blue)}
+.me-pop .ft{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.me-pop button{border:1px solid var(--blue);background:var(--blue);color:#fff;border-radius:8px;
+  padding:6px 14px;font:inherit;font-size:13px;cursor:pointer}
+.me-pop button.ghost{border-color:var(--line-strong);background:var(--surface);color:var(--ink-2)}
 .ch-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .ch-scroll{flex:1;min-height:0;overflow:auto;scroll-behavior:smooth}
 /* 左侧锚点：每条「我说的话」一根短横线，当前视口那条加长变深，点一下就跳过去 */
@@ -116,6 +138,10 @@
 /* 时间戳和耗时：看历史时一眼知道这句是什么时候问的、Agent 想了多久 */
 .m .stamp{font-size:12px;color:var(--faint);line-height:1.6}
 .m.me .stamp{text-align:right}
+/* 多人共用一段会话时，说话的人得看得见；单人用的时候自己不用标，省地方 */
+.m .who{font-size:11.5px;color:var(--faint);margin-bottom:3px;padding:0 2px;max-width:60%;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m.me .who{align-self:flex-end;text-align:right}
 /* 每条消息的操作：一排灰色小图标，hover 才露出来。**浮在消息下方的缝里，不占布局**——
    以前用 height:auto 撑开，鼠标一划过整列消息往下跳，来回抖 */
 .m .acts{position:absolute;top:100%;left:12px;z-index:6;display:flex;gap:2px;
@@ -463,6 +489,10 @@
           </div>
           <div class="sub" id="roomSub">{{ 'One sentence, one action. Everything you say here is saved.' if ui_lang == 'en' else '一句话一次操作，说过的都存着。' }}</div>
         </div>
+        <button class="me-btn" id="meBtn" type="button"
+          title="{{ 'How others in this chat see you' if ui_lang == 'en' else '同一段会话里别人看到你的名字' }}">
+          <span class="dot"></span><span id="meName">{{ 'Me' if ui_lang == 'en' else '我是…' }}</span>
+        </button>
       </header>
 
       <div class="ch-scroll-wrap">
@@ -1021,6 +1051,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     else el.querySelector('.body').textContent = text == null ? '' : String(text);
     if (line) el.querySelector('.meta').textContent = line;
     if (pm.images && pm.images.length) attachPics(el, pm.images);
+    // 多人挤在同一段会话里：谁说的要看得见。没存昵称的老消息就不挂，别凭空造名字
+    if (role !== 'bot' && m && m.by) {
+      var who = document.createElement('div');
+      who.className = 'who';
+      who.textContent = String(m.by);
+      el.insertBefore(who, el.firstChild);
+    }
     appendStamp(el, m || {});
     attachActs(el, m || {});
     renderRefCards(el, text, pm.refs);
@@ -1349,26 +1386,150 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       : (EN ? 'One sentence, one action. Everything you say here is saved.'
             : '一句话一次操作，说过的都存着。');
   }
+  // ---------- 我是谁：同一段会话里，别人看到的这个名字 ----------
+  // 名字按 IP 落在服务端（换个人打开就是另一个名字），只影响显示，不涉及权限。
+  var meBtn = document.getElementById('meBtn');
+  var meNameEl = document.getElementById('meName');
+  function paintMe(me){
+    if (!me) return;
+    S.me = me;
+    if (meNameEl) meNameEl.textContent = me.label || me.ip || (EN ? 'Me' : '我是…');
+    if (meBtn) meBtn.title = (me.note ? me.note + '\n' : '')
+      + (EN ? 'You appear as “' + (me.label || '') + '” (IP ' + me.ip + ')'
+            : '在别人眼里你是「' + (me.label || '') + '」，来自 ' + me.ip);
+  }
+  function loadMe(){
+    return fetch('/factory/api/me').then(function(r){ return r.json(); }).then(function(d){
+      if (d && d.ok) paintMe(d.me);
+    }).catch(function(){});
+  }
+  function editMe(){
+    if (document.querySelector('.me-pop')) return;
+    var me = S.me || {};
+    var pop = document.createElement('div');
+    pop.className = 'me-pop';
+    pop.innerHTML = '<div class="hd">' + (EN ? 'How others see you' : '别人眼里你是谁') + '</div>'
+      + '<div class="ip">' + (EN ? 'From ' : '来自 ') + (me.ip || '-') + '</div>'
+      + '<label>' + (EN ? 'Display name' : '显示名') + '</label>'
+      + '<input class="a" maxlength="24" placeholder="' + (EN ? 'e.g. Alex' : '比如：小周') + '">'
+      + '<label>' + (EN ? 'Note for yourself' : '备注（给自己认人用）') + '</label>'
+      + '<input class="n" maxlength="120" placeholder="' + (EN ? 'e.g. 3rd floor, QA' : '比如：三楼测试组') + '">'
+      + '<div class="ft"><button type="button" class="ghost" data-x="0">'
+      + (EN ? 'Cancel' : '取消') + '</button><button type="button" data-x="1">'
+      + (EN ? 'Save' : '保存') + '</button></div>';
+    document.body.appendChild(pop);
+    var a = pop.querySelector('.a'), n = pop.querySelector('.n');
+    a.value = me.alias || '';
+    n.value = me.note || '';
+    a.focus();
+    a.select();
+    function close(){ if (pop.parentNode) pop.parentNode.removeChild(pop); }
+    function save(){
+      fetch('/factory/api/me', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({alias: a.value.trim(), note: n.value.trim()})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        close();
+        if (d && d.ok) paintMe(d.me);
+      }).catch(close);
+    }
+    pop.querySelector('[data-x="0"]').onclick = close;
+    pop.querySelector('[data-x="1"]').onclick = save;
+    pop.onkeydown = function(e){
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'Enter') { e.preventDefault(); save(); }
+    };
+    pop.onclick = function(e){ if (e.target === pop) close(); };
+  }
+  if (meBtn) meBtn.onclick = editMe;
+  loadMe();
+
+  // ---------- 增量同步：别人说的话 + 后台还在跑的那一轮 ----------
+  // 页面切走再回来时，流早就断了；这里靠轮询把「别人发的」和「后台正在生成的」
+  // 补回来，所以刷新/切页都不会再丢回答。
+  var syncTimer = null;
+  var liveNode = null;
+  function stopLive(){
+    if (liveNode && liveNode.parentNode) liveNode.parentNode.removeChild(liveNode);
+    liveNode = null;
+  }
+  function showLive(lv){
+    if (!lv || lv.status === 'done' || !(lv.text || lv.stage)) { return; }
+    if (S.busy) return;                       // 自己这一轮正流着，别插一条重复的
+    if (!liveNode) {
+      liveNode = botNode();
+      liveNode.classList.add('live');
+    }
+    var st = liveNode.querySelector('.stage');
+    var tx = liveNode.querySelector('.stage .txt');
+    if (tx) tx.textContent = lv.stage || (EN ? 'Working…' : '正在处理…');
+    if (st && lv.text) st.classList.add('hide');
+    var body = liveNode.querySelector('.body');
+    if (body && lv.text) { body.classList.remove('md'); body.textContent = lv.text; }
+    down(false);
+  }
+  function appendNew(msgs){
+    (msgs || []).forEach(function(m){
+      var el = m.role === 'user'
+        ? push('me', m.content, m.meta || '', false, m)
+        : push('bot', m.content, m.meta || '', false, m);
+      if (el && m.id) el.dataset.id = String(m.id);
+    });
+  }
+  function syncTick(){
+    if (!S.chat || document.hidden) return;
+    if (S.busy) return;                       // 自己正在跑：流里有，别重复插
+    var cid = S.chat;
+    fetch('/factory/api/chats/' + encodeURIComponent(cid) + '/sync?after=' + (S.lastId || 0))
+      .then(function(r){ return r.json(); }).then(function(d){
+        if (!d || !d.ok || cid !== S.chat) return;
+        var rows = d.messages || [];
+        if (rows.length) {
+          stopLive();                         // 落库了就以数据库的为准
+          appendNew(rows);
+        }
+        if (d.last && d.last > (S.lastId || 0)) S.lastId = d.last;
+        if (d.live) showLive(d.live); else stopLive();
+      }).catch(function(){});
+  }
+  function startSync(){
+    if (syncTimer) return;
+    syncTimer = setInterval(syncTick, 3000);
+  }
+  document.addEventListener('visibilitychange', function(){
+    if (!document.hidden) syncTick();         // 切回来立刻补一次，不用等 3 秒
+  });
+
   function openChat(id){
+    stopLive();
     fetch('/factory/api/chats/' + encodeURIComponent(id)).then(function(r){ return r.json(); }).then(function(d){
       if (!d.ok) return;
       S.chat = d.chat.id;
       try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
       thread.innerHTML = '';
+      var lastId = 0;
       (d.messages || []).forEach(function(m){
-        if (m.role === 'user') push('me', m.content, m.meta || '', false, m);
-        else push('bot', m.content, m.meta || '', false, m);
+        var el = m.role === 'user'
+          ? push('me', m.content, m.meta || '', false, m)
+          : push('bot', m.content, m.meta || '', false, m);
+        if (el && m.id) el.dataset.id = String(m.id);
+        if (m.id && m.id > lastId) lastId = m.id;
       });
-      if (!(d.messages || []).length) renderEmpty();
+      S.lastId = lastId;
+      if (d.me) paintMe(d.me);
+      if (d.live) showLive(d.live);            // 后台还在跑：先把已经生成的那段接上
+      if (!(d.messages || []).length && !d.live) renderEmpty();
       setHeader(d.chat);
       renderList();
       S.pin = false;
       down();
       input.focus();
+      startSync();
     }).catch(function(){});
   }
   function newChat(){
     S.chat = null;
+    S.lastId = 0;
+    stopLive();
     try { localStorage.removeItem('autoloop.chat'); } catch (e) {}
     renderEmpty();
     setHeader(null);
@@ -2056,6 +2217,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var nw = new Date();
     meObj.ts = nw.getFullYear() + '-' + pad2(nw.getMonth() + 1) + '-' + pad2(nw.getDate())
              + 'T' + pad2(nw.getHours()) + ':' + pad2(nw.getMinutes()) + ':' + pad2(nw.getSeconds());
+    // 自己这条立刻显示自己的名字，不用等服务端绕一圈回来
+    meObj.by = (S.me && S.me.label) || '';
     if (echo) {
       // 本地这一条先用 dataURL 把图显示出来；页面刷新后再从服务端地址读
       var echoMeta = shots.length
@@ -2136,6 +2299,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 S.chat = ev.chat;
                 if (meObj && !meObj.id && ev.mid) {
                   meObj.id = ev.mid;
+                  S.lastId = Math.max(S.lastId || 0, ev.mid);
                   var meEl = thread.querySelectorAll('.m.me');
                   if (meEl.length) meEl[meEl.length - 1].dataset.id = String(ev.mid);
                 }
@@ -2162,6 +2326,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 fill(ev.message || (EN ? 'Stopped.' : '已终止这一轮。'));
                 appendStamp(node, {ts: ev.ts || '', dur: ev.dur});
                 if (caret) caret.remove();
+                if (ev.mid) S.lastId = Math.max(S.lastId || 0, ev.mid);
                 down();
                 loadList();
                 return;
@@ -2180,6 +2345,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 appendStamp(node, {ts: ev.ts || '', dur: ev.dur});
                 renderRefCards(node, got, ev.refs || null);
                 if (caret) caret.remove();
+                if (ev.mid) S.lastId = Math.max(S.lastId || 0, ev.mid);
                 down();
                 loadList();
               }

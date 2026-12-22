@@ -2,11 +2,11 @@
 
 [English](README.en.md) · 简体中文
 
-> 当前版本 **0.22.72** · MIT · 永久免费 · 可离线部署
+> 当前版本 **0.22.73** · MIT · 永久免费 · 可离线部署
 
 [官网](https://zhoubaochen.github.io/agent-autoloop-site/) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
-![Version](https://img.shields.io/badge/version-0.22.72-4F6BFF?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.73-4F6BFF?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -206,7 +206,7 @@ hub 和连接器插件跑在**同一个**解释器里（插件是进程内 impor
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.72"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.73"}
 ```
 
 跑 CLI、装依赖都用这个路径：
@@ -444,6 +444,22 @@ python -m autoloop.watch_cli --url http://192.168.1.3:4200 --token <口令> --ru
 | `GET /api/watch/rules` | 可订阅的任务清单 + 当前在线监听器数 |
 | `GET /api/watch/events?rules=a,b` | SSE 事件流，空 = 全部 |
 | `POST /api/watch/test` | 推一条假拍板，自检通道通不通 |
+
+## 多人共用一套：谁来过、谁说的、走了还在不在
+
+内网分享给几个人一起用之后，会立刻冒出三个问题：出了事查不出是谁动的、同一段会话里分不清谁在说话、切个页面回来回答就没了。这一版都补上了。
+
+**审计日志**（`/audit`）：每次打开页面、每次增删改都记一条，带 IP、操作人、动作、对象、状态码和耗时。被 Guard 挡下来的 401/403 单独标成「被拒绝」——真有人搞破坏，最先在这一列露头。
+
+- 只记「谁在什么时间动了哪个接口」，**不记请求体**，口令和令牌不会进审计表。
+- 静态资源、图标、拍板心跳不记，免得把有用的信息淹掉。
+- 只留最近 5 万条，超了从最老的丢；页面只读，没有「一键清空」。
+
+**会话里的昵称**：默认拿访问 IP 当显示名（本机显示「本机」），点会话右上角可以改成自己的名字、加一条只有自己看的备注。名字只影响显示，**不参与权限判断**——权限还是看角色。
+
+**多人同会话**：页面每 3 秒增量同步一次（切到后台会暂停，切回来立刻补一次），别人说的话会出现在同一段对话里，每条带说话人名字。
+
+**切页面不丢回复**：Agent 跑到一半切走、刷新、换浏览器，回来能接着看到——服务端在内存里记着这一轮跑到哪一步、已经生成了多少字，页面回来先把这段画出来，再轮询到落库为止。只有服务重启会丢（那里本来就没人跑了）。
 
 ## 长期目标
 

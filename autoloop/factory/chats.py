@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS messages (
   content TEXT NOT NULL,
   meta    TEXT,
   ts      TEXT,
-  dur     REAL
+  dur     REAL,
+  by      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_msg_chat ON messages(chat_id, id);
 """
@@ -68,10 +69,15 @@ class ChatStore:
         self._conn.commit()
 
     def _migrate(self) -> None:
-        """老库补列：dur 是后加的「这一轮 Agent 答了多久」，缺了整表就会 INSERT 失败。"""
+        """老库补列：后加的字段缺了整表 INSERT 就会失败。
+
+        dur：这一轮 Agent 答了多久；by：说这句话是谁（IP 昵称，多人同会话时要分清）。
+        """
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(messages)")}
         if "dur" not in cols:
             self._conn.execute("ALTER TABLE messages ADD COLUMN dur REAL")
+        if "by" not in cols:
+            self._conn.execute("ALTER TABLE messages ADD COLUMN by TEXT")
 
     # ---------- 会话 ----------
     def create(self, title: str = "", agent: str = "", actor: str = "local") -> dict:
@@ -124,13 +130,16 @@ class ChatStore:
 
     # ---------- 消息 ----------
     def append(self, cid: str, role: str, content: str, meta: str = "",
-               dur: float | None = None) -> dict:
+               dur: float | None = None, by: str = "") -> dict:
         ts = _now()
         sec = round(float(dur), 2) if dur is not None else None
+        writer = str(by or "")
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO messages (chat_id,role,content,meta,ts,dur) VALUES (?,?,?,?,?,?)",
-                (str(cid or ""), str(role or ""), str(content or ""), str(meta or ""), ts, sec))
+                "INSERT INTO messages (chat_id,role,content,meta,ts,dur,by) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (str(cid or ""), str(role or ""), str(content or ""), str(meta or ""),
+                 ts, sec, writer))
             self._conn.execute("UPDATE chats SET updated=? WHERE id=?", (ts, str(cid or "")))
             # 第一句话当标题：列表里一眼能认出这段聊的是什么事
             if role == "user":
@@ -141,23 +150,38 @@ class ChatStore:
                                        (_title_of(content), str(cid or "")))
             self._conn.commit()
             mid = cur.lastrowid
-        return {"id": mid, "role": role, "content": content, "meta": meta, "ts": ts, "dur": sec}
+        return {"id": mid, "role": role, "content": content, "meta": meta,
+                "ts": ts, "dur": sec, "by": writer}
 
-    def messages(self, cid: str, limit: int = 0) -> list[dict]:
-        sql = "SELECT id,role,content,meta,ts,dur FROM messages WHERE chat_id=? ORDER BY id"
-        args: tuple = (str(cid or ""),)
+    def messages(self, cid: str, limit: int = 0, after: int = 0) -> list[dict]:
+        cols = "id,role,content,meta,ts,dur,by"
+        where = "FROM messages WHERE chat_id=?"
+        args: list = [str(cid or "")]
+        if after:
+            # 增量取：多人同会话时页面靠它补齐别人说的话，不用每次拉全量
+            where += " AND id > ?"
+            args.append(int(after))
         if limit:
-            sql = ("SELECT * FROM (SELECT id,role,content,meta,ts,dur FROM messages "
-                   "WHERE chat_id=? ORDER BY id DESC LIMIT ?) ORDER BY id")
-            args = (str(cid or ""), int(limit))
+            # 取最近 N 条（先按 id 倒序截断，再翻回正序给前端）
+            sql = ("SELECT %s FROM (SELECT %s %s ORDER BY id DESC LIMIT ?) ORDER BY id"
+                   % (cols, cols, where))
+            args.append(int(limit))
+        else:
+            sql = "SELECT %s %s ORDER BY id" % (cols, where)
         with self._lock:
-            rows = self._conn.execute(sql, args).fetchall()
+            rows = self._conn.execute(sql, tuple(args)).fetchall()
         return [dict(r) for r in rows]
+
+    def last_id(self, cid: str) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MAX(id) AS m FROM messages WHERE chat_id=?", (str(cid or ""),)).fetchone()
+        return int((row["m"] if row else 0) or 0)
 
     def message(self, cid: str, mid: int) -> dict | None:
         with self._lock:
             row = self._conn.execute(
-                "SELECT id,role,content,meta,ts,dur FROM messages WHERE chat_id=? AND id=?",
+                "SELECT id,role,content,meta,ts,dur,by FROM messages WHERE chat_id=? AND id=?",
                 (str(cid or ""), int(mid))).fetchone()
         return dict(row) if row else None
 
