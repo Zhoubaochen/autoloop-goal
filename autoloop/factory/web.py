@@ -659,6 +659,10 @@ _OP_ZH = {
     "rule_create": "加了自动化规则",
     "rule_update": "改了自动化规则",
     "rule_delete": "删了自动化规则",
+    "todo_add": "记了条待办",
+    "todo_list": "看了待办",
+    "todo_done": "勾掉了一条待办",
+    "todo_del": "删了条待办",
 }
 
 
@@ -853,21 +857,31 @@ def api_chat_agents():
                      "label": str(cfg.get("label") or name),
                      "labelEn": str(cfg.get("labelEn") or cfg.get("label") or name),
                      "use": str(cfg.get("use") or "command")})
-    # 默认谁答：真 Agent（use=icode）> 流水线默认那个 > 任何一个非 mock 的。
-    # mockagent 是「挂起等人手工回一句」的装置，拿它当默认等于每句话都卡到超时，
-    # 所以只要还有别的，就不让它坐上默认位置。
+    # 默认谁答：优先 opencode，其次任何非 mock、非 icode 的真 Agent，最后才轮到 icode。
+    # icode 在这台机器上一句常要五分钟、动辄 300s 超时，不适合当「随手问一句」的默认；
+    # mockagent 是「挂起等人手工回一句」的装置，拿它当默认等于每句话都卡到超时。
     def _is_mock(name: str, cfg: dict) -> bool:
         cmd = " ".join(str(x) for x in ((cfg or {}).get("command") or []))
         return str((cfg or {}).get("adapter") or "") == "mock" or "mock" in name.lower() \
             or "mock_" in cmd or "mockagent" in cmd
 
+    def _sig(name: str) -> str:
+        cfg = pool[name] or {}
+        cmd = " ".join(str(x) for x in (cfg.get("command") or []))
+        return (name + " " + cmd + " " + str(cfg.get("adapter") or "")).lower()
+
     names = sorted(pool)
     real = [n for n in names if not _is_mock(n, pool[n])]
-    preferred = [n for n in real if str((pool[n] or {}).get("use") or "") == "icode"]
-    if preferred:
-        default = preferred[0]
+    honcho = [n for n in real if "opencode" in _sig(n)]
+    light = [n for n in real if "icode" not in _sig(n)]
+    if honcho:
+        default = honcho[0]
+    elif default in light:
+        pass  # 流水线默认那个不是 icode、也不是 mock，就沿用它
+    elif light:
+        default = light[0]
     elif default in real:
-        pass  # 流水线默认那个也能对话、也不是 mock，就用它
+        pass
     elif real:
         default = real[0]
     elif names:

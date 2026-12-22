@@ -21,7 +21,7 @@ from typing import Any
 
 from .msg_en import STAGE_EN as EN_STAGE
 from .service import RUNNING_STATUS, STAGE_LABEL, FactoryError, FactoryService, _source_key
-from . import lab
+from . import lab, todos, when
 
 
 def _stopped(exc: BaseException) -> bool:
@@ -45,6 +45,17 @@ def _brief_reason(exc: BaseException) -> str:
 
 # 认动作：先认动词，动作之间互不吞并（顺序就是优先级）
 _ACTS = [
+    # 个人待办排在最前：它和工单共用「删」「完成」「看看」这些动词，
+    # 排在 delete/status 后面就会被抢成「删工单」「查工单状态」。
+    ("todo_done", r"(?:待办|提醒|这条事).{0,8}(?:完成|做完|办完|勾掉|打勾|划掉|好了)"
+                  r"|(?:完成|勾掉|划掉|办完|做完了?).{0,8}(?:待办|提醒)"),
+    ("todo_del", r"(?:删|删掉|删除|清掉|去掉).{0,12}(?:待办|提醒)"
+                 r"|(?:待办|提醒).{0,8}(?:删|删掉|删除|清掉|去掉)"),
+    ("todo_list", r"(?:我的|有哪些|列出|列一下|看看|查看|几个).{0,8}待办"
+                  r"|待办.{0,6}(?:有哪些|列表|清单|情况|多少)"
+                  r"|(?:今天|明天|这周|本周).{0,4}(?:有|要)(?:什么|啥)事"),
+    ("todo_add", r"记(?:一?个|一?条|一下|一?笔)?(?:待办|提醒|事项)|(?:加|新建|添加|新建一?条)(?:一?个|一?条)?待办"
+                 r"|提醒我|备忘一下|别忘了我?要"),
     # 「有几个项目」这种问法必须先认：下面 status 的「哪些/有什么」会把它抢成查工单
     ("projects_list", r"有几个项目|几个项目|哪些项目|什么项目|项目列表|项目清单"
                       r"|项目.{0,6}(?:有?哪些|有?几个|列表|清单)"),
@@ -83,6 +94,8 @@ _ACTS = [
 
 _EXAMPLES = [
     "给导出功能建个工单，要求能选时间范围",
+    "记个待办：明天下午三点交周报",
+    "我的待办还有哪些",
     "现在有哪些在跑、哪些卡住了",
     "把卡住的那单再跑一轮",
     "停掉正在跑的那单",
@@ -165,6 +178,21 @@ def _context_tainted(svc: FactoryService) -> bool:
 _NEG = re.compile(r"(?:先不|不要|不用|不必|别|不|未|没)[^，。！？;；]{0,4}$")
 
 
+# 疑问句：问「能不能记待办」不能被当成「记一条叫这句话的待办」。
+# 待办是人手写的一行事，记错一条比漏记一条更烦——宁可多问一句。
+_ASK_PAT = re.compile(
+    r"(?:吗|呢|嘛)[\s。.!！~～]*$|[？?]\s*$"
+    r"|能不能|可不可以|能否|会不会|是不是|算不算|行不行|有没有|怎么|如何|是否|什么|哪些")
+
+
+def _asks_todo(raw: str) -> bool:
+    """在问「你还能记待办吗」这类问题，而不是真要记一条。"""
+    t = _norm(raw)
+    if not _ASK_PAT.search(t):
+        return False
+    return bool(re.search(r"待办|提醒我|记一下|记个", t))
+
+
 def _negated(text: str, at: int) -> bool:
     """关键字前面紧跟否定词时不算命中：不通过、别合并、先不合并、别停。"""
     return bool(_NEG.search(text[:at]))
@@ -176,6 +204,9 @@ def detect(text: str) -> str:
     for act, pat in _ACTS:
         for m in re.finditer(pat, t, re.I):
             if _negated(t, m.start()):
+                continue
+            # 「你能帮我记待办吗」是在问能不能，不是在记一条叫这句话的待办
+            if act == "todo_add" and _ASK_PAT.search(t):
                 continue
             return act
     return ""
@@ -747,6 +778,20 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             "(a restart clears pending confirmations).\n"
             'Say what to act on directly, e.g. "delete ticket t_123 in autoloop-ui".'),
             "actions": [], "refresh": False, "_via": "confirm_none"}
+    # 问「能不能记待办」不是要记一条：直接告诉他怎么记，别凭空造一条叫这句话的待办
+    if _asks_todo(raw):
+        return {"reply": _l(
+            "能，直接说事和时间就行：\n"
+            "「记个待办：明天下午三点交周报」\n"
+            "「记个待办：每周一上午十点站会，到 1 月 26 号」\n"
+            "想勾掉就说「把交周报那条待办完成」，想删就说「删掉交周报那条待办」。",
+            "Yes — just say the task and the time."),
+            "actions": [], "refresh": False, "_via": "todo_help"}
+    # 个人待办是纯本地的事（改一个 json、零成本、失败也能手改回来），没必要排在一个
+    # 可能卡五分钟的 Agent 后面等：认出来就直接办，秒回。走哪条通道语义都一样。
+    fast = detect(raw)
+    if fast.startswith("todo_"):
+        return _exec(svc, fast, raw, {}, pid, actor, ticket_id, scope)
     plan = None
     via = ""
     if use_agent:
@@ -897,8 +942,114 @@ def _guess_source(args: dict, raw: str) -> tuple[str, str]:
     return src, repo
 
 
+def _todo_label(row: dict) -> str:
+    """一条待办的一行人话：12-26 15:00 交周报 · 每周 到 2027-01-31。"""
+    head = " ".join(p for p in (str(row.get("date") or ""), str(row.get("time") or "")) if p)
+    line = f"{head} {str(row.get('title') or '')}".strip()
+    repeat = str(row.get("repeat") or "none")
+    if repeat and repeat != "none":
+        line += " · " + todos.REPEAT_LABEL.get(repeat, repeat)
+        if row.get("until"):
+            line += " 到 " + str(row.get("until"))
+    return line
+
+
+def _todo_match(raw: str) -> dict | None:
+    """认哪条待办：显式 td_ id > 标题原样出现 > 标题里的片段出现。
+
+    待办是人自己随手记的一行字，没有「当前打开的那条」这种上下文，
+    所以宁可多认几个片段，也别让人为了勾一条待办去抄 id。
+    """
+    m = re.search(r"td_[0-9a-zA-Z]{4,32}", raw)
+    if m:
+        row = todos.get_todo(m.group(0))
+        if row:
+            return row
+    rows = todos.list_todos()
+    for row in rows:
+        title = str(row.get("title") or "").strip()
+        if title and title in raw:
+            return row
+    flat = re.sub(r"\s+", "", raw)
+    for row in rows:
+        title = re.sub(r"\s+", "", str(row.get("title") or ""))
+        for n in (6, 4, 3):
+            if len(title) < n:
+                continue
+            if any(title[i:i + n] in flat for i in range(len(title) - n + 1)):
+                return row
+    return None
+
+
+def _todo_exec(act: str, raw: str, args: dict) -> dict:
+    """个人待办：记一条、列出来、勾掉、删掉。跟工单/目标无关，走 todos 自己的存盘。"""
+    from_todo = "想记一条就说「记个待办：明天下午三点交周报」，想看就说「我的待办」。"
+    try:
+        if act == "todo_list":
+            rows = [r for r in todos.list_todos() if not r.get("done")]
+            done_n = len(todos.list_todos()) - len(rows)
+            if not rows:
+                return {"reply": _l(
+                    "待办是空的" + (f"（已经做完 {done_n} 条）" if done_n else "") + "。\n" + from_todo,
+                    "No open todos." + (f" ({done_n} done)" if done_n else "")),
+                    "actions": [{"op": "todo_list", "ok": True}], "refresh": False}
+            lines = [f"- {_todo_label(r)}" for r in rows[:20]]
+            more = f"\n……还有 {len(rows) - 20} 条没列出来。" if len(rows) > 20 else ""
+            return {"reply": _l(
+                f"有 {len(rows)} 条没做的待办：\n" + "\n".join(lines) + more
+                + "\n要勾掉就说「把交周报那条待办完成」，要改期就把它拖到日历上另一天。",
+                f"{len(rows)} open todos:\n" + "\n".join(lines) + more),
+                "actions": [{"op": "todo_list", "ok": True}], "refresh": False}
+        if act == "todo_add":
+            base = str(args.get("text") or args.get("brief") or "").strip() or raw
+            got = when.parse(base)
+            title = str(args.get("title") or "").strip() or got["title"]
+            if not title:
+                raise FactoryError(
+                    "todo_title_empty", "这句里没听出要记哪件事",
+                    "把事写在时间后面，比如「记个待办：明天下午三点交周报」。")
+            row = todos.add_todo({
+                "title": title,
+                "date": str(args.get("date") or "").strip() or got["date"],
+                "time": str(args.get("time") or "").strip() or got["time"],
+                "repeat": str(args.get("repeat") or "").strip() or got["repeat"],
+                "until": str(args.get("until") or "").strip() or got["until"],
+                "note": str(args.get("note") or "").strip(),
+            })
+            return {"reply": _l(
+                "记上了：" + _todo_label(row)
+                + "\n它已经在「日历」那个 tab 里，拖到别的日子就是改期。",
+                "Added: " + _todo_label(row)),
+                "actions": [{"op": "todo_add", "ok": True, "todo": row["id"]}],
+                "refresh": True, "todo": row["id"]}
+        row = _todo_match(raw)
+        if not row:
+            raise FactoryError("todo_missing", "没认出是哪条待办", "带上标题里的词，或者直接用 @待办 引用一条。" + from_todo)
+        if act == "todo_done":
+            if row.get("done"):
+                return {"reply": _l(f"「{row['title']}」早就勾掉了。", f"'{row['title']}' was already done."),
+                        "actions": [], "refresh": False}
+            todos.update_todo(row["id"], {"done": True})
+            return {"reply": _l(f"勾掉了：{row['title']}", f"Done: {row['title']}"),
+                    "actions": [{"op": "todo_done", "ok": True, "todo": row["id"]}],
+                    "refresh": True}
+        if act == "todo_del":
+            title = str(row.get("title") or "")
+            todos.delete_todo(row["id"])
+            return {"reply": _l(f"删了：{title}\n（日历里刚删的那条有个「撤销」，手滑了点它就能回来。）",
+                                f"Deleted: {title}"),
+                    "actions": [{"op": "todo_del", "ok": True, "todo": row["id"]}],
+                    "refresh": True}
+    except todos.TodoError as exc:
+        raise FactoryError(exc.code, exc.message, from_todo) from exc
+    raise FactoryError("todo_bad_action", f"不认识的待办动作：{act}", from_todo)
+
+
 def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
           actor: str, ticket_id: str = "", scope: str = "") -> dict:
+    # 个人待办跟项目/工单没关系：先分出去，免得下面按项目解析时报「没有这个项目」
+    if act.startswith("todo_"):
+        return _todo_exec(act, raw, args)
     # 目标和自动化走另一套服务/文件，跟工单无关：先分出去，别让下面的项目解析把它们带偏
     if act in lab.GOAL_RULES_ACTS:
         if act in {"goal_delete", "rule_delete"}:
@@ -1146,6 +1297,7 @@ _PLAN_ACTIONS = {
     "goal_reject", "goal_delete",
     "rules_list", "rule_create", "rule_enable", "rule_disable", "rule_run",
     "rule_delete", "task",
+    "todo_add", "todo_list", "todo_done", "todo_del",
 }
 
 # 一句话里能连着做完的后续步骤（then）允许哪些动作：
@@ -1291,6 +1443,15 @@ _ACTION_DOC = """括号里是这个动作要填的字段（都平铺在顶层）
   比如改代码、加功能、修 bug、跑命令、看日志、写文档、整理数据、操作外部系统。
   这时别自己拆成一堆动作一步步回来问，把整件事交给执行侧一次做完：只填 brief
   （一句话说清要做什么，可省），reply 就一句「我去做」。这件事会在当前项目的仓库里真动手。
+个人待办（跟工单、目标、自动化都不是一回事，是用户自己日历上的一行事）：
+- todo_add：记一条待办。用户说「记个待办：明天下午三点交周报」「提醒我周五交周报」就是它。
+  （title 必填，就是这件事本身，别把时间词写进 title；
+   date 起点 YYYY-MM-DD；time 定点 HH:MM 可省；repeat 取值 none/daily/weekly/biweekly/monthly/yearly，
+   用户说「每天/每周三/每两周/每月5号/每年」才填，否则 none；until 重复到哪天 YYYY-MM-DD 可省）
+  时间写不全没关系，服务端会自己从原话里读「明天三点」这类说法，你只填 title 也能落。
+- todo_list：看还没做的待办（无）
+- todo_done：把某条待办勾掉（todo：待办 id 或标题片段）
+- todo_del：删一条待办，用户说「把交周报那条待办删了」（todo：待办 id 或标题片段）
 - none：这句只是询问、闲聊或信息不够，不需要动数据。此时 reply 就按同事的口吻把答案说清楚：
   能用手上现场（项目、工单、目标、规则）回答就直接答；实在不够就只问缺的那一样。
   不要在 reply 里解释你的判断过程，不要出现「动作」「执行」「none」「不对应任何动作」这类内部词。
@@ -1342,6 +1503,18 @@ def _context(svc: FactoryService, pid: str, tid: str) -> str:
     try:
         lines.extend(lab.context_lines())
     except Exception:  # noqa: BLE001 - 读不到目标/规则就少写两行现场，不该让整句失败
+        pass
+    try:
+        opens = [r for r in todos.list_todos() if not r.get("done")]
+        if opens:
+            lines.append(f"个人待办（{len(opens)} 条没做，勾掉/删掉时照这里的 id 或标题）：")
+            for r in opens[:12]:
+                lines.append(f"  待办 {r.get('id')}「{_flat(r.get('title'), 60)}」 {_todo_label(r)}")
+            if len(opens) > 12:
+                lines.append(f"  ……另有 {len(opens) - 12} 条没列出来")
+        else:
+            lines.append("个人待办：现在一条没做的都没有")
+    except Exception:  # noqa: BLE001 - 待办文件坏了不该让整句识别失败
         pass
     return "\n".join(lines) or "（还没有任何项目）"
 
