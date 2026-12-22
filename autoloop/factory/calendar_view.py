@@ -159,6 +159,7 @@ def _todo_items(lo: date, hi: date) -> list[dict]:
                     "repeat": t.get("repeat") or "none",
                     "repeatLabel": todo_store.REPEAT_LABEL.get(t.get("repeat") or "none", ""),
                     "until": t.get("until") or "",
+                    "skip": t.get("skip") or [],
                     "baseDate": t["date"],
                     "meta": "",
                     "url": "/factory/chat#tab=cal&date=" + t["on"] + "&todo=" + t["id"]})

@@ -108,11 +108,32 @@ def _load() -> list[dict]:
                     "time": str(r.get("time") or "").strip(),
                     "repeat": _repeat_or_none(r.get("repeat")),
                     "until": str(r.get("until") or "").strip(),
+                    # 单次完成：重复待办里已经勾掉的那几天，系列本身还活着
+                    "skip": _skip_or_empty(r.get("skip")),
                     "note": str(r.get("note") or ""),
                     "done": bool(r.get("done")),
                     "created_at": str(r.get("created_at") or ""),
                     "done_at": str(r.get("done_at") or "")})
     return out
+
+
+def _skip_or_empty(value) -> list[str]:
+    """存量数据没有 skip 字段；坏值一律当空，别让日历整页挂掉。"""
+    if not isinstance(value, list):
+        return []
+    return sorted({str(x).strip() for x in value if DATE_RE.match(str(x).strip())})
+
+
+def _clean_skip(value) -> list[str]:
+    """单次完成的那天清单：只认 YYYY-MM-DD，去重排序，坏值报错。"""
+    if value is None or value == "":
+        return []
+    if not isinstance(value, list):
+        raise TodoError("bad_skip", "skip 要是一个日期数组，比如 [\"2026-12-29\"]")
+    out = []
+    for item in value:
+        out.append(_clean_date(item, "skip"))
+    return sorted(set(out))
 
 
 def _save(rows: list[dict]) -> None:
@@ -181,8 +202,8 @@ def _clean_until(value, start: str) -> str:
     return text
 
 
-def _series_days(row: dict, lo: date, hi: date) -> list[date]:
-    """这条待办在 [lo, hi] 里要落在哪些天。"""
+def _raw_days(row: dict, lo: date, hi: date) -> list[date]:
+    """这条待办在 [lo, hi] 里按规则要落在哪些天（还没扣掉单次完成的）。"""
     try:
         first = datetime.strptime(row["date"], "%Y-%m-%d").date()
     except Exception:  # noqa: BLE001 - 存量数据坏了就当一次性，别抛
@@ -203,6 +224,7 @@ def _series_days(row: dict, lo: date, hi: date) -> list[date]:
         return [first] if lo <= first <= end else []
 
     out: list[date] = []
+
     step = {"daily": 1, "weekly": 7, "biweekly": 14}.get(repeat)
     if step:
         # 从起点按步长跳，先直接跳到区间附近，别一天天爬
@@ -247,6 +269,34 @@ def _series_days(row: dict, lo: date, hi: date) -> list[date]:
         return out
 
     return out
+
+
+def _series_days(row: dict, lo: date, hi: date) -> list[date]:
+    """规则落点再扣掉「单次完成」的那几天。
+
+    重复待办勾一次只该消失这一次，系列得接着往下走；被勾掉的日子记在 skip 里，
+    展开时跳过。整条停掉才用 done（那是另一回事）。
+    """
+    skip = set(_skip_or_empty(row.get("skip")))
+    days = _raw_days(row, lo, hi)
+    if not skip:
+        return days
+    return [d for d in days if d.isoformat() not in skip]
+
+
+def next_occurrences(row: dict, start: str = "", count: int = 2) -> list[str]:
+    """从 start（默认今天）往后数几次落点。
+
+    「勾掉这一次」要落在哪一天就靠它：今天在系列里就勾今天，否则勾下一次；
+    返回的第二个值拿来说「下一次是 X」。
+    """
+    base = str(start or "").strip() or date.today().isoformat()
+    try:
+        lo = datetime.strptime(base, "%Y-%m-%d").date()
+    except ValueError:
+        lo = date.today()
+    days = _series_days(row, lo, lo + timedelta(days=800))
+    return [d.isoformat() for d in days[:count]]
 
 
 def expand(start: str = "", end: str = "") -> list[dict]:
@@ -301,6 +351,7 @@ def add_todo(payload: dict) -> dict:
            "time": _clean_time(payload.get("time")),
            "repeat": _clean_repeat(payload.get("repeat")),
            "until": _clean_until(payload.get("until"), start),
+           "skip": _clean_skip(payload.get("skip")),
            "note": str(payload.get("note") or "")[:NOTE_MAX],
            "done": bool(payload.get("done")),
            "created_at": clock.now_iso(),
@@ -330,6 +381,9 @@ def update_todo(tid: str, payload: dict) -> dict:
         elif row.get("until"):
             # 改了起点而结束日没跟着来：结束日若落到新起点之前就报错，别留一条永远看不见的待办
             row["until"] = _clean_until(row["until"], row.get("date") or "")
+        if "skip" in payload:
+            # 单次完成：整组替换（前端手里握着旧表，撤掉某天就把它从数组里去掉）
+            row["skip"] = _clean_skip(payload.get("skip"))
         if "note" in payload:
             row["note"] = str(payload.get("note") or "")[:NOTE_MAX]
         if "done" in payload:

@@ -981,6 +981,12 @@ def _todo_match(raw: str) -> dict | None:
     return None
 
 
+def _todo_next_occurrence(row: dict) -> tuple[str, str]:
+    """这条重复待办「这次」是哪天、下一次是哪天。"""
+    got = todos.next_occurrences(row, "", 2)
+    return (got[0] if got else ""), (got[1] if len(got) > 1 else "")
+
+
 def _todo_exec(act: str, raw: str, args: dict) -> dict:
     """个人待办：记一条、列出来、勾掉、删掉。跟工单/目标无关，走 todos 自己的存盘。"""
     from_todo = "想记一条就说「记个待办：明天下午三点交周报」，想看就说「我的待办」。"
@@ -1029,6 +1035,26 @@ def _todo_exec(act: str, raw: str, args: dict) -> dict:
             if row.get("done"):
                 return {"reply": _l(f"「{row['title']}」早就勾掉了。", f"'{row['title']}' was already done."),
                         "actions": [], "refresh": False}
+            repeat = str(row.get("repeat") or "none")
+            if repeat != "none":
+                # 重复待办勾一次只勾这一次：系列还得接着走，整条停掉用「删」
+                day, nxt = _todo_next_occurrence(row)
+                if not day:
+                    todos.update_todo(row["id"], {"done": True})
+                    return {"reply": _l(f"「{row['title']}」后面没有次数了，整条收掉。",
+                                        f"'{row['title']}' has no more occurrences; closed."),
+                            "actions": [{"op": "todo_done", "ok": True, "todo": row["id"]}],
+                            "refresh": True}
+                skip = list(row.get("skip") or [])
+                if day not in skip:
+                    skip.append(day)
+                todos.update_todo(row["id"], {"skip": sorted(skip)})
+                tail = f"，下一次 {nxt}" if nxt else ""
+                return {"reply": _l(
+                    f"勾掉了 {day} 这一次{tail}。\n（这条是重复的，只完成当天这一次；整条停掉就说「删掉{row['title']}那条待办」。）",
+                    f"Done for {day}{tail}."),
+                    "actions": [{"op": "todo_done", "ok": True, "todo": row["id"], "on": day}],
+                    "refresh": True}
             todos.update_todo(row["id"], {"done": True})
             return {"reply": _l(f"勾掉了：{row['title']}", f"Done: {row['title']}"),
                     "actions": [{"op": "todo_done", "ok": True, "todo": row["id"]}],

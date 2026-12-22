@@ -293,3 +293,50 @@ def test_mentions_list_and_resolve_todo(home, tmp_path):
     assert obj["kind"] == "待办"
     assert obj["label"] == "准备周会材料"
     assert obj["url"].endswith("#tab=cal&date=2026-12-24&todo=" + row["id"])
+
+
+# ---------------- 单次完成：重复待办只勾这一次 ----------------
+
+def test_single_done_skips_one_occurrence(home):
+    row = todo_store.add_todo({"title": "站会", "date": "2026-12-21", "repeat": "weekly"})
+    days = [x["on"] for x in todo_store.expand("2026-12-21", "2027-01-11")]
+    assert days == ["2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"]
+
+    done = todo_store.update_todo(row["id"], {"skip": ["2026-12-28"]})
+    assert done["skip"] == ["2026-12-28"]
+    assert done["done"] is False            # 整条还在，只是这一次勾掉了
+    days = [x["on"] for x in todo_store.expand("2026-12-21", "2027-01-11")]
+    assert days == ["2026-12-21", "2027-01-04", "2027-01-11"]
+
+    # 撤销：把这一天从 skip 里去掉
+    todo_store.update_todo(row["id"], {"skip": []})
+    assert len(todo_store.expand("2026-12-21", "2027-01-11")) == 4
+
+
+def test_single_done_rejects_bad_day(home):
+    row = todo_store.add_todo({"title": "站会", "date": "2026-12-21", "repeat": "weekly"})
+    with pytest.raises(todo_store.TodoError) as exc:
+        todo_store.update_todo(row["id"], {"skip": ["2026-13-40"]})
+    assert exc.value.code == "bad_date"
+    with pytest.raises(todo_store.TodoError) as exc:
+        todo_store.update_todo(row["id"], {"skip": "2026-12-28"})
+    assert exc.value.code == "bad_skip"
+
+
+def test_single_done_shows_in_calendar_items(home):
+    row = todo_store.add_todo({"title": "复盘", "date": "2026-12-21", "repeat": "weekly"})
+    todo_store.update_todo(row["id"], {"skip": ["2026-12-28"]})
+    items = [it for it in calendar_view.range_items("2026-12-21", "2027-01-11")["items"]
+             if it["kind"] == "todo"]
+    assert [it["date"] for it in items] == ["2026-12-21", "2027-01-04", "2027-01-11"]
+    assert items[0]["skip"] == ["2026-12-28"]
+
+
+def test_old_rows_without_skip_still_load(home):
+    """存量 todos.json 没有 skip 字段：照旧能读、照旧展开。"""
+    (home / "todos.json").write_text(json.dumps({"todos": [
+        {"id": "td_oldone01", "title": "老待办", "date": "2026-12-22", "repeat": "daily"}]}),
+        encoding="utf-8")
+    rows = todo_store.list_todos()
+    assert rows[0]["skip"] == []
+    assert len(todo_store.expand("2026-12-22", "2026-12-24")) == 3

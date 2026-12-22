@@ -150,3 +150,22 @@ def test_question_about_todo_is_not_a_todo(svc, text):
     res = A.handle(svc, text)
     assert todo_store.list_todos() == []
     assert "记个待办" in res["reply"]
+
+
+def test_chat_done_repeat_only_this_time(svc):
+    """会话里勾掉一条重复待办，只该勾掉这一次，系列还在。"""
+    A.handle(svc, "记个待办：每天上午九点站会")
+    row = todo_store.list_todos()[0]
+    assert row["repeat"] == "daily"
+
+    res = A.handle(svc, "把站会那条待办完成")
+    assert "这一次" in res["reply"]
+    row = todo_store.list_todos()[0]
+    assert row["done"] is False and row["skip"] == [row["date"]]
+    # 今天这次没了，明天那次还在
+    assert [x["on"] for x in todo_store.expand(row["date"], row["date"])] == []
+
+    # 再来一次：勾的是下一次
+    res = A.handle(svc, "把站会那条待办完成")
+    assert "这一次" in res["reply"]
+    assert len(todo_store.list_todos()[0]["skip"]) == 2

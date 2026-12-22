@@ -1985,6 +1985,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
               ['weekly', EN ? 'Every week' : '每周'], ['biweekly', EN ? 'Every 2 weeks' : '每两周'],
               ['monthly', EN ? 'Every month' : '每月'], ['yearly', EN ? 'Every year' : '每年']],
     deleted: function(t){ return (EN ? 'Deleted “' : '已删除「') + t + (EN ? '”' : '」'); },
+    doneOnce: function(d){ return EN ? ('Done for ' + d) : ('已勾掉 ' + d + ' 这一次'); },
+    doneOnceHint: EN ? 'This series keeps going' : '重复还在，下一次照常出现',
     undo: EN ? 'Undo' : '撤销',
     restored: EN ? 'Restored' : '已恢复',
     delFail: EN ? 'Delete failed' : '删除失败',
@@ -2156,8 +2158,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         var rp = (it.repeat && it.repeat !== 'none') ? '<span class="rp" title="' + escQ(it.repeatLabel || '') +
                  (it.until ? ' · ' + escQ(EN ? 'until ' : '到 ') + escQ(it.until) : '') + '">' +
                  escQ(it.repeatLabel || '') + '</span>' : '';
-        return '<div class="cal-row' + (it.status === 'done' ? ' done' : '') + '" data-id="' + escQ(it.id) + '" data-kind="todo">' +
-               '<span class="ck' + (it.status === 'done' ? ' on' : '') + '" data-act="done" title="' + escQ(EN ? 'Mark done' : '标记完成') + '"></span>' +
+        // 重复待办：这一格只是系列里的一次，勾它只该勾这一次
+        var isRep = it.repeat && it.repeat !== 'none';
+        return '<div class="cal-row' + (it.status === 'done' ? ' done' : '') + '" data-id="' + escQ(it.id) + '" data-kind="todo"' +
+               ' data-on="' + escQ(it.date || S.sel) + '" data-repeat="' + escQ(it.repeat || 'none') + '"' +
+               ' data-skip="' + escQ(JSON.stringify(it.skip || [])) + '">' +
+               '<span class="ck' + (it.status === 'done' ? ' on' : '') + '" data-act="done" title="' +
+               escQ(isRep ? (EN ? 'Mark this one done' : '只勾这一次') : (EN ? 'Mark done' : '标记完成')) + '"></span>' +
                '<span class="tx" data-act="edit">' + escQ(it.title) + '</span>' +
                rp +
                (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
@@ -2208,19 +2215,29 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var S_undo = null, S_undoTimer = 0;
   function hideToast(){ toastEl.hidden = true; if (S_undoTimer) { clearTimeout(S_undoTimer); S_undoTimer = 0; } }
   function showUndo(row){
-    S_undo = {id: row.id, title: row.title, date: row.baseDate || row.date, time: row.time || '',
-              note: row.note || '', repeat: row.repeat || 'none', until: row.until || '',
+    S_undo = {kind: 'create', id: row.id, title: row.title, date: row.baseDate || row.date, time: row.time || '',
+              note: row.note || '', repeat: row.repeat || 'none', until: row.until || '', skip: row.skip || [],
               done: row.status === 'done'};
     toastMsgEl.textContent = T.deleted(row.title);
     toastEl.hidden = false;
     if (S_undoTimer) clearTimeout(S_undoTimer);
     S_undoTimer = setTimeout(function(){ hideToast(); S_undo = null; }, 8000);
   }
+  // 勾掉重复待办的「这一次」：条目从那天消失，但系列还在——给 8 秒反悔
+  function showUndoPatch(id, payload, msg){
+    S_undo = {kind: 'patch', id: id, payload: payload};
+    toastMsgEl.textContent = msg;
+    toastEl.hidden = false;
+    if (S_undoTimer) clearTimeout(S_undoTimer);
+    S_undoTimer = setTimeout(function(){ hideToast(); S_undo = null; }, 8000);
+  }
   toastUndoEl.addEventListener('click', function(){
     if (!S_undo) return;
-    var payload = S_undo;
-    api('POST', '/factory/api/todos', payload)
-      .then(function(){ S_undo = null; hideToast(); return reload(); })
+    var job = S_undo;
+    var req = job.kind === 'patch'
+      ? api('PATCH', '/factory/api/todos/' + encodeURIComponent(job.id), job.payload)
+      : api('POST', '/factory/api/todos', job);
+    req.then(function(){ S_undo = null; hideToast(); return reload(); })
       .catch(function(e){ toastMsgEl.textContent = T.undoFail + '：' + e.message; });
   });
 
@@ -2334,6 +2351,22 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!act) return;
     if (act.act === 'done') {
       var on = e.target.classList.contains('on');
+      var repeat = row.dataset.repeat || 'none';
+      var day = row.dataset.on || S.sel;
+      if (repeat !== 'none' && !on) {
+        // 重复待办：勾的是「这一次」，写进 skip；系列还活着，那天从日历上消失
+        var skip = [];
+        try { skip = JSON.parse(row.dataset.skip || '[]') || []; } catch (err) { skip = []; }
+        var next = skip.slice();
+        if (next.indexOf(day) < 0) next.push(day);
+        api('PATCH', '/factory/api/todos/' + encodeURIComponent(id), {skip: next})
+          .then(function(){
+            showUndoPatch(id, {skip: skip}, T.doneOnce(day) + '（' + T.doneOnceHint + '）');
+            return reload();
+          })
+          .catch(function(err){ alert(err.message); });
+        return;
+      }
       api('PATCH', '/factory/api/todos/' + encodeURIComponent(id), {done: !on})
         .then(reload).catch(function(err){ alert(err.message); });
       return;
