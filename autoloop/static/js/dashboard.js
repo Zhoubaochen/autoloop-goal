@@ -989,6 +989,21 @@ let ANSWER_Q_TIMER = null;
 
 function setJobSize(v){ jobSize = Number(v)||20; jobPage = 1; loadJobs(); }
 function jobFilterChanged(){ jobPage = 1; loadJobs(); }
+// 输入框每敲一个字符就查一次接口太吵，停手 220ms 或按回车才发请求
+let JOB_Q_TIMER = null;
+function jobFilterChangedDebounced(){
+  jobPage = 1;
+  if(JOB_Q_TIMER) clearTimeout(JOB_Q_TIMER);
+  JOB_Q_TIMER = setTimeout(function(){ JOB_Q_TIMER = null; loadJobs(); }, 220);
+}
+// 执行记录搜不到时给的「这条规则还没跑过」出口：切到规则页并把词填进去
+function openRuleFromSearch(name){
+  switchPanel('rules');
+  setTimeout(function(){
+    const f = document.getElementById('ruleNameFilter');
+    if(f){ f.value = name; ruleFilterChanged(); }
+  }, 0);
+}
 function setAnswerSize(v){ ANSWER_SIZE = Number(v)||20; ANSWER_PAGE = 1; loadAnswers(); }
 
 function updateJobTabMeta(){
@@ -1134,9 +1149,30 @@ async function loadJobs(page){
     JOB_TOTAL = d.total || 0;
     if(d.answers_total !== undefined) ANSWER_TOTAL = d.answers_total || 0;
     updateJobTabMeta();
-    if(!d.jobs.length){ document.getElementById('jobsBox').innerHTML =
-      '<div class="empty">' + (rule ? '没有匹配「' + esc(rule) + '」的执行记录，换个编号或任务名。'
-                                    : '还没有执行记录。') + '</div>'; return; }
+    if(!d.jobs.length){
+      // 搜空了别只说「没有匹配」：说清这个框到底搜什么；规则名能对上就递个入口过去
+      const kw = rule;
+      const hints = d.hint_rules || [];
+      let inner;
+      if(kw){
+        inner = '<div>没有匹配「' + esc(kw) + '」的执行记录。</div>'
+          + '<div class="muted" style="margin-top:6px;font-size:12px">'
+          + '这个框搜的是执行记录：编号、任务名、输出正文、报错、Agent 名。</div>';
+        if(hints.length){
+          inner += '<div style="margin-top:10px">规则里有对得上的，但还没跑过：'
+            + hints.map(function(n){
+                const arg = "'" + String(n).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+                return '<button class="btn sm" style="margin-left:6px" '
+                  + 'onclick="openRuleFromSearch(' + arg + ')">' + esc(n) + '</button>';
+              }).join('')
+            + '</div>';
+        }
+      } else {
+        inner = '<div>还没有执行记录。</div>';
+      }
+      document.getElementById('jobsBox').innerHTML = '<div class="empty">' + inner + '</div>';
+      return;
+    }
     const rows = d.jobs.map(j=>'<tr>'
       + '<td class="mono"><a href="javascript:viewJob(\''+esc(j.id)+'\')" style="color:#2563eb">'+esc(j.id)+'</a></td>'
       + '<td>'+esc(j.rule)

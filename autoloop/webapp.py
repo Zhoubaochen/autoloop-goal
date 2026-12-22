@@ -3150,11 +3150,20 @@ def create_app(source) -> Flask:
             jobs = [j for j in jobs if j.status == status]
         if rule:
             jobs = [j for j in jobs if j.rule == rule]
-        # q：顶栏搜索 / 列表筛选用的模糊词，编号或规则名命中都算
+        # q：顶栏搜索 / 列表筛选用的模糊词。
+        # 原先只比对编号和规则名，结果就是想搜输出里的某句话、某条报错、某个 Agent
+        # 全都搜不到，看着像个半成品。这里把常见的检索面都算上。
         q = request.args.get("q", "").strip().lower()
         if q:
-            jobs = [j for j in jobs
-                    if q in str(j.id).lower() or q in str(j.rule).lower()]
+            def _job_hits(job, needle) -> bool:
+                for field in (job.id, job.rule, job.agent, job.agent_type,
+                              job.trigger, job.origin, job.error,
+                              job.output, job.reply):
+                    if field and needle in str(field).lower():
+                        return True
+                return False
+
+            jobs = [j for j in jobs if _job_hits(j, q)]
         trigger = request.args.get("trigger", "").strip()
         if trigger:
             jobs = [j for j in jobs if j.trigger == trigger]
@@ -3220,10 +3229,26 @@ def create_app(source) -> Flask:
         answer_rows = source.kernel.answer_records()
         if role != "admin":
             answer_rows = [r for r in answer_rows if r.get("rule") in public]
+        # 一条都没搜到的时候别只丢一句「没有匹配」。如果规则名里能对上，
+        # 说明他要找的东西确实存在、只是还没跑过，直接把名字递回去让他点。
+        hint_rules = []
+        if q and matched_jobs == 0:
+            try:
+                for r in _read_rules_file(rules_path).get("rules", []):
+                    if not isinstance(r, dict) or not _rule_visible_to(r, role):
+                        continue
+                    name = str(r.get("name") or "")
+                    if name and q in name.lower():
+                        hint_rules.append(name)
+                    if len(hint_rules) >= 5:
+                        break
+            except Exception:
+                hint_rules = []
         # total 保持老语义（当前身份可见的全部任务数），matched 是筛选后的条数，分页按 matched 算
         return jsonify({"jobs": out, "counts": counts,
                         "total": len(visible_jobs), "matched": len(jobs),
                         "matched_jobs": matched_jobs, "flat": flat,
+                        "hint_rules": hint_rules,
                         "answers_total": len(answer_rows),
                         "page": page, "size": size, "pages": pages})
 

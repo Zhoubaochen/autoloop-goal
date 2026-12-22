@@ -204,7 +204,9 @@ async function globalSearch(q){
   let jobHits = 0;
   try{
     const d = await api('/api/jobs?q=' + encodeURIComponent(q) + '&size=1');
-    jobHits = Number(d.total || 0);
+    // 注意用 matched：total 是「当前身份可见的全部任务数」，不看 q，
+    // 拿它判断会把每次搜索都当成「执行记录里有」，于是永远落不到规则页。
+    jobHits = Number(d.matched || 0);
   }catch(e){}
   // 执行记录里有就直接给记录；只有规则命中就落规则页；都没有也给个明说没搜到的空态
   if(jobHits > 0 || !rules.length){

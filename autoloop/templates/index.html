@@ -31,7 +31,7 @@ body.embed{background:#fff}
       <div class="ops-top">
         <div class="searchbox">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
-          <input id="globalSearch" placeholder="搜索规则或执行编号" aria-label="搜索规则或执行编号"
+          <input id="globalSearch" placeholder="搜规则名、执行编号或输出内容" aria-label="搜索规则、执行编号或输出内容"
             onkeydown="if(event.key==='Enter'){event.preventDefault();globalSearch(this.value)}">
           <kbd>⌘K</kbd>
         </div>
@@ -197,8 +197,10 @@ body.embed{background:#fff}
         <label class="muted" style="display:flex;align-items:center;gap:5px;font-size:13px">
           <input type="checkbox" id="jobFlat" onchange="jobFilterChanged()"> 展开每一轮
         </label>
-        <input id="jobRuleFilter" placeholder="按编号或任务名筛选" oninput="jobFilterChanged()"
-          style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;width:180px">
+        <input id="jobRuleFilter" placeholder="编号 / 任务名 / 输出内容，回车或停顿即搜"
+          title="搜执行记录：编号、任务名、输出正文、报错、Agent 名"
+          oninput="jobFilterChangedDebounced()" onkeydown="if(event.key==='Enter'){event.preventDefault();jobFilterChanged()}"
+          style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;width:280px">
         <button class="btn" onclick="loadJobs()">刷新</button>
       </div>
       <div id="jobsBox"></div>
