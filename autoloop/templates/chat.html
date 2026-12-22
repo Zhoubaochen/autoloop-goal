@@ -333,6 +333,7 @@
   border-radius:6px;font:inherit;font-size:13px;padding:7px 10px;cursor:pointer;white-space:nowrap}
 .cal-add .row button:disabled{opacity:.5;cursor:default}
 .cal-add .row.r2{align-items:center}
+.cal-add .lbl{flex:0 0 auto;font-size:12px;color:var(--faint)}
 .cal-add select{flex:0 0 88px;border:1px solid var(--line-strong);border-radius:6px;font:inherit;font-size:12.5px;
   padding:7px 8px;color:var(--ink);background:var(--surface);outline:none;cursor:pointer}
 .cal-add select:focus{border-color:var(--blue,#3370FF)}
@@ -481,6 +482,7 @@
         </div>
         <div class="row r2">
           <select id="calAddRepeat" title="{{ 'How often it repeats' if ui_lang == 'en' else '多久重复一次' }}"></select>
+          <span class="lbl">{{ 'until' if ui_lang == 'en' else '到' }}</span>
           <input class="t d" id="calAddUntil" type="date"
                  title="{{ 'Repeat until (optional)' if ui_lang == 'en' else '重复到哪天为止（可空）' }}">
         </div>
