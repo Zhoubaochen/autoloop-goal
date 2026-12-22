@@ -24,8 +24,10 @@ SKIP_FILE_PATTERNS = (
     ".DS_Store", "chaos-report*", "*.db", "*.sqlite", "*.sqlite3",
     "config.json", "hub.pid",
 )
-MAX_BYTES = 1_500_000
-MAX_FILES = 220
+MAX_BYTES = 3_000_000
+# 到 0.22.62 时仓库本身就有 151 个 tests 文件（没有 .pyc / 日志 / 缓存），
+# 旧的 220 条上限是「确认没混产物」的哨兵，不是体积指标，按实际规模抬上来。
+MAX_FILES = 400
 SKIP_REL = set()
 
 
