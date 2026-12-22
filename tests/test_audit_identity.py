@@ -226,12 +226,35 @@ class AuditMiddlewareTest(AuditAndMeBase):
         log = self.app.extensions["al_audit"]
         assert log.query() == [], "图标、心跳、@ 引用解析都不该占审计表"
 
-    def test_audit_page_renders(self):
-        self.client.get("/")
+    def test_old_audit_url_redirects_into_admin(self):
+        """/audit 已经并进「系统参数」页的 tab，老书签只能跳过去，不能留两个页面。"""
         resp = self.client.get("/audit")
-        assert resp.status_code == 200
-        body = resp.get_data(as_text=True)
-        assert "审计" in body and "打开页面" in body
+        assert resp.status_code in (301, 302, 308)
+        assert "/admin" in (resp.headers.get("Location") or "")
+        assert "#audit" in (resp.headers.get("Location") or "")
+
+    def test_audit_api_returns_rows_and_stats(self):
+        self.client.get("/")
+        d = self.client.get("/api/admin/audit").get_json()
+        assert d["ok"] is True
+        assert d["today"]["n"] >= 1
+        assert any("打开页面" in (r["action"] or "") for r in d["rows"]), d["rows"][:2]
+        assert d["ips"]
+        only_change = self.client.get("/api/admin/audit?kind=change").get_json()
+        assert all(r["kind"] == "change" for r in only_change["rows"])
+
+    def test_audit_api_itself_is_not_recorded(self):
+        """审计页翻一次就写一条的话，表里全是审计页自己，看的人越多越脏。"""
+        self.client.get("/api/admin/audit")
+        self.client.get("/api/admin/audit?kind=change")
+        rows = self.app.extensions["al_audit"].query()
+        assert not [r for r in rows if r["path"] == "/api/admin/audit"]
+
+    def test_admin_page_has_audit_tab(self):
+        """审计得在系统参数页里，不是顶栏另一个独立页面。"""
+        body = self.client.get("/admin").get_data(as_text=True)
+        assert 'data-asec="audit"' in body
+        assert "/api/admin/audit" in body
 
     def test_audit_shows_the_nickname_of_that_ip(self):
         """没令牌的访客靠 IP 认人：起过名字后，审计里就直接是他的名字。"""

@@ -83,6 +83,25 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
 .conn-tag.off{color:#475569;background:#e2e8f0}
 .linkbtn{border:0;background:none;padding:0;font-size:11.5px;color:#2563eb;cursor:pointer;white-space:nowrap}
 .linkbtn:hover{text-decoration:underline}
+/* 审计日志：跟其它 tab 用同一套卡片和表格，不另起一套视觉 */
+.audit-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:12px}
+@media(max-width:760px){.audit-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.audit-stats>div{background:#f8fafc;border:1px solid #eef2f7;border-radius:8px;padding:10px 12px}
+.audit-stats .k{font-size:11.5px;color:#94a3b8}
+.audit-stats .v{font-size:19px;font-weight:700;color:#334155;margin-top:2px;font-variant-numeric:tabular-nums}
+.audit-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.audit-form input,.audit-form select{padding:6px 9px;border:1px solid #dbe3ec;border-radius:7px;font:inherit;
+  font-size:13px;background:#fff;box-sizing:border-box}
+.audit-form input[type=search]{flex:1 1 220px;min-width:160px}
+#auditIps{margin-bottom:4px}
+#auditIps .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569}
+#auditIps li{cursor:pointer}
+#auditIps li:hover{background:#f1f5f9;border-color:#e2e8f0}
+#auditTable td{font-size:12.5px}
+#auditTable td.mono,#auditTable td.ip{font-family:ui-monospace,Consolas,monospace;font-size:12px;
+  color:#475569;white-space:nowrap;font-variant-numeric:tabular-nums}
+#auditTable td.path{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:#94a3b8;
+  word-break:break-all;max-width:280px}
 .conn-import{margin-top:14px;padding-top:12px;border-top:1px solid #eef2f7}
 .conn-import-head{font-size:12px;font-weight:600;color:#334155;margin-bottom:8px}
 .conn-import-head .muted{font-weight:400;margin-left:6px;font-size:11.5px;color:#94a3b8}
@@ -150,6 +169,7 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
     <button data-asec="notify">{{ 'Channels' if ui_lang == 'en' else '通知通道' }}</button>
     <button data-asec="tokens">{{ 'Tokens' if ui_lang == 'en' else '访问令牌' }}</button>
     <button data-asec="backup">{{ 'Backup & logs' if ui_lang == 'en' else '备份与日志' }}</button>
+    <button data-asec="audit">{{ 'Audit log' if ui_lang == 'en' else '审计日志' }}</button>
   </div>
 
   <section class="admin-sec asec" data-asec="overview">
@@ -418,6 +438,45 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
     <ul class="admin-list" id="backups"><li class="empty">正在读取…</li></ul>
     <p class="admin-hint">{{ 'A backup contains config, rules, both databases (goal/task data plus chat history, including the latest WAL data), the token table, goals and factory data, connector instances and connector plugin code. It does not include .venv or factory work copies. Restoring backs up the current state first and takes effect after the service restarts.' if ui_lang == 'en' else '备份含 config、rules、两个数据库（目标/工单数据 + 聊天记录，含 WAL 里的最新数据）、令牌表、目标与软件工厂数据、连接器实例配置与自己写的连接器代码；不含 .venv 和工厂工作副本。恢复会先自动备份当前状态，重启服务后生效。' }}</p>
   </section>
+
+  <section class="admin-sec asec" data-asec="audit">
+    <h2>{{ 'Audit log' if ui_lang == 'en' else '审计日志' }} <span>{{ 'Who came in, who changed what' if ui_lang == 'en' else '谁来过、谁动了什么' }}</span></h2>
+    <div class="audit-stats">
+      <div><div class="k">{{ 'Entries today' if ui_lang == 'en' else '今天记了多少条' }}</div><div class="v" id="audN">—</div></div>
+      <div><div class="k">{{ 'Source IPs' if ui_lang == 'en' else '几个来源 IP' }}</div><div class="v" id="audIps">—</div></div>
+      <div><div class="k">{{ 'Changes' if ui_lang == 'en' else '增删改操作' }}</div><div class="v" id="audChg">—</div></div>
+      <div><div class="k">{{ 'Denied' if ui_lang == 'en' else '被拒绝的请求' }}</div><div class="v" id="audDeny">—</div></div>
+    </div>
+    <ul class="admin-list" id="auditIps"><li class="empty">{{ 'Loading…' if ui_lang == 'en' else '正在读取…' }}</li></ul>
+    <div class="audit-form">
+      <input type="search" id="audQ" placeholder="{{ 'Search action, path, person' if ui_lang == 'en' else '搜动作、路径、操作人' }}" autocomplete="off">
+      <input type="text" id="audIp" placeholder="IP" style="width:140px" autocomplete="off">
+      <select id="audKind">
+        <option value="">{{ 'All kinds' if ui_lang == 'en' else '全部类型' }}</option>
+        <option value="change">{{ 'Changes only' if ui_lang == 'en' else '只看增删改' }}</option>
+        <option value="visit">{{ 'Visits only' if ui_lang == 'en' else '只看访问' }}</option>
+        <option value="denied">{{ 'Denied only' if ui_lang == 'en' else '只看被拒绝' }}</option>
+      </select>
+      <button class="btn primary" id="audGo">{{ 'Filter' if ui_lang == 'en' else '筛选' }}</button>
+      <button class="btn" id="audReset">{{ 'Reset' if ui_lang == 'en' else '重置' }}</button>
+      <span class="muted" id="audHint"></span>
+    </div>
+    <div class="tableWrap">
+      <table id="auditTable">
+        <thead><tr>
+          <th>{{ 'Time' if ui_lang == 'en' else '时间' }}</th><th>IP</th>
+          <th>{{ 'Who' if ui_lang == 'en' else '谁' }}</th>
+          <th>{{ 'What' if ui_lang == 'en' else '做了什么' }}</th>
+          <th>{{ 'Target' if ui_lang == 'en' else '对象' }}</th>
+          <th>{{ 'Method' if ui_lang == 'en' else '方法' }}</th>
+          <th>{{ 'Result' if ui_lang == 'en' else '结果' }}</th>
+          <th>{{ 'Cost' if ui_lang == 'en' else '耗时' }}</th>
+        </tr></thead>
+        <tbody id="auditRows"><tr><td colspan="8" class="muted">{{ 'Loading…' if ui_lang == 'en' else '正在读取…' }}</td></tr></tbody>
+      </table>
+    </div>
+    <p class="admin-hint">{{ 'Read-only and kept for the last 50,000 entries. Request bodies are never recorded, so passwords and tokens cannot leak here. Static assets and @-mention lookups are skipped.' if ui_lang == 'en' else '只读，只留最近 5 万条；不记请求体，口令和令牌不会落在这里。静态资源和 @ 引用解析不记，免得把有用的淹掉。' }}</p>
+  </section>
 </main>
 </div>
 <script src="{{ url_for('static', filename='js/userbox.js') }}?v={{ version }}"></script>
@@ -458,6 +517,8 @@ function switchAdminTab(name) {
     setTimeout(fitOverview, 400);
     setTimeout(fitOverview, 1200);
   }
+  // 审计是实时数据，每次切进来重读一遍，免得看到的是半小时前的快照
+  if (name === 'audit' && typeof loadAudit === 'function') loadAudit();
 }
 
 $('adminTabs').addEventListener('click', (ev) => {
@@ -1493,8 +1554,70 @@ $('connSave').onclick = async () => {
   }
 };
 
+/* ---------- 审计日志 ---------- */
+const AUD_KIND = () => ({ change: T('增删改', 'change'), visit: T('访问', 'visit'), denied: T('被拒', 'denied') });
+const AUD_CLS = { change: 'badge ok', visit: 'badge', denied: 'badge err' };
+
+async function loadAudit() {
+  const q = ($('audQ') && $('audQ').value.trim()) || '';
+  const ip = ($('audIp') && $('audIp').value.trim()) || '';
+  const kind = ($('audKind') && $('audKind').value) || '';
+  if ($('audHint')) $('audHint').textContent = T('读取中…', 'Loading…');
+  let d;
+  try {
+    d = await api('/api/admin/audit?q=' + encodeURIComponent(q) +
+      '&ip=' + encodeURIComponent(ip) + '&kind=' + encodeURIComponent(kind));
+  } catch (e) {
+    if ($('audHint')) $('audHint').textContent = T('读取失败：', 'Failed: ') + e.message;
+    return;
+  }
+  const t = d.today || {};
+  $('audN').textContent = t.n || 0;
+  $('audIps').textContent = t.ips || 0;
+  $('audChg').textContent = t.changes || 0;
+  $('audDeny').textContent = t.denied || 0;
+
+  const ips = d.ips || [];
+  const ipEl = $('auditIps');
+  ipEl.innerHTML = ips.length
+    ? ips.map(it => '<li data-ip="' + esc(it.ip) + '"><span class="mono">' + esc(it.ip) + '</span>' +
+        '<small>' + it.n + T(' 次 · 最后 ', ' hits · last ') + esc(String(it.last || '').replace('T', ' ')) + '</small></li>').join('')
+    : '<li class="empty">' + T('还没有记录。之后有人打开页面或改东西就会出现在这里。',
+        'No entries yet. They show up as soon as someone opens a page or changes something.') + '</li>';
+
+  const kinds = AUD_KIND();
+  rows($('auditRows'), d.rows, r =>
+    '<tr>' +
+      '<td class="mono">' + esc(String(r.ts || '').replace('T', ' ')) + '</td>' +
+      '<td class="ip">' + esc(r.ip || '-') + '</td>' +
+      '<td>' + esc(r.actor || '-') + (r.role ? ' <span class="badge">' + esc(r.role) + '</span>' : '') + '</td>' +
+      '<td>' + esc(r.action || r.path || '') + '</td>' +
+      '<td class="path">' + esc(r.target || '') + '</td>' +
+      '<td class="mono">' + esc(r.method || '') + '</td>' +
+      '<td><span class="' + (AUD_CLS[r.kind] || 'badge') + '">' + esc(kinds[r.kind] || r.kind || '') +
+        (r.status ? ' · ' + r.status : '') + '</span></td>' +
+      '<td class="mono">' + (r.ms ? r.ms + ' ms' : '—') + '</td>' +
+    '</tr>',
+    T('没有符合条件的记录。', 'No matching entries.'), 8);
+  if ($('audHint')) $('audHint').textContent = T('共 ' + (d.rows || []).length + ' 条', (d.rows || []).length + ' rows');
+}
+
+$('audGo').addEventListener('click', loadAudit);
+$('audReset').addEventListener('click', () => {
+  $('audQ').value = ''; $('audIp').value = ''; $('audKind').value = ''; loadAudit();
+});
+$('audQ').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') loadAudit(); });
+$('audIp').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') loadAudit(); });
+$('auditIps').addEventListener('click', (ev) => {
+  const li = ev.target.closest('li[data-ip]');
+  if (!li) return;
+  $('audIp').value = li.dataset.ip || '';
+  loadAudit();
+});
+
 loadBackups();
 loadConnectors();
+loadAudit();
 
 resetAgentForm();
 loadOverview();

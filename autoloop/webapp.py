@@ -786,7 +786,9 @@ def create_app(source) -> Flask:
                 or path.startswith("/api/watch/events")
                 # 打 @ 时每敲一下都会解析引用，纯查不改；记下来一天几百条，没信息量
                 or path.startswith(("/factory/api/chat-mentions",
-                                    "/api/chat-mentions"))):
+                                    "/api/chat-mentions"))
+                # 审计页自己读数据不算「有人来过」：翻一次页就写一条，看的人越多表越脏
+                or path == "/api/admin/audit"):
             return resp
         method = request.method.upper()
         status = int(getattr(resp, "status_code", 200) or 200)
@@ -1224,18 +1226,25 @@ def create_app(source) -> Flask:
 
     @app.get("/audit")
     def audit_page():
-        """谁来过、谁动了什么。页面只读，没有清理按钮——审计日志不该被人顺手删掉。"""
+        """审计已经并进「系统参数」页的 tab，老链接只做跳转，别再维护两个页面。"""
+        return redirect("/admin#audit")
+
+    @app.get("/api/admin/audit")
+    def api_admin_audit():
+        """谁来过、谁动了什么。只读：没有清理入口，审计日志不该被人顺手删掉。"""
         ip = str(request.args.get("ip") or "").strip()
         kind = str(request.args.get("kind") or "").strip()
         q = str(request.args.get("q") or "").strip()
-        rows = audit_log.query(limit=300, ip=ip, q=q, kind=kind)
-        resp = make_response(render_template(
-            "audit.html", current_role=_role(), version=__version__,
-            ui_lang=i18n.get_language(), rows=rows, today=audit_log.today(),
-            ips=audit_log.ips(30), f_ip=ip, f_kind=kind, f_q=q))
-        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-        resp.headers["Pragma"] = "no-cache"
-        return resp
+        try:
+            limit = int(request.args.get("limit") or 300)
+        except (TypeError, ValueError):
+            limit = 300
+        return jsonify({
+            "ok": True,
+            "rows": audit_log.query(limit=limit, ip=ip, q=q, kind=kind),
+            "today": audit_log.today(),
+            "ips": audit_log.ips(30),
+        })
 
     @app.get("/api/admin/overview")
     def api_admin_overview():

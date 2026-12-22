@@ -1,12 +1,12 @@
 # AutoLoop Community Edition
 
-> Current version **0.22.73** · MIT · Free forever · Offline-ready
+> Current version **0.22.74** · MIT · Free forever · Offline-ready
 
 [Website](https://zhoubaochen.github.io/agent-autoloop-site/) · [WeChat article](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [Team edition application](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
 [English](README.en.md) · [简体中文](README.md)
 
-![Version](https://img.shields.io/badge/version-0.22.73-4F6BFF?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.74-4F6BFF?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -143,7 +143,7 @@ Ask the hub which one it is:
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.73"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.74"}
 ```
 
 Use that path for the CLI and for installing dependencies:
@@ -368,7 +368,7 @@ Endpoints (token required): `GET /api/watch/rules` (jobs + live subscriber count
 
 Once a few colleagues open the same instance, three problems show up immediately: you cannot tell who did what, you cannot tell who is talking in a shared chat, and a reply disappears if you switch tabs. This release covers all three.
 
-**Audit log** (`/audit`): every page view and every write is recorded with IP, actor, action, target, status and duration. Requests blocked by the Guard are tagged `denied` — that is where someone poking at the app shows up first.
+**Audit log** (Admin → "Audit log" tab; the old `/audit` link redirects there): every page view and every write is recorded with IP, actor, action, target, status and duration. Requests blocked by the Guard are tagged `denied` — that is where someone poking at the app shows up first.
 
 - Records which endpoint was touched by whom, **never the request body** — passwords and tokens do not end up in the audit table.
 - Static assets, favicons and the approval heartbeat are skipped so the useful rows stay visible.
