@@ -19,7 +19,7 @@ description: 当用户要建/改一个「目标（Goal）」——写清成败�
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.59"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.62"}
 ```
 
 Windows 上同一字段形如 `C:\...\autoloop-goal-0.22.34\.venv\Scripts\python.exe`。
@@ -767,5 +767,28 @@ zip 认「哪个目录里有 connector.py」（套一层 `xxx-main/` 也行，�
   老的 `mode`/`bodyChars`（list/outline/body 三档注入正文）已废弃，配了也不生效。
 - 会话页也不再渲染对象正文/状态卡：正文里的 @ 引用只显示一行小字 + 可点链接，
   「刷新」按钮和 Confluence 页面卡都已去掉。`/api/chat-mentions/detail` 仍可外部调用取正文。
+
+## 3.10 个人待办与日历（/factory/api/todos）
+
+用户说「记个待办：明天下午三点交周报」「把周三的周会删了」「这周还有啥没做」，走这一套。
+
+**接口**（端口同上，`/factory` 前缀）：`GET|POST /factory/api/todos`、
+`PATCH|PUT /factory/api/todos/<id>`、`DELETE /factory/api/todos/<id>`；
+日历聚合读 `GET /factory/api/calendar?start=YYYY-MM-DD&end=YYYY-MM-DD`（跨度 ≤62 天）。
+
+**字段**：`id`、`title`、`date`、`time`、`done`、`repeat`（`daily` / `weekly` / `monthly` /
+`yearly`，也可留空）、`until`、`skip`（已勾掉的日期数组）。错误码：
+`title_empty` / `bad_date` / `bad_time` / `bad_repeat` / `bad_until` / `bad_skip` / `todo_missing`。
+
+**口径**，别自己发明：
+
+- **重复待办勾掉只影响这一次**。`PATCH {"skip": ["2026-12-29"]}` 是整组替换，先把现有 `skip`
+  读出来再追加；想取消勾选就从数组里去掉那一天。不要用 `done: true` 去「完成」一条重复待办
+  ——那会把整条系列勾掉。
+- 勾掉的那天**不会消失**：日历 item 会带 `skipped: true`，`status` 是 `done`，页面上是划线灰字。
+- 改期就改 `date`，不要删了重建（id 会变，`skip` 也会丢）。
+- 会话里说时间由本地规则解析（`autoloop/factory/when.py`），不花 token；解析不出来才落到 Agent。
+  会话页默认 Agent 是 `opencode`，`GET /factory/api/chat-agents` 能查当前可选列表。
+- 拖工单到某天 = 排计划日（`planDate`），不是改截止日；这和待办是两套东西。
 
 

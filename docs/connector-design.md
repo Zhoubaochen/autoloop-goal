@@ -1,8 +1,12 @@
 # 连接器设计方案（IL4HO7）
 
+> 本文是连接器的**一期设计稿**，讲「对象怎么接进来、怎么被引用」。通用性与插件层（三层配置 + 薄 adapter、
+> 目录扫描顺序、热插拔）见 [connector-pluginability.md](connector-pluginability.md)；实际行为以代码和 README 为准。
+
 会话里能接外部系统：系统参数里加「连接器」tab 配好一个系统，之后对话里 `@gitee:i:IL4AMF` 就能把这个对象带给 agent，agent 拿对应 skill 去操作它。
 
-一期只做**只读引用**：能接、能查、能 @、能把对象信息交给 agent；写操作（改 issue、提 PR）二期再说。
+**引用只读**：能接、能查、能 @、能把对象信息交给 agent。**写操作不走 adapter**，而是由插件目录里的
+`SKILL.md`（写操作手册）+ `connector skill <id>` 交给 Agent 执行，令牌只进进程环境，见 README「连接器」一节。
 
 ## 一、概念
 
@@ -151,7 +155,8 @@ autoloop connector new --type gitee --id my-gitee --name "Gitee 内网"
 
 - 凭据文件不进 git（`.gitignore` 加 `connectors/*/secret.json`），不进日志，不进 prompt
 - 引用解析只读元信息（标题、状态、URL），不把 issue 正文整段塞给 agent，正文由 skill 按需拉
-- 一期所有 adapter 只读；写操作要在 adapter 里单独声明 `write=True` 并在 UI 上有开关，默认关
+- adapter 只读；写操作由插件目录的 `SKILL.md` + `connector skill <id>` 交给 Agent，凭据只经
+  `AUTOLOOP_CONN_<ID>_TOKEN` 进进程环境，不进 prompt、历史、日志
 - 多用户场景下连接器归 owner，非 owner 只能看到「有连接器但不可用」
 
 ## 十、分期
@@ -160,7 +165,7 @@ autoloop connector new --type gitee --id my-gitee --name "Gitee 内网"
 | --- | --- | --- |
 | M1 | 目录与配置、adapter 基类、Gitee adapter、`/api/connectors*`、@ 三层联想、resolve 拼提示块 | 配好 Gitee，打 `@gi` 能筛到 issue，选中落字，发给 agent 后消息里带对象块 |
 | M2 | basic/cookie 认证、代理、更多 adapter（Jira、Confluence、飞书表格）、启停与探测历史 | 内网 Jira 用 cookie 接进来，`@jira:i:` 可用 |
-| M3 | 写操作白名单、连接器导入导出、团队共享凭据、连接器市场 | 能把一个连接器配置导出给别人导入 |
+| M3 | 连接器导入导出、团队共享凭据、连接器市场（「写操作白名单」不做——写操作改由插件自带的 `SKILL.md` 交给 Agent） | 能把一个连接器配置导出给别人导入 |
 
 ## 十一、待定
 

@@ -1,6 +1,6 @@
 # AutoLoop Community Edition
 
-> Current version **0.20.14** · MIT · Free forever · Offline-ready
+> Current version **0.22.62** · MIT · Free forever · Offline-ready
 
 [Website](https://zhoubaochen.github.io/agent-autoloop-site/) · [WeChat article](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [Team edition application](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
@@ -33,6 +33,7 @@ To apply for the team edition, fill in the [Feishu form](https://my.feishu.cn/sh
 - **External events**: receive pushes from CI, alerting, ticketing, and other systems over HTTP.
 - **Human decisions**: when the Agent needs confirmation, it sends a card; the run resumes after you choose an option or reply.
 - **Long-running goals**: define a goal statement and acceptance scripts, run in rounds, enforce script-based acceptance, optionally add an Agent review, and finally approve or send back.
+- **Todos and a calendar**: the "Calendar" tab in the middle of the chat page is one month grid that merges four sources onto each day — goal deadlines, ticket plan dates, the next run of each automation rule, and your own todos; the right column is that day's list. Add a todo with "+", or just say "remind me to send the weekly report tomorrow at 3pm" in the chat: time, repeat (daily / every Wednesday / the 5th of each month, with an optional end date) and the title are parsed by local rules, so it costs neither the Agent's time nor tokens. Drag a todo to another day to reschedule it; drag a ticket to set its plan date (drop with Alt / Ctrl to clear). Ticking one occurrence of a repeating todo only affects that day — it stays on the calendar as struck-through grey text you can click to bring back — and a delete leaves an 8-second undo bar.
 - **Execution traces**: commands, responses, evidence, duration, and trigger source are all recorded, with Markdown export.
 - **Notification channels**: desktop notifications, DingTalk, WeCom, Feishu, Slack, and Discord.
 - **Software factory**: a project pulls external issues in as tickets and hands them to an Agent stage by stage. The issue source can be a **connector**: base URL and token come from Settings → Connectors, and the project only stores the connector id (`gitee`, or `gitee#owner/repo` for another repo), so you don't retype the token per project. Any plugin that implements `issues()` can serve as a source; ones that don't say so explicitly instead of returning something close.
@@ -382,8 +383,10 @@ When behind a public reverse proxy, set the domain in `hub.publicUrl`; to force 
 
 ```text
 autoloop-goal/
-├── autoloop/              # core, CLI, web, channels, event sources
+├── autoloop/              # core, CLI, web, channels, event sources, templates and static assets
 ├── bin/                   # executable entry points
+├── connectors/            # bundled connector plugins (one folder per type)
+├── deploy/                # offline install scripts
 ├── docs/                  # usage docs
 ├── examples/              # config and rule examples
 ├── scripts/               # install, upgrade, packaging, simulation
@@ -396,8 +399,10 @@ autoloop-goal/
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -q
+python -m pytest tests -q
 ```
+
+Most of the suites are plain `def test_*()` functions, which `unittest discover` never collects.
 
 On Linux, you can also run the full smoke suite:
 

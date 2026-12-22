@@ -1,4 +1,17 @@
-# autoloop 0.22.12 本地发布说明
+# autoloop 发布记录（本机）
+
+`scripts/release_gate.py notes` 只要求本文件非空，所以这里同时是闸门的依据和每轮的发布笔记。
+**下面是各轮的历史记录，按时间从上往下；当前状态只看这一段。**
+
+## 当前状态（0.22.62）
+
+- 版本：`VERSION` / `autoloop/__init__.py` / `README.md` / `CHANGELOG.md` 一致 = 0.22.62。
+- 打包：`python3 scripts/pack_release.py` → 157 个文件 / 996 KB。包里不含 `tests/`、`CHANGELOG.md`
+  和任何截图，只有装起来要用的东西。
+- 测试：`python3 -m pytest tests -q`（1400 条）。`unittest discover` 收不到函数式用例，别用。
+- 闸门：`release_gate.py` 的 `version` / `defects` / `notes` 三个子命令。
+
+## 0.22.12
 
 - 版本：0.22.12（`VERSION` / `__init__.py` / `README.md` / `CHANGELOG.md` 四处一致）
 - 范围：改口径不再自动开副本；非执行中改定义会清空旧轮次并把 `run_no` 归零。

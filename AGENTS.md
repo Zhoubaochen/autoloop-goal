@@ -41,11 +41,14 @@
 | Flask API 与页面装配 | `webapp.py` |
 | 登录、访客权限、令牌、限速 | `security.py`、`sessions.py`、`tokens.py`、`ratelimit.py`、`visits.py` |
 | 外部事件准入、文本净化 | `ingress.py`、`textsafety.py` |
-| 目标 v3 | `goal_v3/` 整个子包，入口 `goal_v3/web.py`，页面模板 `templates/goal_v3.html` |
+| 目标 v3 | `goal_v3/` 整个子包，入口 `goal_v3/web.py`，页面模板 `autoloop/templates/goal_v3.html` |
 | 交付物与证据 | `deliverables.py`、`verify_file.py` |
+| 软件工厂（项目 / 工单 / 会话 / 日历） | `factory/` 子包（`service.py`、`assistant.py`、`todos.py`、`when.py`、`calendar_view.py`），页面模板 `autoloop/templates/factory.html`、`autoloop/templates/chat.html` |
 | 事件源 / 通知通道 | `sources/`、`channels/` |
 | 本地仿真 iCode（同步等待/人工回话） | `scripts/mock_agent.py`、`scripts/mock_icode.py`、`docs/mock-agent.md` |
-| 前端结构 / 样式 / 脚本 | `templates/index.html`、`static/css/{base,mock}.css`、`static/js/{core,dashboard,tasks,mock}.js`、`templates/goal_v3.html` |
+| 前端结构 / 样式 / 脚本 | `autoloop/templates/index.html`、`autoloop/static/css/{base,ledger,mock,theme-v1}.css`、`autoloop/static/js/{core,dashboard,tasks,mock,ui-i18n,userbox}.js`、`autoloop/templates/goal_v3.html` |
+
+模板和静态资源都在 `autoloop/` 包里面（`autoloop/templates/`、`autoloop/static/`），不在仓库根。
 | 导出、提示词 | `exportmd.py`、`prompts.py` |
 
 `index.html` 只保留结构和资源入口；新样式按归属写进对应 CSS，新脚本按加载顺序接在 `</body>` 前。
@@ -58,14 +61,19 @@
 bash tests/run_all.sh
 ```
 
-它是唯一发布门槛，当前包含单元、CLI、hub、Web、通知、日志、cron、重启、filewatch、iCode 等 14 项。不要再按旧的“五项冒烟”口径验收。
+它是唯一发布门槛：单元（pytest）+ 脚本、CLI、hub、Web、skill、通知三项、日志、cron、重启、
+filewatch、iCode 共 14 项。不要再按旧的「五项冒烟」口径验收。
 
 迭代中至少跑：
 
 ```bash
-python3 -m unittest discover -s tests -q
+python3 -m pytest tests -q
 python3 tests/smoke_web.py          # 改了页面或 Web API
 ```
+
+**单元测试必须用 pytest 跑**：`tests/` 里大部分文件是裸 `def test_*()`（工厂、会话、待办、
+连接器几乎全是），`python3 -m unittest discover` 一个都收不到，只跑得出几十条老用例。
+看到「跑绿了」先确认总数在千条量级。
 
 按改动面补定向测试：
 
@@ -101,9 +109,13 @@ python3 tests/smoke_web.py          # 改了页面或 Web API
 
 ## 发布
 
-- 版本号两处必须一致：`VERSION` 与 `autoloop/__init__.py` 的 `__version__`。运行看后者，打包看前者。
+- 版本号必须一致：`VERSION`、`autoloop/__init__.py` 的 `__version__`、`README.md` 的「当前版本」行，
+  以及两个 README 的 shields 徽章和 `README.en.md` 的 `Current version`。运行看 `__version__`，打包看 `VERSION`。
 - 打包一律 `python3 scripts/pack_release.py`，不要手写 `zip -r`。
-- 发布包必须带当前 README、CHANGELOG 和全量测试结果；README 头部写当前版本，CHANGELOG 有对应章节。
+- **发布包里只放装起来要用的东西**：源码、模板与静态资源、`connectors/`、`skills/`、`deploy/`、
+  `scripts/`、两个 README、`VERSION`、`LICENSE`、`requirements.txt` 和 `docs/` 里的 md。
+  不带 `tests/`、`CHANGELOG.md`、截图和设计稿——要跑测试和看历史去源码仓。
+- 升版本、推远端、打 zip 是三个动作，各自等用户单独说。默认只改代码并提交。
 - 文档语言中文；操作说明要能直接复制执行。
 
 ## 不要做

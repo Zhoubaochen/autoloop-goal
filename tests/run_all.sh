@@ -18,7 +18,14 @@ step() {
   fi
 }
 
-step unit python3 -m unittest discover -s tests -q
+# tests/ 里大部分是裸 def test_*()（工厂、会话、待办、连接器），unittest 收集不到，
+# 所以有 pytest 就用 pytest；没有才退回 unittest，但要清楚这一退会少跑一大半用例。
+if python3 -c "import pytest" >/dev/null 2>&1; then
+  step unit python3 -m pytest tests -q -p no:cacheprovider
+else
+  echo "!! 没装 pytest：unit 只跑 unittest 用例，函数式用例全被跳过"
+  step unit python3 -m unittest discover -s tests -q
+fi
 step script bash tests/smoke_script.sh      # 启停脚本 start/status/restart/stop
 step cli python3 tests/smoke_cli.py
 step hub python3 tests/smoke_hub.py
