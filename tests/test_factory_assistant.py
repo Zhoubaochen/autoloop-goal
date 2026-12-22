@@ -69,6 +69,37 @@ def test_budget_command_explains_removal(tmp_path):
     assert svc.store.load_project("p1")["budget"] == 3, "不该再改项目字段"
 
 
+def test_ref_name_is_not_read_as_intent(tmp_path):
+    """引用的表名里带「待办」不算人在问记待办：拿掉 @引用 之后再认动作。"""
+    from autoloop.factory.assistant import _plain
+
+    assert _plain("@xls:s:周会待办.xlsx::待办") == ""
+    assert _plain("@待办:td_ab12cd 这条啥时候到期") == "这条啥时候到期"
+
+    svc = _svc(tmp_path)
+    with pytest.raises(FactoryError) as e:
+        # 这句里有「什么」和表名里的「待办」，但人问的是表的内容，不是能不能记待办
+        handle(svc, "@xls:s:周会待办.xlsx::待办 这张表里都有谁、各自负责什么？", use_agent=False)
+    assert e.value.code == "not_understood"
+
+
+def test_ref_keeps_agent_text_intact(tmp_path):
+    """引用只影响关键词识别，交给 Agent 的那句话里原样保留。"""
+    seen = {}
+
+    def runner(prompt, cwd, job_id, cancel=None):
+        seen["prompt"] = prompt
+        return {"ok": True, "output": '{"action": "status", "args": {}, "reply": ""}'}
+
+    svc = _svc(tmp_path, runner)
+    handle(svc, "@xls:s:周会待办.xlsx::待办 这张表里有几个人", use_agent=True)
+    import re
+    from pathlib import Path
+    m = re.search(r"([A-Za-z]:\\[^\s]+prompt\.txt)", seen["prompt"])
+    body = Path(m.group(1)).read_text(encoding="utf-8") if m else seen["prompt"]
+    assert "@xls:s:周会待办.xlsx::待办" in body
+
+
 @pytest.mark.parametrize("text,act", [
     ("不通过这单的需求分析，退回重做", "reject"),
     ("别合并，先等等", ""),

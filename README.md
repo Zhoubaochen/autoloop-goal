@@ -2,11 +2,11 @@
 
 [English](README.en.md) · 简体中文
 
-> 当前版本 **0.22.69** · MIT · 永久免费 · 可离线部署
+> 当前版本 **0.22.70** · MIT · 永久免费 · 可离线部署
 
 [官网](https://zhoubaochen.github.io/agent-autoloop-site/) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
-![Version](https://img.shields.io/badge/version-0.22.69-4F6BFF?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.70-4F6BFF?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -49,8 +49,9 @@
   `issues()` 就能当工单源，没实现会明确说「这个类型还不支持」。
 - **连接器**：把外部对象接进来，会话里 `@` 就能引用，卡片上直接看状态和行数。现在支持
   Gitee（仓库 / Issue / 合并请求）、SQLite（表 / 视图，只读打开、只跑 SELECT）、
-  CNB（仓库 / Issue / 合并请求）、WPS 云文档（多维表格的数据表，走 AirScript Webhook）和
-  内网 Confluence（页面 / 空间，账号密码认证，走 `atlassian-python-api`）。
+  CNB（仓库 / Issue / 合并请求）、WPS 云文档（多维表格的数据表，走 AirScript Webhook）、
+  Excel 目录（本地目录里的 xlsx / xlsm / csv，引用到具体工作表，纯标准库解析、只读）
+  和内网 Confluence（页面 / 空间，账号密码认证，走 `atlassian-python-api`）。
   CNB、WPS、Confluence 的地址都是配置项，内网私有部署直接填自家域名（CNB 一般是
   `https://<域名>/api`，WPS 一般是 `https://kdocs.<域名>`，Confluence 是 `https://wiki.<域名>`），
   代码里没有写死域名。Confluence 用账号密码认证，填好默认空间后 `@wiki:p:页面id` 直接就能用，
@@ -205,7 +206,7 @@ hub 和连接器插件跑在**同一个**解释器里（插件是进程内 impor
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.69"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.70"}
 ```
 
 跑 CLI、装依赖都用这个路径：

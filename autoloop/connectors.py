@@ -92,6 +92,8 @@ _ERR_HEAD = {
     "connector_rate_limited": "被源站限流",
     "connector_timeout": "请求超时",
     "connector_not_found": "源站说没有这个对象",
+    "connector_path_empty": "还没填地址",
+    "connector_bad_file": "这个文件读不了",
     "connector_need_credential": "没填账号或口令",
     "connector_need_repo": "还没定在哪个空间/仓库里找",
     "connector_dependency": "缺 Python 依赖",
@@ -1320,6 +1322,10 @@ def search_objects(cid: str, kind: str, q: str = "", limit: int = 20) -> list[di
     plugin, ctx = _ctx_for(cfg, secret)
     ids = [k["id"] for k in kinds_of(cfg)]
     if kind not in ids:
+        # 种类不认识时还可以让插件自己解释：Excel 目录允许把文件名写在种类的位置
+        # （@xls:周报.xlsx:日报），插件有 search_any 就交给它，没有才报错。
+        if plugin.fn("search_any") is not None:
+            return _call(plugin, "search_any", ctx, kind, q, limit) or []
         raise ConnectorError("connector_kind_unknown",
                              f"{cfg.get('name')} 没开对象种类 {kind}",
                              "到连接器详情里勾上它", 400)
@@ -1404,7 +1410,9 @@ def resolve_refs(refs: list[str], refresh: bool = False) -> dict:
     return {"ok": True, "objects": ok, "errors": bad}
 
 
-_REF_RE = re.compile(r"@([A-Za-z0-9_-]{1,32}):([a-z]{1,4}):([^\s@]+)")
+# 种类（kind）原来限定成一到四个小写字母。Excel 目录这类连接器允许把文件名写在
+# 种类的位置（`@xls:周报.xlsx:日报`），所以放到「不含空白、冒号、@ 的一段」。
+_REF_RE = re.compile(r"@([A-Za-z0-9_-]{1,32}):([^\s@:]{1,64}):([^\s@]+)")
 
 
 def find_refs(text: str) -> list[str]:

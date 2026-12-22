@@ -1696,8 +1696,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     m = before.match(/(^|\s)\/([^\s\/]*)$/);
     if (m) return {mode:'skill', q:m[2], start:pos - m[2].length - 1};
     // 连接器：@gitee:i:IL4HO7 三层，连接器 id 只认已经配好的那几个。第三段可以打中文
-    // 标题（"@wiki:p:接入规范"），所以这一段放宽到非空白、非 @；否则一打中文菜单就收
-    m = before.match(/@([A-Za-z0-9_-]+):([a-z]{1,4}):([^\s@]*)$/);
+    // 标题（"@wiki:p:接入规范"），所以这一段放宽到非空白、非 @；否则一打中文菜单就收。
+    // 第二段以前只认一到四个小写字母，但 Excel 目录允许把文件名写在这里
+    // （"@xls:周报.xlsx:日报"），所以也放开。
+    m = before.match(/@([A-Za-z0-9_-]+):([^\s@:]{1,64}):([^\s@]*)$/);
     if (m && connOf(m[1])) return {mode:'citem', conn:m[1], kind:m[2], q:m[3], start:pos - m[0].length};
     var tks = [TOK.project, EN ? 'projects' : '', TOK.ticket, EN ? 'tickets' : ''].filter(Boolean);
     m = before.match(new RegExp('@(?:' + tks.join('|') + '):([^\\s:]+):([^\\s]*)$'));

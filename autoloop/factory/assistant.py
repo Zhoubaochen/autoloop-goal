@@ -110,6 +110,17 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
 
+# @ 引用里带着对象自己的名字（表名、文件名、issue 标题），这些名字会撞关键词：
+# 「@xls:s:周会待办.xlsx::待办 这张表里有谁」里的「待办」会让人以为在问记待办。
+# 所以关键词识别统一看「去掉引用之后的人话」，引用只交给 Agent 和动作执行去读。
+_AT_REF = re.compile(r"@[^\s@:]{1,40}:[^\s@]+")
+
+
+def _plain(text: str) -> str:
+    """去掉 @ 引用后的人话，用来认动作；整句只有引用时返回空串（交给 Agent 判断）。"""
+    return _norm(_AT_REF.sub(" ", str(text or "")))
+
+
 # ---------------- 提示词注入防护 ----------------
 # 三层：可疑句式直接拦（不进模型）→ 围栏把数据和指令分开 → 现场被污染时高风险动作必须二次确认。
 # 只关掉「用户自己打了一句越权话」是不够的：项目名和工单标题来自 Gitee issue，
@@ -741,6 +752,9 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
         else:
             raise FactoryError("empty_command", "说一句话我再动手",
                                "比如：" + _EXAMPLES[0])
+    # 认动作用「去掉引用的人话」：表名/文件名/标题里的词不该被当成指令
+    plain = _plain(raw)
+
     # 越权句式：不进 Agent、不执行任何动作。这类话只有两种来源——人在试，或者注入文本被贴进来，
     # 两种都不该让它在工厂里生效。
     if _injection(raw):
@@ -763,6 +777,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             _PENDING.pop(_pkey(actor, scope), None)
             # 原话照用，项目单独通过 pid 传下去——别拼进句子里，否则会污染工单标题
             raw, text, pid = head, head, hit
+            plain = _plain(raw)
             say(_l(f"接上刚才那句，项目用 {hit}", f"Using project {hit} for that request"))
     # 删除的第二步：上一句已经问过「确认删除」了，这句就是在回答
     item = _pending_of(actor, scope)
@@ -791,7 +806,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             'Say what to act on directly, e.g. "delete ticket t_123 in autoloop-ui".'),
             "actions": [], "refresh": False, "_via": "confirm_none"}
     # 问「能不能记待办」不是要记一条：直接告诉他怎么记，别凭空造一条叫这句话的待办
-    if _asks_todo(raw):
+    if _asks_todo(plain):
         return {"reply": _l(
             "能，直接说事和时间就行：\n"
             "「记个待办：明天下午三点交周报」\n"
@@ -801,7 +816,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             "actions": [], "refresh": False, "_via": "todo_help"}
     # 个人待办是纯本地的事（改一个 json、零成本、失败也能手改回来），没必要排在一个
     # 可能卡五分钟的 Agent 后面等：认出来就直接办，秒回。走哪条通道语义都一样。
-    fast = detect(raw)
+    fast = detect(plain)
     if fast.startswith("todo_"):
         return _exec(svc, fast, raw, {}, pid, actor, ticket_id, scope)
     plan = None
@@ -853,7 +868,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 raise FactoryError("agent_bad_action", f"Agent 给的动作「{act or '空'}」不在白名单里",
                                    "只允许：" + "、".join(sorted(_PLAN_ACTIONS)))
         if act == "none":
-            if re.search(r"删|清掉|清理掉", raw):
+            if re.search(r"删|清掉|清理掉", plain):
                 act = "delete"
             else:
                 said = _strip_meta(str(plan.get("reply") or ""))
@@ -896,9 +911,9 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 and said not in res["reply"]:
             res["reply"] = said + "\n" + res["reply"]
         return res
-    act = detect(raw)
+    act = detect(plain)
     if not act:
-        if re.search(r"删|清掉|清理掉", raw):
+        if re.search(r"删|清掉|清理掉", plain):
             act = "delete"
         elif "预算" in raw:
             return {"reply": _l(
