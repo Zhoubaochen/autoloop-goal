@@ -6,7 +6,7 @@
 
 [English](README.en.md) · [简体中文](README.md)
 
-![Version](https://img.shields.io/badge/version-0.20.14-4F6BFF?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.62-4F6BFF?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)

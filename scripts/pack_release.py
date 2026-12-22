@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """打发布包：只收白名单文件，自动排除缓存/日志/测试产物，并检查体积。
 
-`tests/` 不进包：发布包是给人装起来用的，151 个测试文件占了整个包一半的条目，
-谁也不会解个包去跑 pytest。要跑测试请用源码仓。
+包里只放「装起来要用的东西」：
+- `tests/` 不进包——谁也不会解个包去跑 pytest，要跑测试用源码仓。
+- `CHANGELOG.md` 不进包——升级历史属于源码仓和 gitee，不跟着二进制走。
+- 截图 / 设计稿（png、jpg…）不进包——装的人要的是能跑的东西。
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TOP_LEVEL = {
     "autoloop", "bin", "skills", "scripts", "examples", "docs",
-    "AGENTS.md", "README.md", "CHANGELOG.md", "VERSION", "requirements.txt",
+    "AGENTS.md", "README.md", "VERSION", "requirements.txt",
     "autoloop.sh", "autoloop.bat", "autoloop.ps1",
     ".gitignore", ".gitattributes",
 }
@@ -27,10 +29,12 @@ SKIP_FILE_PATTERNS = (
     "*.pyc", "*.pyo", "*.log", "*.zip", "*.tar.gz", ".coverage",
     ".DS_Store", "chaos-report*", "*.db", "*.sqlite", "*.sqlite3",
     "config.json", "hub.pid",
+    # 截图和设计稿不进包：装的人要的是能跑的东西，不是界面预览图
+    "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp",
 )
-MAX_BYTES = 2_000_000
-# 去掉 tests 之后是 169 个文件、1.78 MB，其中 666 KB 是 docs 里的界面截图（README 引用的那几张），
-# CHANGELOG 占 153 KB。220 条 / 2 MB 是「确认没混进产物」的哨兵，不是体积目标。
+MAX_BYTES = 1_500_000
+# 只收代码、脚本、文档和界面模板：去掉 tests、CHANGELOG 和截图之后，220 条 / 1.5 MB
+# 是「确认没混进产物」的哨兵，不是体积目标。
 MAX_FILES = 220
 SKIP_REL = set()
 
