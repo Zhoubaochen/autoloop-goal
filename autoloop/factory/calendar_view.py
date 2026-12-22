@@ -154,7 +154,9 @@ def _todo_items(lo: date, hi: date) -> list[dict]:
         out.append({"kind": "todo", "id": t["id"],
                     "title": t["title"],
                     "date": t["on"], "time": t.get("time") or "",
-                    "status": "done" if t.get("done") else "",
+                    # 整条停掉和「只勾掉这一次」在格子里都画成划线灰字
+                    "status": "done" if (t.get("done") or t.get("skipped")) else "",
+                    "skipped": bool(t.get("skipped")),
                     "note": t.get("note") or "",
                     "repeat": t.get("repeat") or "none",
                     "repeatLabel": todo_store.REPEAT_LABEL.get(t.get("repeat") or "none", ""),

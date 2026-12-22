@@ -2095,6 +2095,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 待办和工单都能拖：待办拖过去＝改日期，工单拖过去＝排计划日
     var movable = it.kind === 'todo' || it.kind === 'ticket';
     var hint = it.title + (it.meta ? ' · ' + it.meta : '');
+    if (it.skipped) hint += EN ? '\nThis one is done' : '\n这一次已经勾掉了（右侧可取消）';
     if (movable) hint += EN ? '\nDrag to another day' : (it.kind === 'ticket' ? '\n拖到某天＝排计划日（Alt+拖＝清掉计划日）' : '\n拖到某天＝改期');
     if (it.repeat && it.repeat !== 'none') hint += '\n' + (EN ? 'Repeats: ' : '重复：') + (it.repeatLabel || '') +
       (EN ? '\nDragging moves the whole series start' : '\n拖到别的日子＝整个系列从那天起算');
@@ -2160,11 +2161,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                  escQ(it.repeatLabel || '') + '</span>' : '';
         // 重复待办：这一格只是系列里的一次，勾它只该勾这一次
         var isRep = it.repeat && it.repeat !== 'none';
+        var isSkipped = !!it.skipped;
         return '<div class="cal-row' + (it.status === 'done' ? ' done' : '') + '" data-id="' + escQ(it.id) + '" data-kind="todo"' +
                ' data-on="' + escQ(it.date || S.sel) + '" data-repeat="' + escQ(it.repeat || 'none') + '"' +
+               ' data-skipped="' + (isSkipped ? '1' : '0') + '"' +
                ' data-skip="' + escQ(JSON.stringify(it.skip || [])) + '">' +
                '<span class="ck' + (it.status === 'done' ? ' on' : '') + '" data-act="done" title="' +
-               escQ(isRep ? (EN ? 'Mark this one done' : '只勾这一次') : (EN ? 'Mark done' : '标记完成')) + '"></span>' +
+               escQ(isSkipped ? (EN ? 'Undo this one' : '取消勾选（这次还回来）')
+                              : isRep ? (EN ? 'Mark this one done' : '只勾这一次')
+                                      : (EN ? 'Mark done' : '标记完成')) + '"></span>' +
                '<span class="tx" data-act="edit">' + escQ(it.title) + '</span>' +
                rp +
                (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
@@ -2353,10 +2358,17 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       var on = e.target.classList.contains('on');
       var repeat = row.dataset.repeat || 'none';
       var day = row.dataset.on || S.sel;
+      var skip = [];
+      try { skip = JSON.parse(row.dataset.skip || '[]') || []; } catch (err) { skip = []; }
+      if (repeat !== 'none' && row.dataset.skipped === '1') {
+        // 已经勾掉的这一次还留在日历上（划线灰字），再点一下就把那天还回来
+        var back = skip.filter(function(x){ return x !== day; });
+        api('PATCH', '/factory/api/todos/' + encodeURIComponent(id), {skip: back})
+          .then(reload).catch(function(err){ alert(err.message); });
+        return;
+      }
       if (repeat !== 'none' && !on) {
-        // 重复待办：勾的是「这一次」，写进 skip；系列还活着，那天从日历上消失
-        var skip = [];
-        try { skip = JSON.parse(row.dataset.skip || '[]') || []; } catch (err) { skip = []; }
+        // 重复待办：勾的是「这一次」，写进 skip；系列还活着，那格变成划线灰字
         var next = skip.slice();
         if (next.indexOf(day) < 0) next.push(day);
         api('PATCH', '/factory/api/todos/' + encodeURIComponent(id), {skip: next})

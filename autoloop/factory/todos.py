@@ -300,17 +300,23 @@ def next_occurrences(row: dict, start: str = "", count: int = 2) -> list[str]:
 
 
 def expand(start: str = "", end: str = "") -> list[dict]:
-    """区间展开：重复待办会按每条命中返回一份（id 不变、date 换成命中那天）。"""
+    """区间展开：重复待办会按每条命中返回一份（id 不变、date 换成命中那天）。
+
+    已经被勾掉的这一次照样列出来（带 skipped=True），日历上留一条划线灰字——
+    「做过的那次」得看得见，不能勾完就从世界上消失。
+    """
     lo_text = str(start or "").strip()
     hi_text = str(end or "").strip()
     if not lo_text or not hi_text:
-        return [{**r, "on": r["date"]} for r in list_todos()]
+        return [{**r, "on": r["date"], "skipped": False} for r in list_todos()]
     lo = datetime.strptime(lo_text, "%Y-%m-%d").date()
     hi = datetime.strptime(hi_text, "%Y-%m-%d").date()
     out = []
     for row in _load():
-        for day in _series_days(row, lo, hi):
-            out.append({**row, "on": day.isoformat()})
+        skip = set(_skip_or_empty(row.get("skip")))
+        for day in _raw_days(row, lo, hi):
+            key = day.isoformat()
+            out.append({**row, "on": key, "skipped": key in skip})
     return out
 
 

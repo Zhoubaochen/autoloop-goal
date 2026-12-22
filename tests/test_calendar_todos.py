@@ -299,18 +299,29 @@ def test_mentions_list_and_resolve_todo(home, tmp_path):
 
 def test_single_done_skips_one_occurrence(home):
     row = todo_store.add_todo({"title": "站会", "date": "2026-12-21", "repeat": "weekly"})
-    days = [x["on"] for x in todo_store.expand("2026-12-21", "2027-01-11")]
-    assert days == ["2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"]
+    items = todo_store.expand("2026-12-21", "2027-01-11")
+    assert [x["on"] for x in items] == ["2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"]
+    assert [x["skipped"] for x in items] == [False, False, False, False]
 
     done = todo_store.update_todo(row["id"], {"skip": ["2026-12-28"]})
     assert done["skip"] == ["2026-12-28"]
     assert done["done"] is False            # 整条还在，只是这一次勾掉了
-    days = [x["on"] for x in todo_store.expand("2026-12-21", "2027-01-11")]
-    assert days == ["2026-12-21", "2027-01-04", "2027-01-11"]
+    items = todo_store.expand("2026-12-21", "2027-01-11")
+    # 勾掉的那天不消失，留着当「已做过」的痕迹
+    assert [x["on"] for x in items] == ["2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"]
+    assert [x["skipped"] for x in items] == [False, True, False, False]
 
     # 撤销：把这一天从 skip 里去掉
     todo_store.update_todo(row["id"], {"skip": []})
-    assert len(todo_store.expand("2026-12-21", "2027-01-11")) == 4
+    assert [x["skipped"] for x in todo_store.expand("2026-12-21", "2027-01-11")] == [False] * 4
+
+
+def test_single_done_not_counted_as_next(home):
+    """勾掉这一次之后，「下一次」要往后顺延，不能又把今天算进来。"""
+    row = todo_store.add_todo({"title": "站会", "date": "2026-12-21", "repeat": "weekly"})
+    assert todo_store.next_occurrences(row, "2026-12-21", 2) == ["2026-12-21", "2026-12-28"]
+    todo_store.update_todo(row["id"], {"skip": ["2026-12-21"]})
+    assert todo_store.next_occurrences(todo_store.get_todo(row["id"]), "2026-12-21", 2) == ["2026-12-28", "2027-01-04"]
 
 
 def test_single_done_rejects_bad_day(home):
@@ -328,7 +339,10 @@ def test_single_done_shows_in_calendar_items(home):
     todo_store.update_todo(row["id"], {"skip": ["2026-12-28"]})
     items = [it for it in calendar_view.range_items("2026-12-21", "2027-01-11")["items"]
              if it["kind"] == "todo"]
-    assert [it["date"] for it in items] == ["2026-12-21", "2027-01-04", "2027-01-11"]
+    assert [it["date"] for it in items] == ["2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"]
+    # 勾掉的那天照样在格子里，只是画成划线：status=done、skipped=True
+    assert [it["skipped"] for it in items] == [False, True, False, False]
+    assert [it["status"] for it in items] == ["", "done", "", ""]
     assert items[0]["skip"] == ["2026-12-28"]
 
 

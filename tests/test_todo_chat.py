@@ -162,8 +162,9 @@ def test_chat_done_repeat_only_this_time(svc):
     assert "这一次" in res["reply"]
     row = todo_store.list_todos()[0]
     assert row["done"] is False and row["skip"] == [row["date"]]
-    # 今天这次没了，明天那次还在
-    assert [x["on"] for x in todo_store.expand(row["date"], row["date"])] == []
+    # 今天这次留着划线痕迹，明天那次照旧
+    today = [x for x in todo_store.expand(row["date"], row["date"]) if x["on"] == row["date"]]
+    assert len(today) == 1 and today[0]["skipped"] is True
 
     # 再来一次：勾的是下一次
     res = A.handle(svc, "把站会那条待办完成")
