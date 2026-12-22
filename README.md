@@ -2,11 +2,11 @@
 
 [English](README.en.md) · 简体中文
 
-> 当前版本 **0.22.71** · MIT · 永久免费 · 可离线部署
+> 当前版本 **0.22.72** · MIT · 永久免费 · 可离线部署
 
 [官网](https://zhoubaochen.github.io/agent-autoloop-site/) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
-![Version](https://img.shields.io/badge/version-0.22.71-4F6BFF?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.72-4F6BFF?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -206,7 +206,7 @@ hub 和连接器插件跑在**同一个**解释器里（插件是进程内 impor
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.71"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.72"}
 ```
 
 跑 CLI、装依赖都用这个路径：
@@ -410,6 +410,40 @@ curl -X POST http://127.0.0.1:4177/v1/events \
 - `hub.ratePerMin`：每分钟上限，`0` 表示不限
 
 外部接入建议用「访问令牌」页生成的临时令牌，不要直接发主口令。
+
+## 拍板通知：只订阅你关心那几个任务
+
+自动化任务要你拍板时，除了站内红点，还能在你自己的电脑上弹系统通知。**不用装客户端、不用 HTTPS**：服务端出一条只读事件流，本机跑个小监听器接它。
+
+先看有哪些任务可订：
+
+```bash
+python -m autoloop.watch_cli --url http://192.168.1.3:4200 --token <口令> --list
+```
+
+第一次直接跑（不带 `--rules`）会列出任务让你勾编号，选完存在 `~/.autoloop-watch.json`，以后同一条命令沿用：
+
+```bash
+python -m autoloop.watch_cli --url http://192.168.1.3:4200 --token <口令> --rules 周报提醒,发票自动归档
+```
+
+要点：
+
+- **按任务订阅**：没选中的任务拍板不会打扰你；订阅为空（`--all`）= 全都收。
+- 只推 `ask`（等你拍板）和 `answer`（有人拍过板），普通结果通知不走这条流。加 `--notify-answer` 才会连“已有人拍板”一起提醒。
+- 通知里带「去回：<地址>/reply」，点开就能拍板。`--dry-run` 只打印不弹窗，验收事件流用。
+- 断线自己重连（退避到 30 秒），20 秒一次心跳，45 秒没动静按假死重连。
+- 只有 Python 3.8+，不装依赖：Windows 走 WinRT Toast，macOS 走 `osascript`，Linux 走 `notify-send`；弹不出来就退回终端打印，不会假装成功。
+
+跨机用要先把内网访问打开（`hub.host` 不是 `127.0.0.1`），并给防火墙放行 4200。
+
+接口（都要口令）：
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/watch/rules` | 可订阅的任务清单 + 当前在线监听器数 |
+| `GET /api/watch/events?rules=a,b` | SSE 事件流，空 = 全部 |
+| `POST /api/watch/test` | 推一条假拍板，自检通道通不通 |
 
 ## 长期目标
 

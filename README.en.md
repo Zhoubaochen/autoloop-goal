@@ -1,12 +1,12 @@
 # AutoLoop Community Edition
 
-> Current version **0.22.71** · MIT · Free forever · Offline-ready
+> Current version **0.22.72** · MIT · Free forever · Offline-ready
 
 [Website](https://zhoubaochen.github.io/agent-autoloop-site/) · [WeChat article](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [Team edition application](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
 [English](README.en.md) · [简体中文](README.md)
 
-![Version](https://img.shields.io/badge/version-0.22.71-4F6BFF?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.72-4F6BFF?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -143,7 +143,7 @@ Ask the hub which one it is:
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.71"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.72"}
 ```
 
 Use that path for the CLI and for installing dependencies:
@@ -348,6 +348,21 @@ Configure machine-wide admission under **System settings → External event ingr
 - `hub.ratePerMin`: per-minute limit; `0` means unlimited
 
 For external integrations, use a temporary token generated on the **Access tokens** page, not the master token.
+
+## Approval alerts: subscribe to the jobs you care about
+
+When an automation job needs your call, you can get a native desktop notification on your own machine — no client install, no HTTPS. The server exposes a read-only event stream and a small local watcher consumes it:
+
+```bash
+python -m autoloop.watch_cli --url http://192.168.1.3:4200 --token <token> --rules "weekly report"
+```
+
+- **Per-job subscription**: unselected jobs never buzz you; empty (`--all`) means everything.
+- Only `ask` (waiting for your call) and `answer` (someone already decided) events; ordinary result notices stay out. Add `--notify-answer` to hear decisions too.
+- Reconnects with backoff, 20s heartbeat, 45s of silence counts as dead. `--dry-run` prints instead of popping.
+- Standard library only: WinRT Toast on Windows, `osascript` on macOS, `notify-send` on Linux; if none work it prints to the terminal instead of pretending success.
+
+Endpoints (token required): `GET /api/watch/rules` (jobs + live subscriber count), `GET /api/watch/events?rules=a,b` (SSE, empty = all), `POST /api/watch/test` (push a fake approval to self-check).
 
 ## Long-running goals
 

@@ -50,7 +50,7 @@ from pathlib import Path
 
 try:
     from flask import (Flask, jsonify, redirect, render_template, request,
-                       Response, send_file, make_response)
+                       Response, send_file, make_response, stream_with_context)
     from werkzeug.exceptions import HTTPException
 except ImportError as e:  # pragma: no cover - 由调用方降级
     raise ImportError("需要 flask：pip install flask") from e
@@ -59,6 +59,7 @@ from . import __version__
 from . import authkey
 from . import i18n
 from . import ui_i18n
+from . import watch
 from .agent import (CommandAgentError, console_path, draft_prompt, merge_prompt,
                     response_path)
 from .prompts import (DEFAULT_PROMPT_TEMPLATES, DEFAULT_SYSTEM_PROMPT,
@@ -1646,6 +1647,46 @@ def create_app(source) -> Flask:
         from .sources.http import render_reply_page
         return Response(render_reply_page(source.kernel),
                         mimetype="text/html")
+
+    # ---------------- 拍板事件流：给本地监听器订阅 ----------------
+    @app.get("/api/watch/rules")
+    def api_watch_rules():
+        """可订阅的自动化任务清单，给监听器列出来让人自己挑。"""
+        return jsonify({"ok": True, "rules": watch.list_rules(source.kernel),
+                        "subscribers": watch.subscribers()})
+
+    @app.get("/api/watch/events")
+    def api_watch_events():
+        """拍板事件流（SSE）。?rules=周报提醒,发布巡检 只推这几个任务，不填就全推。"""
+        raw = str(request.args.get("rules") or "")
+        rules = [x.strip() for x in raw.replace(";", ",").replace("|", ",").split(",")
+                 if x.strip()]
+        sid, sub = watch.subscribe(rules)
+
+        def gen():
+            try:
+                for frame in watch.frames(sub):
+                    yield frame
+            finally:
+                # 监听器一断就摘订阅，否则这张表会越攒越大
+                watch.unsubscribe(sid)
+
+        resp = Response(stream_with_context(gen()), mimetype="text/event-stream")
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["X-Accel-Buffering"] = "no"   # 反代别攒包，攒了客户端会以为断了
+        resp.headers["Connection"] = "keep-alive"
+        return resp
+
+    @app.post("/api/watch/test")
+    def api_watch_test():
+        """自检：推一条假拍板，确认监听器收得到、弹得出来。"""
+        body = request.get_json(silent=True) or {}
+        rule = str(body.get("rule") or "").strip()
+        ev = {"type": "ask", "rule": rule, "job": "selftest", "card": "selftest-1",
+              "title": "自检：这是一条测试拍板",
+              "text": "收到这条说明事件流是通的，不用点进去、也不用回复。",
+              "options": ["知道了"], "at": clock.now_iso()}
+        return jsonify({"ok": True, "sent": watch.publish(ev)})
 
     # ---------------- API：状态 ----------------
     @app.get("/api/state")

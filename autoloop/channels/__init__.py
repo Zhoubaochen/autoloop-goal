@@ -7,6 +7,7 @@ notice 统一结构：
 from __future__ import annotations
 
 from . import desktop, webhook, feishu, dingtalk_stream
+from .. import watch
 from ..log import exc
 
 BUILTIN = {
@@ -58,6 +59,12 @@ class Notifier:
 
     def send(self, notice: dict):
         self.deliver(notice)
+        # 顺手推给「拍板事件流」：本地监听器按任务订阅，只挑 ask/answer 那两类。
+        # 这里出错不能影响通知本身，所以单独兜住。
+        try:
+            watch.publish_notice(notice)
+        except Exception:
+            exc("channel", "拍板事件流推送失败", kind=(notice or {}).get("kind", "?"))
 
     def _get(self, name: str):
         if name not in self._channels:
