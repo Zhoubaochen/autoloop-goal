@@ -213,6 +213,20 @@
 .ch-send.stop svg{width:11px;height:11px}
 .ch-hint{max-width:760px;margin:8px auto 0;font-size:12px;color:var(--faint);text-align:center}
 
+/* 粘贴的图片：输入框上方的待发缩略图，和消息里已经发出去的图 */
+.ch-shots{display:flex;flex-wrap:wrap;gap:8px;padding:2px 0 8px}
+.ch-shots:empty{display:none}
+.ch-shot{position:relative;width:62px;height:62px;border-radius:9px;overflow:hidden;
+  border:1px solid var(--line-strong);background:var(--surface-2)}
+.ch-shot img{width:100%;height:100%;object-fit:cover;display:block}
+.ch-shot .x{position:absolute;top:2px;right:2px;width:18px;height:18px;border:0;border-radius:50%;
+  background:rgba(17,24,39,.62);color:#fff;font-size:12px;line-height:18px;text-align:center;cursor:pointer;padding:0}
+.ch-shot .x:hover{background:rgba(17,24,39,.86)}
+.m .ch-pics{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.m .ch-pics a{display:block;border-radius:10px;overflow:hidden;border:1px solid var(--line);line-height:0}
+.m .ch-pics img{max-width:220px;max-height:180px;width:auto;object-fit:contain;background:var(--surface-2);display:block}
+.ch-pic-load{font-size:12px;color:var(--muted);padding:2px 0}
+
 /* 输入 @ 弹出的引用清单 */
 .ch-ment{position:absolute;left:8px;right:8px;bottom:calc(100% + 8px);max-height:288px;overflow:auto;display:none;
   background:var(--surface);border:1px solid var(--line-strong);border-radius:10px;
@@ -462,6 +476,7 @@
       <div class="ch-composer">
         <div class="ch-box">
           <div class="ch-ment" id="mention"></div>
+          <div class="ch-shots" id="shots"></div>
           <textarea id="chatInput" rows="1"
             placeholder="{{ 'Say what you want to do — create a ticket, run a goal, sync issues…' if ui_lang == 'en' else '说一句要干什么：建个工单、跑一下目标、同步 issue…' }}"></textarea>
           <div class="ch-tools">
@@ -488,6 +503,8 @@
           </div>
           <textarea id="bigInput" spellcheck="false"
             placeholder="{{ 'Write it out — same content as the input box below' if ui_lang == 'en' else '在这儿把话写全，内容跟下面那个输入框是同一份' }}"></textarea>
+          <div class="ch-shots" id="shotsBig"></div>
+          <div class="ch-big-ft">
           <div class="ch-ment" id="mentionBig"></div>
           <div class="ch-big-ft">
             <button class="ghost" id="bigClose" type="button">{{ 'Collapse' if ui_lang == 'en' else '收起' }}</button>
@@ -961,12 +978,36 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 老消息是纯字符串，按原样当小字用。
   function parseMeta(s){
     var t = String(s == null ? '' : s).trim();
-    if (!t || t.charAt(0) !== '{') return {line: t, refs: null};
+    if (!t || t.charAt(0) !== '{') return {line: t, refs: null, images: null};
     try {
       var o = JSON.parse(t);
-      if (o && typeof o === 'object') return {line: String(o.line || ''), refs: o.refs || null};
+      if (o && typeof o === 'object') {
+        return {line: String(o.line || ''), refs: o.refs || null,
+                images: Array.isArray(o.images) ? o.images : null};
+      }
     } catch (e) {}
-    return {line: t, refs: null};
+    return {line: t, refs: null, images: null};
+  }
+  // 消息里带的图：本机刚发的用 dataURL 先显示，刷新后换成服务端的图片地址
+  function attachPics(el, imgs){
+    var box = document.createElement('div');
+    box.className = 'ch-pics';
+    (imgs || []).forEach(function(it){
+      var u = typeof it === 'string' ? it : ((it && (it.url || it.data)) || '');
+      if (!u) return;
+      var a = document.createElement('a');
+      a.href = u; a.target = '_blank'; a.rel = 'noreferrer';
+      var im = document.createElement('img');
+      im.src = u;
+      im.alt = (it && it.name) || 'image';
+      im.loading = 'lazy';
+      a.appendChild(im);
+      box.appendChild(a);
+    });
+    if (!box.children.length) return;
+    var body = el.querySelector('.body');
+    if (body) body.insertAdjacentElement('afterend', box);
+    else el.appendChild(box);
   }
   function msgNode(role, text, meta, bad, m){
     var pm = parseMeta(meta), line = cleanMeta(pm.line);
@@ -979,6 +1020,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (role === 'bot') paintBody(el, text);
     else el.querySelector('.body').textContent = text == null ? '' : String(text);
     if (line) el.querySelector('.meta').textContent = line;
+    if (pm.images && pm.images.length) attachPics(el, pm.images);
     appendStamp(el, m || {});
     attachActs(el, m || {});
     renderRefCards(el, text, pm.refs);
@@ -1314,7 +1356,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
       thread.innerHTML = '';
       (d.messages || []).forEach(function(m){
-        if (m.role === 'user') push('me', m.content, '', false, m);
+        if (m.role === 'user') push('me', m.content, m.meta || '', false, m);
         else push('bot', m.content, m.meta || '', false, m);
       });
       if (!(d.messages || []).length) renderEmpty();
@@ -1419,6 +1461,138 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   document.getElementById('bigClose').onclick = bigCollapse;
   document.getElementById('bigSend').onclick = bigSendIt;
   bigWrap.addEventListener('click', function(e){ if (e.target === bigWrap) bigCollapse(); });
+
+  // ---------- 粘贴图片 ----------
+  // 命令行 Agent 收不到图（提示词是纯文本），所以图先存到本机，再把路径写进这一轮的现场，
+  // 由它自己去读。这里只负责：把截图接住、压小、摆在输入框上方、发送时一起带上。
+  var PENDING = [];              // [{name, data(dataURL)}]
+  var MAX_SHOTS = 6;
+  var shotsEl = document.getElementById('shots');
+  var shotsBigEl = document.getElementById('shotsBig');
+  var hintEl = document.querySelector('.ch-hint');
+  var hintText = hintEl ? hintEl.textContent : '';
+  var hintTimer = 0;
+  function flash(msg){
+    if (!hintEl) return;
+    hintEl.textContent = msg;
+    hintEl.style.color = 'var(--red,#B3231C)';
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(function(){
+      hintEl.textContent = hintText;
+      hintEl.style.color = '';
+    }, 3600);
+  }
+  function renderShots(){
+    [shotsEl, shotsBigEl].forEach(function(box){
+      if (!box) return;
+      box.innerHTML = '';
+      PENDING.forEach(function(it, i){
+        var d = document.createElement('div');
+        d.className = 'ch-shot';
+        var im = document.createElement('img');
+        im.src = it.data;
+        im.alt = it.name || 'image';
+        im.title = (it.name || '') + (EN ? ' · click to open' : ' · 点开看大图');
+        im.onclick = function(){ window.open(it.data, '_blank'); };
+        var x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'x';
+        x.textContent = '×';
+        x.title = EN ? 'Remove this image' : '这张不发了';
+        x.onclick = function(ev){ ev.stopPropagation(); PENDING.splice(i, 1); renderShots(); };
+        d.appendChild(im); d.appendChild(x);
+        box.appendChild(d);
+      });
+    });
+  }
+  // 原图直接塞进请求体又慢又可能撞上限：最长边压到 1600，截图里的字还看得清，
+  // 体积通常从几 MB 掉到几百 KB。
+  function shrinkImage(file){
+    return new Promise(function(resolve, reject){
+      if (!file || !/^image\//.test(file.type)) { reject(new Error('not an image')); return; }
+      var fr = new FileReader();
+      fr.onerror = function(){ reject(new Error('read failed')); };
+      fr.onload = function(){
+        var img = new Image();
+        img.onerror = function(){ reject(new Error('decode failed')); };
+        img.onload = function(){
+          try {
+            var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+            var scale = Math.min(1, 1600 / Math.max(w || 1, h || 1));
+            var cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+            var cv = document.createElement('canvas');
+            cv.width = cw; cv.height = ch;
+            var ctx = cv.getContext('2d');
+            if (!/png|webp/i.test(file.type)) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cw, ch); }
+            ctx.drawImage(img, 0, 0, cw, ch);
+            var type = /png|webp/i.test(file.type) ? 'image/png' : 'image/jpeg';
+            var ext = type === 'image/png' ? 'png' : 'jpg';
+            resolve({data: cv.toDataURL(type, 0.86),
+                     name: file.name || ('paste-' + Date.now() + '.' + ext)});
+          } catch (err) { reject(err); }
+        };
+        img.src = fr.result;
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+  function addFiles(files){
+    var list = Array.prototype.slice.call(files || []).filter(function(f){
+      return f && /^image\//.test(f.type);
+    });
+    if (!list.length) return false;
+    if (PENDING.length + list.length > MAX_SHOTS) {
+      flash(EN ? ('Up to ' + MAX_SHOTS + ' images per message')
+               : ('一次最多带 ' + MAX_SHOTS + ' 张图，多的没加进来'));
+      list = list.slice(0, Math.max(0, MAX_SHOTS - PENDING.length));
+    }
+    list.forEach(function(f){
+      shrinkImage(f).then(function(it){
+        PENDING.push(it); renderShots();
+      }).catch(function(){
+        flash(EN ? 'That image could not be read — try a screenshot instead'
+                 : '这张图读不出来，换一张或者直接截图再粘');
+      });
+    });
+    return true;
+  }
+  function onPaste(e){
+    var dt = e.clipboardData || window.clipboardData;
+    if (!dt) return;
+    var picked = [];
+    if (dt.items && dt.items.length) {
+      for (var i = 0; i < dt.items.length; i++) {
+        var it = dt.items[i];
+        if (it.kind === 'file' && /^image\//.test(it.type || '')) {
+          var f = it.getAsFile();
+          if (f) picked.push(f);
+        }
+      }
+    }
+    if (!picked.length && dt.files && dt.files.length) {
+      picked = Array.prototype.slice.call(dt.files).filter(function(f){
+        return /^image\//.test(f.type || '');
+      });
+    }
+    if (!picked.length) return;      // 纯文字/文件走默认粘贴
+    e.preventDefault();
+    addFiles(picked);
+  }
+  input.addEventListener('paste', onPaste);
+  if (bigTa) bigTa.addEventListener('paste', onPaste);
+  // 直接把图拖进输入框也当粘贴处理
+  [input, bigTa].forEach(function(ta){
+    if (!ta) return;
+    ta.addEventListener('dragover', function(e){
+      if (e.dataTransfer && Array.prototype.some.call(e.dataTransfer.types || [],
+          function(t){ return t === 'Files'; })) e.preventDefault();
+    });
+    ta.addEventListener('drop', function(e){
+      var files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) return;
+      if (addFiles(files)) e.preventDefault();
+    });
+  });
 
   // ---------- @ 引用：目标 / 任务 / 项目 / 工单 ----------
   // 打 @ 就列类别，选类别接着列条目；选项目还能再下一层挑这个项目的工单。
@@ -1822,11 +1996,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 
   function send(){
     var text = (input.value || '').trim();
-    if (!text || S.busy) return;
+    if ((!text && !PENDING.length) || S.busy) return;
+    var shots = PENDING.slice();
+    PENDING = [];
+    renderShots();
     input.value = '';
     closeMent();
     autoGrow();
-    runTurn(text, {echo: true});
+    runTurn(text, {echo: true, images: shots});
   }
 
   // 一轮对话：echo=true 才把这句话当新消息存下来；编辑后重发、重新生成都走 echo=false
@@ -1865,7 +2042,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 
   function runTurn(text, opts){
     opts = opts || {};
-    if (!text || S.busy) return;
+    var shots = opts.images || [];
+    if ((!text && !shots.length) || S.busy) return;
     var echo = opts.echo !== false;
     var empty = thread.querySelector('.ch-empty');
     if (empty) thread.innerHTML = '';
@@ -1876,12 +2054,20 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var nw = new Date();
     meObj.ts = nw.getFullYear() + '-' + pad2(nw.getMonth() + 1) + '-' + pad2(nw.getDate())
              + 'T' + pad2(nw.getHours()) + ':' + pad2(nw.getMinutes()) + ':' + pad2(nw.getSeconds());
-    if (echo) push('me', text, '', false, meObj);
+    if (echo) {
+      // 本地这一条先用 dataURL 把图显示出来；页面刷新后再从服务端地址读
+      var echoMeta = shots.length
+        ? JSON.stringify({images: shots.map(function(s){ return {name: s.name, url: s.data}; })})
+        : '';
+      push('me', text, echoMeta, false, meObj);
+    }
     S.pin = false;                    // 刚发了话，视线要跟着新消息走
     setBusy(true);    var node = botNode();
     var stageEl = node.querySelector('.stage');
     var stageTxt = node.querySelector('.txt');
     var stageLog = node.querySelector('.log');
+    // 带图的这一轮要先把图认得字，比纯文字慢十秒上下，先说清楚在干嘛
+    if (shots.length) stageTxt.textContent = '先认出截图里的字，再交给 Agent…';
     var bodyEl = node.querySelector('.body');
     var caret = node.querySelector('.caret');
     var got = '';
@@ -1917,9 +2103,18 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({text: text, project: '', ticket: '', actor: '',
                             agent: agentValue(), chat: S.chat || '', echo: echo,
-                            turn: S.turn})
+                            turn: S.turn,
+                            images: shots.map(function(s){ return {name: s.name, data: s.data}; })})
     }).then(function(res){
-      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      if (!res.ok) {
+        // 图片格式/大小被后端挡下来时，把它的原话显示出来，别只给一个 HTTP 400
+        return res.json().then(function(d){
+          var msg = (d && (d.error || d.message)) || ('HTTP ' + res.status);
+          if (d && d.hint) msg += '\n' + d.hint;
+          throw new Error(msg);
+        }, function(){ throw new Error('HTTP ' + res.status); });
+      }
+      if (!res.body) throw new Error('HTTP ' + res.status);
       var reader = res.body.getReader();
       var dec = new TextDecoder();
       var buf = '';
@@ -1993,7 +2188,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       }
       return pump();
     }).catch(function(e){
-      fail((EN ? 'Request failed: ' : '请求失败：') + e);
+      fail((EN ? 'Request failed: ' : '请求失败：') + ((e && e.message) || e));
     }).then(function(){
       if (caret && caret.parentNode) caret.remove();
       if (stageEl && !stageEl.classList.contains('hide') && !got) stageEl.classList.add('hide');

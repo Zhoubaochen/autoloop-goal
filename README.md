@@ -2,11 +2,11 @@
 
 [English](README.en.md) · 简体中文
 
-> 当前版本 **0.22.68** · MIT · 永久免费 · 可离线部署
+> 当前版本 **0.22.69** · MIT · 永久免费 · 可离线部署
 
 [官网](https://zhoubaochen.github.io/agent-autoloop-site/) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
-![Version](https://img.shields.io/badge/version-0.22.68-4F6BFF?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.69-4F6BFF?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -81,6 +81,10 @@
 - **回答富文本**：会话里的回答按 Markdown 渲染（标题、列表、代码块、表格、链接），也认
   安全的 HTML 片段；每条回答右下角能一键切到「源码」，看到 Agent 吐的原文。给 Agent 的
   提示词也按这个口径写：一句话能说完就一句话，要分点、分步骤、贴命令、做对比时用 Markdown。
+- **贴图提问**：会话输入框里直接 `Ctrl+V` 贴截图（拖进去也行），图跟这句话一起发出去，
+  存在 `chat-files/<会话>/`，刷新后消息里还看得见。命令行 Agent 大多读不了图，所以还多做
+  一步：用系统自带 OCR 把图里的字抽出来一起写进现场，报错、界面文案这类问题照样能答；
+  认不出字（纯图形、照片）就直说看不到，不许编。一次最多 6 张，认前 2 张。
 - **一句话做完整件事**：说过「建个工单并开工」不用再来一句「开工」。计划支持 `then` 链，
   后端把后面最多 4 步按顺序接着做完（下一步要的 id 自动接上一步新建的）；不可逆动作
   （删、合并）不许进链，必须单独一句确认，链条中途失败会停下来如实说哪步没成。
@@ -201,7 +205,7 @@ hub 和连接器插件跑在**同一个**解释器里（插件是进程内 impor
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.68"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.69"}
 ```
 
 跑 CLI、装依赖都用这个路径：

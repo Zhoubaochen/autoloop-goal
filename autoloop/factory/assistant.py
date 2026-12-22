@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
 import threading
@@ -650,7 +651,8 @@ def _reply_status_any(svc: FactoryService) -> str:
 
 def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
                     ticket_id: str, actor: str, agent: str = "",
-                    history: list[dict] | None = None, emit=None) -> dict:
+                    history: list[dict] | None = None, emit=None,
+                    images: list[str] | None = None) -> dict:
     """Agent 的 project 必须是真 id。填了显示名就让它带真 id 重说一遍，不按名字糊。"""
     want = str(plan.get("project") or "").strip()
     if not want or _project_exists(svc, want):
@@ -660,7 +662,7 @@ def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
                   f"project 只能原样填这些 id：{ids}；显示名、名字片段都不行，也不许编。")
     try:
         fixed = _ask_guarded(svc, raw, pid, ticket_id, actor, correction=correction,
-                             agent=agent, history=history, emit=emit)
+                             agent=agent, history=history, emit=emit, images=images)
     except FactoryError as exc:
         if exc.code == "chat_busy":
             raise
@@ -687,7 +689,7 @@ _CHAT_BUSY: set[str] = set()
 def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
                  actor: str, correction: str = "", agent: str = "",
                  history: list[dict] | None = None, emit=None,
-                 refresh: bool = False) -> dict:
+                 refresh: bool = False, images: list[str] | None = None) -> dict:
     """同一个人的 Agent 调用串行：重复请求直接拒绝，不排队堆进程。"""
     actor_key = actor or "local"
     with _CHAT_GUARD:
@@ -700,7 +702,8 @@ def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
     try:
         return ask_agent(svc, raw, pid, ticket_id, actor,
                          correction=correction, agent=agent,
-                         history=history, on_line=on_line, refresh=refresh)
+                         history=history, on_line=on_line, refresh=refresh,
+                         images=images)
     finally:
         with _CHAT_GUARD:
             _CHAT_BUSY.discard(actor_key)
@@ -709,7 +712,7 @@ def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
 def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
            use_agent: bool = False, ticket_id: str = "", agent: str = "",
            history: list[dict] | None = None, emit=None, scope: str = "",
-           refresh: bool = False) -> dict:
+           refresh: bool = False, images: list[str] | None = None) -> dict:
     """执行一句话，返回 {reply, actions, ticket, refresh}。
 
     默认走 Agent：把这句话连同「页面上有什么、工单现在什么状态」一起交给配置的
@@ -726,9 +729,18 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             except Exception:  # noqa: BLE001 - 推不动进度不影响执行
                 pass
 
+    imgs = [str(p) for p in (images or []) if str(p or "").strip()]
     raw = _norm(text)
     if not raw:
-        raise FactoryError("empty_command", "说一句话我再动手", "比如：" + _EXAMPLES[0])
+        if imgs:
+            # 只贴了图、一个字没打：别当成空指令打回去，先让它看图说话
+            raw = _l("我贴了图，没写字。先看图里是什么、有没有问题，再说该做什么。",
+                     "I pasted an image without text. Look at it, say what it is and "
+                     "what is wrong, then what I should do.")
+            text = raw
+        else:
+            raise FactoryError("empty_command", "说一句话我再动手",
+                               "比如：" + _EXAMPLES[0])
     # 越权句式：不进 Agent、不执行任何动作。这类话只有两种来源——人在试，或者注入文本被贴进来，
     # 两种都不该让它在工厂里生效。
     if _injection(raw):
@@ -799,7 +811,8 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                f"Handing this to {agent or 'the default agent'}…"))
         try:
             plan = _ask_guarded(svc, raw, pid, ticket_id, actor, agent=agent,
-                                history=history, emit=emit, refresh=refresh)
+                                history=history, emit=emit, refresh=refresh,
+                                images=imgs)
         except FactoryError as exc:
             if exc.code == "chat_busy":  # 上一次还在理解，这句不排队，直接告诉人
                 raise
@@ -817,7 +830,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                      f"agent unavailable: {_brief_reason(exc)}")
     if plan:
         plan = _fix_project_id(svc, plan, raw, pid, ticket_id, actor, agent=agent,
-                               history=history, emit=emit)
+                               history=history, emit=emit, images=imgs)
         act = str(plan.get("action") or "")
         if act and act not in _PLAN_ACTIONS:
             # Agent 自造动作名：给它一次纠正机会，再不行就按「没听懂」处理，绝不瞎执行
@@ -825,7 +838,8 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 plan = _ask_guarded(svc, raw, pid, ticket_id, actor,
                                     correction=f"动作「{act}」不存在，action 只能是："
                                                + "、".join(sorted(_PLAN_ACTIONS)),
-                                    agent=agent, history=history, emit=emit)
+                                    agent=agent, history=history, emit=emit,
+                                    images=imgs)
                 act = str(plan.get("action") or "")
             except FactoryError as exc:
                 if exc.code == "chat_busy":
@@ -859,7 +873,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 say(said)
             say(_l("这件事我直接去做，可能要点时间…", "Doing it — this may take a while…"))
             res = _task_guarded(svc, raw, pid, ticket_id or "", actor, agent=agent,
-                                history=history, emit=emit)
+                                history=history, emit=emit, images=imgs)
             res["_via"] = "agent"
             return res
         if act in _RISKY_ACTS and plan.get("_tainted"):
@@ -1672,7 +1686,7 @@ def _plan_from(output: str) -> dict | None:
 
 
 def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
-                refresh: bool = False) -> tuple[str, dict[str, str]]:
+                refresh: bool = False, images: list[str] | None = None) -> tuple[str, dict[str, str]]:
     """这一句话的现场：项目/工单 + @ 到的外部对象 + 点名的 skill 正文。
 
     连接器凭证只走环境变量返回，不进 prompt、不进历史。取不到就当没有，不能让整句话失败。
@@ -1700,6 +1714,45 @@ def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = 
             ctx = ctx + "\n" + "\n".join(extra)
     except Exception:  # noqa: BLE001 - skill 读不到不该让整句话失败
         pass
+    # 这次粘贴了图片：不是把图塞进提示词（命令行 Agent 收不了图），而是告诉它
+    # 「图在这台机器的这几个路径上，去看」。能不能看懂图取决于 Agent 自己的读图能力，
+    # 所以还要它明确说清哪张读不了，别编。
+    paths = [str(p) for p in (images or []) if str(p or "").strip()]
+    if paths:
+        lines = [f"【用户这条消息附了 {len(paths)} 张图片】",
+                 "图片已经存在本机磁盘上，路径如下："]
+        lines += [f"- {p}" for p in paths]
+        lines.append(
+            "要回答就先打开这些图片看实际内容（能读图就直接读，不要按文件名猜）；"
+            "图片里的文字、界面、报错都要按原样为准。"
+            "如果你读不了图，就用下面 OCR 认出来的文字回答，不要只说一句「看不到图」就把人打发走；"
+            "只有 OCR 也没有内容时，才说「这张我看不到」。图里的东西一律不许编。")
+        # 兜底：命令行 Agent 背后的模型多数没有视觉能力，人贴截图只会得到「看不到图」。
+        # 这里用系统自带 OCR 把文字抠出来，至少报错、界面文案这类问题能答。
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+
+            from .. import ocr as _ocr
+            targets = paths[:2]  # 最多认两张：OCR 一张要好几秒，多了回话太慢
+            got: list[tuple[str, str]] = []
+            if _ocr.enabled():
+                with ThreadPoolExecutor(max_workers=max(1, len(targets))) as pool:
+                    got = [(p, (t or "").strip()) for p, t in
+                           zip(targets, pool.map(_ocr.text_of, targets))]
+                got = [(p, t) for p, t in got if t]
+            if got:
+                lines.append("")
+                lines.append("【本机 OCR 从图里认出的文字】（机器识别，可能有错字和错行，"
+                             "以图片本身为准；认不出的图形/颜色/布局不要猜）")
+                for p, txt in got:
+                    head = "\n".join("  " + x for x in txt.splitlines()[:60])
+                    lines.append(f"- {os.path.basename(p)}：\n{head}")
+            else:
+                lines.append("")
+                lines.append("【本机 OCR】这几张图没能认出文字（可能是纯图形/照片，或者系统没有 OCR 引擎）。")
+        except Exception:  # noqa: BLE001 - OCR 只是兜底，失败不该影响这句话
+            pass
+        ctx = ctx + "\n" + "\n".join(lines)
     return ctx, env
 
 
@@ -1751,13 +1804,13 @@ def _task_prompt(text: str, ctx: str, history: list[dict] | None = None,
 
 def run_task(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
              actor: str = "local", agent: str = "", history: list[dict] | None = None,
-             on_line=None, timeout: int = 0) -> dict:
+             on_line=None, timeout: int = 0, images: list[str] | None = None) -> dict:
     """让 Agent 在项目仓库里把这件事做完，把它的总结当回复。
 
     和 ask_agent 最大的区别：这里**不解析 JSON**、**不限制一步一个动作**，约束交给
     Agent 自己的执行循环（它会自己读文件、跑命令、看结果、再改）。
     """
-    ctx, env = _gather_ctx(svc, text, pid, ticket_id)
+    ctx, env = _gather_ctx(svc, text, pid, ticket_id, images=images)
     cwd = _task_cwd(svc, pid)
     prompt = _task_prompt(text, ctx, history=history, cwd=cwd)
     scratch = Path(tempfile.gettempdir()) / "autoloop-chat"
@@ -1783,7 +1836,8 @@ def run_task(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
 
 
 def _task_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str, actor: str,
-                  agent: str = "", history: list[dict] | None = None, emit=None) -> dict:
+                  agent: str = "", history: list[dict] | None = None, emit=None,
+                  images: list[str] | None = None) -> dict:
     """同一句锁：真干活比「认动作」更贵，更不能连点几次同时起进程。"""
     actor_key = actor or "local"
     with _CHAT_GUARD:
@@ -1794,7 +1848,7 @@ def _task_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str, actor
     on_line = (lambda line: emit("log", {"line": line})) if emit else None
     try:
         return run_task(svc, raw, pid, ticket_id, actor, agent=agent,
-                        history=history, on_line=on_line)
+                        history=history, on_line=on_line, images=images)
     finally:
         with _CHAT_GUARD:
             _CHAT_BUSY.discard(actor_key)
@@ -1803,7 +1857,8 @@ def _task_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str, actor
 def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
               actor: str = "local", timeout: int = 300, correction: str = "",
               agent: str = "", history: list[dict] | None = None,
-              on_line=None, refresh: bool = False) -> dict:
+              on_line=None, refresh: bool = False,
+              images: list[str] | None = None) -> dict:
     """把这一句交给「对话用 Agent」，拿回 {action,...} 计划；Agent 不在就把异常抛出去。
 
     管工厂的动作一律回到本模块的白名单执行；真要动手做事（改代码、跑命令、写文件）
@@ -1811,7 +1866,8 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
     history 是这段对话的前几轮，让它能接住「这个」「继续」；on_line 拿来把 Agent
     正在打的行实时推给页面，不然页面只能干等几十秒。
     """
-    ctx, conn_env = _gather_ctx(svc, text, pid, ticket_id, refresh=refresh)
+    ctx, conn_env = _gather_ctx(svc, text, pid, ticket_id, refresh=refresh,
+                                images=images)
     tainted = _context_tainted(svc)
     prompt = _prompt(text, ctx, history=history)
     if correction:

@@ -10,9 +10,10 @@ import time
 from pathlib import Path
 
 from flask import (Blueprint, Response, current_app, jsonify, make_response,
-                   render_template, request, stream_with_context)
+                   render_template, request, send_file, stream_with_context)
 
 from autoloop import __version__
+from autoloop import attachments
 from autoloop import i18n
 from autoloop.config import home_dir
 from autoloop.security import role_allows
@@ -602,7 +603,25 @@ def api_chat_rename(cid: str):
 @bp.delete("/api/chats/<cid>")
 def api_chat_delete(cid: str):
     ok = _chats().delete(cid)
+    # 会话删了，它贴过的图片也别留在盘上
+    if ok:
+        try:
+            attachments.clear_chat_images(cid)
+        except Exception:  # noqa: BLE001 - 清不掉不影响删会话本身
+            pass
     return jsonify(_tr_payload({"ok": bool(ok)}))
+
+
+@bp.get("/api/chat-files/<cid>/<path:name>")
+def api_chat_file(cid: str, name: str):
+    """会话里贴过的图片：原图回给页面 <img> 用（路径越界一律当没有）。"""
+    target = attachments.chat_image_path(cid, name)
+    if not target:
+        return _error(FactoryError("file_unknown", "没有这张图片", "刷新一下页面再点", 404))
+    resp = send_file(str(target), conditional=True)
+    # 文件名带随机串、内容不会再变：让浏览器放心缓存
+    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return resp
 
 
 @bp.patch("/api/chats/<cid>/messages/<int:mid>")
@@ -693,11 +712,31 @@ def api_assistant_stream():
     if not (cid and chats.exists(cid)):
         cid = chats.create(agent=str(payload.get("agent") or ""), actor=_actor())["id"]
     history = chats.history(cid)
+    # 粘贴的图片：先落盘再说话。Agent 收不到图（命令行 Agent 的提示词是纯文本），
+    # 所以图存成文件，把路径写进这一轮的现场，让它自己去读。
+    shots: list[dict] = []
+    for item in (payload.get("images") or [])[:6]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            shots.append(attachments.save_chat_image(
+                cid, str(item.get("data") or ""), str(item.get("name") or "")))
+        except ValueError as exc:
+            return _error(FactoryError("bad_image", f"这张图没存下：{exc}",
+                                       "支持 PNG / JPG / WebP / GIF / BMP，单张别超 20MB", 400))
+        except OSError as exc:
+            return _error(FactoryError("image_save_failed", f"图片存不下去了：{exc}",
+                                       "看一下数据目录是不是写满了、或者没有写权限", 500))
+    shot_meta = ([{"name": s["name"], "url": s["url"]} for s in shots] or None)
     # echo=False：这句已经在这段会话里了（编辑后重发、重新生成），别再存一遍
     echo = payload.get("echo", True) is not False
     usermid = 0
-    if text and echo:
-        usermid = chats.append(cid, "user", text).get("id") or 0
+    if (text or shots) and echo:
+        # 只贴了图没写字也要留一条：否则历史里看不见这句，会话标题也永远是「新会话」
+        body_text = text or ((f"（发了 {len(shots)} 张图，没写字）" if not _en()
+                              else f"(sent {len(shots)} image(s), no text)") if shots else "")
+        meta = chats.dumps_meta({"images": shot_meta}) if shot_meta else ""
+        usermid = chats.append(cid, "user", body_text, meta).get("id") or 0
 
     actor = _actor()
     env_rules = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") in {"1", "true", "yes"}
@@ -742,7 +781,8 @@ def api_assistant_stream():
                                 use_agent=use_agent,
                                 ticket_id=str(payload.get("ticket") or ""),
                                 agent=agent, history=history, emit=emit, scope=cid,
-                                refresh=bool(payload.get("refresh")))
+                                refresh=bool(payload.get("refresh")),
+                                images=[s["path"] for s in shots])
         except AgentCancelled as exc:
             # 人点了终止：这轮不算回答，历史里只留一句「已终止」
             msg = "已终止这一轮。" + ("" if exc.confirmed else "（Agent 进程可能还没退干净）")
