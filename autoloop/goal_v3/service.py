@@ -440,12 +440,19 @@ class GoalV3Service:
                  feedback: dict | None = None) -> None:
         started = time.monotonic()
         prompt = self._prompt(goal, feedback)
+        # 说明里 @ 到的连接器：地址和凭据交给子进程，skill 才动得了手（不进提示词）
+        try:
+            from .. import prompt_refs as _refs
+            ref_env = _refs.env_of(str(goal.get("outcome") or ""))
+        except Exception:  # noqa: BLE001
+            ref_env = {}
         try:
             receipt = run_agent(
                 self.agent_cfg, prompt, cwd=goal["cwd"],
                 timeout=self.timeout, job_id=f"goalv3_{goal_id}_{run_no}",
                 agent_type=str(goal.get("agentType") or "Code"),
                 capture_session=True, allow_repair=False,
+                extra_env=ref_env or None,
             )
             output = str(getattr(receipt, "output", "") or "")[:MAX_OUTPUT]
             error_text = str(getattr(receipt, "error", "") or "")
@@ -500,6 +507,17 @@ class GoalV3Service:
             f"目标：{goal['title']}",
             f"说明：{goal['outcome']}",
             f"工作目录：{goal['cwd']}",
+        ]
+        # 目标说明里 @ 的外部对象、点的 skill：执行这一刻展开成现场。
+        # 说明随时可以改，展开结果不落库，每轮重新取一次。
+        try:
+            from .. import prompt_refs as _refs
+            block, _ref_env = _refs.collect(str(goal.get("outcome") or ""))
+            if block:
+                lines += ["", block]
+        except Exception:  # noqa: BLE001 - 连接器/skill 挂了也不该让这轮跑不动
+            pass
+        lines += [
             "",
             "开始前先做三件事：",
             "1. 读工作目录现状、上一轮交付物、生成脚本和验收脚本；",

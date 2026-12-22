@@ -142,9 +142,13 @@ class Worker:
             self.kernel._save_job(job, "process")
 
         try:
+            # 提示词里 @ 到的连接器要把地址和凭据交给子进程，skill 才动得了手；
+            # 凭据只走环境变量，不进提示词、不进历史、不进日志。
+            from . import prompt_refs as _refs
+            extra_env = {**(self.config.env or {}), **_refs.env_of(job.prompt)}
             receipt = run_agent(
                 agent_cfg, job.prompt, cwd=job.cwd,
-                extra_env=self.config.env, timeout=int(agent_cfg.get("timeout", DEFAULT_AGENT_TIMEOUT)),
+                extra_env=extra_env, timeout=int(agent_cfg.get("timeout", DEFAULT_AGENT_TIMEOUT)),
                 job_id=job.id, allow_repair=(mode != "off"),
                 agent_type=job.agent_type, cancel=cancel,
                 session_id=chat_session, capture_session=capture_session,

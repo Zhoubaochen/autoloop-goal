@@ -1409,6 +1409,14 @@ class FactoryService:
     def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "",
                timeout: int = 0, on_line=None, extra_env: dict | None = None) -> dict:
         cancel = getattr(_TL, "cancel", None)
+        # 工单说明/验收条件里 @ 的外部对象、点的 skill：这一轮开跑前展开一次，
+        # 后续每个阶段的 Agent 调用都带着同一份现场（同一轮里对象不该漂）。
+        block = getattr(_TL, "ref_block", "")
+        if block:
+            prompt = block + "\n\n" + prompt
+        ref_env = getattr(_TL, "ref_env", None)
+        if ref_env:
+            extra_env = {**(extra_env or {}), **ref_env}
         if self._runner is not None:
             try:
                 res = self._runner(prompt, cwd, job_id, cancel=cancel)
@@ -2724,6 +2732,21 @@ class FactoryService:
         try:
             project = self.store.load_project(pid) or project
             ticket = self.store.load_ticket(pid, tid) or {}
+            # 工单里人写的那几段（说明、验收条件、追加备注）才是「用户提示词」：
+            # 这里 @ 的连接器对象、点的 skill 在这一轮开跑前展开一次，交给
+            # `_agent()` 统一前置到每个阶段的提示词上。别的字段（系统模板、
+            # 指令白名单）不扫，免得把普通文本里的 `/路径` 当成 skill。
+            try:
+                from .. import prompt_refs as _refs
+                said = "\n".join(
+                    [str(ticket.get("title") or ""), str(ticket.get("brief") or "")]
+                    + [str(x) for x in (ticket.get("acceptance") or [])]
+                    + [str(x.get("text") or "") for x in (ticket.get("addendum") or [])])
+                _TL.ref_block, _TL.ref_env = _refs.collect(said)
+            except Exception as exc:  # noqa: BLE001 - 展开失败只是少一段说明
+                _TL.ref_block, _TL.ref_env = "", {}
+                warn("factory", "工单里的引用没展开", project=pid, ticket=tid,
+                     error=f"{type(exc).__name__}: {exc}")
             repo = self._repo_for(project, ticket)
             base = project.get("baseBranch") or ""
             if repo and not Path(repo).is_dir():
@@ -2869,6 +2892,7 @@ class FactoryService:
                 warn("factory", "下一段没跑起来", project=pid, ticket=tid,
                      stage=auto_next, error=exc.message)
         _TL.cancel = None
+        _TL.ref_block, _TL.ref_env = "", {}   # 本轮现场不能泄漏到下一张工单
         if _LIVE_RUNS.get(key) is threading.current_thread():
             _LIVE_RUNS.pop(key, None)
             _CANCEL.pop(key, None)

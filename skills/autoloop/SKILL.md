@@ -19,7 +19,7 @@ description: 当用户要建/改一个「目标（Goal）」——写清成败�
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.63"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.64"}
 ```
 
 Windows 上同一字段形如 `C:\...\autoloop-goal-0.22.34\.venv\Scripts\python.exe`。
@@ -854,9 +854,24 @@ ID 或标题）、`mapping`（`title` 必填、`date` 必填，`time` / `note` /
 
 选中后写入的是纯文本引用：`@goal:g_xxx`、`@gitee:i:123`、`/autoloop `。
 
-**已知边界**：这套组件只负责「输入方便」。除了会话页（`/api/chat-mentions/resolve` 会把这些引用
-展开成结构化上下文），工厂工单、目标说明、规则提示词这些页面**不会**自动解析引用——写进去的
-`@goal:xxx` 就是一段文字，Agent 读到的是 id 本身。真要让它变成上下文，得在那条链路上另做解析。
+**执行时怎么变成上下文**（`autoloop/prompt_refs.py`）
+
+组件只负责「输入方便」，能不能被执行链路认出来是另一件事。现在三条主链路都会在**发提示词之前**
+展开一次，只做两类引用：
+
+| 写进去的 | 到了 Agent 那里 |
+| --- | --- |
+| `@连接器实例:种类:对象id` | id + 标题 + 直达链接，加一句「改它走哪个 skill、凭据在哪个环境变量」；正文和大纲不进提示词，模型要读按 skill 自己去取 |
+| `/skill` | 该 skill 的目录和 `SKILL.md` 正文 |
+
+- 开通位置：规则任务（`kernel.py` 派发时）、工厂工单（`factory/service.py` 的 `_run_attempt`，
+  展开说明/验收条件/追加备注后由 `_agent()` 干到每个阶段的提示词前面）、目标执行（`goal_v3` 的说明）。
+- 凭据只走环境变量（`AUTOLOOP_CONN_<ID>_BASE/_TOKEN/_USER`），不进提示词、不进历史、不进日志：
+  规则任务在 `worker.py` 里按 `job.prompt` 反查注入，工厂/目标在调 `run_agent` 时传 `extra_env`。
+- 展开发生在**执行时**而不是落库时：周期规则今天跑和下周跑，@ 到的对象可能已经变了。
+  展开结果带 `[引用对象]` 哨兵，重试/续跑不会重复套一层；内容太长会自动截断。
+- **只扫人写的那几段**：工单说明/验收条件/备注、规则提示词、目标说明。系统模板里的 `/opt/app`、
+  `/api/xxx` 不扫，否则会被当成 `/skill`。
 
 **已接的框**：`index.html` 的 `#f_prompt` / `#f_assist`；`factory.html` 的 `#tBrief` / `#tAc` /
 `#eBrief` / `#eAc` / `#addNote` / `.fx-case textarea`；`goal_v3.html` 的 `#f-outcome` / `#dOutcome` /
