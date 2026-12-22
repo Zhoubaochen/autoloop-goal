@@ -246,6 +246,98 @@
   padding:3px 10px;font-size:12px;color:var(--muted);cursor:pointer}
 .ch-fix button:hover{color:var(--ink);border-color:var(--muted)}
 
+/* ---- 顶栏中缝的视图切换：会话 / 日历 ---- */
+.ch-shell .topbar{position:relative}
+.ch-tabs{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;gap:2px;
+  padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2)}
+.ch-tabs button{border:0;background:none;font:inherit;font-size:13px;color:var(--muted);
+  padding:5px 14px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.ch-tabs button:hover{color:var(--ink)}
+.ch-tabs button.on{background:var(--surface);color:var(--ink);font-weight:500;
+  box-shadow:none;border:1px solid var(--line)}
+
+/* ---- 日历视图 ---- */
+.cal-app{flex:1;min-height:0;display:flex;padding:14px 18px 18px;gap:14px}
+.cal-app[hidden]{display:none}
+.cal-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
+.cal-hd{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.cal-title{font-size:15.5px;font-weight:500;color:var(--ink);white-space:nowrap}
+.cal-title span{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--faint);margin-left:8px}
+.cal-nav{display:flex;align-items:center;gap:6px}
+.cal-nav button{border:1px solid var(--line);background:var(--surface);border-radius:6px;
+  font:inherit;font-size:13px;color:var(--ink-2);padding:4px 10px;cursor:pointer;white-space:nowrap}
+.cal-nav button:hover{background:var(--surface-2);border-color:var(--line-strong)}
+.cal-nav .arw{width:30px;padding:4px 0;text-align:center;font-size:15px;line-height:1.2}
+.cal-filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.cal-f{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--muted);
+  border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px;cursor:pointer}
+.cal-f i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.cal-f.off{opacity:.45}
+.cal-wd{display:grid;grid-template-columns:repeat(7,1fr);border:1px solid var(--line);
+  border-bottom:0;border-radius:8px 8px 0 0;overflow:hidden}
+.cal-wd div{font-size:12px;color:var(--faint);padding:6px 8px;text-align:left;background:var(--surface-2)}
+.cal-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,1fr);grid-auto-rows:minmax(72px,1fr);
+  border:1px solid var(--line);border-top:0;border-radius:0 0 8px 8px;overflow:auto}
+.cal-cell{position:relative;border-right:1px solid var(--line);border-bottom:1px solid var(--line);
+  padding:5px 6px 6px;display:flex;flex-direction:column;gap:2px;min-width:0;overflow:hidden;cursor:pointer}
+.cal-cell:nth-child(7n){border-right:0}
+.cal-cell:hover{background:var(--surface-2)}
+.cal-cell.out{background:#FCFCFD}
+.cal-cell.out .dnum{color:var(--faint)}
+.cal-cell.sel{outline:1.5px solid var(--blue,#3370FF);outline-offset:-1.5px;background:var(--surface);box-shadow:none}
+.cal-cell.drop{background:var(--blue-soft,#E1EAFF);outline:1px dashed var(--blue,#3370FF);outline-offset:-1px}
+.dnum{font-size:12px;color:var(--muted);font-family:ui-monospace,Menlo,Consolas,monospace;line-height:1.4}
+.cal-cell.today .dnum{color:#FFF;background:var(--blue,#3370FF);border-radius:3px;padding:0 4px;align-self:flex-start}
+.ci{display:flex;align-items:center;gap:4px;font-size:12px;line-height:1.6;padding:0 5px;border-radius:3px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:2px solid;min-width:0}
+.ci .tm{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:var(--muted);flex:0 0 auto}
+.ci .tx{overflow:hidden;text-overflow:ellipsis}
+.ci.k-goal{border-color:#3370FF;background:#EDF2FF;color:#22418F}
+.ci.k-ticket{border-color:#646A73;background:#F2F3F5;color:#3B4149}
+.ci.k-cron{border-color:#9C6B1F;background:#FBF3E4;color:#7A5317}
+.ci.k-todo{border-color:#3E6B33;background:#EFF5EC;color:#33582A;cursor:grab}
+.ci.k-todo.done{border-color:#A3A89B;background:var(--surface-2);color:var(--faint);text-decoration:line-through}
+.ci.more{color:var(--faint);background:none;border-left:0;font-size:11.5px;padding-left:0}
+.ci.agg{border:0;background:none;color:var(--faint,#8F959E);font-size:11.5px;padding-left:2px;line-height:1.5}
+.cal-side{flex:0 0 292px;min-width:0;display:flex;flex-direction:column;gap:10px;
+  border-left:1px solid var(--line);padding-left:14px}
+.cal-side-hd{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.cal-side-hd .d{font-size:14px;color:var(--ink);font-weight:500}
+.cal-side-hd .n{font-size:12px;color:var(--faint)}
+.cal-side-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:4px}
+.cal-row{display:flex;align-items:flex-start;gap:7px;padding:6px 8px;border:1px solid var(--line);
+  border-radius:6px;background:var(--surface);font-size:13px;line-height:1.5;cursor:pointer}
+.cal-row:hover{border-color:var(--line-strong)}
+.cal-row .k{flex:0 0 auto;font-size:11.5px;color:var(--muted);margin-top:1px}
+.cal-row .tx{flex:1;min-width:0;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-row .tm{flex:0 0 auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:var(--faint)}
+.cal-row.done .tx{color:var(--faint);text-decoration:line-through}
+.cal-row .ck{flex:0 0 auto;width:14px;height:14px;border:1px solid var(--line-strong);border-radius:3px;
+  margin-top:2px;cursor:pointer}
+.cal-row .ck.on{background:var(--blue,#3370FF);border-color:var(--blue,#3370FF)}
+.cal-row .del{flex:0 0 auto;border:0;background:none;color:var(--faint);font-size:14px;cursor:pointer;
+  line-height:1;padding:0 2px;opacity:0}
+.cal-row:hover .del{opacity:1}
+.cal-row .del:hover{color:#B3231C}
+.cal-empty{font-size:12.5px;color:var(--faint);padding:10px 2px;line-height:1.7}
+.cal-add{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:10px}
+.cal-add input{border:1px solid var(--line-strong);border-radius:6px;font:inherit;font-size:13px;
+  padding:7px 9px;color:var(--ink);background:var(--surface);outline:none;min-width:0}
+.cal-add input:focus{border-color:var(--blue,#3370FF)}
+.cal-add .row{display:flex;gap:6px}
+.cal-add .row input.t{flex:0 0 82px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+.cal-add .row button{flex:1;border:1px solid var(--blue,#3370FF);background:var(--blue,#3370FF);color:#FFF;
+  border-radius:6px;font:inherit;font-size:13px;padding:7px 10px;cursor:pointer;white-space:nowrap}
+.cal-add .row button:disabled{opacity:.5;cursor:default}
+.cal-err{font-size:12.5px;color:#B3231C;line-height:1.7;padding:2px 0}
+
+@media (max-width:1100px){
+  .cal-app{flex-direction:column;padding:10px 12px 12px}
+  .cal-side{flex:0 0 auto;border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:10px;
+    max-height:38vh}
+  .ch-tabs{position:static;transform:none;margin:0 auto}
+}
+
 @media (max-width:900px){
   .ch-app{grid-template-columns:1fr}
   .ch-rail{display:none}
@@ -262,6 +354,10 @@
 <div class="main ch-shell">
   <div class="topbar">
     <div class="crumb">autoloop / <b>{{ 'Chat' if ui_lang == 'en' else '会话' }}</b></div>
+    <div class="ch-tabs" id="chTabs" role="tablist">
+      <button type="button" class="on" data-view="chat" role="tab">{{ 'Chat' if ui_lang == 'en' else '会话' }}</button>
+      <button type="button" data-view="cal" role="tab">{{ 'Calendar' if ui_lang == 'en' else '日历' }}</button>
+    </div>
     <div class="ops-top">
       <span class="local-pill"><i></i><span>{{ 'Local' if ui_lang == 'en' else '本地' }}</span></span>
       {% include '_userbox.html' %}
@@ -336,6 +432,37 @@
         </div>
       </div>
     </section>
+  </div>
+
+  <div class="cal-app" id="calApp" hidden>
+    <div class="cal-main">
+      <div class="cal-hd">
+        <div class="cal-title" id="calTitle"></div>
+        <div class="cal-nav">
+          <button type="button" class="arw" id="calPrev" aria-label="{{ 'Previous month' if ui_lang == 'en' else '上个月' }}">‹</button>
+          <button type="button" id="calToday">{{ 'Today' if ui_lang == 'en' else '今天' }}</button>
+          <button type="button" class="arw" id="calNext" aria-label="{{ 'Next month' if ui_lang == 'en' else '下个月' }}">›</button>
+        </div>
+      </div>
+      <div class="cal-filters" id="calFilters"></div>
+      <div class="cal-wd" id="calWd"></div>
+      <div class="cal-grid" id="calGrid"></div>
+    </div>
+    <aside class="cal-side">
+      <div class="cal-side-hd">
+        <span class="d" id="calDayTitle"></span>
+        <span class="n" id="calDayCount"></span>
+      </div>
+      <div class="cal-side-list" id="calDayList"></div>
+      <form class="cal-add" id="calAddForm">
+        <input id="calAddTitle" autocomplete="off"
+          placeholder="{{ 'Add a to-do for this day…' if ui_lang == 'en' else '给这天加一条待办…' }}">
+        <div class="row">
+          <input class="t" id="calAddTime" autocomplete="off" placeholder="09:30">
+          <button type="submit" id="calAddBtn">{{ 'Add' if ui_lang == 'en' else '加进去' }}</button>
+        </div>
+      </form>
+    </aside>
   </div>
 </div>
 </div>
@@ -1211,15 +1338,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // ---------- @ 引用：目标 / 任务 / 项目 / 工单 ----------
   // 打 @ 就列类别，选类别接着列条目；选项目还能再下一层挑这个项目的工单。
   var mentEl = document.getElementById('mention');
-  var TOK = EN ? {goal:'goals', task:'tasks', project:'projects', ticket:'tickets'}
-               : {goal:'目标', task:'任务', project:'项目', ticket:'工单'};
+  var TOK = EN ? {goal:'goals', task:'tasks', project:'projects', ticket:'tickets', todo:'todos'}
+               : {goal:'目标', task:'任务', project:'项目', ticket:'工单', todo:'待办'};
   var TOK2KIND = {};
   Object.keys(TOK).forEach(function(k){ TOK2KIND[TOK[k]] = k; });
-  var DATAKEY = {goal:'goals', task:'tasks', project:'projects'};
+  var DATAKEY = {goal:'goals', task:'tasks', project:'projects', todo:'todos'};
   var CATS = [
     {kind:'goal', zh:'目标', en:'Goals'},
     {kind:'task', zh:'任务', en:'Tasks'},
-    {kind:'project', zh:'项目', en:'Projects'}
+    {kind:'project', zh:'项目', en:'Projects'},
+    {kind:'todo', zh:'待办', en:'To-dos'}
   ];
   var MENT = {data:null, tickets:{}, rows:[], idx:0, start:0, open:false, proj:'',
               objects:{}, hints:{}, hint:'', timer:0,
@@ -1441,8 +1569,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       }
       var items = d[DATAKEY[t.kind]] || [];
       var rows = items.map(function(it){
+        // 待办标题里常带空格，插进输入框的 token 只能缩成 id（@待办:td_ab12cd），
+        // 其余几类本来就是「按标题认对象」，保持原样。
+        var tokKey = t.kind === 'todo' ? String(it.id || '') : (it.label || it.id);
         var row = {label: it.label || it.id, desc: it.desc || it.status || '',
-                   text: '@' + TOK[t.kind] + ':' + (it.label || it.id),
+                   text: '@' + TOK[t.kind] + ':' + tokKey,
                    alias: String(it.id || '')};
         if (t.kind === 'project') {           // 选项目：接着列这个项目的工单
           row.text = '@' + TOK.project + ':' + it.id + ':';
@@ -1800,8 +1931,368 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   window.send = send;
 })();
 </script>
+<script>
+/* 日历视图：跟会话同页，顶栏中缝切。数据全来自 /factory/api/calendar，
+   这里只管画格子和收待办，不复制任何对象正文——点条目就跳它自己的页面。 */
+(function(){
+  var EN = window.__UI_LANG === 'en';
+  var T = {
+    kinds: {goal: EN ? 'Goal' : '目标', ticket: EN ? 'Ticket' : '工单',
+            cron: EN ? 'Automation' : '自动化', todo: EN ? 'To-do' : '待办'},
+    wd: EN ? ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] : ['一','二','三','四','五','六','日'],
+    months: EN ? ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] : [],
+    today: EN ? 'Today' : '今天',
+    emptyDay: EN ? 'Nothing on this day' : '这天没有安排',
+    emptyHint: EN ? 'Add a to-do below' : '在下面加一条待办',
+    count: function(n){ return EN ? n + (n === 1 ? ' item' : ' items') : n + ' 条'; },
+    more: function(n){ return EN ? '+' + n + ' more' : '还有 ' + n + ' 条'; },
+    failTitle: EN ? 'Calendar failed to load' : '日历没加载出来',
+    failNext: EN ? 'Check that the service is running, then retry' : '先确认服务在跑，再点重试',
+    retry: EN ? 'Retry' : '重试',
+    del: EN ? 'Delete' : '删除',
+    added: EN ? 'To-do added' : '已加进去'
+  };
+  var tabsEl = document.getElementById('chTabs');
+  var chatEl = document.querySelector('.ch-app');
+  var calEl = document.getElementById('calApp');
+  var gridEl = document.getElementById('calGrid');
+  var wdEl = document.getElementById('calWd');
+  var titleEl = document.getElementById('calTitle');
+  var filtEl = document.getElementById('calFilters');
+  var dayTitleEl = document.getElementById('calDayTitle');
+  var dayCountEl = document.getElementById('calDayCount');
+  var dayListEl = document.getElementById('calDayList');
+  var formEl = document.getElementById('calAddForm');
+  var titleInput = document.getElementById('calAddTitle');
+  var timeInput = document.getElementById('calAddTime');
+
+  function escQ(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function pad(n){ return (n < 10 ? '0' : '') + n; }
+  function iso(d){ return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parseISO(s){
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date();
+  }
+  function startOfMonth(d){ return new Date(d.getFullYear(), d.getMonth(), 1); }
+
+  var S = {view: 'chat', ym: startOfMonth(new Date()), sel: iso(new Date()),
+           items: [], loadedRange: '', show: {goal: true, ticket: true, cron: true, todo: true}};
+
+  /* ---- 视图切换 ---- */
+  function setView(view, opts){
+    opts = opts || {};
+    S.view = view === 'cal' ? 'cal' : 'chat';
+    chatEl.style.display = S.view === 'cal' ? 'none' : '';
+    calEl.hidden = S.view !== 'cal';
+    var bs = tabsEl.querySelectorAll('button');
+    for (var i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].dataset.view === S.view);
+    if (S.view === 'cal') {
+      if (opts.date) { S.sel = opts.date; S.ym = startOfMonth(parseISO(opts.date)); }
+      load();
+    }
+  }
+
+  function paintStatic(){
+    wdEl.innerHTML = T.wd.map(function(d){ return '<div>' + escQ(d) + '</div>'; }).join('');
+    filtEl.innerHTML = ['goal','ticket','cron','todo'].map(function(k){
+      return '<button type="button" class="cal-f' + (S.show[k] ? '' : ' off') + '" data-k="' + k + '">' +
+             '<i class="c-' + k + '" style="background:' + ({goal:'#3370FF',ticket:'#646A73',cron:'#9C6B1F',todo:'#3E6B33'})[k] +
+             '"></i>' + escQ(T.kinds[k]) + '</button>';
+    }).join('');
+  }
+
+  /* ---- 取数 ---- */
+  function gridRange(ym){
+    var first = new Date(ym.getFullYear(), ym.getMonth(), 1);
+    var lead = (first.getDay() + 6) % 7;                     // 周一当第一列
+    var start = new Date(first); start.setDate(1 - lead);
+    var days = new Date(ym.getFullYear(), ym.getMonth() + 1, 0).getDate();
+    var cells = Math.ceil((lead + days) / 7) * 7;
+    var end = new Date(start); end.setDate(start.getDate() + cells - 1);
+    return {start: iso(start), end: iso(end), cells: cells, lead: lead, days: days,
+            first: first, startDate: start};
+  }
+
+  function load(){
+    var r = gridRange(S.ym);
+    var key = r.start + '~' + r.end;
+    if (S.loadedRange === key) { paint(); return Promise.resolve(); }
+    return fetch('/factory/api/calendar?start=' + r.start + '&end=' + r.end)
+      .then(function(res){ return res.json(); })
+      .then(function(d){
+        if (!d || !d.ok) throw new Error((d && d.message) || 'bad payload');
+        S.items = d.items || [];
+        S.loadedRange = key;
+        paint();
+      })
+      .catch(function(e){
+        gridEl.innerHTML = '<div class="cal-err" style="grid-column:1/-1;padding:14px">' +
+          escQ(T.failTitle) + '（calendar_load_failed）：' + escQ(String(e && e.message || e)) +
+          '<br>' + escQ(T.failNext) +
+          ' <button type="button" id="calRetry" style="border:1px solid var(--line-strong);background:var(--surface);border-radius:6px;padding:2px 10px;font:inherit;font-size:12.5px;cursor:pointer">' +
+          escQ(T.retry) + '</button></div>';
+        var b = document.getElementById('calRetry');
+        if (b) b.onclick = function(){ S.loadedRange = ''; load(); };
+      });
+  }
+
+  /* ---- 画格子 ---- */
+  function itemsOf(day){
+    return S.items.filter(function(it){ return it.date === day && S.show[it.kind]; });
+  }
+  function chip(it){
+    var cls = 'ci k-' + it.kind + (it.status === 'done' ? ' done' : '');
+    var draggable = it.kind === 'todo' ? ' draggable="true"' : '';
+    return '<div class="' + cls + '" data-id="' + escQ(it.id) + '" data-kind="' + it.kind + '"' + draggable +
+           ' title="' + escQ(it.title + (it.meta ? ' · ' + it.meta : '')) + '">' +
+           (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
+           '<span class="tx">' + escQ(it.title) + '</span></div>';
+  }
+  function paint(){
+    var r = gridRange(S.ym);
+    var monthLabel = EN ? T.months[S.ym.getMonth()] + ' ' + S.ym.getFullYear()
+                        : S.ym.getFullYear() + ' 年 ' + (S.ym.getMonth() + 1) + ' 月';
+    var inMonth = S.items.filter(function(it){
+      return S.show[it.kind] && parseISO(it.date).getMonth() === S.ym.getMonth() &&
+             parseISO(it.date).getFullYear() === S.ym.getFullYear();
+    }).length;
+    titleEl.innerHTML = escQ(monthLabel) + '<span>' + escQ(T.count(inMonth)) + '</span>';
+    var today = iso(new Date()), html = '';
+    for (var i = 0; i < r.cells; i++) {
+      var d = new Date(r.startDate); d.setDate(r.startDate.getDate() + i);
+      var day = iso(d), out = d.getMonth() !== S.ym.getMonth();
+      var rows = itemsOf(day), body = '';
+      // 自动化是「每天都跑」的，按条铺会把格子塞满，只留一行「自动化 ×N」，
+      // 具体几点跑在右侧当天列表里看。目标/工单/待办才是日历上要看的东西。
+      var crons = rows.filter(function(it){ return it.kind === 'cron'; });
+      var mains = rows.filter(function(it){ return it.kind !== 'cron'; });
+      var room = crons.length ? 2 : 3;
+      for (var j = 0; j < Math.min(mains.length, room); j++) body += chip(mains[j]);
+      if (mains.length > room) body += '<div class="ci more">' + escQ(T.more(mains.length - room)) + '</div>';
+      if (crons.length) {
+        body += '<div class="ci k-cron agg"><span class="tx">' + escQ((EN ? 'Automation ×' : '自动化 ×') + crons.length) + '</span></div>';
+      }
+      html += '<div class="cal-cell' + (out ? ' out' : '') + (day === today ? ' today' : '') +
+              (day === S.sel ? ' sel' : '') + '" data-day="' + day + '">' +
+              '<div class="dnum">' + d.getDate() + '</div>' +
+              body + '</div>';
+    }
+    gridEl.innerHTML = html;
+    paintSide();
+  }
+
+  function dayTitle(day){
+    var d = parseISO(day);
+    if (EN) return T.wd[(d.getDay() + 6) % 7] + ' ' + T.months[d.getMonth()] + ' ' + d.getDate();
+    return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 周' + T.wd[(d.getDay() + 6) % 7];
+  }
+  function paintSide(){
+    dayTitleEl.textContent = dayTitle(S.sel);
+    var rows = itemsOf(S.sel);
+    dayCountEl.textContent = T.count(rows.length);
+    if (!rows.length) {
+      dayListEl.innerHTML = '<div class="cal-empty">' + escQ(T.emptyDay) + '<br>' + escQ(T.emptyHint) + '</div>';
+      return;
+    }
+    dayListEl.innerHTML = rows.map(function(it){
+      if (it.kind === 'todo') {
+        return '<div class="cal-row' + (it.status === 'done' ? ' done' : '') + '" data-id="' + escQ(it.id) + '" data-kind="todo">' +
+               '<span class="ck' + (it.status === 'done' ? ' on' : '') + '" data-act="done" title="' + escQ(EN ? 'Mark done' : '标记完成') + '"></span>' +
+               '<span class="tx" data-act="edit">' + escQ(it.title) + '</span>' +
+               (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
+               '<button type="button" class="del" data-act="del" title="' + escQ(T.del) + '">×</button>' +
+               '</div>';
+      }
+      return '<div class="cal-row" data-id="' + escQ(it.id) + '" data-kind="' + it.kind + '" data-url="' + escQ(it.url || '') + '">' +
+             '<span class="k">' + escQ(T.kinds[it.kind] || it.kind) + '</span>' +
+             '<span class="tx">' + escQ(it.title) + '</span>' +
+             (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
+             '</div>';
+    }).join('');
+  }
+
+  /* ---- 待办增删改 ---- */
+  function api(method, url, body){
+    return fetch(url, {method: method,
+                       headers: {'Content-Type': 'application/json'},
+                       body: body ? JSON.stringify(body) : undefined})
+      .then(function(r){ return r.json().then(function(d){ d.__status = r.status; return d; }); })
+      .then(function(d){
+        if (!d.ok) throw new Error(d.message || d.error || 'request failed');
+        return d;
+      });
+  }
+  function reload(){
+    S.loadedRange = '';
+    return load();
+  }
+  function addTodo(){
+    var title = (titleInput.value || '').trim();
+    if (!title) { titleInput.focus(); return; }
+    var time = (timeInput.value || '').trim();
+    api('POST', '/factory/api/todos', {title: title, date: S.sel, time: time})
+      .then(function(){
+        titleInput.value = ''; timeInput.value = '';
+        // 新加的待办可能落在别的月份：把视图对到那天
+        S.ym = startOfMonth(parseISO(S.sel));
+        return reload();
+      })
+      .catch(function(e){ alert((EN ? 'Could not add: ' : '没加进去：') + e.message); });
+  }
+
+  /* ---- 事件 ---- */
+  tabsEl.addEventListener('click', function(e){
+    var b = e.target.closest('button[data-view]');
+    if (!b) return;
+    setView(b.dataset.view);
+    try { history.replaceState(null, '', b.dataset.view === 'cal' ? '#tab=cal' : location.pathname); } catch (err) {}
+  });
+  document.getElementById('calPrev').onclick = function(){
+    S.ym = new Date(S.ym.getFullYear(), S.ym.getMonth() - 1, 1); S.loadedRange = ''; load();
+  };
+  document.getElementById('calNext').onclick = function(){
+    S.ym = new Date(S.ym.getFullYear(), S.ym.getMonth() + 1, 1); S.loadedRange = ''; load();
+  };
+  document.getElementById('calToday').onclick = function(){
+    S.sel = iso(new Date()); S.ym = startOfMonth(new Date()); S.loadedRange = ''; load();
+  };
+  filtEl.addEventListener('click', function(e){
+    var b = e.target.closest('.cal-f');
+    if (!b) return;
+    S.show[b.dataset.k] = !S.show[b.dataset.k];
+    b.classList.toggle('off', !S.show[b.dataset.k]);
+    paint();
+  });
+  gridEl.addEventListener('click', function(e){
+    var chipEl = e.target.closest('.ci');
+    if (chipEl && chipEl.dataset.kind) {
+      var kind = chipEl.dataset.kind;
+      if (kind === 'todo') { e.stopPropagation(); S.sel = chipEl.closest('.cal-cell').dataset.day; paint(); return; }
+      var hit = null;
+      for (var i = 0; i < S.items.length; i++) {
+        if (S.items[i].kind === kind && S.items[i].id === chipEl.dataset.id) hit = S.items[i];
+      }
+      if (hit && hit.url) window.location.href = hit.url;
+      return;
+    }
+    var cell = e.target.closest('.cal-cell');
+    if (!cell) return;
+    S.sel = cell.dataset.day;
+    paint();
+    if (!cell.classList.contains('out')) return;
+    // 点到上/下月的格子：把视图挪过去，免得选了看不见的日子
+    S.ym = startOfMonth(parseISO(S.sel)); S.loadedRange = ''; load();
+  });
+  // 拖待办改日期
+  gridEl.addEventListener('dragstart', function(e){
+    var chipEl = e.target.closest('.ci.k-todo');
+    if (!chipEl) return;
+    e.dataTransfer.setData('text/plain', chipEl.dataset.id);
+    e.dataTransfer.effectAllowed = 'move';
+  });
+  gridEl.addEventListener('dragover', function(e){
+    var cell = e.target.closest('.cal-cell');
+    if (!cell) return;
+    e.preventDefault();
+    cell.classList.add('drop');
+  });
+  gridEl.addEventListener('dragleave', function(e){
+    var cell = e.target.closest('.cal-cell');
+    if (cell) cell.classList.remove('drop');
+  });
+  gridEl.addEventListener('drop', function(e){
+    var cell = e.target.closest('.cal-cell');
+    if (!cell) return;
+    e.preventDefault();
+    cell.classList.remove('drop');
+    var id = e.dataTransfer.getData('text/plain');
+    if (!id || id === cell.dataset.day) return;
+    api('PATCH', '/factory/api/todos/' + encodeURIComponent(id), {date: cell.dataset.day})
+      .then(function(){ S.sel = cell.dataset.day; return reload(); })
+      .catch(function(err){ alert((EN ? 'Could not move: ' : '没挪过去：') + err.message); });
+  });
+  dayListEl.addEventListener('click', function(e){
+    var row = e.target.closest('.cal-row');
+    if (!row) return;
+    if (row.dataset.kind !== 'todo') {
+      if (row.dataset.url) window.location.href = row.dataset.url;
+      return;
+    }
+    var act = (e.target.closest('[data-act]') || {}).dataset;
+    var id = row.dataset.id;
+    if (!act) return;
+    if (act.act === 'done') {
+      var on = e.target.classList.contains('on');
+      api('PATCH', '/factory/api/todos/' + encodeURIComponent(id), {done: !on})
+        .then(reload).catch(function(err){ alert(err.message); });
+      return;
+    }
+    if (act.act === 'del') {
+      api('DELETE', '/factory/api/todos/' + encodeURIComponent(id))
+        .then(reload).catch(function(err){ alert(err.message); });
+      return;
+    }
+    if (act.act === 'edit') {
+      // 就地改名：点标题换成输入框，回车存、Esc 撤
+      var tx = row.querySelector('.tx');
+      var old = tx.textContent;
+      var inp = document.createElement('input');
+      inp.value = old; inp.className = 'tx';
+      inp.style.cssText = 'border:1px solid var(--blue,#3370FF);border-radius:4px;padding:1px 5px;font:inherit;min-width:0;flex:1';
+      tx.replaceWith(inp); inp.focus(); inp.select();
+      var done = false;
+      function save(commit){
+        if (done) return;
+        done = true;
+        var val = (inp.value || '').trim();
+        if (!commit || !val || val === old) { paintSide(); return; }
+        api('PATCH', '/factory/api/todos/' + encodeURIComponent(id), {title: val})
+          .then(reload).catch(function(err){ alert(err.message); paintSide(); });
+      }
+      inp.addEventListener('keydown', function(ev){
+        if (ev.key === 'Enter') { ev.preventDefault(); save(true); }
+        if (ev.key === 'Escape') { ev.preventDefault(); save(false); }
+      });
+      inp.addEventListener('blur', function(){ save(true); });
+    }
+  });
+  formEl.addEventListener('submit', function(e){ e.preventDefault(); addTodo(); });
+  document.addEventListener('keydown', function(e){
+    if (S.view !== 'cal') return;
+    var t = e.target || {};
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')) return;
+    if (e.key === 'ArrowLeft') { document.getElementById('calPrev').click(); }
+    else if (e.key === 'ArrowRight') { document.getElementById('calNext').click(); }
+    else if (e.key === 'ArrowUp') { document.getElementById('calPrev').click(); }
+    else if (e.key === 'ArrowDown') { document.getElementById('calNext').click(); }
+    else if (e.key === 't' || e.key === 'T' || e.key === '今天') { document.getElementById('calToday').click(); }
+  });
+
+  // 深链接：#tab=cal / #tab=cal&date=2026-12-24 / &todo=td_xxx（会话里 @待办 跳过来）
+  function fromHash(){
+    var h = String(location.hash || '');
+    if (h.indexOf('tab=cal') < 0) return;
+    var mDay = /[#&]date=(\d{4}-\d{2}-\d{2})/.exec(h);
+    var mTodo = /[#&]todo=([A-Za-z0-9_]+)/.exec(h);
+    S.sel = mDay ? mDay[1] : iso(new Date());
+    setView('cal', {date: S.sel});
+    if (mTodo) {
+      S.loadedRange = '';
+      load().then(function(){
+        var rows = dayListEl.querySelectorAll('.cal-row');
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].dataset.id === mTodo[1]) rows[i].scrollIntoView({block: 'nearest'});
+        }
+      });
+    }
+  }
+
+  paintStatic();
+  fromHash();
+  window.addEventListener('hashchange', fromHash);
+})();
+</script>
 {# 顶栏右侧的语言开关由 ui-i18n.js 挂进 .ops-top，跟其它页面保持一致 #}
-<script src="/static/js/ui-i18n.js?v={{ version }}"></script>
-<script src="/static/js/userbox.js?v={{ version }}"></script>
+<script src="/static/js/ui-i18n.js?v={{ version }}"></script><script src="/static/js/userbox.js?v={{ version }}"></script>
 </body>
 </html>

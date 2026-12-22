@@ -17,7 +17,8 @@ from autoloop import i18n
 from autoloop.config import home_dir
 from autoloop.security import role_allows
 
-from . import msg_en
+from . import calendar_view, msg_en
+from . import todos as todo_store
 from .chats import ChatStore
 from .service import FactoryError, FactoryService, _TL
 
@@ -893,6 +894,21 @@ def _goals_brief() -> list[dict]:
     return out
 
 
+def _todos_brief() -> list[dict]:
+    """会话里 @待办 用的清单：只有个人待办，按日期近的在前。"""
+    try:
+        rows = todo_store.list_todos()
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for t in rows:
+        if t.get("done"):
+            continue
+        out.append({"id": t["id"], "label": t["title"],
+                    "desc": t["date"] + (" " + t["time"] if t.get("time") else "")})
+    return out[:80]
+
+
 def _tasks_brief() -> list[dict]:
     """会话里 @任务 用的清单：规则名 + 下次执行时间。"""
     path = home_dir() / "rules.json"
@@ -915,6 +931,73 @@ def _tasks_brief() -> list[dict]:
                     "status": "" if r.get("enabled", True) else "停用",
                     "desc": str(when.get("cron") or "")})
     return out
+
+
+@bp.get("/api/todos")
+def api_todos():
+    """个人待办：日历右侧那栏的东西。带 start/end 就只给这个区间。"""
+    try:
+        rows = todo_store.list_todos(request.args.get("start") or "",
+                                     request.args.get("end") or "")
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "todos": rows}))
+
+
+@bp.post("/api/todos")
+def api_todo_add():
+    try:
+        row = todo_store.add_todo(request.get_json(silent=True) or {})
+    except todo_store.TodoError as exc:
+        return jsonify(exc.as_dict()), exc.status
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "todo": row})), 201
+
+
+@bp.patch("/api/todos/<tid>")
+@bp.put("/api/todos/<tid>")
+def api_todo_update(tid: str):
+    try:
+        row = todo_store.update_todo(tid, request.get_json(silent=True) or {})
+    except todo_store.TodoError as exc:
+        return jsonify(exc.as_dict()), exc.status
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "todo": row}))
+
+
+@bp.delete("/api/todos/<tid>")
+def api_todo_delete(tid: str):
+    try:
+        todo_store.delete_todo(tid)
+    except todo_store.TodoError as exc:
+        return jsonify(exc.as_dict()), exc.status
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/calendar")
+def api_calendar():
+    """会话页日历视图的数据：目标截止 / 工单 / 自动化下次运行 / 个人待办，一条一条给。"""
+    start = request.args.get("start") or ""
+    end = request.args.get("end") or ""
+    if not start or not end:
+        today = clock_today()
+        start = end = today
+    try:
+        payload = calendar_view.range_items(start, end)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": "bad_range", "message": str(exc)}), 400
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload(payload))
+
+
+def clock_today() -> str:
+    from autoloop import clock
+    return clock.now().date().isoformat()
 
 
 @bp.get("/api/chat-mentions")
@@ -976,6 +1059,7 @@ def api_chat_mentions():
     return jsonify(_tr_payload({"ok": True,
                                 "goals": _goals_brief(),
                                 "tasks": _tasks_brief(),
+                                "todos": _todos_brief(),
                                 "projects": projects,
                                 "connectors": _connectors_brief()}))
 
@@ -1010,8 +1094,10 @@ _INTERNAL_KINDS = {
     "任务": "task", "tasks": "task",
     "项目": "project", "projects": "project",
     "工单": "ticket", "tickets": "ticket",
+    "待办": "todo", "todos": "todo",
 }
-_INTERNAL_LABEL = {"goal": "目标", "task": "任务", "project": "项目", "ticket": "工单"}
+_INTERNAL_LABEL = {"goal": "目标", "task": "任务", "project": "项目", "ticket": "工单",
+                   "todo": "待办"}
 
 
 def _internal_ref_object(ref: str):
@@ -1087,8 +1173,17 @@ def _internal_ref_object(ref: str):
                     label = str(r.get("label") or key)
                     break
             url = "/?panel=rules"
+        elif kind == "todo":
+            # 待办是自己的东西：解析出来直接落回会话页日历，并选中那一天
+            found = todo_store.get_todo(key)
+            if found:
+                label = found["title"]
+                url = "/factory/chat#tab=cal&date=" + found["date"] + "&todo=" + found["id"]
+            else:
+                url = "/factory/chat#tab=cal"
     except Exception:  # noqa: BLE001 - 取不到就退回列表页，别把整行弄成错误
-        url = {"goal": "/v3/", "task": "/?panel=rules"}.get(kind, "/factory/")
+        url = {"goal": "/v3/", "task": "/?panel=rules",
+               "todo": "/factory/chat#tab=cal"}.get(kind, "/factory/")
     return {"ref": raw, "connector": "internal", "kind": _INTERNAL_LABEL[kind],
             "key": key, "label": label, "url": url, "internal": True}
 
