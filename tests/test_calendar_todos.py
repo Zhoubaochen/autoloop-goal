@@ -114,6 +114,49 @@ def test_calendar_rejects_bad_range(home):
         calendar_view.range_items("2026-12-22", "2026-12-01x")
 
 
+def test_ticket_follows_plan_date(home):
+    """排了计划日就按计划日上日历，没排才退回创建日。"""
+    from autoloop.factory.store import FactoryStore
+
+    store = FactoryStore(home / "factory")
+    store.save_project({"id": "p1", "name": "演示项目"})
+    store.save_ticket({"id": "t1", "project": "p1", "title": "有计划的",
+                       "created_at": "2026-12-10T10:00:00+08:00", "status": "queued",
+                       "planDate": "2026-12-22"})
+    store.save_ticket({"id": "t2", "project": "p1", "title": "没计划的",
+                       "created_at": "2026-12-10T11:00:00+08:00", "status": "queued"})
+
+    on22 = [it for it in calendar_view.range_items("2026-12-22", "2026-12-22")["items"]
+            if it["kind"] == "ticket"]
+    assert [it["title"] for it in on22] == ["有计划的"]
+    assert on22[0]["planned"] is True and on22[0]["pid"] == "p1"
+
+    on10 = [it for it in calendar_view.range_items("2026-12-10", "2026-12-10")["items"]
+            if it["kind"] == "ticket"]
+    assert [(it["title"], it["planned"]) for it in on10] == [("没计划的", False)]
+
+
+def test_update_ticket_plan_date(tmp_path):
+    """计划日只能写成 YYYY-MM-DD；传空就清掉，日历退回创建日。"""
+    from autoloop.factory.service import FactoryService
+
+    svc = FactoryService(tmp_path / "f", agent_runner=lambda *a, **k: {"ok": True, "output": ""})
+    svc.store.save_project({"id": "p1", "name": "演示项目", "repo": "", "baseBranch": "main"})
+    svc.store.save_ticket({"id": "t1", "project": "p1", "title": "修登录", "brief": "",
+                           "acceptance": [], "status": "ready_to_run", "attempt": 0,
+                           "attempts": [], "created_at": "2026-12-10T10:00:00+08:00"})
+
+    got = svc.update_ticket("p1", "t1", {"planDate": "2026-12-22"})
+    assert got["planDate"] == "2026-12-22"
+
+    with pytest.raises(Exception) as exc:
+        svc.update_ticket("p1", "t1", {"planDate": "12/22/2026"})
+    assert getattr(exc.value, "code", "") == "plan_date_invalid"
+
+    got = svc.update_ticket("p1", "t1", {"planDate": ""})
+    assert "planDate" not in got
+
+
 # ---------------- 接口 ----------------
 
 def _client(tmp_path):

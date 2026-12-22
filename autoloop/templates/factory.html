@@ -2241,8 +2241,10 @@ function renderEditSheet(){
       ${srcOf(t)
         ? `<input value="${esc(assigneeOf(t)||T('未指派','Unassigned'))}" disabled title="${T('issue 工单的负责人跟着源站走，改请到 issue 上改','Owner follows the issue; change it there')}">`
         : `<input id="eAssignee" value="${esc(assigneeOf(t))}" placeholder="${T('谁来做，可留空','Who does it; optional')}">`}
-      ${((S.project||{}).workspaces||[]).length?`<label>${T('只改哪个工程','Workspace')}</label>
-      <select id="eScope" ${ats?'disabled':''}>${wsOptions(t.scope||'',!!t.scopeAuto)}</select>
+      <label>${T('计划日','Planned day')}</label>
+      <input id="ePlan" type="date" value="${esc(String(t.planDate||''))}">
+      <div style="font-size:12px;color:var(--muted)">${T('排到日历上哪天动手；留空就按创建日显示。日历里把这单拖到某天也能改。','Which day you plan to work on it on the calendar; empty falls back to the created day. Dragging the ticket on the calendar also sets it.')}</div>
+      ${((S.project||{}).workspaces||[]).length?`<label>${T('只改哪个工程','Workspace')}</label>      <select id="eScope" ${ats?'disabled':''}>${wsOptions(t.scope||'',!!t.scopeAuto)}</select>
       ${ats?`<div style="font-size:12px;color:var(--muted)">${T('跑过就不能换工程','locked after runs')}</div>`:''}`:''}
       <label style="grid-column:1/-1;display:flex;align-items:flex-start;gap:8px;margin-top:6px;cursor:pointer;${ats?'opacity:.5':''}">
         <input type="checkbox" id="eOwn" ${t.ownWork?'checked':''} ${ats?'disabled':''} style="width:auto;flex:none;margin-top:2px">
@@ -2273,11 +2275,12 @@ function saveTicketEdit(){
   el.style.borderColor='';
   const ac=$('eAc').value.split('\n').map(s=>s.trim()).filter(Boolean);
   const btn=$('eSave');if(btn)btn.disabled=true;
-  const ownEl=$('eAssignee');
+  const ownEl=$('eAssignee');const planEl=$('ePlan');
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}`,
       {method:'PATCH',body:JSON.stringify({
         title:$('eTitle').value.trim(),brief:$('eBrief').value.trim(),acceptance:ac,actor:S.actor,
         assignee:ownEl?ownEl.value.trim():undefined,
+        ...(planEl?{planDate:planEl.value}:{}),
         ownWork:!!($('eOwn')&&$('eOwn').checked),
         scope:($('eScope')?$('eScope').value:(S.detail||{}).scope||'')})})
     .then(()=>{S.sheet=false;S.errcode='';toast(T('工单已保存','Saved'));

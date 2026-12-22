@@ -5,7 +5,7 @@
 
 约定（写死在这里，免得前端各猜一套）：
 - 目标：落在 `deadline` 那天，没截止日期就不上日历。
-- 工单：落在 `created_at` 那天（工单没有计划完成时间，用创建日看「什么时候进来的」）。
+- 工单：落在 `planDate`（拖到某天就是排计划日），没排就按 `created_at` 看「什么时候进来的」。
 - 自动化：按 cron 表达式算出区间内所有命中时刻，一个时刻一条，`time` 精确到分钟。
 - 个人待办：落在自己的 `date` 上。
 """
@@ -87,7 +87,9 @@ def _ticket_items(lo: date, hi: date) -> list[dict]:
             tid = str(t.get("id") or "")
             if not tid:
                 continue
-            day = parse_day(t.get("created_at"))
+            # 有计划日就按计划日排（这是「哪天动手」），没填才退回创建日
+            planned = parse_day(t.get("planDate"))
+            day = planned or parse_day(t.get("created_at"))
             if not day or not (lo <= day <= hi):
                 continue
             status = str(t.get("status") or "")
@@ -96,6 +98,8 @@ def _ticket_items(lo: date, hi: date) -> list[dict]:
                         "date": day.isoformat(), "time": "",
                         "status": TICKET_STATUS_TEXT.get(status, status),
                         "meta": pname,
+                        "planned": bool(planned),
+                        "pid": pid,
                         "url": "/factory/#/p/" + pid + "/t/" + tid})
     return out
 

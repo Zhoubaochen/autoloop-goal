@@ -1883,6 +1883,22 @@ class FactoryService:
             ticket["assignee"] = person_name(body.get("assignee") or "")[:120]
         if manual and "issueState" in body:
             ticket["issueState"] = str(body.get("issueState") or "").strip()[:24]
+        if "planDate" in body:
+            # 计划的哪一天动这单：日历按它排，没填就退回创建日。
+            # 这是本地排期，不是源站字段，同步 issue 不会覆盖它。
+            raw = str(body.get("planDate") or "").strip()
+            if raw:
+                from datetime import datetime as _dt  # 本模块的 datetime 是局部导入，这里单独取
+                try:
+                    if not re.match(r"^\d{4}-\d{2}-\d{2}$", raw):
+                        raise ValueError(raw)
+                    _dt.strptime(raw, "%Y-%m-%d")
+                except ValueError:
+                    raise _err("plan_date_invalid", "计划日要写成 2026-12-22 这种格式",
+                               "不想排了就把计划日清空，日历会退回按创建日显示")
+                ticket["planDate"] = raw
+            else:
+                ticket.pop("planDate", None)
         if "scope" in body:
             if ticket.get("attempts"):
                 raise _err("ticket_has_runs", "这单已经跑过，不能再换工程",

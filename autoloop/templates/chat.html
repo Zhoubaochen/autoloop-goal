@@ -292,9 +292,12 @@
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:2px solid;min-width:0}
 .ci .tm{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:var(--muted);flex:0 0 auto}
 .ci .tx{overflow:hidden;text-overflow:ellipsis}
+.ci .pin{flex:0 0 auto;width:3px;height:11px;border-radius:1px;background:#3370FF}
 .ci.k-goal{border-color:#3370FF;background:#EDF2FF;color:#22418F}
 .ci.k-ticket{border-color:#646A73;background:#F2F3F5;color:#3B4149}
 .ci.k-cron{border-color:#9C6B1F;background:#FBF3E4;color:#7A5317}
+.ci[data-movable]{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.ci.dragging{opacity:.5;cursor:grabbing}
 .ci.k-todo{border-color:#3E6B33;background:#EFF5EC;color:#33582A;cursor:grab}
 .ci.k-todo.done{border-color:#A3A89B;background:var(--surface-2);color:var(--faint);text-decoration:line-through}
 .ci.more{color:var(--faint);background:none;border-left:0;font-size:11.5px;padding-left:0}
@@ -2042,10 +2045,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
   function chip(it){
     var cls = 'ci k-' + it.kind + (it.status === 'done' ? ' done' : '');
-    var draggable = it.kind === 'todo' ? ' draggable="true"' : '';
-    return '<div class="' + cls + '" data-id="' + escQ(it.id) + '" data-kind="' + it.kind + '"' + draggable +
-           ' title="' + escQ(it.title + (it.meta ? ' · ' + it.meta : '')) + '">' +
+    // 待办和工单都能拖：待办拖过去＝改日期，工单拖过去＝排计划日
+    var movable = it.kind === 'todo' || it.kind === 'ticket';
+    var hint = it.title + (it.meta ? ' · ' + it.meta : '');
+    if (movable) hint += EN ? '\nDrag to another day' : (it.kind === 'ticket' ? '\n拖到某天＝排计划日（Alt+拖＝清掉计划日）' : '\n拖到某天＝改期');
+    return '<div class="' + cls + '" data-id="' + escQ(it.id) + '" data-kind="' + it.kind + '"' +
+           (it.pid ? ' data-pid="' + escQ(it.pid) + '"' : '') +
+           (movable ? ' data-movable="1"' : '') +
+           ' title="' + escQ(hint) + '">' +
            (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
+           (it.kind === 'ticket' && it.planned ? '<span class="pin" aria-hidden="true"></span>' : '') +
            '<span class="tx">' + escQ(it.title) + '</span></div>';
   }
   function paint(){
@@ -2164,6 +2173,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     paint();
   });
   gridEl.addEventListener('click', function(e){
+    if (S_justDragged) return;   // 拖完手指/鼠标抬起那一下别顺手把工单点开
     var chipEl = e.target.closest('.ci');
     if (chipEl && chipEl.dataset.kind) {
       var kind = chipEl.dataset.kind;
@@ -2183,33 +2193,59 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 点到上/下月的格子：把视图挪过去，免得选了看不见的日子
     S.ym = startOfMonth(parseISO(S.sel)); S.loadedRange = ''; load();
   });
-  // 拖待办改日期
-  gridEl.addEventListener('dragstart', function(e){
-    var chipEl = e.target.closest('.ci.k-todo');
-    if (!chipEl) return;
-    e.dataTransfer.setData('text/plain', chipEl.dataset.id);
-    e.dataTransfer.effectAllowed = 'move';
+  // 拖东西改日期：待办拖过去＝改日期；工单拖过去＝排计划日（Alt 落下＝清掉计划日）
+  // 用 pointer 事件自己画，不走 HTML5 DnD：触屏上 DnD 根本不触发，桌面也常被浏览器吞掉
+  var S_drag = null, S_justDragged = false;
+  function clearDropMark(){
+    var marked = gridEl.querySelectorAll('.cal-cell.drop');
+    for (var i = 0; i < marked.length; i++) marked[i].classList.remove('drop');
+  }
+  gridEl.addEventListener('pointerdown', function(e){
+    var chipEl = e.target.closest('.ci.k-todo, .ci.k-ticket');
+    if (!chipEl || !chipEl.dataset.kind || e.button) return;
+    S_drag = {kind: chipEl.dataset.kind, id: chipEl.dataset.id, pid: chipEl.dataset.pid || '',
+              x: e.clientX, y: e.clientY, moved: false, el: chipEl};
   });
-  gridEl.addEventListener('dragover', function(e){
-    var cell = e.target.closest('.cal-cell');
+  window.addEventListener('pointermove', function(e){
+    if (!S_drag) return;
+    if (!S_drag.moved) {
+      if (Math.abs(e.clientX - S_drag.x) + Math.abs(e.clientY - S_drag.y) < 6) return;
+      S_drag.moved = true;
+      S_drag.el.classList.add('dragging');
+    }
+    clearDropMark();
+    var under = document.elementFromPoint(e.clientX, e.clientY);
+    var cell = under && under.closest ? under.closest('.cal-cell') : null;
+    if (cell) cell.classList.add('drop');
+  });
+  window.addEventListener('pointerup', function(e){
+    if (!S_drag) return;
+    var d = S_drag; S_drag = null;
+    d.el.classList.remove('dragging');
+    clearDropMark();
+    if (!d.moved) return;                       // 没挪动，按普通点击处理
+    S_justDragged = true;
+    setTimeout(function(){ S_justDragged = false; }, 0);
+    var under = document.elementFromPoint(e.clientX, e.clientY);
+    var cell = under && under.closest ? under.closest('.cal-cell') : null;
     if (!cell) return;
-    e.preventDefault();
-    cell.classList.add('drop');
-  });
-  gridEl.addEventListener('dragleave', function(e){
-    var cell = e.target.closest('.cal-cell');
-    if (cell) cell.classList.remove('drop');
-  });
-  gridEl.addEventListener('drop', function(e){
-    var cell = e.target.closest('.cal-cell');
-    if (!cell) return;
-    e.preventDefault();
-    cell.classList.remove('drop');
-    var id = e.dataTransfer.getData('text/plain');
-    if (!id || id === cell.dataset.day) return;
-    api('PATCH', '/factory/api/todos/' + encodeURIComponent(id), {date: cell.dataset.day})
-      .then(function(){ S.sel = cell.dataset.day; return reload(); })
+    var day = cell.dataset.day;
+    if (d.kind === 'ticket') {
+      var plan = e.altKey || e.ctrlKey ? '' : day;
+      api('PATCH', '/factory/api/projects/' + encodeURIComponent(d.pid) +
+                   '/tickets/' + encodeURIComponent(d.id), {planDate: plan})
+        .then(function(){ S.sel = day; return reload(); })
+        .catch(function(err){ alert((EN ? 'Could not schedule: ' : '没排上：') + err.message); });
+      return;
+    }
+    if (d.id === day) return;
+    api('PATCH', '/factory/api/todos/' + encodeURIComponent(d.id), {date: day})
+      .then(function(){ S.sel = day; return reload(); })
       .catch(function(err){ alert((EN ? 'Could not move: ' : '没挪过去：') + err.message); });
+  });
+  window.addEventListener('pointercancel', function(){
+    if (S_drag) S_drag.el.classList.remove('dragging');
+    S_drag = null; clearDropMark();
   });
   dayListEl.addEventListener('click', function(e){
     var row = e.target.closest('.cal-row');
