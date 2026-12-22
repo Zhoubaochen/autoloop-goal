@@ -941,9 +941,13 @@ body.embed{background:#fff}
 <div id="agentBusy" class="agent-busy" hidden aria-live="polite"><span class="agent-busy-spin"></span><span id="agentBusyText">Agent 正在处理…</span><span id="agentBusyElapsed" class="agent-busy-elapsed"></span></div>
 <script>
 window.addEventListener('DOMContentLoaded',function(){
-  const panel=new URLSearchParams(location.search).get('panel') || 'overview';
+  const q=new URLSearchParams(location.search);
+  const panel=q.get('panel') || 'overview';
   if(typeof switchPanel==='function'){ switchPanel(panel); }
   if(typeof loadAbout==='function'){ loadAbout(); }   // 页脚版本/数据目录/Agent 一直要显示
+  // 日历里点一条自动化，直接落在这条规则的详情上（不在列表里再找一遍）
+  const rule=q.get('rule');
+  if(rule && typeof viewRule==='function'){ viewRule(rule); }
 });
 </script>
 </body>

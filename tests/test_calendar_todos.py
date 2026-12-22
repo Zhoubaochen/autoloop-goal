@@ -354,3 +354,45 @@ def test_old_rows_without_skip_still_load(home):
     rows = todo_store.list_todos()
     assert rows[0]["skip"] == []
     assert len(todo_store.expand("2026-12-22", "2026-12-24")) == 3
+
+
+# ---------------- 点一条就进到它自己的地方 ----------------
+
+def test_cron_item_links_to_its_own_rule(home):
+    """自动化点开要落在这条规则的详情上，不是停在规则列表。"""
+    (home / "rules.json").write_text(json.dumps({"rules": [
+        {"name": "站会提醒", "when": {"cron": "30 9 * * *"}, "enabled": True},
+        {"name": "周报 汇总&归档", "when": {"cron": "0 18 * * 5"}, "enabled": True},
+    ]}, ensure_ascii=False), encoding="utf-8")
+
+    items = calendar_view.range_items("2026-12-21", "2026-12-27")["items"]
+    cron = [it for it in items if it["kind"] == "cron"]
+    assert cron
+    urls = {it["title"]: it["url"] for it in cron}
+    assert urls["站会提醒"] == "/?panel=rules&rule=%E7%AB%99%E4%BC%9A%E6%8F%90%E9%86%92"
+    # 名字里有空格和 & 也要能带过去，靠的是 urlencode 而不是字符串拼
+    assert " " not in urls["周报 汇总&归档"] and "&rule=" in urls["周报 汇总&归档"]
+    assert urls["周报 汇总&归档"].count("&") == 1
+
+
+def test_templates_wire_the_deep_links():
+    """模板得真的接上这些链接：规则详情弹层、待办定位到当天那一条。"""
+    root = Path(__file__).resolve().parent.parent
+    index_html = (root / "autoloop" / "templates" / "index.html").read_text(encoding="utf-8")
+    chat_html = (root / "autoloop" / "templates" / "chat.html").read_text(encoding="utf-8")
+    assert "q.get('rule')" in index_html and "viewRule(rule)" in index_html
+    assert "focusTodo" in chat_html
+
+
+def test_automation_chip_leads_somewhere():
+    """格子里只有一条自动化→点它进那条规则的详情；多条→进规则列表，不能点了没反应。"""
+    root = Path(__file__).resolve().parent.parent
+    chat_html = (root / "autoloop" / "templates" / "chat.html").read_text(encoding="utf-8")
+    # 单条：走正常 chip，带 data-id，点击时按 kind+id 找到 url 跳转
+    assert "if (crons.length === 1) {" in chat_html
+    assert "body += chip(crons[0]);" in chat_html
+    # 多条：聚合标签自己带一个去处（规则列表），并由点击处理兜底跳转
+    assert 'class="ci k-cron agg" data-kind="cron" data-href=' in chat_html
+    assert 'if (chipEl.dataset.href) window.location.href = chipEl.dataset.href;' in chat_html
+    # 聚合标签要有可点的指针
+    assert ".ci.k-goal,.ci.k-ticket,.ci.k-cron,.ci.agg{cursor:pointer}" in chat_html

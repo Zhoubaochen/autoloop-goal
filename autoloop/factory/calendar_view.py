@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime, timedelta
+from urllib.parse import quote
 
 from autoloop import clock
 from autoloop.config import home_dir, next_cron_time
@@ -141,7 +142,8 @@ def _rule_items(lo: date, hi: date) -> list[dict]:
                         "time": nxt.strftime("%H:%M"),
                         "status": "" if enabled else "停用",
                         "meta": expr,
-                        "url": "/?panel=rules"})
+                        # 点一条就打开这条规则自己的详情，不是停在规则列表
+                        "url": "/?panel=rules&rule=" + quote(name, safe="")})
             hits += 1
             cur = nxt
     return out

@@ -296,6 +296,9 @@
 .ci.k-goal{border-color:#3370FF;background:#EDF2FF;color:#22418F}
 .ci.k-ticket{border-color:#646A73;background:#F2F3F5;color:#3B4149}
 .ci.k-cron{border-color:#9C6B1F;background:#FBF3E4;color:#7A5317}
+/* 目标/工单/自动化点一下是去它自己的页面，光标要说清楚这件事 */
+.ci.k-goal,.ci.k-ticket,.ci.k-cron,.ci.agg{cursor:pointer}
+.ci.k-goal:hover,.ci.k-ticket:hover,.ci.k-cron:hover{filter:brightness(.97)}
 .ci[data-movable]{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .ci.dragging{opacity:.5;cursor:grabbing}
 .ci.k-todo{border-color:#3E6B33;background:#EFF5EC;color:#33582A;cursor:grab}
@@ -317,6 +320,8 @@
 .cal-row .tx{flex:1;min-width:0;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cal-row .tm{flex:0 0 auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:var(--faint)}
 .cal-row.done .tx{color:var(--faint);text-decoration:line-through}
+/* 从日历格子点过来的那条待办：在右侧列表里标出来，不然一天好几条看不出来指的是谁 */
+.cal-row.focus{border-color:var(--blue,#3370FF);background:#F2F6FF}
 .cal-row .ck{flex:0 0 auto;width:14px;height:14px;border:1px solid var(--line-strong);border-radius:3px;
   margin-top:2px;cursor:pointer}
 .cal-row .ck.on{background:var(--blue,#3370FF);border-color:var(--blue,#3370FF)}
@@ -2028,7 +2033,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function startOfMonth(d){ return new Date(d.getFullYear(), d.getMonth(), 1); }
 
   var S = {view: 'chat', ym: startOfMonth(new Date()), sel: iso(new Date()),
-           items: [], loadedRange: '', show: {goal: true, ticket: true, cron: true, todo: true}};
+           items: [], loadedRange: '', focusTodo: '',
+           show: {goal: true, ticket: true, cron: true, todo: true}};
 
   /* ---- 视图切换 ---- */
   function setView(view, opts){
@@ -2132,8 +2138,12 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       var room = crons.length ? 2 : 3;
       for (var j = 0; j < Math.min(mains.length, room); j++) body += chip(mains[j]);
       if (mains.length > room) body += '<div class="ci more">' + escQ(T.more(mains.length - room)) + '</div>';
-      if (crons.length) {
-        body += '<div class="ci k-cron agg"><span class="tx">' + escQ((EN ? 'Automation ×' : '自动化 ×') + crons.length) + '</span></div>';
+      if (crons.length === 1) {
+        body += chip(crons[0]);
+      } else if (crons.length > 1) {
+        body += '<div class="ci k-cron agg" data-kind="cron" data-href="/?panel=rules" title="' +
+                escQ(EN ? 'Open the automation list' : '打开自动化任务列表') + '"><span class="tx">' +
+                escQ((EN ? 'Automation ×' : '自动化 ×') + crons.length) + '</span></div>';
       }
       html += '<div class="cal-cell' + (out ? ' out' : '') + (day === today ? ' today' : '') +
               (day === S.sel ? ' sel' : '') + '" data-day="' + day + '">' +
@@ -2185,6 +2195,12 @@ window.__UI_LANG = {{ ui_lang|tojson }};
              (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
              '</div>';
     }).join('');
+    // 从格子点过来的那条：标出来并滚到它，一天有好几条时才分得清
+    if (S.focusTodo) {
+      var f = dayListEl.querySelector('.cal-row[data-kind="todo"][data-id="' + S.focusTodo + '"]');
+      if (f) { f.classList.add('focus'); f.scrollIntoView({block: 'nearest'}); }
+      S.focusTodo = '';
+    }
   }
 
   /* ---- 待办增删改 ---- */
@@ -2277,12 +2293,20 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var chipEl = e.target.closest('.ci');
     if (chipEl && chipEl.dataset.kind) {
       var kind = chipEl.dataset.kind;
-      if (kind === 'todo') { e.stopPropagation(); S.sel = chipEl.closest('.cal-cell').dataset.day; paint(); return; }
+      if (kind === 'todo') {
+        // 待办就在这一页：跳到当天并在右侧标出这一条，不另开页面
+        e.stopPropagation();
+        S.sel = chipEl.closest('.cal-cell').dataset.day;
+        S.focusTodo = chipEl.dataset.id;
+        paint();
+        return;
+      }
       var hit = null;
       for (var i = 0; i < S.items.length; i++) {
         if (S.items[i].kind === kind && S.items[i].id === chipEl.dataset.id) hit = S.items[i];
       }
-      if (hit && hit.url) window.location.href = hit.url;
+      if (hit && hit.url) { window.location.href = hit.url; return; }
+      if (chipEl.dataset.href) window.location.href = chipEl.dataset.href;
       return;
     }
     var cell = e.target.closest('.cal-cell');
