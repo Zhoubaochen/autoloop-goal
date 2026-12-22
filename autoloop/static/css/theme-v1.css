@@ -500,6 +500,10 @@ thead th,table th{font-size:var(--fs-label)!important}
   font:inherit;font-size:var(--fs-label,11.5px);color:var(--ink,#0f172a);padding:7px 12px;cursor:pointer}
 .opsmenu-pop button:hover{background:var(--blue-soft,#eef2ff)}
 .opsmenu-pop button.danger{color:#b91c1c}
+/* 贴底/贴边时由 popmenu.js 切成 fixed：逃出 .ruletable-scroll 的 overflow 裁剪，
+   坐标由脚本按可用空间算，向上或向下开都能完整看到 */
+.opsmenu-pop.floating{position:fixed;top:auto;right:auto;z-index:80;
+  max-height:calc(100vh - 16px);overflow:auto}
 
 /* 目标行：一个主操作 + 一个「更多」，其余进菜单 */
 .v3-goal-id{font-family:"Fragment Mono",monospace;font-size:var(--fs-label,11.5px);color:var(--muted,#646A73);font-weight:400;margin-left:6px}
