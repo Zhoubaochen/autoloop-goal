@@ -114,9 +114,14 @@ def explain(ctx, kind, q, error=None):
 
 ```python
 def rows(ctx, kind, key, limit=500):
-    """整表读出来：columns 是列名，rows 每行给 id + cells。"""
+    """整表读出来：columns 是列名，rows 每行给 id + cells。
+
+    能选表的话，把可选的几张表摘要放进 tables（序号 + 表头 + 行数），
+    界面上「试读」会列出来，让人知道该选哪张。
+    """
     return {"columns": ["事项", "截止", "状态"],
-            "rows": [{"id": "r1", "cells": {"事项": "交周报", "截止": "2026-12-23", "状态": "未开始"}}]}
+            "rows": [{"id": "r1", "cells": {"事项": "交周报", "截止": "2026-12-23", "状态": "未开始"}}],
+            "tables": [{"index": 1, "head": ["事项", "截止", "状态"], "rows": 1}]}
 ```
 
 ## 写操作靠同目录的 SKILL.md

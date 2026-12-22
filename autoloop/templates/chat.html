@@ -2736,13 +2736,24 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }
     if (act === 'test'){
       var cfg = readForm();
+      S.editing = Object.assign({}, S.editing, cfg);   // 试读会重绘表单，先把刚填的记下来
       S.msg = ''; render();
       api('POST', '/factory/api/todo-sources/preview', cfg).then(function(d){
         S.columns = d.columns || [];
-        S.msg = (EN ? 'Columns: ' : '读到列：') + S.columns.join(' / ') +
+        var msg = (EN ? 'Columns: ' : '读到列：') + S.columns.join(' / ') +
                 (EN ? ' · rows ' : ' · 行数 ') + (d.rows || 0) +
                 (EN ? ' · mapped ' : ' · 能对上 ') + (d.mapped || 0) +
                 (d.skipped ? (EN ? ' · skipped ' : ' · 跳过 ') + d.skipped : '');
+        var tb = d.tables || [];
+        if (tb.length > 1){
+          msg += (EN ? ' · page has ' : ' · 这一页有 ') + tb.length + (EN ? ' tables: ' : ' 张表：') +
+            tb.map(function(t){
+              return t.index + ') ' + (t.head || []).slice(0, 3).join('/') +
+                     (EN ? ' (' + t.rows + ' rows)' : '（' + t.rows + ' 行）');
+            }).join('  ') +
+            (EN ? '. Put #N after the page id to pick one.' : '。选哪张：在页面后面加 #序号');
+        }
+        S.msg = msg;
         if (!S.editing.mapping.title && S.columns.length) S.editing.mapping = S.editing.mapping || {};
         render();
       }).catch(function(e){ S.msg = '!' + errors(e); render(); });

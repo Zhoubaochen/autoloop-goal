@@ -339,3 +339,96 @@ def test_context_lines_gives_page_url_not_body(home, monkeypatch):
     assert "正文内容正文内容" not in joined         # 正文没进上下文
     assert "大纲：" not in joined
     assert len(joined) < 650
+
+
+# ---------------------------------------------------------------- rows()：当待办源读表
+
+TABLE_PAGE = """<h1>本周待办</h1>
+<table><tbody>
+<tr><th>事项</th><th>负责人</th><th>截止</th><th>状态</th></tr>
+<tr><td>交周报</td><td>我</td><td><time datetime="2026-12-23" />12月 23, 2026</td><td>未开始</td></tr>
+<tr><td>核对数据</td><td>小王</td><td><time datetime="2026-12-24" />12月 24, 2026</td><td>已完成</td></tr>
+</tbody></table>"""
+
+COLSPAN_PAGE = """<table><tbody>
+<tr><th>事项</th><th colspan="2">时间</th><th>状态</th></tr>
+<tr><td>交周报</td><td>12-23</td><td>15:00</td><td>未开始</td></tr>
+</tbody></table>"""
+
+ROWSPAN_PAGE = """<table><tbody>
+<tr><th>事项</th><th>负责人</th></tr>
+<tr><td rowspan="2">整理纪要</td><td>我</td></tr>
+<tr><td>小王</td></tr>
+</tbody></table>"""
+
+TWO_TABLES_PAGE = """<table><tbody><tr><th>说明</th></tr>
+<tr><td>本页由模板生成，别改</td></tr></tbody></table>
+<table><tbody><tr><th>事项</th><th>截止</th></tr>
+<tr><td>交周报</td><td>2026-12-23</td></tr></tbody></table>"""
+
+
+def _rows(home, monkeypatch, body, key="101", limit=200):
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: FakeConfluence(body=body))
+    item = _save()
+    return c.plugin_call(item["id"], "rows", "p", key, limit)
+
+
+def test_rows_reads_table_with_header_and_cells(home, monkeypatch):
+    out = _rows(home, monkeypatch, TABLE_PAGE)
+    assert out["columns"] == ["事项", "负责人", "截止", "状态"]
+    assert len(out["rows"]) == 2
+    first = out["rows"][0]
+    assert first["cells"]["事项"] == "交周报"
+    assert first["id"] == "101-1"                 # 行 id 稳定，同步时靠它认同一条
+
+
+def test_rows_takes_datetime_attr_not_localized_text(home, monkeypatch):
+    """Confluence 日期元素显示的是「12月 23, 2026」，机器值才解析得出来。"""
+    out = _rows(home, monkeypatch, TABLE_PAGE)
+    assert out["rows"][0]["cells"]["截止"] == "2026-12-23"
+    assert "12月" not in out["rows"][0]["cells"]["截止"]
+
+
+def test_rows_expands_colspan_so_columns_line_up(home, monkeypatch):
+    """表头有合并单元格时不能整行右移，否则列映射全错。"""
+    out = _rows(home, monkeypatch, COLSPAN_PAGE)
+    assert out["columns"] == ["事项", "时间", "时间(2)", "状态"]
+    cells = out["rows"][0]["cells"]
+    assert cells["事项"] == "交周报"
+    assert cells["状态"] == "未开始"               # 错位的话这里会是 15:00
+
+
+def test_rows_expands_rowspan_downward(home, monkeypatch):
+    out = _rows(home, monkeypatch, ROWSPAN_PAGE)
+    assert [r["cells"]["负责人"] for r in out["rows"]] == ["我", "小王"]
+    assert [r["cells"]["事项"] for r in out["rows"]] == ["整理纪要", "整理纪要"]
+
+
+def test_rows_can_pick_table_by_index(home, monkeypatch):
+    """第一张是说明表时，写 #2 就能抓到真正那张。"""
+    assert _rows(home, monkeypatch, TWO_TABLES_PAGE)["columns"] == ["说明"]
+    out = _rows(home, monkeypatch, TWO_TABLES_PAGE, key="101#2")
+    assert out["columns"] == ["事项", "截止"]
+    assert out["rows"][0]["cells"]["事项"] == "交周报"
+
+
+def test_rows_can_pick_table_by_header_keyword(home, monkeypatch):
+    out = _rows(home, monkeypatch, TWO_TABLES_PAGE, key="101#截止")
+    assert out["columns"] == ["事项", "截止"]
+
+
+def test_rows_lists_tables_so_the_ui_can_explain(home, monkeypatch):
+    out = _rows(home, monkeypatch, TWO_TABLES_PAGE)
+    assert [t["index"] for t in out["tables"]] == [1, 2]
+    assert out["tables"][1]["head"][:2] == ["事项", "截止"]
+    assert out["tables"][1]["rows"] == 1
+
+
+def test_rows_bad_table_pick_says_how_to_fix(home, monkeypatch):
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: FakeConfluence(body=TWO_TABLES_PAGE))
+    item = _save()
+    with pytest.raises(c.ConnectorError) as ei:
+        c.plugin_call(item["id"], "rows", "p", "101#9", 200)
+    assert ei.value.code == "connector_table_missing"
+    assert "2 张表" in ei.value.message
+    assert "#2" in ei.value.hint

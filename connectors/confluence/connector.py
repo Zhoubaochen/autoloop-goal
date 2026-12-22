@@ -490,50 +490,160 @@ def detail(ctx, kind, key, with_comments=False):
 
 _TABLE = re.compile(r"<table[^>]*>(.*?)</table>", re.I | re.S)
 _TR = re.compile(r"<tr[^>]*>(.*?)</tr>", re.I | re.S)
-_TC = re.compile(r"<(td|th)[^>]*>(.*?)</\1>", re.I | re.S)
+_TC = re.compile(r"<(td|th)\b([^>]*)>(.*?)</\1>", re.I | re.S)
+_SPAN = re.compile(r'\b(colspan|rowspan)\s*=\s*["\']?(\d+)', re.I)
+# Confluence 的日期元素：<time datetime="2026-12-23" />12月 23, 2026，显示文本是本地化的
+_TIME_PAIR = re.compile(r"<time\b([^>]*)>.*?</time>", re.I | re.S)
+_TIME_SELF = re.compile(r"<time\b([^>]*?)/>([^<]*)", re.I | re.S)
+_DATETIME = re.compile(r'\bdatetime\s*=\s*["\']([^"\']+)["\']', re.I)
+# 自闭合 time 后面吊着的显示文本：中文站「12月 23, 2026」、英文站「Dec 23, 2026」
+_DATEY = re.compile(r"^\s*(?:\d{1,2}\s*月|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}"
+                    r"|\d{4}\s*[-/.]\s*\d{1,2})", re.I)
 
 
-def _first_table(raw):
-    """取正文里第一张表：第一行当表头，其余当数据行。"""
-    m = _TABLE.search(str(raw or ""))
-    if not m:
-        return [], []
-    trs = _TR.findall(m.group(1))
-    grid = []
-    for tr in trs:
-        cells = [_text(c[1]).strip() for c in _TC.findall(tr)]
-        if any(cells):
-            grid.append(cells)
+def _date_attr(attrs: str) -> str:
+    m = _DATETIME.search(attrs or "")
+    return m.group(1).strip() if m else ""
+
+
+def _cell_text(inner: str) -> str:
+    """单元格文本：日期元素取 datetime 机器值，别要「12月 23, 2026」这种人读格式。
+
+    显示文本随站点语言变（英文站是 Dec 23, 2026），拿它没法解析，机器值才是可靠的。
+    """
+    html = str(inner or "")
+
+    def _pair(m):
+        return " " + (_date_attr(m.group(1)) or _text(m.group(0))) + " "
+
+    def _self(m):
+        dt = _date_attr(m.group(1))
+        tail = m.group(2) or ""
+        if not dt:
+            return " " + tail
+        # 机器值已经在手，后面吊着的那串人读日期就是重复，丢掉；其它文字留着
+        return " " + dt + ("" if _DATEY.match(tail) else tail) + " "
+
+    html = _TIME_PAIR.sub(_pair, html)
+    html = _TIME_SELF.sub(_self, html)
+    return _text(html).strip()
+
+
+def _span(attrs: str, name: str) -> int:
+    for k, v in _SPAN.findall(attrs or ""):
+        if k.lower() == name:
+            try:
+                return max(1, min(int(v), 20))
+            except ValueError:
+                return 1
+    return 1
+
+
+def _grid(trs) -> list[list[str]]:
+    """把 <tr> 摊成等宽的二维表：colspan/rowspan 按格子占位展开，避免整行错位。"""
+    taken: set = set()
+    cells: dict = {}
+    width = 0
+    for ri, tr in enumerate(trs):
+        col = 0
+        for m in _TC.finditer(tr):
+            while (ri, col) in taken:
+                col += 1
+            attrs = m.group(2) or ""
+            text = _cell_text(m.group(3))
+            cs = _span(attrs, "colspan")
+            rs = _span(attrs, "rowspan")
+            for dr in range(rs):
+                for dc in range(cs):
+                    taken.add((ri + dr, col + dc))
+                    cells[(ri + dr, col + dc)] = text
+            col += cs
+            width = max(width, col)
+    out = []
+    for ri in range(len(trs)):
+        row = [cells.get((ri, c), "") for c in range(width)]
+        if any(x.strip() for x in row):
+            out.append(row)
+    return out
+
+
+def _tables(raw) -> list[list[list[str]]]:
+    """正文里的所有表格，一张一个二维表（带表头行）。"""
+    return [_grid(_TR.findall(m.group(1))) for m in _TABLE.finditer(str(raw or ""))]
+
+
+def _split(grid) -> tuple[list[str], list[list[str]]]:
+    """第一行当表头，其余当数据行；空表头补「列N」，保证每行列数一致。"""
     if not grid:
         return [], []
     width = max(len(r) for r in grid)
-    head = list(grid[0]) + [f"列{i + 1}" for i in range(len(grid[0]), width)]
-    head = [h or f"列{i + 1}" for i, h in enumerate(head)]
-    body = []
-    for r in grid[1:]:
-        body.append([r[i] if i < len(r) else "" for i in range(width)])
+    head = []
+    for i in range(width):
+        name = (grid[0][i] if i < len(grid[0]) else "").strip()
+        head.append(name or f"列{i + 1}")
+    # 表头重名会让 cells 字典丢列，补个序号区分
+    seen: dict = {}
+    for i, h in enumerate(head):
+        if h in seen:
+            seen[h] += 1
+            head[i] = f"{h}({seen[h]})"
+        else:
+            seen[h] = 1
+    body = [[(r[i] if i < len(r) else "") for i in range(width)] for r in grid[1:]]
     return head, body
 
 
-def rows(ctx, kind, key, limit=200):
-    """把页面里的第一张表读成 {columns, rows:[{id, cells}]}。
+def _pick(tables, want: str):
+    """选表：空=第一张，数字=第 N 张，其它=表头里包含这段字的表。返回 (grid, 错误说明)。"""
+    tables = [t for t in tables if t]
+    if not tables:
+        return [], ""
+    want = str(want or "").strip()
+    if not want:
+        return tables[0], ""
+    if want.isdigit():
+        i = int(want)
+        if 1 <= i <= len(tables):
+            return tables[i - 1], ""
+        return [], f"这一页只有 {len(tables)} 张表，没有第 {i} 张"
+    hit = [t for t in tables if want in " ".join(str(c) for c in t[0])]
+    if hit:
+        return hit[0], ""
+    return [], f"没有表头含「{want}」的表"
 
-    只认普通表格；页面里没有表就是空表，调用方会看到「0 行」。
+
+def rows(ctx, kind, key, limit=200):
+    """把页面里的表格读成 {columns, rows:[{id, cells}]}。
+
+    object 可以写成 `123456`（第一张表）、`123456#2`（第二张表）、
+    `123456#待办`（表头含「待办」的那张表）。返回值里带 `tables` 摘要，
+    前端拿它提示「这一页有哪几张表」，免得选错。
     """
     want = max(1, min(int(limit or 200), 1000))
-    if kind == "s" and not _SPACE_PAGE.match(str(key or "").strip()):
+    raw_key = str(key or "").strip()
+    if kind == "s" and not _SPACE_PAGE.match(raw_key):
         raise ctx.error("connector_kind_unsupported", "空间没有表格可读",
                         "待办源要选一个具体页面", 400)
+    page_key, _, pick = raw_key.partition("#")
+    page_key = page_key.strip() or raw_key
     cl = _client(ctx)
-    obj = resolve(ctx, "p", key)
-    pid = str((obj.get("params") or {}).get("pageId") or obj.get("key") or key)
+    obj = resolve(ctx, "p", page_key)
+    pid = str((obj.get("params") or {}).get("pageId") or obj.get("key") or page_key)
     page = _guard(ctx, cl.get_page_by_id, pid,
                   expand="body.storage,space,version,version.by") or {}
     body_html = str(((page.get("body") or {}).get("storage") or {}).get("value") or "")
-    head, body = _first_table(body_html)
+    tables = [t for t in _tables(body_html) if t]
+    grid, err = _pick(tables, pick)
+    if err:
+        raise ctx.error("connector_table_missing", err,
+                        "点「试读」看这一页有哪几张表，object 写成 页面ID#2 选第二张，"
+                        "或 页面ID#待办 选表头含「待办」的那张", 400)
+    head, body = _split(grid)
     out = []
-    for i, cells in enumerate(body[:want]):
+    for i, line in enumerate(body[:want]):
         out.append({"id": f"{pid}-{i + 1}",
-                    "cells": {head[j]: cells[j] for j in range(len(head))}})
-    return {"columns": head, "rows": out,
+                    "cells": {head[j]: line[j] for j in range(len(head))}})
+    digest = [{"index": i + 1, "head": [str(c) for c in t[0]][:6], "rows": max(0, len(t) - 1)}
+              for i, t in enumerate(tables)]
+    return {"columns": head, "rows": out, "tables": digest,
             "source": str(page.get("title") or pid)}

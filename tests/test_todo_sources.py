@@ -128,6 +128,36 @@ def test_preview_reports_columns_and_mapping(home, monkeypatch):
     assert d["sample"][0]["事项"] == "写复盘"
 
 
+def test_preview_before_columns_are_picked(home, monkeypatch):
+    """界面上第一次试读时还没有列可选：不能因为「标题列没选」就报错。"""
+    fake_table(monkeypatch, [
+        {"id": "r1", "cells": {"事项": "写复盘", "截止": "2026-12-22"}},
+    ])
+    d = src.preview({"connector": "c1", "object": "表1", "kind": "t"})
+    assert d["columns"] == ["事项", "截止"]
+    assert d["rows"] == 1
+    assert d["mapped"] == 0          # 还没选列，不算跳过
+    assert d["skipped"] == 0
+    # 但保存仍然必须选完列
+    with pytest.raises(src.SourceError) as e:
+        src.save_source({"connector": "c1", "object": "表1"})
+    assert e.value.code == "source_need_title"
+
+
+def test_preview_carries_table_digest(home, monkeypatch):
+    """页面上有多张表时，试读要把清单带回来，好让人知道该填 #几。"""
+    from autoloop import connectors as conn
+
+    monkeypatch.setattr(conn, "plugin_call", lambda *a, **k: {
+        "columns": ["事项", "截止"],
+        "rows": [{"id": "1-1", "cells": {"事项": "交周报", "截止": "2026-12-23"}}],
+        "tables": [{"index": 1, "head": ["说明"], "rows": 1},
+                   {"index": 2, "head": ["事项", "截止"], "rows": 1}]})
+    d = src.preview(cfg())
+    assert [t["index"] for t in d["tables"]] == [1, 2]
+    assert d["tables"][1]["head"] == ["事项", "截止"]
+
+
 # ---------------- 同步 ----------------
 
 def test_sync_creates_updates_and_removes(home, monkeypatch):

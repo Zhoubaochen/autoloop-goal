@@ -125,7 +125,8 @@ def _save_all(rows: list[dict]) -> None:
     _write({"sources": rows})
 
 
-def _clean(payload: dict, sid: str = "") -> dict:
+def _clean(payload: dict, sid: str = "", strict: bool = True) -> dict:
+    """校验并补默认值。strict=False 给试读用：还没拿到列名时标题/日期当然选不出来。"""
     payload = payload if isinstance(payload, dict) else {}
     cid = str(payload.get("connector") or "").strip()
     if not cid:
@@ -137,9 +138,9 @@ def _clean(payload: dict, sid: str = "") -> dict:
                           "WPS 填数据表名，Confluence 填页面 ID 或标题")
     mapping = payload.get("mapping") if isinstance(payload.get("mapping"), dict) else {}
     mapped = {k: str(mapping.get(k) or "").strip() for k in DATE_FIELDS}
-    if not mapped["title"]:
+    if strict and not mapped["title"]:
         raise SourceError("source_need_title", "「标题」列必须选", "待办没标题在日历上没法看")
-    if not mapped["date"]:
+    if strict and not mapped["date"]:
         raise SourceError("source_need_date", "「日期」列必须选",
                           "日历靠这一列决定落在哪天；没有日期列就没法上日历")
     done_values = payload.get("doneValues")
@@ -226,7 +227,8 @@ def _pull(cfg: dict) -> dict:
                 if k not in seen:
                     seen.append(str(k))
         cols = seen
-    return {"columns": cols, "rows": rows, "source": str(raw.get("source") or "")}
+    return {"columns": cols, "rows": rows, "source": str(raw.get("source") or ""),
+            "tables": [t for t in (raw.get("tables") or []) if isinstance(t, dict)]}
 
 
 # ---------------------------------------------------------------- 单元格 → 待办
@@ -310,6 +312,8 @@ def _is_done(text, values: list[str]) -> bool:
 def _map_rows(cfg: dict, raw: dict) -> tuple[list[dict], int]:
     """把表里的行翻成待办条目；返回（条目, 因为没日期被跳过的行数）。"""
     mapping = cfg["mapping"]
+    if not mapping.get("date"):
+        return [], 0          # 试读阶段还没选日期列，不算「跳过」
     done_values = cfg.get("doneValues") or list(DEFAULT_DONE)
     items: list[dict] = []
     skipped = 0
@@ -340,7 +344,8 @@ def _map_rows(cfg: dict, raw: dict) -> tuple[list[dict], int]:
 
 def preview(payload: dict) -> dict:
     """存之前先看一眼：这份配置读出来的是哪几列、前几行长什么样。"""
-    cfg = _clean({**(payload or {}), "id": "ts_preview"}, str((payload or {}).get("id") or ""))
+    cfg = _clean({**(payload or {}), "id": "ts_preview"},
+                 str((payload or {}).get("id") or ""), strict=False)
     raw = _pull(cfg)
     items, skipped = _map_rows(cfg, raw)
     sample = []
@@ -348,7 +353,7 @@ def preview(payload: dict) -> dict:
         cells = r.get("cells") if isinstance(r.get("cells"), dict) else {}
         sample.append({str(k): _cell(cells, str(k))[:80] for k in list(cells)[:12]})
     return {"ok": True, "columns": raw["columns"], "sample": sample,
-            "source": raw.get("source") or "",
+            "source": raw.get("source") or "", "tables": raw.get("tables") or [],
             "rows": len(raw.get("rows") or []), "mapped": len(items), "skipped": skipped}
 
 
