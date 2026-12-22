@@ -112,6 +112,10 @@ def _load() -> list[dict]:
                     "skip": _skip_or_empty(r.get("skip")),
                     "note": str(r.get("note") or ""),
                     "done": bool(r.get("done")),
+                    # 外部待办源同步来的行：记着是哪条源、源里的哪一行，同步时才对得上号
+                    "source": str(r.get("source") or "").strip(),
+                    "ext_id": str(r.get("ext_id") or "").strip(),
+                    "synced_at": str(r.get("synced_at") or ""),
                     "created_at": str(r.get("created_at") or ""),
                     "done_at": str(r.get("done_at") or "")})
     return out
@@ -360,6 +364,9 @@ def add_todo(payload: dict) -> dict:
            "skip": _clean_skip(payload.get("skip")),
            "note": str(payload.get("note") or "")[:NOTE_MAX],
            "done": bool(payload.get("done")),
+           "source": str(payload.get("source") or "").strip(),
+           "ext_id": str(payload.get("ext_id") or "").strip(),
+           "synced_at": str(payload.get("synced_at") or ""),
            "created_at": clock.now_iso(),
            "done_at": clock.now_iso() if payload.get("done") else ""}
     rows.append(row)
@@ -400,6 +407,71 @@ def update_todo(tid: str, payload: dict) -> dict:
         _save(rows)
         return row
     raise TodoError("todo_missing", f"没有这条待办：{key}", status=404)
+
+
+def upsert_external(source: str, items: list[dict]) -> dict:
+    """外部待办源同步：把「这个源」在本地的那批待办整组对齐。
+
+    items 每条要有 ext_id / title / date，可选 time / note / done。三条规则：
+    源里有本地没有 → 新增；两边都有 → 标题/日期/时间/备注/完成跟着源走（本地 id 不动，
+    会话里 @待办:<id> 的引用才不断）；本地有源里没了 → 删掉，源是唯一真相。
+    """
+    src = str(source or "").strip()
+    if not src:
+        raise TodoError("bad_source", "同步得带上是哪个待办源")
+    rows = _load()
+    mine = {r["ext_id"]: r for r in rows if r.get("source") == src and r.get("ext_id")}
+    now = clock.now_iso()
+    seen: set[str] = set()
+    stats = {"added": 0, "updated": 0, "unchanged": 0, "removed": 0}
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        ext = str(item.get("ext_id") or "").strip()
+        if not ext or ext in seen:
+            continue
+        seen.add(ext)
+        title = _clean_title(item.get("title"))
+        day = _clean_date(item.get("date"))
+        tm = _clean_time(item.get("time"))
+        note = str(item.get("note") or "")[:NOTE_MAX]
+        done = bool(item.get("done"))
+        row = mine.get(ext)
+        if row is None:
+            rows.append({"id": "td_" + uuid.uuid4().hex[:10], "title": title, "date": day,
+                         "time": tm, "repeat": "none", "until": "", "skip": [],
+                         "note": note, "done": done, "source": src, "ext_id": ext,
+                         "synced_at": now, "created_at": now,
+                         "done_at": now if done else ""})
+            stats["added"] += 1
+            continue
+        changed = False
+        if row["title"] != title:
+            row["title"] = title
+            changed = True
+        if row["date"] != day:
+            row["date"] = day
+            changed = True
+        if row.get("time", "") != tm:
+            row["time"] = tm
+            changed = True
+        if row.get("note", "") != note:
+            row["note"] = note
+            changed = True
+        if row["done"] != done:
+            row["done"] = done
+            row["done_at"] = now if done else ""
+            changed = True
+        row["synced_at"] = now
+        stats["updated" if changed else "unchanged"] += 1
+    keep = []
+    for r in rows:
+        if r.get("source") == src and r.get("ext_id") and r["ext_id"] not in seen:
+            stats["removed"] += 1
+            continue
+        keep.append(r)
+    _save(keep)
+    return stats
 
 
 def delete_todo(tid: str) -> bool:

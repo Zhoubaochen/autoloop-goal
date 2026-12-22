@@ -227,3 +227,43 @@ def detail(ctx, kind, key, with_comments=False):
         lines.append(f"取样例失败：{getattr(exc, 'message', exc)}")
     return {"ref": f"{ctx.id}:t:{sheet['name']}", "label": sheet["name"],
             "url": "", "state": "", "labels": [], "body": "\n".join(lines), "comments": []}
+
+
+# ---------------------------------------------------------------- 读成表格（待办源用）
+
+def _records_full(ctx, sheet, limit):
+    """跟 _records 一样，只是不截成样例：一次要到 limit 条。"""
+    data = _call(ctx, {"action": "list", "sheetId": sheet["id"],
+                       "sheetName": sheet["name"], "pageSize": limit})
+    rows = data if isinstance(data, list) else (
+        data.get("records") if isinstance(data, dict) else []) or []
+    out = []
+    for i, r in enumerate(rows[:limit]):
+        if not isinstance(r, dict):
+            continue
+        cells = r.get("fields") if isinstance(r.get("fields"), dict) else r
+        out.append({"id": str(r.get("id") or r.get("recordId") or f"r{i}"), "cells": cells})
+    return out
+
+
+def rows(ctx, kind, key, limit=500):
+    """把一张数据表读成 {columns, rows:[{id, cells}]}。
+
+    列优先用脚本报的字段（顺序稳定），脚本没给字段就从记录里取键。
+    这一步只读不写，所以谁的令牌就只能读到谁有的东西。
+    """
+    want = max(1, min(int(limit or 500), 1000))
+    sheet = _sheet(ctx, key)
+    try:
+        cols = [f["name"] for f in _fields(ctx, sheet)]
+    except Exception:  # noqa: BLE001 - 字段读不到就从记录里补
+        cols = []
+    recs = _records_full(ctx, sheet, want)
+    if not cols:
+        seen = []
+        for r in recs:
+            for k in (r["cells"] or {}):
+                if k not in seen:
+                    seen.append(str(k))
+        cols = seen
+    return {"columns": cols, "rows": recs, "source": sheet["name"]}

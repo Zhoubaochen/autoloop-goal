@@ -346,6 +346,44 @@
 .cal-add select:focus{border-color:var(--blue,#3370FF)}
 .cal-add .row input.d{flex:1;min-width:0;font-size:12.5px;color:var(--ink)}
 .cal-add-hint{font-size:11.5px;color:var(--faint);line-height:1.6}
+/* 待办源：日历上的待办可以来自外部表格（WPS 数据表 / Confluence 页面里的表） */
+.cal-src-btn{border:1px solid var(--line-strong);background:var(--surface);border-radius:6px;
+  font:inherit;font-size:12.5px;color:var(--ink-2);padding:5px 10px;cursor:pointer;white-space:nowrap}
+.cal-src-btn:hover{border-color:var(--blue,#3370FF);color:var(--blue,#3370FF)}
+.src-mask{position:fixed;inset:0;background:rgba(20,24,32,.28);display:none;align-items:center;
+  justify-content:center;z-index:60}
+.src-mask.on{display:flex}
+.src-box{width:min(780px,94vw);max-height:86vh;display:flex;flex-direction:column;
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:8px}
+.src-hd{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;
+  border-bottom:1px solid var(--line);font-size:14px;color:var(--ink)}
+.src-hd .x{border:0;background:none;font-size:18px;line-height:1;color:var(--faint);cursor:pointer;padding:0 4px}
+.src-body{padding:12px 14px;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.src-list{display:flex;flex-direction:column;gap:6px}
+.src-item{border:1px solid var(--line);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}
+.src-item .top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.src-item .nm{font-size:13px;color:var(--ink);font-weight:500}
+.src-item .tag{font-size:11px;color:var(--muted);border:1px solid var(--line-strong);border-radius:4px;padding:1px 5px}
+.src-item .meta{font-size:11.5px;color:var(--faint);line-height:1.6;word-break:break-all}
+.src-item .acts{margin-left:auto;display:flex;gap:6px}
+.src-item .acts button,.src-form button{border:1px solid var(--line-strong);background:var(--surface);
+  border-radius:5px;font:inherit;font-size:12px;padding:3px 9px;cursor:pointer;color:var(--ink-2)}
+.src-item .acts button:hover,.src-form button:hover{border-color:var(--blue,#3370FF);color:var(--blue,#3370FF)}
+.src-item .acts button.prime{border-color:var(--blue,#3370FF);color:var(--blue,#3370FF)}
+.src-form{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+.src-form .f{display:flex;gap:8px;align-items:center}
+.src-form .fl{flex:0 0 66px;font-size:12px;color:var(--muted)}
+.src-form input,.src-form select{flex:1;min-width:0;border:1px solid var(--line-strong);border-radius:6px;
+  font:inherit;font-size:12.5px;padding:6px 8px;background:var(--surface);color:var(--ink);outline:none}
+.src-form input:focus,.src-form select:focus{border-color:var(--blue,#3370FF)}
+.src-form .f2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.src-form .ft{display:flex;gap:8px;align-items:center;justify-content:flex-end}
+.src-form .ft .left{margin-right:auto;font-size:11.5px;color:var(--faint);line-height:1.6}
+.src-hint{font-size:11.5px;color:var(--faint);line-height:1.75}
+.src-msg{font-size:12px;line-height:1.6}
+.src-msg.ok{color:#2B7A3D}
+.src-msg.bad{color:#B3231C}
+.src-empty{font-size:12.5px;color:var(--faint);line-height:1.8}
 .cal-toast{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:center;
   gap:10px;background:#1F2329;color:#FFF;border-radius:8px;padding:9px 12px 9px 14px;font-size:13px;
   box-shadow:0 6px 20px rgba(0,0,0,.18);z-index:30;max-width:min(520px,88%)}
@@ -468,6 +506,7 @@
           <button type="button" class="arw" id="calPrev" aria-label="{{ 'Previous month' if ui_lang == 'en' else '上个月' }}">‹</button>
           <button type="button" id="calToday">{{ 'Today' if ui_lang == 'en' else '今天' }}</button>
           <button type="button" class="arw" id="calNext" aria-label="{{ 'Next month' if ui_lang == 'en' else '下个月' }}">›</button>
+          <button type="button" class="cal-src-btn" id="srcBtn">{{ 'To-do sources' if ui_lang == 'en' else '待办源' }}</button>
         </div>
       </div>
       <div class="cal-filters" id="calFilters"></div>
@@ -500,6 +539,15 @@
         <button type="button" id="calToastUndo">{{ 'Undo' if ui_lang == 'en' else '撤销' }}</button>
       </div>
     </aside>
+    <div class="src-mask" id="srcMask">
+      <div class="src-box">
+        <div class="src-hd">
+          <span>{{ 'To-do sources' if ui_lang == 'en' else '待办源' }}</span>
+          <button type="button" class="x" id="srcClose" aria-label="{{ 'Close' if ui_lang == 'en' else '关闭' }}">×</button>
+        </div>
+        <div class="src-body" id="srcBody"></div>
+      </div>
+    </div>
   </div>
 </div>
 </div>
@@ -2094,6 +2142,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       });
   }
 
+  /* 待办源同步完要让日历重新取一次数：那边是另一段脚本，只能挂个钩子 */
+  window.__calReload = function(){ try { S.loadedRange = ''; load(); } catch (e) {} };
+
   /* ---- 画格子 ---- */
   function itemsOf(day){
     return S.items.filter(function(it){ return it.date === day && S.show[it.kind]; });
@@ -2479,6 +2530,274 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   paintStatic();
   fromHash();
   window.addEventListener('hashchange', fromHash);
+})();
+</script>
+<script>
+/* 待办源面板：配「从哪张表同步待办」。读表本身走连接器，令牌只在服务端。 */
+(function(){
+  var EN = window.__UI_LANG === 'en';
+  var mask = document.getElementById('srcMask');
+  var body = document.getElementById('srcBody');
+  var btn = document.getElementById('srcBtn');
+  var closeBtn = document.getElementById('srcClose');
+  if (!mask || !body || !btn) return;
+
+  var T = EN ? {
+    loading: 'Loading…', none: 'No source yet. Point at a WPS sheet or a Confluence page table.',
+    add: 'New source', syncAll: 'Sync all', sync: 'Sync', edit: 'Edit', del: 'Delete',
+    label: 'Name', conn: 'Connector', kind: 'Object', obj: 'Sheet / page',
+    objPh: 'WPS: sheet name   Confluence: page id or title',
+    test: 'Preview', mapTitle: 'Title col', mapDate: 'Date col', mapTime: 'Time col',
+    mapNote: 'Note col', mapDone: 'Done col', doneVals: 'Done values',
+    save: 'Save', cancel: 'Cancel', opt: '(none)',
+    needPreview: 'Hit Preview first to load the columns.',
+    saved: 'Saved', synced: 'Synced', never: 'never synced',
+    confirmDel: 'Delete this source and the to-dos it synced?',
+    pick: 'Choose a connector that supports reading tables (WPS / Confluence).'
+  } : {
+    loading: '读配置中…', none: '还没有待办源。可以指向一张 WPS 数据表，或一个 Confluence 页面里的表格。',
+    add: '新建源', syncAll: '全部同步', sync: '同步', edit: '改', del: '删',
+    label: '名称', conn: '连接器', kind: '对象', obj: '表 / 页面',
+    objPh: 'WPS 填数据表名；Confluence 填页面 ID 或标题',
+    test: '试读', mapTitle: '标题列', mapDate: '日期列', mapTime: '时间列',
+    mapNote: '备注列', mapDone: '完成列', doneVals: '完成值',
+    save: '保存', cancel: '取消', opt: '（不映射）',
+    needPreview: '点一下「试读」，拿到列名再选。',
+    saved: '已保存', synced: '同步完成', never: '还没同步过',
+    confirmDel: '删掉这个源，连同它同步进来的待办？',
+    pick: '先选一个能读表的连接器（WPS / Confluence）。'
+  };
+
+  var S = {sources: [], connectors: [], editing: null, columns: [], msg: '', busy: false};
+
+  function esc(v){
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  function api(method, url, data){
+    return fetch(url, {method: method, headers: {'Content-Type': 'application/json'},
+                       body: data ? JSON.stringify(data) : undefined})
+      .then(function(res){
+        return res.json().catch(function(){ return {}; }).then(function(d){
+          if (!res.ok || d.ok === false) throw new Error((d && (d.message || d.error)) || ('HTTP ' + res.status));
+          return d;
+        });
+      });
+  }
+  function stamp(iso){
+    if (!iso) return T.never;
+    return String(iso).replace('T', ' ').slice(0, 16);
+  }
+  function kindLabel(k){ return k === 'p' ? (EN ? 'Page' : '页面') : (EN ? 'Sheet' : '数据表'); }
+
+  function load(){
+    body.innerHTML = '<div class="src-empty">' + esc(T.loading) + '</div>';
+    api('GET', '/factory/api/todo-sources').then(function(d){
+      S.sources = d.sources || [];
+      S.connectors = d.connectors || [];
+      render();
+    }).catch(function(e){
+      body.innerHTML = '<div class="src-msg bad">' + esc(e.message) + '</div>';
+    });
+  }
+
+  function connectorName(id){
+    var hit = null;
+    for (var i = 0; i < S.connectors.length; i++) if (S.connectors[i].id === id) hit = S.connectors[i];
+    return hit ? (hit.name || hit.id) + '（' + (hit.typeLabel || hit.type) + '）' : id;
+  }
+
+  function itemHtml(src){
+    var last = src.lastSync || {};
+    var stats = last.stats || {};
+    var meta = '对象：' + src.object + ' · ' + kindLabel(src.kind) + ' · 连接器：' + connectorName(src.connector);
+    var run = last.error ? ('上次失败：' + last.error)
+      : (last.at ? ('上次同步 ' + stamp(last.at) + '：新增 ' + (stats.added||0) + ' / 更新 ' +
+          (stats.updated||0) + ' / 删除 ' + (stats.removed||0)) : T.never);
+    return '<div class="src-item" data-id="' + esc(src.id) + '">' +
+      '<div class="top"><span class="nm">' + esc(src.label) + '</span>' +
+      '<span class="tag">' + esc(kindLabel(src.kind)) + '</span>' +
+      (src.enabled ? '' : '<span class="tag">' + (EN ? 'off' : '已停用') + '</span>') +
+      '<span class="acts">' +
+        '<button type="button" class="prime" data-act="sync">' + esc(T.sync) + '</button>' +
+        '<button type="button" data-act="edit">' + esc(T.edit) + '</button>' +
+        '<button type="button" data-act="del">' + esc(T.del) + '</button>' +
+      '</span></div>' +
+      '<div class="meta">' + esc(meta) + '</div>' +
+      '<div class="meta">' + esc(run) + '</div>' +
+    '</div>';
+  }
+
+  function selectHtml(id, label, cols, current){
+    var opts = '<option value="">' + esc(T.opt) + '</option>';
+    var seen = [];
+    for (var i = 0; i < cols.length; i++){
+      seen.push(cols[i]);
+      opts += '<option value="' + esc(cols[i]) + '"' + (cols[i] === current ? ' selected' : '') + '>' +
+              esc(cols[i]) + '</option>';
+    }
+    if (current && seen.indexOf(current) < 0)
+      opts += '<option value="' + esc(current) + '" selected>' + esc(current) + '</option>';
+    return '<div class="f"><span class="fl">' + esc(label) + '</span>' +
+           '<select id="' + id + '">' + opts + '</select></div>';
+  }
+
+  function formHtml(){
+    var c = S.editing || {mapping: {}, doneValues: [], enabled: true};
+    var m = c.mapping || {};
+    var conns = S.connectors.filter(function(x){ return x.canRows; });
+    var connOpts = conns.map(function(x){
+      return '<option value="' + esc(x.id) + '"' + (x.id === c.connector ? ' selected' : '') + '>' +
+             esc(x.name || x.id) + '（' + esc(x.typeLabel || x.type) + '）</option>';
+    }).join('');
+    if (c.connector && conns.every(function(x){ return x.id !== c.connector; }))
+      connOpts += '<option value="' + esc(c.connector) + '" selected>' + esc(c.connector) + '（缺）</option>';
+    var kind = c.kind || 't';
+    return '<div class="src-form">' +
+      '<div class="f"><span class="fl">' + esc(T.label) + '</span>' +
+        '<input id="srcLabel" value="' + esc(c.label || '') + '" placeholder="' + esc(EN ? 'Weekly to-dos' : '周会待办') + '"></div>' +
+      '<div class="f"><span class="fl">' + esc(T.conn) + '</span>' +
+        '<select id="srcConn">' + (connOpts || ('<option value="">' + esc(T.pick) + '</option>')) + '</select></div>' +
+      '<div class="f"><span class="fl">' + esc(T.kind) + '</span>' +
+        '<select id="srcKind">' +
+          '<option value="t"' + (kind === 't' ? ' selected' : '') + '>' + (EN ? 'Sheet' : '数据表') + '</option>' +
+          '<option value="p"' + (kind === 'p' ? ' selected' : '') + '>' + (EN ? 'Page' : '页面') + '</option>' +
+        '</select></div>' +
+      '<div class="f"><span class="fl">' + esc(T.obj) + '</span>' +
+        '<input id="srcObj" value="' + esc(c.object || '') + '" placeholder="' + esc(T.objPh) + '"></div>' +
+      '<div class="f2">' +
+        selectHtml('mapTitle', T.mapTitle, S.columns, m.title) +
+        selectHtml('mapDate', T.mapDate, S.columns, m.date) +
+        selectHtml('mapTime', T.mapTime, S.columns, m.time) +
+        selectHtml('mapNote', T.mapNote, S.columns, m.note) +
+      '</div>' +
+      selectHtml('mapDone', T.mapDone, S.columns, m.done) +
+      '<div class="f"><span class="fl">' + esc(T.doneVals) + '</span>' +
+        '<input id="srcDone" value="' + esc((c.doneValues || []).join(',')) + '" placeholder="已完成,完成,done"></div>' +
+      '<div class="src-hint" id="srcHint">' + esc(S.columns.length ? '' : T.needPreview) + '</div>' +
+      '<div class="src-msg' + (S.msg ? (S.msg.charAt(0) === '!' ? ' bad' : ' ok') : '') + '" id="srcMsg">' +
+        esc(S.msg.replace(/^!/, '')) + '</div>' +
+      '<div class="ft"><span class="left">' + esc(EN ? 'Sync is one-way: the table wins.' : '同步是单向的：以表为准，源里删了这边也会消失。') + '</span>' +
+        '<button type="button" data-act="test">' + esc(T.test) + '</button>' +
+        '<button type="button" data-act="save" class="prime">' + esc(T.save) + '</button>' +
+        '<button type="button" data-act="cancel">' + esc(T.cancel) + '</button></div>' +
+    '</div>';
+  }
+
+  function render(){
+    var html = '<div class="src-list">' +
+      (S.sources.length ? S.sources.map(itemHtml).join('')
+        : '<div class="src-empty">' + esc(T.none) + '</div>') + '</div>';
+    if (S.editing) html += formHtml();
+    html += '<div class="ft" style="display:flex;gap:8px;justify-content:flex-end">' +
+      (S.editing ? '' : '<button type="button" class="cal-src-btn" data-act="add">' + esc(T.add) + '</button>') +
+      (S.sources.length > 1 ? '<button type="button" class="cal-src-btn" data-act="sync-all">' + esc(T.syncAll) + '</button>' : '') +
+      '</div>';
+    body.innerHTML = html;
+    body.classList.toggle('src-form-open', !!S.editing);
+  }
+
+  function readForm(){
+    function v(id){ var el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; }
+    var cur = S.editing || {};
+    return {
+      id: cur.id || '',
+      label: v('srcLabel'),
+      connector: v('srcConn'),
+      kind: v('srcKind') || 't',
+      object: v('srcObj'),
+      mapping: {title: v('mapTitle'), date: v('mapDate'), time: v('mapTime'),
+                note: v('mapNote'), done: v('mapDone')},
+      doneValues: v('srcDone') ? v('srcDone').split(/[,，\s]+/).filter(Boolean) : [],
+      enabled: cur.enabled !== false,
+      lastSync: cur.lastSync || {}
+    };
+  }
+
+  function errors(d){ return (d && (d.message || d.error)) || (EN ? 'failed' : '失败了'); }
+
+  mask.addEventListener('click', function(e){
+    var act = e.target && e.target.dataset ? e.target.dataset.act : '';
+    var item = e.target.closest ? e.target.closest('.src-item') : null;
+    var id = item ? item.dataset.id : '';
+    if (!act){
+      if (e.target === mask) close();
+      return;
+    }
+    if (act === 'add'){
+      S.editing = {mapping: {}, doneValues: [], kind: 't'};
+      S.columns = []; S.msg = ''; render(); return;
+    }
+    if (act === 'cancel'){ S.editing = null; S.columns = []; S.msg = ''; render(); return; }
+    if (act === 'edit'){
+      S.editing = S.sources.filter(function(x){ return x.id === id; })[0] || null;
+      S.columns = []; S.msg = ''; render(); return;
+    }
+    if (act === 'test'){
+      var cfg = readForm();
+      S.msg = ''; render();
+      api('POST', '/factory/api/todo-sources/preview', cfg).then(function(d){
+        S.columns = d.columns || [];
+        S.msg = (EN ? 'Columns: ' : '读到列：') + S.columns.join(' / ') +
+                (EN ? ' · rows ' : ' · 行数 ') + (d.rows || 0) +
+                (EN ? ' · mapped ' : ' · 能对上 ') + (d.mapped || 0) +
+                (d.skipped ? (EN ? ' · skipped ' : ' · 跳过 ') + d.skipped : '');
+        if (!S.editing.mapping.title && S.columns.length) S.editing.mapping = S.editing.mapping || {};
+        render();
+      }).catch(function(e){ S.msg = '!' + errors(e); render(); });
+      return;
+    }
+    if (act === 'save'){
+      var payload = readForm();
+      S.msg = ''; render();
+      api('POST', '/factory/api/todo-sources', payload).then(function(){
+        S.editing = null; S.columns = []; S.msg = T.saved; load();
+      }).catch(function(e){ S.msg = '!' + errors(e); render(); });
+      return;
+    }
+    if (act === 'sync'){
+      item.style.opacity = '.55';
+      api('POST', '/factory/api/todo-sources/' + encodeURIComponent(id) + '/sync', {}).then(function(d){
+        item.style.opacity = '';
+        alert(T.synced + '：' + (EN ? 'added ' : '新增 ') + d.added +
+              (EN ? ' / updated ' : ' / 更新 ') + d.updated +
+              (EN ? ' / removed ' : ' / 删除 ') + d.removed);
+        if (window.__calReload) window.__calReload();
+        load();
+      }).catch(function(e){
+        item.style.opacity = '';
+        alert(errors(e));
+      });
+      return;
+    }
+    if (act === 'del'){
+      if (!confirm(T.confirmDel)) return;
+      api('DELETE', '/factory/api/todo-sources/' + encodeURIComponent(id)).then(function(){
+        if (window.__calReload) window.__calReload();
+        load();
+      }).catch(function(e){ alert(errors(e)); });
+      return;
+    }
+    if (act === 'sync-all'){
+      api('POST', '/factory/api/todo-sources/sync', {}).then(function(d){
+        var bad = (d.results || []).filter(function(r){ return r.ok === false; });
+        alert(bad.length ? (EN ? 'Some sources failed: ' : '有源没同步成：') +
+              bad.map(function(r){ return r.label + '：' + r.message; }).join('\n')
+            : (EN ? 'All sources synced' : '全部同步完成'));
+        if (window.__calReload) window.__calReload();
+        load();
+      }).catch(function(e){ alert(errors(e)); });
+    }
+  });
+
+  function open(){ mask.classList.add('on'); S.editing = null; S.columns = []; S.msg = ''; load(); }
+  function close(){ mask.classList.remove('on'); S.editing = null; }
+  btn.addEventListener('click', open);
+  if (closeBtn) closeBtn.addEventListener('click', close);
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape' && mask.classList.contains('on')) close();
+  });
 })();
 </script>
 {# 顶栏右侧的语言开关由 ui-i18n.js 挂进 .ops-top，跟其它页面保持一致 #}

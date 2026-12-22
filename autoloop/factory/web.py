@@ -19,6 +19,7 @@ from autoloop.security import role_allows
 
 from . import calendar_view, msg_en
 from . import todos as todo_store
+from . import todo_sources as todo_src
 from .chats import ChatStore
 from .service import FactoryError, FactoryService, _TL
 
@@ -992,6 +993,94 @@ def api_todo_delete(tid: str):
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- 待办源
+# 日历上的待办可以来自外部表格：WPS 数据表、Confluence 页面的第一张表。
+# 这里只做配置和触发同步，真正读表还是走连接器实例（令牌在内核里，前端看不到）。
+
+def _connector_options() -> list[dict]:
+    """能当待办源用的连接器实例：类型加载成功、并且实现了 rows()。"""
+    from .. import connectors as conn
+
+    try:
+        loaded = conn.plugins()
+        out = []
+        for c in conn.list_connectors():
+            plugin = loaded.get(str(c.get("type") or ""))
+            out.append({"id": c.get("id"), "name": c.get("name"),
+                        "type": c.get("type"), "typeLabel": c.get("typeLabel"),
+                        "canRows": bool(plugin and plugin.ok and plugin.fn("rows")),
+                        "hasSecret": bool(c.get("hasSecret"))})
+        return out
+    except Exception:  # noqa: BLE001 - 连接器目录坏了不该把日历面板也拖死
+        return []
+
+
+@bp.get("/api/todo-sources")
+def api_todo_sources():
+    try:
+        rows = todo_src.list_sources()
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "sources": rows,
+                                "connectors": _connector_options()}))
+
+
+@bp.post("/api/todo-sources")
+def api_todo_source_save():
+    body = request.get_json(silent=True) or {}
+    try:
+        row = todo_src.save_source(body, str(body.get("id") or ""))
+    except todo_src.SourceError as exc:
+        return jsonify(exc.as_dict()), exc.status
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "source": row}))
+
+
+@bp.delete("/api/todo-sources/<sid>")
+def api_todo_source_delete(sid: str):
+    try:
+        res = todo_src.delete_source(sid)
+    except todo_src.SourceError as exc:
+        return jsonify(exc.as_dict()), exc.status
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify({"ok": True, "removedTodos": res.get("removedTodos", 0)})
+
+
+@bp.post("/api/todo-sources/preview")
+def api_todo_source_preview():
+    """存之前先读一眼：有哪些列、能对上几条待办。不落盘。"""
+    body = request.get_json(silent=True) or {}
+    try:
+        res = todo_src.preview(body)
+    except todo_src.SourceError as exc:
+        return jsonify(exc.as_dict()), exc.status
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload(res))
+
+
+@bp.post("/api/todo-sources/<sid>/sync")
+def api_todo_source_sync(sid: str):
+    try:
+        res = todo_src.sync(sid)
+    except todo_src.SourceError as exc:
+        return jsonify(exc.as_dict()), exc.status
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload(res))
+
+
+@bp.post("/api/todo-sources/sync")
+def api_todo_sources_sync_all():
+    try:
+        res = todo_src.sync_all()
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload(res))
 
 
 @bp.get("/api/calendar")

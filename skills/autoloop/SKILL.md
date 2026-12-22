@@ -679,7 +679,9 @@ kind `p` 页面、`s` 空间，例如 `@wiki:p:101`（落在默认空间里找�
 插件拿一个 `ctx`：`ctx.cfg` / `ctx.secret` / `ctx.token` / `ctx.base_url()` / `ctx.http()` /
 `ctx.post()` / `ctx.ref(kind,key,label,desc,url,params)` / `ctx.error(code,msg,hint,status)` /
 `ctx.throttle()` / `ctx.home` / `ctx.timeout`。只有 `TYPE` 和 `probe(ctx)` 必须，
-`search/resolve/detail` 缺哪个就报哪个不支持。插件不 import 主程序，抛的异常会被包成
+`search/resolve/detail` 缺哪个就报哪个不支持。想让这个连接器能当待办源，再加一个可选
+`rows(ctx, kind, key, limit)` → `{"columns": [...], "rows": [{"id": ..., "cells": {列名: 值}}]}`，
+有了它界面上 `canRows` 才是 `true`（见 3.10）。插件不 import 主程序，抛的异常会被包成
 `connector_plugin_error` 并在界面指到文件。写法照 `connectors/README.md`，
 现有五个类型（gitee / sqlite / cnb / wps / confluence）挑一个抄最省事。
 
@@ -790,5 +792,33 @@ zip 认「哪个目录里有 connector.py」（套一层 `xxx-main/` 也行，�
 - 会话里说时间由本地规则解析（`autoloop/factory/when.py`），不花 token；解析不出来才落到 Agent。
   会话页默认 Agent 是 `opencode`，`GET /factory/api/chat-agents` 能查当前可选列表。
 - 拖工单到某天 = 排计划日（`planDate`），不是改截止日；这和待办是两套东西。
+
+### 待办源：从外部表格同步待办
+
+用户说「把 WPS 那张表接成待办」「Confluence 那个页面里的表格同步过来」，走这一套。
+页面入口是会话页日历头部的「待办源」按钮，接口是：
+
+- `GET /factory/api/todo-sources` → `sources` + `connectors`（只列 `canRows: true` 的实例）
+- `POST /factory/api/todo-sources`（新建/改）、`DELETE /factory/api/todo-sources/<sid>`
+- `POST /factory/api/todo-sources/preview`（只读一遍，不落盘，用来拿列名）
+- `POST /factory/api/todo-sources/<sid>/sync`（单源）、`POST /factory/api/todo-sources/sync`（全部）
+
+**配置字段**：`label`、`connector`（连接器实例 id）、`kind`、`object`（WPS 数据表名 / Confluence 页面
+ID 或标题）、`mapping`（`title` 必填、`date` 必填，`time` / `note` / `done` 可空）、
+`doneValues`（默认 `已完成/完成/已关闭/关闭/done/closed/true/是/✓`）。
+
+**口径**：
+
+- 读表靠连接器插件的可选函数 `rows(ctx, kind, key, limit)`，WPS 走 AirScript `{"action":"list"}`，
+  Confluence 取页面第一张 `<table>`（首行当表头）。插件没实现 `rows` 就是 `canRows: false`，不能当选。
+- **同步是单向的**：表是唯一真相。源里新增的这边新增，改了的这边按源改（本地 id 不动），
+  源里删掉的这边**连带删除**；本地手动记的待办不受影响，本地勾选也不回写源。
+- 没日期或日期解析不出来的行**跳过**，计入 `skipped`，不报错。
+- 列名对不上时按「包含关系」再匹配一次（`事项名称` 能对上 `事项`），所以列改了名通常还能同步。
+- 删除源会连带删掉这个源同步来的待办；`sync_all` 单源失败不影响别的源。
+- 同步靠用户点按钮或调接口触发，**没有自动轮询**。
+
+**错误码**：`source_need_connector` / `source_need_object` / `source_need_title` / `source_need_date`
+（HTTP 400，`preview` 与新建共用同一套校验）；连接器报错原样透传到 `lastSync.error`。
 
 

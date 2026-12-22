@@ -484,3 +484,56 @@ def detail(ctx, kind, key, with_comments=False):
         "space": str((page.get("space") or {}).get("key") or ""),
         "comments": [],
     }
+
+
+# ---------------------------------------------------------------- 读成表格（待办源用）
+
+_TABLE = re.compile(r"<table[^>]*>(.*?)</table>", re.I | re.S)
+_TR = re.compile(r"<tr[^>]*>(.*?)</tr>", re.I | re.S)
+_TC = re.compile(r"<(td|th)[^>]*>(.*?)</\1>", re.I | re.S)
+
+
+def _first_table(raw):
+    """取正文里第一张表：第一行当表头，其余当数据行。"""
+    m = _TABLE.search(str(raw or ""))
+    if not m:
+        return [], []
+    trs = _TR.findall(m.group(1))
+    grid = []
+    for tr in trs:
+        cells = [_text(c[1]).strip() for c in _TC.findall(tr)]
+        if any(cells):
+            grid.append(cells)
+    if not grid:
+        return [], []
+    width = max(len(r) for r in grid)
+    head = list(grid[0]) + [f"列{i + 1}" for i in range(len(grid[0]), width)]
+    head = [h or f"列{i + 1}" for i, h in enumerate(head)]
+    body = []
+    for r in grid[1:]:
+        body.append([r[i] if i < len(r) else "" for i in range(width)])
+    return head, body
+
+
+def rows(ctx, kind, key, limit=200):
+    """把页面里的第一张表读成 {columns, rows:[{id, cells}]}。
+
+    只认普通表格；页面里没有表就是空表，调用方会看到「0 行」。
+    """
+    want = max(1, min(int(limit or 200), 1000))
+    if kind == "s" and not _SPACE_PAGE.match(str(key or "").strip()):
+        raise ctx.error("connector_kind_unsupported", "空间没有表格可读",
+                        "待办源要选一个具体页面", 400)
+    cl = _client(ctx)
+    obj = resolve(ctx, "p", key)
+    pid = str((obj.get("params") or {}).get("pageId") or obj.get("key") or key)
+    page = _guard(ctx, cl.get_page_by_id, pid,
+                  expand="body.storage,space,version,version.by") or {}
+    body_html = str(((page.get("body") or {}).get("storage") or {}).get("value") or "")
+    head, body = _first_table(body_html)
+    out = []
+    for i, cells in enumerate(body[:want]):
+        out.append({"id": f"{pid}-{i + 1}",
+                    "cells": {head[j]: cells[j] for j in range(len(head))}})
+    return {"columns": head, "rows": out,
+            "source": str(page.get("title") or pid)}

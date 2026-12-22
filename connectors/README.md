@@ -108,6 +108,17 @@ def explain(ctx, kind, q, error=None):
     return "只在默认空间 DEV 里按标题搜；页面在别的空间就搜不到，知道 id 直接写 @id:p:123"
 ```
 
+还有一个可选函数 `rows(ctx, kind, key, limit=500)`，只给「日历 → 待办源」用：把表/页面里的
+表格按行吐出来，界面上的列映射下拉就从这里的 `columns` 拿。实现了它，连接器实例才算
+`canRows: true`，才能被选成待办源。
+
+```python
+def rows(ctx, kind, key, limit=500):
+    """整表读出来：columns 是列名，rows 每行给 id + cells。"""
+    return {"columns": ["事项", "截止", "状态"],
+            "rows": [{"id": "r1", "cells": {"事项": "交周报", "截止": "2026-12-23", "状态": "未开始"}}]}
+```
+
 ## 写操作靠同目录的 SKILL.md
 
 连接器只负责「把对象认出来」：`@gitee:i:IL4HO7` 给标题、状态、链接。**改东西不写在这里**，
