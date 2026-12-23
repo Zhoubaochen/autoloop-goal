@@ -43,6 +43,10 @@ OPEN_PATHS = ("/login", "/favicon.ico")
 # 内网分享页：/s/<slug>，只读。链接里那串 slug 是随机的，猜不到就等于钥匙；
 # 收链接的同事不该再去申请口令，所以这一层免认证，但只放 GET/HEAD。
 SHARE_PREFIX = "/s/"
+# 跨服务频道接口：别的机器拿着频道邀请码来访问，口令管不到它，凭据是 code
+FED_PREFIX = "/factory/api/fed/"
+# 邀请链接落地页：谁的浏览器点开都只是「把这串给对面粘上」，不含频道内容
+FED_LANDING = "/factory/fed"
 
 
 def is_loopback(host: str) -> bool:
@@ -473,6 +477,14 @@ class Guard:
         # 内网分享页：给同事看的只读页，靠不可猜的 slug 当钥匙。
         # 只放 GET/HEAD，写操作仍然要口令；slug 撤销后这里只会拿到 404。
         if base.startswith(SHARE_PREFIX) and method.upper() in ("GET", "HEAD"):
+            return None
+        # 跨服务频道：别的机器拿着频道邀请码来投递/拉取，不走口令。
+        # 这里必须放行，否则对面永远 401；真正的凭据是端点里校验的 code，
+        # 它只对「那一个频道 + 那一个 bot 名字」有效，撤了立刻失效。
+        if base.startswith(FED_PREFIX):
+            return None
+        # 邀请链接点开来只是一句话，不含频道内容，谁点都不用口令
+        if base == FED_LANDING and method.upper() in ("GET", "HEAD"):
             return None
         # 本机免登录（回环且没设口令）时健康检查也公开，监控照常用；
         # 一旦设了口令，它和别的接口一样要带口令。

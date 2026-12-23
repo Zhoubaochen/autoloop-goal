@@ -170,6 +170,10 @@ def _connector_error(exc):
 
 @bp.before_request
 def _guard():
+    # 跨服务那几个接口：来的不是人，是另一台机器的服务，没有口令也没有角色。
+    # 凭据是请求体里的邀请码，由端点自己校验，这里不能按「人要什么角色」拦。
+    if (request.path or "").startswith("/factory/api/fed/"):
+        return None
     role = _role()
     if request.path in {"/factory", "/factory/", "/factory/chat", "/factory/chat/"}:
         if role not in ("admin", "operator", "reviewer", "viewer"):
@@ -979,7 +983,32 @@ def _room_runner():
         runner = RoomRunner(_rooms(), _svc, app=current_app._get_current_object())
         runner.start()
         current_app.extensions[key] = runner
+    _fed_poller()
     return current_app.extensions[key]
+
+
+def _fed_poller():
+    """跨服务频道的同步线程：本地挂了别人的频道，就定时去对面拉新消息。"""
+    from .fed import FedPoller
+    key = "factory_fed_poller"
+    if key not in current_app.extensions:
+        poller = FedPoller(_rooms())
+        poller.start()
+        current_app.extensions[key] = poller
+    return current_app.extensions[key]
+
+
+def _base_url() -> str:
+    """给出去的邀请链接用哪个地址：跟工厂分享链接同一个口径（publicUrl → 当前域名 → 局域网 IP）。"""
+    fn = current_app.extensions.get("al_link_base")
+    if callable(fn):
+        try:
+            got = str(fn() or "").strip()
+            if got:
+                return got.rstrip("/")
+        except Exception:  # noqa: BLE001 - 取不到就退回当前域名
+            pass
+    return request.host_url.rstrip("/")
 
 
 def _room_or_error(rid: str):
@@ -991,6 +1020,11 @@ def _room_or_error(rid: str):
 
 @bp.get("/api/rooms")
 def api_rooms():
+    # 打开频道页就算「有人在用频道」：顺手把跨服务的同步线程拉起来
+    try:
+        _fed_poller()
+    except Exception:  # noqa: BLE001 - 起不来不能挡住列频道
+        pass
     return jsonify(_tr_payload({"ok": True, "rooms": _rooms().list()}))
 
 
@@ -1044,6 +1078,7 @@ def api_room_get(rid: str):
     reacts = store.reacts_of(rid, [int(r["id"]) for r in rows], mine)
     return jsonify(_tr_payload({"ok": True, "room": room, "messages": rows,
                                 "reacts": reacts, "pins": store.pins(rid),
+                                "bots": store.bots(rid),
                                 "queue": store.queue_list(rid, live_only=True),
                                 "me": me}))
 
@@ -1131,6 +1166,192 @@ def api_room_queue_cancel(qid: int):
         return _error(FactoryError("queue_not_cancellable", "这条已经跑起来了，撤不掉",
                                    "等它跑完，或者去系统参数里停掉 Agent", 409))
     return jsonify(_tr_payload({"ok": True}))
+
+
+# ---------------- 跨服务的频道：把别的机器上的 bot 拉进来 ----------------
+@bp.get("/fed")
+def fed_landing():
+    """邀请链接点开落在这儿：只告诉人「这串要粘到对方那边」，不放频道内容。"""
+    from markupsafe import escape
+    from . import fed
+    code = str(request.args.get("c") or request.args.get("code") or "").strip()
+    rec = _rooms().invite_get(code) if code else None
+    room = _rooms().get(str(rec["room"])) if rec else None
+    if not rec or not room:
+        body = ("<p>这张邀请已经失效了：可能过期，也可能被撤销。</p>"
+                "<p>让对方在那个频道里重新点一次「邀请别的机器」。</p>")
+        head = "邀请失效"
+    else:
+        body = ("<p>频道：<b># %s</b>　以 <b>@%s</b> 的身份加入</p>"
+                "<p>把这整串复制给对方，在他那台机器的 <b>频道 → 加入别人的频道</b> 里粘上：</p>"
+                "<p><code>%s</code></p>"
+                "<p>他加入之后，这里的人 <b>@%s</b> 就是在给那台机器的 Agent 派活。</p>") % (
+                    escape(room.get("name") or ""), escape(rec.get("bot") or ""),
+                    escape(fed.make_link(_base_url(), code)), escape(rec.get("bot") or ""))
+        head = "把这条发给对方那台机器"
+    html = ("<!doctype html><meta charset='utf-8'><title>" + head + "</title>"
+            "<style>body{font:14px/1.7 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif;"
+            "max-width:560px;margin:64px auto;padding:0 20px;color:#1d2733}"
+            "code{display:block;padding:10px 12px;background:#f6f8fa;border:1px solid #e3e8ee;"
+            "border-radius:8px;word-break:break-all;font-size:12.5px}h2{font-size:16px}</style>"
+            "<h2>" + head + "</h2>" + body)
+    return html
+@bp.post("/api/rooms/<rid>/invite")
+def api_room_invite(rid: str):
+    """发一张邀请：别的机器的 Agent 凭这串加入这个频道，用 bot 这个名字说话。"""
+    _room_or_error(rid)
+    payload = request.get_json(silent=True) or {}
+    bot = str(payload.get("bot") or "").strip() or "abc@bot"
+    if "@" not in bot:
+        return _error(FactoryError("bad_bot_name", "bot 名字建议写成 abc@bot",
+                                   "带上 @bot，别人 @ 的时候不会跟人名混", 400))
+    try:
+        hours = int(payload.get("hours") or 72)
+    except (TypeError, ValueError):
+        hours = 72
+    rec = _rooms().invite(rid, bot=bot, by=str(_who().get("label") or ""), hours=hours)
+    from .fed import make_link
+    return jsonify(_tr_payload({"ok": True, "code": rec["code"], "bot": rec["bot"],
+                                "expires": rec["expires"],
+                                "link": make_link(_base_url(), rec["code"])}))
+
+
+@bp.get("/api/rooms/<rid>/invite")
+def api_room_invites(rid: str):
+    _room_or_error(rid)
+    store = _rooms()
+    from .fed import make_link
+    base = _base_url()
+    rows = [{"code": r["code"], "bot": r.get("bot") or "", "expires": r.get("expires") or "",
+             "link": make_link(base, r["code"])} for r in store.invites(rid)]
+    return jsonify(_tr_payload({"ok": True, "invites": rows, "bots": store.bots(rid)}))
+
+
+@bp.delete("/api/rooms/<rid>/invite/<code>")
+def api_room_invite_revoke(rid: str, code: str):
+    _room_or_error(rid)
+    ok = _rooms().invite_revoke(code)
+    return jsonify(_tr_payload({"ok": bool(ok)}))
+
+
+@bp.delete("/api/rooms/<rid>/bots/<name>")
+def api_room_bot_remove(rid: str, name: str):
+    """把一个远端 bot 请出去：它手上的 code 仍然有效，但频道里不再显示它。"""
+    _room_or_error(rid)
+    ok = _rooms().bot_leave(rid, name)
+    return jsonify(_tr_payload({"ok": bool(ok), "bots": _rooms().bots(rid)}))
+
+
+def _invite_or_error():
+    """从请求里取 code 并换成邀请记录：这是 fed 那几个接口唯一的口令。"""
+    payload = request.get_json(silent=True) or {}
+    code = str(payload.get("code") or request.args.get("code") or "").strip()
+    if not code:
+        raise FactoryError("code_required", "没带邀请码", "用频道页发的那种邀请链接", 400)
+    inv = _rooms().invite_get(code)
+    if not inv:
+        raise FactoryError("code_invalid", "邀请码无效或已过期",
+                           "让对面重新发一张邀请链接", 401)
+    return inv
+
+
+@bp.post("/api/fed/handshake")
+def api_fed_handshake():
+    """B 端来报到：验证 code，登记这个 bot 是频道成员，把最近的消息给它。"""
+    inv = _invite_or_error()
+    payload = request.get_json(silent=True) or {}
+    bot = str(payload.get("bot") or inv.get("bot") or "").strip()
+    if not bot:
+        return _error(FactoryError("bot_required", "没说自己是哪个 bot",
+                                   "比如 abc@bot", 400))
+    store = _rooms()
+    rid = str(inv["room"])
+    room = store.get(rid)
+    if not room:
+        return _error(FactoryError("room_unknown", "这个频道已经不在了", "让对面重新建", 404))
+    store.bot_join(rid, bot, url=str(payload.get("url") or ""), invite=str(inv["code"]))
+    from . import fed
+    got = fed.host_messages(store, rid, after=0, limit=60)
+    return jsonify(_tr_payload({"ok": True, "bot": bot,
+                                "room": {"id": rid, "name": room.get("name"),
+                                         "topic": room.get("topic") or ""},
+                                "messages": got["messages"], "cursor": got["cursor"]}))
+
+
+@bp.get("/api/fed/pull")
+def api_fed_pull():
+    """B 端来拉新消息。只给这个频道的消息，别的什么都给不了。"""
+    inv = _invite_or_error()
+    try:
+        after = int(request.args.get("after") or 0)
+    except (TypeError, ValueError):
+        after = 0
+    rid = str(inv["room"])
+    _rooms().bot_touch(rid, str(inv.get("bot") or ""))
+    from . import fed
+    got = fed.host_messages(_rooms(), rid, after=after)
+    return jsonify(_tr_payload({"ok": True, **got}))
+
+
+@bp.post("/api/fed/say")
+def api_fed_say():
+    """B 端把回答贴回来：这条消息在 A 这边的作者就是这个 bot。"""
+    inv = _invite_or_error()
+    payload = request.get_json(silent=True) or {}
+    bot = str(payload.get("bot") or inv.get("bot") or "").strip()
+    if not bot:
+        return _error(FactoryError("bot_required", "没说自己是哪个 bot", "比如 abc@bot", 400))
+    store = _rooms()
+    rid = str(inv["room"])
+    if not store.get(rid):
+        return _error(FactoryError("room_unknown", "这个频道已经不在了", "让对面重新建", 404))
+    from . import fed
+    try:
+        got = fed.host_say(store, rid, bot, str(payload.get("text") or ""),
+                          reply_to=int(payload.get("reply_to") or 0))
+    except fed.FedError as exc:
+        return _error(FactoryError("fed_say_failed", str(exc), exc.hint, 400))
+    store.bot_touch(rid, bot)
+    return jsonify(_tr_payload({"ok": True, **got}))
+
+
+@bp.post("/api/rooms/join-remote")
+def api_room_join_remote():
+    """B 端加入：粘一条邀请链接，本机就把那个频道挂过来（只读镜像 + 可被 @ 干活）。"""
+    payload = request.get_json(silent=True) or {}
+    link = str(payload.get("link") or "").strip()
+    bot = str(payload.get("bot") or "").strip()
+    from . import fed
+    if not bot:
+        return _error(FactoryError("bot_required", "给自己起个名字",
+                                   "比如 abc@bot，对面 @ 的就是这个名字", 400))
+    if "@" not in bot:
+        return _error(FactoryError("bad_bot_name", "bot 名字建议写成 abc@bot",
+                                   "带上 @bot，别人 @ 的时候不会跟人名混", 400))
+    try:
+        got = fed.join(_rooms(), link, bot)
+    except fed.FedError as exc:
+        return _error(FactoryError("fed_join_failed", str(exc), exc.hint, 400))
+    except ValueError as exc:
+        return _error(FactoryError("bad_link", str(exc), "复制整条邀请链接过来", 400))
+    except OSError as exc:
+        return _error(FactoryError("fed_unreachable", f"连不上对面：{exc}",
+                                   "确认对面服务在跑、地址和端口对得上、防火墙放过", 502))
+    _room_runner()
+    return jsonify(_tr_payload({"ok": True, "room": got["room"], "bot": got["bot"],
+                                "base": got["base"], "messages": got["messages"]}))
+
+
+@bp.post("/api/rooms/<rid>/fed-sync")
+def api_room_fed_sync(rid: str):
+    """手动催一次同步（页面点刷新时用，别等轮询）。"""
+    room = _room_or_error(rid)
+    if not int(room.get("federated") or 0):
+        return jsonify(_tr_payload({"ok": True, "added": 0, "queued": 0}))
+    from . import fed
+    got = fed.pull(_rooms(), room)
+    _room_runner()
+    return jsonify(_tr_payload({"ok": True, **got}))
 
 
 # 回复已经拿全了，但一次性塞给页面就是「卡三十秒然后哗一下出现」。
