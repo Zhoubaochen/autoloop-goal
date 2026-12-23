@@ -787,7 +787,8 @@ def api_chats():
 def api_chat_create():
     payload = request.get_json(silent=True) or {}
     chat = _chats().create(title=str(payload.get("title") or ""),
-                           agent=str(payload.get("agent") or ""), actor=_actor())
+                           agent=str(payload.get("agent") or ""), actor=_actor(),
+                           project=str(payload.get("project") or ""))
     return jsonify(_tr_payload({"ok": True, "chat": chat}))
 
 
@@ -842,11 +843,19 @@ def api_me_save():
 
 @bp.patch("/api/chats/<cid>")
 def api_chat_rename(cid: str):
+    """改标题，或改这段会话的工作目录（project：工厂项目 id，空＝不绑定）。"""
     payload = request.get_json(silent=True) or {}
-    ok = _chats().rename(cid, str(payload.get("title") or ""))
+    chats = _chats()
+    if not chats.exists(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
+    ok = True
+    if "title" in payload:
+        ok = chats.rename(cid, str(payload.get("title") or ""))
+    if "project" in payload:
+        ok = chats.set_project(cid, str(payload.get("project") or "")) and ok
     if not ok:
         return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
-    return jsonify(_tr_payload({"ok": True, "chat": _chats().get(cid)}))
+    return jsonify(_tr_payload({"ok": True, "chat": chats.get(cid)}))
 
 
 @bp.delete("/api/chats/<cid>")
@@ -943,7 +952,8 @@ def api_room_create():
         return _error(FactoryError("bad_room_name", "频道得有个名字", "起个短名字，比如「产品需求」", 400))
     room = _rooms().create(name, str(payload.get("topic") or ""),
                            by=str(_who().get("label") or ""),
-                           only_at=payload.get("only_at", True) is not False)
+                           only_at=payload.get("only_at", True) is not False,
+                           project=str(payload.get("project") or ""))
     _room_runner()
     return jsonify(_tr_payload({"ok": True, "room": room}))
 
@@ -954,8 +964,10 @@ def api_room_update(rid: str):
     _room_or_error(rid)
     payload = request.get_json(silent=True) or {}
     only = payload.get("only_at", None)
+    # project 不传＝不动；传空串＝解绑回到默认工作区
     room = _rooms().update(rid, payload.get("name"), payload.get("topic"),
-                           None if only is None else bool(only))
+                           None if only is None else bool(only),
+                           payload.get("project"))
     return jsonify(_tr_payload({"ok": True, "room": room}))
 
 
@@ -1074,6 +1086,13 @@ def api_assistant_stream():
     cid = str(payload.get("chat") or "").strip()
     if not (cid and chats.exists(cid)):
         cid = chats.create(agent=str(payload.get("agent") or ""), actor=_actor())["id"]
+    # 这段会话把 Agent 的干活目录绑在哪个工厂项目上：页面选了就以页面为准并记下来，
+    # 没传就沿用这段会话上次选的（刷新、换人打开都还是同一个目录）。
+    if payload.get("project", None) is not None:
+        proj = str(payload.get("project") or "")
+        chats.set_project(cid, proj)
+    else:
+        proj = str((chats.get(cid) or {}).get("project") or "")
     history = chats.history(cid)
     # 粘贴的图片：先落盘再说话。Agent 收不到图（命令行 Agent 的提示词是纯文本），
     # 所以图存成文件，把路径写进这一轮的现场，让它自己去读。
@@ -1146,8 +1165,7 @@ def api_assistant_stream():
         _TL.cancel = cancel
         try:
             with app.app_context():
-                result = handle(svc, text,
-                                str(payload.get("project") or ""), actor=actor,
+                result = handle(svc, text, proj, actor=actor,
                                 use_agent=use_agent,
                                 ticket_id=str(payload.get("ticket") or ""),
                                 agent=agent, history=history, emit=emit, scope=cid,

@@ -70,11 +70,13 @@ ADAPTERS: dict[str, Adapter] = {
         key="opencode",
         label="OpenCode",
         description="OpenCode CLI run 模式",
-        command=["opencode", "run", "{prompt}"],
+        # opencode run 用 --dir 指定工作目录（进程 cwd 也会生效，但 --dir 更明确，
+        # 尤其接 --attach 连远端 server 时只有它说了算）
+        command=["opencode", "run", "--dir", "{cwd}", "{prompt}"],
         prompt_mode="argv",
         session_support=False,
         output="text",
-        docs="依赖 `opencode` 命令；不同版本参数可能不同，可在 config 里覆盖 command。",
+        docs="依赖 `opencode` 命令；工作目录走 `--dir`，可在 config 里覆盖 command。",
         aliases=("open-code",),
     ),
 }

@@ -1772,14 +1772,26 @@ def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = 
 
 
 def _task_cwd(svc: FactoryService, pid: str) -> str:
-    """真干活的工作目录：项目的仓库优先；项目没仓库就给一个能留住文件的工作区。"""
+    """真干活的工作目录：项目的仓库优先；项目没仓库就给一个能留住文件的工作区。
+
+    绑了项目但目录不在了就直说，别默默退回工作区——那样人会以为在仓库里改，
+    实际改在别处，等发现时已经白干一轮。
+    """
     repo = ""
-    try:
-        if pid:
-            repo = str((svc.get_project(pid) or {}).get("repo") or "").strip()
-    except Exception:  # noqa: BLE001 - 项目读不到就退回工作区
-        repo = ""
-    if repo and Path(repo).is_dir():
+    if pid:
+        proj = {}
+        try:
+            proj = svc.get_project(pid) or {}
+        except Exception:  # noqa: BLE001 - 项目读不到当没绑
+            proj = {}
+        name = str(proj.get("name") or pid)
+        repo = str(proj.get("repo") or "").strip()
+        if not repo:
+            raise FactoryError("project_no_dir", f"项目「{name}」还没填仓库目录",
+                               "去工厂里给它填一个目录，或者把工作目录改回「不绑定」", 400)
+        if not Path(repo).is_dir():
+            raise FactoryError("project_dir_missing", f"项目「{name}」的目录不在了：{repo}",
+                               "确认这个路径还在，或者换个项目再发", 400)
         return repo
     from autoloop.config import home_dir
     d = home_dir() / "workspace"

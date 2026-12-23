@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS rooms (
   name    TEXT NOT NULL,
   topic   TEXT,
   only_at INTEGER DEFAULT 1,
+  project TEXT,
   created TEXT,
   by      TEXT
 );
@@ -78,17 +79,28 @@ class RoomStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA busy_timeout=30000")
         self._conn.executescript(SCHEMA)
+        self._migrate()
         self._conn.commit()
 
+    def _migrate(self) -> None:
+        """老库补列：rooms.project 是后加的（这个频道的 Agent 在哪个项目目录里干活）。"""
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(rooms)")}
+        if "project" not in cols:
+            self._conn.execute("ALTER TABLE rooms ADD COLUMN project TEXT")
+        # 补列之前的老房间是 NULL，页面拿到 None 会当成「有个叫 None 的项目」
+        self._conn.execute("UPDATE rooms SET project='' WHERE project IS NULL")
+
     # ---------- 房间 ----------
-    def create(self, name: str, topic: str = "", by: str = "", only_at: bool = True) -> dict:
+    def create(self, name: str, topic: str = "", by: str = "", only_at: bool = True,
+               project: str = "") -> dict:
         rid = "r" + uuid.uuid4().hex[:10]
         ts = _now()
         with self._lock:
             self._conn.execute(
-                "INSERT INTO rooms (id,name,topic,only_at,created,by) VALUES (?,?,?,?,?,?)",
+                "INSERT INTO rooms (id,name,topic,only_at,project,created,by) "
+                "VALUES (?,?,?,?,?,?,?)",
                 (rid, str(name or "新频道")[:40], str(topic or "")[:80],
-                 1 if only_at else 0, ts, str(by or "")))
+                 1 if only_at else 0, str(project or ""), ts, str(by or "")))
             self._conn.commit()
         return self.get(rid) or {}
 
@@ -109,7 +121,7 @@ class RoomStore:
         return dict(row) if row else None
 
     def update(self, rid: str, name: str | None = None, topic: str | None = None,
-               only_at: bool | None = None) -> dict | None:
+               only_at: bool | None = None, project: str | None = None) -> dict | None:
         sets, args = [], []
         if name is not None:
             sets.append("name=?")
@@ -120,6 +132,9 @@ class RoomStore:
         if only_at is not None:
             sets.append("only_at=?")
             args.append(1 if only_at else 0)
+        if project is not None:
+            sets.append("project=?")
+            args.append(str(project or ""))
         if not sets:
             return self.get(rid)
         args.append(str(rid or ""))
@@ -287,7 +302,9 @@ class RoomRunner:
                 ctx.push()
             try:
                 svc = self.svc_factory()
-                res = handle(svc, text, "", actor=str(item.get("who") or "local"),
+                # 这个频道绑了哪个工厂项目，就在谁的目录里干活；没绑＝默认工作区
+                pid = str((self.store.get(room) or {}).get("project") or "")
+                res = handle(svc, text, pid, actor=str(item.get("who") or "local"),
                              use_agent=True, agent="",
                              history=self.store.history(room), scope="room:" + room)
             finally:
@@ -299,7 +316,8 @@ class RoomRunner:
                               reply_to=int(item.get("msg_id") or 0), qid=qid)
             self.store.queue_finish(qid, "done")
         except Exception as exc:  # noqa: BLE001 - 一条失败不能把整条队列弄死
-            msg = f"这条没跑成：{exc}"
+            hint = str(getattr(exc, "hint", "") or "").strip()
+            msg = f"这条没跑成：{exc}" + (f"\n{hint}" if hint else "")
             self.store.append(room, "bot", msg, who="Agent",
                               dur=round(time.time() - started, 2),
                               reply_to=int(item.get("msg_id") or 0), qid=qid)

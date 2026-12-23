@@ -200,6 +200,13 @@
   line-height:1.6;color:var(--ink);background:transparent;min-height:24px;max-height:160px;padding:2px 0 4px}
 .ch-box textarea::placeholder{color:var(--faint)}
 .ch-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px}
+.ch-tools-l{display:flex;align-items:center;gap:8px;min-width:0}
+/* 工作目录：选的是「Agent 在哪个项目的目录里干活」，路径放旁边但只占一行，长了点开看全 */
+.ch-tools .ch-proj{max-width:150px;border-radius:6px;padding:3px 4px}
+.ch-tools .ch-proj:hover{background:var(--surface-2)}
+.ch-path{font-family:"Fragment Mono",monospace;font-size:11.5px;color:var(--faint);
+  max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  direction:rtl;text-align:left}
 .ch-tools select{border:0;background:transparent;font:inherit;font-size:12.5px;color:var(--muted);
   cursor:pointer;padding:3px 2px;max-width:220px}
 .ch-tools select:focus{outline:none;color:var(--ink)}
@@ -594,7 +601,12 @@ textarea.rm-f{resize:vertical;line-height:1.6}
           <textarea id="chatInput" rows="1"
             placeholder="{{ 'Say what you want to do — create a ticket, run a goal, sync issues…' if ui_lang == 'en' else '说一句要干什么：建个工单、跑一下目标、同步 issue…' }}"></textarea>
           <div class="ch-tools">
-            <select id="chatAgent" title="{{ 'Which agent understands the sentence' if ui_lang == 'en' else '这句话交给谁来理解' }}"></select>
+            <div class="ch-tools-l">
+              <select class="ch-proj" id="workDir"
+                title="{{ 'Which project folder the agent works in this chat' if ui_lang == 'en' else '这段会话里 Agent 在哪个项目目录里干活' }}"></select>
+              <span class="ch-path" id="workPath"></span>
+              <select id="chatAgent" title="{{ 'Which agent understands the sentence' if ui_lang == 'en' else '这句话交给谁来理解' }}"></select>
+            </div>
             <div class="ch-tools-r">
               <button class="ch-expand" id="expandBtn" type="button"
                 title="{{ 'Expand to full screen for long text' if ui_lang == 'en' else '展开成大屏，方便写长内容' }}">
@@ -672,7 +684,12 @@ textarea.rm-f{resize:vertical;line-height:1.6}
           <textarea id="rmInput" rows="1"
             placeholder="{{ 'Say something…' if ui_lang == 'en' else '在频道里说话…' }}"></textarea>
           <div class="ch-tools">
-            <span class="rm-tip">{{ '@Agent = work · plain text = chat' if ui_lang == 'en' else '@Agent 才动手，其余只是聊天' }}</span>
+            <div class="ch-tools-l">
+              <span class="rm-tip">{{ '@Agent = work · plain text = chat' if ui_lang == 'en' else '@Agent 才动手，其余只是聊天' }}</span>
+              <select class="ch-proj" id="rmWorkDir"
+                title="{{ 'Which project folder the agent works in this channel' if ui_lang == 'en' else '这个频道里 Agent 在哪个项目目录里干活' }}"></select>
+              <span class="ch-path" id="rmWorkPath"></span>
+            </div>
             <div class="ch-tools-r">
               <button class="ch-send" id="rmSend" type="button" title="{{ 'Send (Enter)' if ui_lang == 'en' else '发送（Enter）' }}">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.4M3.6 7.8 8 3.4l4.4 4.4"/></svg>
@@ -752,7 +769,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var roomSub = document.getElementById('roomSub');
   var agentPick = null;
   try { agentPick = localStorage.getItem('autoloop.chatAgent'); } catch (e) {}
-  var S = {chat: null, busy: false, list: [], chats: [], turn: '', stopping: false, pin: false};
+  var S = {chat: null, busy: false, list: [], chats: [], turn: '', stopping: false, pin: false,
+           project: ''};
 
   function agentValue(){
     if (agentPick !== null) return agentPick;
@@ -1592,6 +1610,68 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   if (rmMeBtnInit) rmMeBtnInit.onclick = editMe;
   loadMe();
 
+  // ---------- 工作目录：这段会话 / 这个频道的 Agent 在哪个项目目录里干活 ----------
+  // 默认「工作区」（数据目录下的 workspace）；选了工厂项目就用那个项目的仓库目录。
+  // 会话和频道共用同一份下拉逻辑，所以挂在这里、由两边调用。
+  var PROJECTS = null;
+  function loadProjects(){
+    if (!PROJECTS) {
+      PROJECTS = fetch('/factory/api/projects').then(function(r){ return r.json(); })
+        .then(function(d){ return (d && d.projects) || []; })
+        .catch(function(){ PROJECTS = null; return []; });
+    }
+    return PROJECTS;
+  }
+  function mountWorkDir(sel, pathEl, current, save){
+    if (!sel) return;
+    function paintPath(){
+      var v = sel.value || '';
+      if (!v) { pathEl.textContent = ''; pathEl.title = ''; return; }
+      loadProjects().then(function(list){
+        var hit = null;
+        list.forEach(function(p){ if (p.id === v) hit = p; });
+        pathEl.textContent = hit ? (hit.repo || (EN ? '(no folder set)' : '（没填目录）')) : '';
+        pathEl.title = hit ? (hit.repo || '') : '';
+      });
+    }
+    loadProjects().then(function(list){
+      sel.innerHTML = '';
+      var o0 = document.createElement('option');
+      o0.value = '';
+      o0.textContent = EN ? 'Folder: workspace' : '目录：工作区';
+      sel.appendChild(o0);
+      list.forEach(function(p){
+        var o = document.createElement('option');
+        o.value = p.id;
+        o.textContent = (EN ? 'Folder: ' : '目录：') + (p.name || p.id);
+        o.title = p.repo || '';
+        sel.appendChild(o);
+      });
+      // 项目被删了就退回「工作区」，别显示一个已经不存在的绑定
+      var hit = (current && list.some(function(p){ return p.id === current; })) ? current : '';
+      sel.value = hit;
+      paintPath();
+    });
+    sel.onchange = function(){
+      paintPath();
+      save(sel.value || '');
+    };
+  }
+  window.__alMountWorkDir = mountWorkDir;
+
+  // 会话页那颗下拉：选了就记到这段会话上（还没落库的新会话，等第一句话一起带上）
+  var workSel = document.getElementById('workDir');
+  var workPathEl = document.getElementById('workPath');
+  function saveChatProject(pid){
+    S.project = pid || '';
+    if (!S.chat) return;
+    fetch('/factory/api/chats/' + encodeURIComponent(S.chat), {
+      method: 'PATCH', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({project: S.project})
+    }).catch(function(){});
+  }
+  window.__alSaveChatProject = saveChatProject;
+
   // ---------- 增量同步：别人说的话 + 后台还在跑的那一轮 ----------
   // 页面切走再回来时，流早就断了；这里靠轮询把「别人发的」和「后台正在生成的」
   // 补回来，所以刷新/切页都不会再丢回答。
@@ -1668,6 +1748,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       if (d.live) showLive(d.live);            // 后台还在跑：先把已经生成的那段接上
       if (!(d.messages || []).length && !d.live) renderEmpty();
       setHeader(d.chat);
+      S.project = d.chat.project || '';
+      mountWorkDir(workSel, workPathEl, S.project, saveChatProject);
       renderList();
       S.pin = false;
       down();
@@ -1678,10 +1760,12 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function newChat(){
     S.chat = null;
     S.lastId = 0;
+    S.project = '';
     stopLive();
     try { localStorage.removeItem('autoloop.chat'); } catch (e) {}
     renderEmpty();
     setHeader(null);
+    mountWorkDir(workSel, workPathEl, '', saveChatProject);
     renderList();
     input.focus();
   }
@@ -2415,7 +2499,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     fetch('/factory/api/assistant/stream', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text: text, project: '', ticket: '', actor: '',
+      body: JSON.stringify({text: text, project: S.project || '', ticket: '', actor: '',
                             agent: agentValue(), chat: S.chat || '', echo: echo,
                             turn: S.turn,
                             images: shots.map(function(s){ return {name: s.name, data: s.data}; })})
@@ -3473,6 +3557,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     threadEl.innerHTML = '<div class="rm-empty">' + esc(T.loading) + '</div>';
     return api('GET', '/factory/api/rooms/' + encodeURIComponent(rid)).then(function(d){
       paintHead(d.room);
+      mountDir(d.room);
       threadEl.innerHTML = '';
       (d.messages || []).forEach(function(m){ render(m); });
       S.me = (d.me && d.me.label) || '';
@@ -3481,6 +3566,21 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       scrollBottom();
     }).catch(function(e){
       threadEl.innerHTML = '<div class="rm-empty">' + esc(T.fail) + '：' + esc(e.message) + '</div>';
+    });
+  }
+
+  /* ---------- 工作目录：这个频道里的 Agent 在哪个项目目录里干活 ---------- */
+  // 跟会话页共用同一份下拉逻辑（window.__alMountWorkDir），选了就记在频道上
+  var workSel = document.getElementById('rmWorkDir');
+  var workPathEl = document.getElementById('rmWorkPath');
+  function mountDir(room){
+    if (!window.__alMountWorkDir) return;
+    window.__alMountWorkDir(workSel, workPathEl, (room && room.project) || '', function(pid){
+      var cur = currentRoom();
+      if (!cur) return;
+      cur.project = pid || '';
+      api('PATCH', '/factory/api/rooms/' + encodeURIComponent(cur.id), {project: cur.project})
+        .catch(function(){});
     });
   }
 

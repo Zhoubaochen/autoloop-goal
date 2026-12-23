@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS chats (
   id      TEXT PRIMARY KEY,
   title   TEXT,
   agent   TEXT,
+  project TEXT,
   actor   TEXT,
   created TEXT,
   updated TEXT
@@ -78,17 +79,27 @@ class ChatStore:
             self._conn.execute("ALTER TABLE messages ADD COLUMN dur REAL")
         if "by" not in cols:
             self._conn.execute("ALTER TABLE messages ADD COLUMN by TEXT")
+        # project：这段会话把 Agent 的干活的目录绑在哪个工厂项目上；空＝用默认工作区
+        ccols = {r["name"] for r in self._conn.execute("PRAGMA table_info(chats)")}
+        if "project" not in ccols:
+            self._conn.execute("ALTER TABLE chats ADD COLUMN project TEXT")
+        # 补列之前的老会话是 NULL，页面拿到 None 会当成「绑了个叫 None 的项目」
+        self._conn.execute("UPDATE chats SET project='' WHERE project IS NULL")
 
     # ---------- 会话 ----------
-    def create(self, title: str = "", agent: str = "", actor: str = "local") -> dict:
+    def create(self, title: str = "", agent: str = "", actor: str = "local",
+               project: str = "") -> dict:
         cid = "c" + uuid.uuid4().hex[:12]
         ts = _now()
         with self._lock:
             self._conn.execute(
-                "INSERT INTO chats (id,title,agent,actor,created,updated) VALUES (?,?,?,?,?,?)",
-                (cid, title or "新会话", agent or "", actor or "", ts, ts))
+                "INSERT INTO chats (id,title,agent,project,actor,created,updated) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (cid, title or "新会话", agent or "", str(project or ""),
+                 actor or "", ts, ts))
             self._conn.commit()
         return {"id": cid, "title": title or "新会话", "agent": agent or "",
+                "project": str(project or ""),
                 "actor": actor or "", "created": ts, "updated": ts, "count": 0}
 
     def exists(self, cid: str) -> bool:
@@ -118,6 +129,18 @@ class ChatStore:
         with self._lock:
             cur = self._conn.execute("UPDATE chats SET title=?, updated=? WHERE id=?",
                                      (str(title or "新会话")[:60], _now(), str(cid or "")))
+            self._conn.commit()
+        return bool(cur.rowcount)
+
+    def set_project(self, cid: str, project: str) -> bool:
+        """把这段会话绑到一个工厂项目上（空＝解绑，回到默认工作区）。
+
+        只改显示与干活目录，不动 messages：换目录不该重开会话。
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE chats SET project=?, updated=? WHERE id=?",
+                (str(project or ""), _now(), str(cid or "")))
             self._conn.commit()
         return bool(cur.rowcount)
 

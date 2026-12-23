@@ -590,14 +590,14 @@ def build_argv(command: list, prompt: str, agent_type: str = "", cwd: str = "") 
     占位符：
       {prompt} 提示词全文
       {agent}  iCode 角色（Code/Explore/General/QA）
-      {cwd}    iCode 工作目录（对应 icode 的 -C）
-    cwd 为空时，把 `-C {cwd}` 这一对整体去掉，而不是留个空参数。
+      {cwd}    工作目录（iCode 是 -C，OpenCode 是 --dir）
+    cwd 为空时，把 `-C {cwd}` / `--dir {cwd}` 这一对整体去掉，而不是留个空参数。
     """
     cmd = [str(a) for a in command]
     if not cwd:
         cleaned, i = [], 0
         while i < len(cmd):
-            if cmd[i] in ("-C", "--cwd") and i + 1 < len(cmd) and cmd[i + 1] == "{cwd}":
+            if cmd[i] in ("-C", "--cwd", "--dir") and i + 1 < len(cmd) and cmd[i + 1] == "{cwd}":
                 i += 2
                 continue
             if cmd[i] == "{cwd}":
