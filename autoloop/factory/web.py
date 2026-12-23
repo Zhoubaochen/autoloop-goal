@@ -1079,6 +1079,7 @@ def api_room_get(rid: str):
     return jsonify(_tr_payload({"ok": True, "room": room, "messages": rows,
                                 "reacts": reacts, "pins": store.pins(rid),
                                 "bots": store.bots(rid),
+                                "people": store.people(rid),
                                 "queue": store.queue_list(rid, live_only=True),
                                 "me": me}))
 

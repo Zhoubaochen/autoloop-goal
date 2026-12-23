@@ -236,6 +236,20 @@ class RoomStore:
             rows = self._conn.execute(sql, tuple(args)).fetchall()
         return [dict(r) for r in rows]
 
+    def people(self, rid: str, limit: int = 60) -> list[dict]:
+        """在这个频道说过话的人，按最后一次说话排。
+
+        成员面板要的是「谁在这儿」，不是「谁此刻在线」，所以只按发言算；
+        Agent 的回答在 role='bot' 里，不算人。没有 who 的老消息跳过。
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT who, MAX(id) AS last FROM room_msgs "
+                "WHERE room=? AND role='user' AND COALESCE(who,'')<>'' "
+                "GROUP BY who ORDER BY last DESC LIMIT ?",
+                (str(rid or ""), int(limit))).fetchall()
+        return [{"name": str(r["who"]), "last": int(r["last"] or 0)} for r in rows]
+
     def message(self, rid: str, mid: int) -> dict | None:
         """取一条消息：引用时要核对「引的那句真在这个频道里」，还要它的原文。"""
         with self._lock:

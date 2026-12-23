@@ -484,6 +484,33 @@
 /* ---------- 频道 ---------- */
 .rm-app{flex:1;min-height:0;display:grid;grid-template-columns:244px minmax(0,1fr)}
 .rm-app[hidden]{display:none}
+/* 右栏：这个频道里都有谁。人在上、Agent 在下，Agent 用方形图标一眼分开 */
+.rm-app.has-side{grid-template-columns:244px minmax(0,1fr) 188px}
+.rm-side{display:none;border-left:1px solid var(--line);background:var(--surface);
+  overflow:auto;padding:14px 10px 18px;min-height:0}
+.rm-app.has-side .rm-side{display:block}
+.rm-side[hidden]{display:none}
+.rm-side .hd{display:flex;align-items:baseline;gap:6px;font-size:12px;font-weight:600;
+  color:var(--ink);padding:0 4px;margin-bottom:6px}
+.rm-side .hd .n{font-weight:400;font-size:11.5px;color:var(--faint);
+  font-family:"Fragment Mono",ui-monospace,monospace}
+.rm-side .grp{margin-bottom:12px}
+.rm-side .grp:last-child{margin-bottom:0}
+.rm-side .it{display:flex;align-items:center;gap:7px;padding:3px 4px;border-radius:7px;min-width:0}
+.rm-side .it:hover{background:var(--surface-2)}
+.rm-side .it[data-mention]{cursor:pointer}
+.rm-side .av{flex:0 0 auto;width:20px;height:20px;display:flex;align-items:center;justify-content:center;
+  font-size:11px;line-height:1;color:#475569;background:#eef2f7;border-radius:50%;
+  font-family:"Fragment Mono",ui-monospace,monospace;overflow:hidden}
+.rm-side .av.ag{border-radius:6px;background:#eaf1fe;color:#2f5fd0}
+.rm-side .av.ag svg{width:12px;height:12px}
+.rm-side .nm{flex:1 1 auto;min-width:0;font-size:12.5px;color:var(--ink-2,#475569);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rm-side .it.me .nm{color:var(--ink);font-weight:600}
+.rm-side .nm .you{font-size:11px;color:var(--faint);font-weight:400;margin-left:3px}
+.rm-side .tag{flex:0 0 auto;font-size:10px;line-height:15px;padding:0 4px;border-radius:3px;
+  color:var(--faint);background:var(--surface-2);border:1px solid var(--line)}
+.rm-side .emp{font-size:12px;color:var(--faint);padding:2px 4px;line-height:1.7}
 .rm-newform{padding:10px;border:1px solid var(--line);border-radius:8px;background:#fbfcfd;display:grid;gap:6px}
 .rm-newform[hidden]{display:none}
 .rm-newform input{width:100%;font-size:13px;padding:5px 8px}
@@ -669,6 +696,11 @@ textarea.rm-f{resize:vertical;line-height:1.6}
 .rm-empty{padding:10px;font-size:13px;color:var(--muted);line-height:1.8}
 .rm-del{font-size:12px;color:var(--muted);border:0;background:none;cursor:pointer}
 .rm-del:hover{color:var(--bad)}
+@media (max-width:1100px){
+  /* 窄屏先让位给消息：成员栏收起来 */
+  .rm-app.has-side{grid-template-columns:244px minmax(0,1fr)}
+  .rm-app.has-side .rm-side{display:none}
+}
 @media (max-width:900px){
   .rm-app{grid-template-columns:1fr}
   .rm-app .ch-rail{display:none}
@@ -871,6 +903,8 @@ textarea.rm-f{resize:vertical;line-height:1.6}
         </div>
       </div>
     </section>
+
+    <aside class="rm-side" id="rmSide" aria-label="{{ 'Members' if ui_lang == 'en' else '频道成员' }}"></aside>
   </div>
 
   <div class="cal-app" id="calApp" hidden>
@@ -3929,12 +3963,18 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     atLocalNote: EN ? 'the agent here does the work' : '这台机器上的 Agent 干活',
     atRemoteNote: EN ? 'another machine' : '另一台机器上的 bot',
     atPickTip: EN ? 'Pick this one' : '选它',
-    atPh: EN ? 'Type @ to pick who works' : '打 @ 挑人要谁干'
+    atPh: EN ? 'Type @ to pick who works' : '打 @ 挑人要谁干',
+    /* 右栏：谁在这个频道里 */
+    sidePpl: EN ? 'People' : '人',
+    sideAgents: EN ? 'Agents' : 'Agent',
+    sideYou: EN ? 'you' : '你',
+    sideNoOne: EN ? 'No one has spoken yet' : '还没人说话',
+    sideLocal: EN ? 'here' : '本机'
   };
 
   var S = {rooms: [], cur: '', last: 0, byId: {}, queue: [], open: false, timer: 0, me: '',
            quote: null, thread: 0, reacts: {}, pins: [], openThreads: {}, pinOpen: false,
-           bots: [], curRoom: null, invOpen: false};
+           bots: [], people: [], curRoom: null, invOpen: false};
 
   // 改了显示名之后，聊天那边画完会广播一次；这里跟着换，别让「我自己」的判断用旧名字
   document.addEventListener('me-changed', function(e){
@@ -3942,6 +3982,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!me) return;
     S.me = me.label || '';
     if (meNameEl) meNameEl.textContent = S.me || T.me;
+    paintSide();
   });
 
   function esc(s){
@@ -3998,7 +4039,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 
   /* ---------- 房间 ---------- */
   function open(rid){
-    S.cur = rid; S.last = 0; S.byId = {}; S.open = false; S.bots = [];
+    S.cur = rid; S.last = 0; S.byId = {}; S.open = false; S.bots = []; S.people = [];
     atClose(); if (at) at.mute = -1;
     threadEl.innerHTML = '';
     if (invPanel) { invPanel.hidden = true; S.invOpen = false; }
@@ -4011,6 +4052,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     return api('GET', '/factory/api/rooms/' + encodeURIComponent(rid)).then(function(d){
       S.curRoom = d.room;
       S.bots = d.bots || [];
+      S.people = d.people || [];
       paintHead(d.room);
       setMirror(int0(d.room.federated));
       mountDir(d.room);
@@ -4196,7 +4238,68 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     chipsEl.innerHTML = chips.join('');
     // 镜像频道不能再发邀请：那个频道不归这台机器管
     if (inviteBtn) inviteBtn.hidden = int0(room.federated) ? true : false;
+    paintSide();
   }
+
+  /* ---------- 右栏：这个频道里都有谁。人在上、Agent 在下，Agent 用方角图标分开 ---------- */
+  var appEl = document.getElementById('roomsApp');
+  var sideEl = document.getElementById('rmSide');
+  var AGENT_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+    'stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.8" width="10" height="7.6" rx="2.4"/>' +
+    '<path d="M8 2.2v2.4M5.9 8.2h.01M10.1 8.2h.01"/></svg>';
+
+  function paintSide(){
+    if (!sideEl) return;
+    if (!S.cur || !S.curRoom) {
+      sideEl.innerHTML = '';
+      if (appEl) appEl.classList.remove('has-side');
+      return;
+    }
+    if (appEl) appEl.classList.add('has-side');
+    var me = String(S.me || '');
+    var ppl = [];
+    (S.people || []).forEach(function(p){
+      var nm = String((p && p.name) || '').trim();
+      if (nm && ppl.indexOf(nm) < 0) ppl.push(nm);
+    });
+    if (me && ppl.indexOf(me) < 0) ppl.unshift(me);
+
+    var h = '<div class="grp"><div class="hd">' + esc(T.sidePpl) +
+      '<span class="n">' + ppl.length + '</span></div>';
+    if (!ppl.length) h += '<div class="emp">' + esc(T.sideNoOne) + '</div>';
+    ppl.forEach(function(nm){
+      var mine = !!me && nm === me;
+      h += '<div class="it' + (mine ? ' me' : '') + '" title="' + esc(nm) + '">' +
+        '<span class="av">' + esc(nm.slice(0, 1).toUpperCase()) + '</span>' +
+        '<span class="nm">' + esc(nm) +
+          (mine ? '<span class="you">' + esc(T.sideYou) + '</span>' : '') + '</span></div>';
+    });
+    h += '</div>';
+
+    // Agent：本机一个，剩下的是别人那台机器进来的 bot；点一下就把它的名字放进输入框
+    var ags = [{name: 'Agent', local: true, note: T.atLocalNote}];
+    (S.bots || []).forEach(function(b){
+      var nm = String((b && b.name) || '').replace(/^@/, '').trim();
+      if (nm) ags.push({name: nm, local: false, note: T.atRemoteNote});
+    });
+    h += '<div class="grp"><div class="hd">' + esc(T.sideAgents) +
+      '<span class="n">' + ags.length + '</span></div>';
+    ags.forEach(function(a){
+      h += '<div class="it" data-mention="' + esc(a.name) + '" title="' + esc(a.note) + '">' +
+        '<span class="av ag">' + AGENT_ICON + '</span>' +
+        '<span class="nm">' + (a.local ? esc(a.name) : '@' + esc(a.name)) + '</span>' +
+        '<span class="tag">' + esc(a.local ? T.sideLocal : T.remote) + '</span></div>';
+    });
+    h += '</div>';
+    sideEl.innerHTML = h;
+  }
+
+  // 点成员里的 Agent 名字，就把它 @ 进输入框（跟点头部胶囊一样）
+  if (sideEl) sideEl.addEventListener('click', function(e){
+    var it = e.target.closest('[data-mention]');
+    if (!it) return;
+    atInsert(it.dataset.mention);
+  });
 
   /* ---------- 引用某条：原文摆到输入框上方，发送时一起交给后端 ---------- */
   var rmQuoteEl = document.getElementById('rmQuoteBar');
@@ -4490,6 +4593,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
           if (m.id > before) scrollBottom();
         });
         paintQueue(d.queue || []);
+        if (d.people && JSON.stringify(d.people) !== JSON.stringify(S.people)) {
+          S.people = d.people;
+          paintSide();
+        }
       }).catch(function(){});
   }
   function startPoll(){
