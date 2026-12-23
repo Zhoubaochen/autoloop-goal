@@ -154,7 +154,7 @@ def test_no_leftover_hardcoded_empty_project():
 
 def test_run_package_in_sync():
     """模板改了但运行包没同步，用户看到的还是旧页面。"""
-    pkg = ROOT.parents[2] / "autoloop-goal-0.22.34" / "autoloop" / "templates" / "chat.html"
+    pkg = ROOT.parents[3] / "autoloop-goal-0.22.34" / "autoloop" / "templates" / "chat.html"
     if not pkg.exists():
         pytest.skip("没找到运行包")
     assert pkg.read_text(encoding="utf-8") == (TPL / "chat.html").read_text(encoding="utf-8")
