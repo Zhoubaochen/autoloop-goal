@@ -524,3 +524,32 @@ thead th,table th{font-size:var(--fs-label)!important}
 /* 进度条 0% 也要看得见轨道与起点 */
 .goalprog-bar{background:#eef1f5;height:4px;border-radius:2px;overflow:hidden}
 .goalprog-bar i{display:block;height:100%;min-width:3px;background:var(--blue,#4f6bff);border-radius:2px}
+
+/* ---------- 会话页：一级菜单收窄成图标，把左边让给对话 ---------- */
+.side .ni{display:none;align-items:center;justify-content:center;width:18px;height:18px}
+.side .ni svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round}
+body.rail-mini .layout{padding-left:56px}
+.side.mini{width:56px;flex:0 0 56px;padding:16px 8px 14px}
+.side.mini .brand{justify-content:center;padding:0 0 14px}
+.side.mini .bname,
+.side.mini .nl,
+.side.mini .rail-runtime,
+.side.mini .rail-user>div:last-child,
+.side.mini .badge{display:none}
+.side.mini .nav,
+.side.mini .rail-settings{justify-content:center;padding:8px 0;position:relative}
+.side.mini .nav .ni{display:inline-flex}
+.side.mini .rail-settings svg{margin:0}
+.side.mini .rail-user{justify-content:center;padding-top:10px}
+/* 收起时靠浮出的名字认路：不占位置，也不推开内容 */
+.side.mini .nav:hover:after,
+.side.mini .rail-settings:hover:after{
+  content:attr(data-tip);position:absolute;left:calc(100% + 10px);top:50%;transform:translateY(-50%);
+  background:#1f2329;color:#fff;font-size:12px;line-height:1.4;padding:3px 9px;border-radius:6px;
+  white-space:nowrap;z-index:60;pointer-events:none}
+.side.mini .rail-settings:hover:after{content:attr(aria-label)}
+.side .ni svg{display:block}
+.side.mini .rail-avatar{width:28px;height:28px;border-radius:8px;font-size:12px;line-height:28px;
+  text-align:center;flex:none}
+.side.mini .rail-settings .nl{display:none}

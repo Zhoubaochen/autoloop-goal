@@ -449,9 +449,93 @@
   .ch-sugs{grid-template-columns:1fr}
   .ch-empty{padding-top:6vh}
 }
+
+/* ---------- 频道 ---------- */
+.rm-app{flex:1;min-height:0;display:grid;grid-template-columns:244px minmax(0,1fr)}
+.rm-app[hidden]{display:none}
+.rm-newform{padding:10px;border:1px solid var(--line);border-radius:8px;background:#fbfcfd;display:grid;gap:6px}
+.rm-newform[hidden]{display:none}
+.rm-newform input{width:100%;font-size:12.5px;padding:5px 8px}
+.rm-newacts{display:flex;gap:6px}
+.rm-mini{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--surface);
+  border-radius:6px;padding:3px 10px;cursor:pointer;color:var(--ink)}
+.rm-mini.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+.rm-foot{padding:10px 12px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted);line-height:1.7}
+.rm-item{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:6px;align-items:center;
+  padding:8px 9px;border-radius:8px;cursor:pointer}
+.rm-item:hover{background:var(--surface-2)}
+.rm-item.on{background:var(--blue-soft)}
+.rm-item.on .rm-nm{font-weight:600}
+.rm-hash{color:var(--faint);font-size:13px}
+.rm-item.on .rm-hash{color:var(--blue)}
+.rm-nm{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rm-meta{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rm-badge{font-size:10.5px;color:#fff;background:var(--blue);border-radius:999px;padding:0 6px;line-height:17px}
+.rm-badge.q{background:#b45309}
+.rm-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+.rm-chip{font-size:11.5px;border:1px solid var(--line);background:#fbfcfd;border-radius:999px;
+  padding:1px 9px;color:var(--ink-2);white-space:nowrap}
+.rm-chip.blue{background:#eff6ff;border-color:#dbe8ff;color:#1d4ed8}
+.rm-msg{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;margin-bottom:14px}
+.rm-av{width:28px;height:28px;border-radius:50%;background:#dbe4f0;color:#3d5a80;font-size:11.5px;
+  display:flex;align-items:center;justify-content:center}
+.rm-av.bot{background:#1f2937;color:#fff}
+.rm-hd{display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--muted);margin-bottom:2px}
+.rm-hd b{font-size:13px;color:var(--ink);font-weight:600}
+.rm-tx{font-size:13.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
+.rm-at{color:#1d4ed8;background:#eef4ff;border-radius:4px;padding:0 3px;font-weight:600}
+.rm-reply{border:1px solid var(--line);border-radius:10px;background:#fcfdfe;padding:11px 13px;
+  font-size:13px;line-height:1.75;white-space:pre-wrap;word-break:break-word}
+.rm-reply .rm-who{font-size:11.5px;color:var(--muted);margin-bottom:4px}
+/* 回复底下这两个图标是「提议」，不是自动执行：点了才展开可改的确认卡 */
+.rm-acts{display:flex;gap:6px;margin-top:6px;opacity:.55;transition:opacity .12s}
+.rm-msg:hover .rm-acts,.rm-acts:focus-within{opacity:1}
+.rm-act{font:inherit;font-size:11.5px;color:var(--muted);background:none;border:1px solid transparent;
+  border-radius:6px;padding:2px 7px;cursor:pointer}
+.rm-act:hover{color:#1d4ed8;background:#f4f7ff;border-color:#dde6fb}
+.rm-panel{margin-top:6px;border:1px dashed #cfd8ea;border-radius:10px;background:#fafbff;padding:10px 12px}
+.rm-ph{font-size:12px;color:#4b5563;font-weight:600;margin-bottom:8px}
+.rm-fl{display:flex;flex-direction:column;gap:3px;margin-bottom:7px}
+.rm-fl>span{font-size:11.5px;color:var(--muted)}
+.rm-f{font:inherit;font-size:12.5px;color:inherit;background:#fff;border:1px solid var(--line);
+  border-radius:7px;padding:5px 8px;width:100%;box-sizing:border-box}
+.rm-f:focus{outline:none;border-color:#9db6ea;box-shadow:0 0 0 3px rgba(79,124,214,.12)}
+textarea.rm-f{resize:vertical;line-height:1.6}
+.rm-frow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rm-pbtns{display:flex;gap:8px;margin-top:2px}
+.rm-ok{font:inherit;font-size:12.5px;color:#fff;background:#2f6bd8;border:none;border-radius:7px;
+  padding:5px 14px;cursor:pointer}
+.rm-ok:hover{background:#275ec2}
+.rm-no{font:inherit;font-size:12.5px;color:var(--muted);background:#fff;border:1px solid var(--line);
+  border-radius:7px;padding:5px 12px;cursor:pointer}
+.rm-done{font-size:12.5px;color:#1f7a3f}
+.rm-queue{position:absolute;right:20px;bottom:132px;z-index:6;display:flex;flex-direction:column;
+  align-items:flex-end;gap:6px;max-width:70%}
+.rm-pill{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#7a6a55;
+  background:#fbf7f1;border:1px solid #f0e4d3;border-radius:999px;padding:3px 10px;cursor:pointer}
+.rm-pill b{color:#8a5a12;font-weight:600}
+.rm-pop{background:var(--surface);border:1px solid var(--line);border-radius:10px;
+  box-shadow:var(--shadow-2);padding:6px;min-width:280px}
+.rm-pop-hd{font-size:11.5px;color:var(--muted);padding:4px 8px 6px}
+.rm-qrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;
+  padding:5px 8px;border-radius:6px;font-size:12.5px}
+.rm-qrow:hover{background:var(--surface-2)}
+.rm-qrow small{color:var(--faint);font-size:11px}
+.rm-st{font-size:10.5px;border-radius:4px;padding:0 6px;line-height:17px;background:var(--surface-2);color:#6b7280}
+.rm-st.run{background:#eff6ff;color:#1d4ed8}
+.rm-cancel{font-size:11px;color:var(--muted);border:0;background:none;cursor:pointer;padding:0 2px}
+.rm-cancel:hover{color:var(--bad)}
+.rm-tip{font-size:11.5px;color:var(--faint)}
+.rm-empty{padding:10px;font-size:12.5px;color:var(--muted);line-height:1.8}
+.rm-del{font-size:11px;color:var(--muted);border:0;background:none;cursor:pointer}
+.rm-del:hover{color:var(--bad)}
+@media (max-width:900px){
+  .rm-app{grid-template-columns:1fr}
+  .rm-app .ch-rail{display:none}
+}
 </style>
 </head>
-<body>
+<body class="rail-mini">
 <div class="layout">
 {% set active = 'chat' %}
 {% include '_sidebar.html' %}
@@ -460,6 +544,7 @@
     <div class="crumb">autoloop / <b>{{ 'Chat' if ui_lang == 'en' else '会话' }}</b></div>
     <div class="ch-tabs" id="chTabs" role="tablist">
       <button type="button" class="on" data-view="chat" role="tab">{{ 'Chat' if ui_lang == 'en' else '会话' }}</button>
+      <button type="button" data-view="rooms" role="tab">{{ 'Channels' if ui_lang == 'en' else '频道' }}</button>
       <button type="button" data-view="cal" role="tab">{{ 'Calendar' if ui_lang == 'en' else '日历' }}</button>
     </div>
     <div class="ops-top">
@@ -541,6 +626,63 @@
             <button class="prime" id="bigSend" type="button">{{ 'Send' if ui_lang == 'en' else '发送' }}</button>
           </div>
         </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="rm-app" id="roomsApp" hidden>
+    <aside class="ch-rail">
+      <div class="ch-rail-hd">
+        <button class="ch-new" id="rmNew" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+          <span>{{ 'New channel' if ui_lang == 'en' else '新建频道' }}</span>
+        </button>
+        <div class="rm-newform" id="rmNewForm" hidden>
+          <input id="rmNewName" type="text" placeholder="{{ 'Name, e.g. Product requests' if ui_lang == 'en' else '频道名，比如「产品需求」' }}">
+          <input id="rmNewTopic" type="text" placeholder="{{ 'One-line topic (optional)' if ui_lang == 'en' else '一句话主题（可空）' }}">
+          <div class="rm-newacts">
+            <button class="rm-mini pri" id="rmNewOk" type="button">{{ 'Create' if ui_lang == 'en' else '建' }}</button>
+            <button class="rm-mini" id="rmNewCancel" type="button">{{ 'Cancel' if ui_lang == 'en' else '取消' }}</button>
+          </div>
+        </div>
+      </div>
+      <div class="ch-list" id="rmList"></div>
+      <div class="rm-foot">{{ 'No @Agent, no action: plain chat costs nothing and never queues.' if ui_lang == 'en' else '不带 @Agent 就是聊天：不进队列，也不扣额度。' }}</div>
+    </aside>
+
+    <section class="ch-room" id="rmRoom">
+      <header class="ch-room-hd">
+        <div class="tt">
+          <div class="tt-wrap"><h2 id="rmTitle">{{ 'Channels' if ui_lang == 'en' else '频道' }}</h2></div>
+          <div class="sub" id="rmSub">{{ 'Pick a channel on the left, or create one.' if ui_lang == 'en' else '左边挑一个频道，或者新建一个。' }}</div>
+          <div class="rm-chips" id="rmChips"></div>
+        </div>
+        <button class="me-btn" id="rmMeBtn" type="button">
+          <span class="dot"></span><span id="rmMeName">{{ 'Me' if ui_lang == 'en' else '我是…' }}</span>
+        </button>
+      </header>
+
+      <div class="ch-scroll-wrap">
+        <div class="ch-scroll" id="rmScroller">
+          <div class="ch-thread" id="rmThread"></div>
+        </div>
+        <div class="rm-queue" id="rmQueue" hidden></div>
+      </div>
+
+      <div class="ch-composer">
+        <div class="ch-box">
+          <textarea id="rmInput" rows="1"
+            placeholder="{{ 'Say something — @Agent to make it work' if ui_lang == 'en' else '在频道里说话…要 Agent 动手就 @Agent' }}"></textarea>
+          <div class="ch-tools">
+            <span class="rm-tip">{{ '@Agent = work · plain text = chat' if ui_lang == 'en' else '@Agent 才动手，其余只是聊天' }}</span>
+            <div class="ch-tools-r">
+              <button class="ch-send" id="rmSend" type="button" title="{{ 'Send (Enter)' if ui_lang == 'en' else '发送（Enter）' }}">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.4M3.6 7.8 8 3.4l4.4 4.4"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="ch-hint">{{ 'Messages without @Agent do not queue and cost nothing.' if ui_lang == 'en' else '不带 @Agent 的消息不会进队列，也不会扣额度。' }}</div>
       </div>
     </section>
   </div>
@@ -2414,6 +2556,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   for (var ri = 0; ri < T.repeats.length; ri++) REPEAT_LABEL[T.repeats[ri][0]] = T.repeats[ri][1];
   var tabsEl = document.getElementById('chTabs');
   var chatEl = document.querySelector('.ch-app');
+  var roomsEl = document.getElementById('roomsApp');
   var calEl = document.getElementById('calApp');
   var gridEl = document.getElementById('calGrid');
   var wdEl = document.getElementById('calWd');
@@ -2450,11 +2593,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   /* ---- 视图切换 ---- */
   function setView(view, opts){
     opts = opts || {};
-    S.view = view === 'cal' ? 'cal' : 'chat';
-    chatEl.style.display = S.view === 'cal' ? 'none' : '';
+    S.view = view === 'cal' ? 'cal' : (view === 'rooms' ? 'rooms' : 'chat');
+    chatEl.style.display = S.view === 'chat' ? '' : 'none';
+    if (roomsEl) roomsEl.hidden = S.view !== 'rooms';
     calEl.hidden = S.view !== 'cal';
     var bs = tabsEl.querySelectorAll('button');
     for (var i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].dataset.view === S.view);
+    if (S.view === 'rooms' && window.ROOMS) window.ROOMS.enter();
+    if (S.view !== 'rooms' && window.ROOMS) window.ROOMS.leave();
     if (S.view === 'cal') {
       if (opts.date) { S.sel = opts.date; S.ym = startOfMonth(parseISO(opts.date)); }
       load();
@@ -2684,7 +2830,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var b = e.target.closest('button[data-view]');
     if (!b) return;
     setView(b.dataset.view);
-    try { history.replaceState(null, '', b.dataset.view === 'cal' ? '#tab=cal' : location.pathname); } catch (err) {}
+    try {
+      var hash = b.dataset.view === 'cal' ? '#tab=cal'
+               : (b.dataset.view === 'rooms' ? '#tab=rooms' : '');
+      history.replaceState(null, '', hash || location.pathname);
+    } catch (err) {}
   });
   document.getElementById('calPrev').onclick = function(){
     S.ym = new Date(S.ym.getFullYear(), S.ym.getMonth() - 1, 1); S.loadedRange = ''; load();
@@ -2874,6 +3024,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 深链接：#tab=cal / #tab=cal&date=2026-12-24 / &todo=td_xxx（会话里 @待办 跳过来）
   function fromHash(){
     var h = String(location.hash || '');
+    if (h.indexOf('tab=rooms') >= 0) { setView('rooms'); return; }
     if (h.indexOf('tab=cal') < 0) return;
     var mDay = /[#&]date=(\d{4}-\d{2}-\d{2})/.exec(h);
     var mTodo = /[#&]todo=([A-Za-z0-9_]+)/.exec(h);
@@ -3176,5 +3327,407 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 </script>
 {# 顶栏右侧的语言开关由 ui-i18n.js 挂进 .ops-top，跟其它页面保持一致 #}
 <script src="/static/js/ui-i18n.js?v={{ version }}"></script><script src="/static/js/userbox.js?v={{ version }}"></script>
+<script>
+/* 频道：一堆人 + 一个 Agent。只有 @Agent 才动手，动起来排一条队，结果贴回原话下面。 */
+(function(){
+  var EN = window.__UI_LANG === 'en';
+  var listEl = document.getElementById('rmList');
+  var threadEl = document.getElementById('rmThread');
+  var scroller = document.getElementById('rmScroller');
+  var titleEl = document.getElementById('rmTitle');
+  var subEl = document.getElementById('rmSub');
+  var chipsEl = document.getElementById('rmChips');
+  var meNameEl = document.getElementById('rmMeName');
+  var inputEl = document.getElementById('rmInput');
+  var sendEl = document.getElementById('rmSend');
+  var queueEl = document.getElementById('rmQueue');
+  var newBtn = document.getElementById('rmNew');
+  var formEl = document.getElementById('rmNewForm');
+  var nameEl = document.getElementById('rmNewName');
+  var topicEl = document.getElementById('rmNewTopic');
+  if (!listEl || !threadEl) return;
+
+  var T = {
+    noRoom: EN ? 'Pick a channel on the left, or create one.'
+               : '左边挑一个频道，或者新建一个。',
+    empty: EN ? 'Nothing here yet. Say hi, or @Agent to put it to work.'
+              : '还没人说话。说一句，或者 @Agent 让它动手。',
+    emptyList: EN ? 'No channel yet. Create the first one.' : '还没有频道。建一个吧。',
+    fail: EN ? 'Load failed' : '没读出来',
+    queued: EN ? 'Queued · ' : '已排上 · ',
+    ahead: EN ? ' ahead' : ' 前面 ',
+    running: EN ? 'Queued · running now' : '已排上 · 正在跑',
+    openQ: EN ? ' · open queue' : ' · 点开看队列',
+    runningTag: EN ? 'running' : '跑着',
+    waitTag: EN ? 'waiting' : '等',
+    cancel: EN ? 'cancel' : '撤',
+    del: EN ? 'delete' : '删',
+    delAsk: EN ? 'Delete this channel and its history?' : '删掉这个频道和里面的记录？',
+    forWhom: EN ? 'for ' : '给 ',
+    sendFail: EN ? 'Send failed' : '没发出去',
+    onlyAt: EN ? 'Only @Agent replies' : '只有 @Agent 才会回应',
+    busy: EN ? 'busy ' : '队列 ',
+    today: EN ? 'today ' : '今天 ',
+    me: EN ? 'Me' : '我是…',
+    /* 回复底下的两个图标：只是「提议」，不是自动加 */
+    toRule: EN ? 'Automate' : '转成自动化',
+    toTodo: EN ? 'Todo' : '加个待办',
+    ruleTip: EN ? 'Turn this answer into a scheduled task (you confirm first)'
+                : '把这条回答变成定时任务（先改，再确认）',
+    todoTip: EN ? 'Add a todo to the calendar (you confirm first)'
+                : '把这条回答加进日历（先改，再确认）',
+    todoHd: EN ? 'Add as todo — edit before saving' : '加个待办 · 改完再点添加',
+    ruleHd: EN ? 'Turn into automation — edit before saving' : '转成自动化 · 改完再点创建',
+    title: EN ? 'Title' : '标题',
+    dateL: EN ? 'Date' : '哪天',
+    timeL: EN ? 'Time' : '几点',
+    noteL: EN ? 'Note' : '备注',
+    nameL: EN ? 'Task name' : '任务名',
+    whenL: EN ? 'When' : '什么时候跑',
+    whenDaily: EN ? 'Every day 09:00' : '每天早上 9 点',
+    whenWeekly: EN ? 'Every Monday 09:00' : '每周一早上 9 点',
+    whenManual: EN ? 'Only when I click run' : '只在我点的时候跑',
+    promptL: EN ? 'Instruction for the agent' : '让它干什么',
+    add: EN ? 'Add' : '添加',
+    create: EN ? 'Create' : '创建',
+    cancelBtn: EN ? 'Cancel' : '算了',
+    addedTodo: EN ? 'Added to calendar: ' : '已加到日历：',
+    addedRule: EN ? 'Automation created: ' : '已创建自动化：'
+  };
+
+  var S = {rooms: [], cur: '', last: 0, byId: {}, queue: [], open: false, timer: 0, me: ''};
+
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+      return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
+    });
+  }
+  function hhmm(ts){ return String(ts || '').slice(11, 16); }
+  function api(method, url, body){
+    return fetch(url, {
+      method: method,
+      headers: {'Content-Type': 'application/json'},
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (!d || !d.ok) throw new Error((d && (d.error || d.message)) || 'request failed');
+      return d;
+    });
+  }
+  // @Agent 在正文里要看得出来：这是「让谁干活」的开关，不是普通文字
+  function paintText(text){
+    return esc(text).replace(/[@＠]\s*(Agent|agent)/g, '<span class="rm-at">$&</span>');
+  }
+
+  /* ---------- 列表 ---------- */
+  function renderList(){
+    if (!S.rooms.length) {
+      listEl.innerHTML = '<div class="rm-empty">' + esc(T.emptyList) + '</div>';
+      return;
+    }
+    listEl.innerHTML = S.rooms.map(function(r){
+      var cls = 'rm-item' + (r.id === S.cur ? ' on' : '');
+      var badge = '';
+      if (r.pending) badge = '<span class="rm-badge q">' + r.pending + '</span>';
+      else if (r.msgs) badge = '<span class="rm-badge">' + r.msgs + '</span>';
+      var sub = '#' + (r.topic || (EN ? 'no topic' : '没写主题')) +
+                ' · ' + (r.msgs || 0) + (EN ? ' msgs' : ' 条');
+      return '<div class="' + cls + '" data-rid="' + esc(r.id) + '">' +
+               '<span class="rm-hash">#</span>' +
+               '<div><div class="rm-nm">' + esc(r.name) + '</div>' +
+               '<div class="rm-meta">' + esc(sub) + '</div></div>' + badge + '</div>';
+    }).join('');
+  }
+
+  function loadRooms(){
+    return api('GET', '/factory/api/rooms').then(function(d){
+      S.rooms = d.rooms || [];
+      renderList();
+      if (!S.cur && S.rooms.length) open(S.rooms[0].id);
+    }).catch(function(){});
+  }
+
+  /* ---------- 房间 ---------- */
+  function open(rid){
+    S.cur = rid; S.last = 0; S.byId = {}; S.open = false;
+    threadEl.innerHTML = '';
+    var room = null;
+    for (var i = 0; i < S.rooms.length; i++) if (S.rooms[i].id === rid) room = S.rooms[i];
+    if (room) paintHead(room);
+    renderList();
+    return api('GET', '/factory/api/rooms/' + encodeURIComponent(rid)).then(function(d){
+      paintHead(d.room);
+      (d.messages || []).forEach(function(m){ render(m); });
+      S.me = (d.me && d.me.label) || '';
+      meNameEl.textContent = S.me || T.me;
+      paintQueue(d.queue || []);
+      scrollBottom();
+    }).catch(function(e){
+      threadEl.innerHTML = '<div class="rm-empty">' + esc(T.fail) + '：' + esc(e.message) + '</div>';
+    });
+  }
+
+  function paintHead(room){
+    if (!room) return;
+    titleEl.textContent = '# ' + (room.name || '');
+    subEl.textContent = room.topic || '';
+    var chips = [];
+    if (room.only_at) chips.push('<span class="rm-chip blue">' + esc(T.onlyAt) + '</span>');
+    if (S.queue.length) chips.push('<span class="rm-chip">' + esc(T.busy) + S.queue.length + '</span>');
+    chipsEl.innerHTML = chips.join('');
+  }
+
+  function render(m){
+    if (!m || S.byId[m.id]) return;
+    S.byId[m.id] = m;
+    var html;
+    if (m.role === 'bot') {
+      var target = m.reply_to && S.byId[m.reply_to] ? S.byId[m.reply_to].who : '';
+      // 转自动化 / 加待办都放在回复底下当图标：点了才展开可改的确认框，改完再点才真加
+      html = '<div class="rm-msg"><div class="rm-av bot">A</div><div>' +
+             '<div class="rm-hd"><b>' + (EN ? 'Agent' : 'Agent') + '</b><span>' + hhmm(m.ts) + '</span>' +
+             (target ? '<span class="rm-chip">' + esc(T.forWhom) + esc(target) + '</span>' : '') +
+             '</div><div class="rm-reply">' + esc(m.content) + '</div>' +
+             '<div class="rm-acts" data-mid="' + m.id + '">' +
+               '<button class="rm-act" data-conv="rule" title="' + esc(T.ruleTip) + '">⟳ ' + esc(T.toRule) + '</button>' +
+               '<button class="rm-act" data-conv="todo" title="' + esc(T.todoTip) + '">▤ ' + esc(T.toTodo) + '</button>' +
+             '</div><div class="rm-panel" hidden></div></div></div>';
+    } else {
+      var s = String(m.who || '?');
+      html = '<div class="rm-msg"><div class="rm-av">' + esc(s.slice(-2)) + '</div><div>' +
+             '<div class="rm-hd"><b>' + esc(s) + '</b><span>' + hhmm(m.ts) + '</span></div>' +
+             '<div class="rm-tx">' + paintText(m.content) + '</div></div></div>';
+    }
+    threadEl.insertAdjacentHTML('beforeend', html);
+    if (m.id > S.last) S.last = m.id;
+  }
+
+  function scrollBottom(){
+    try { scroller.scrollTop = scroller.scrollHeight; } catch (e) {}
+  }
+
+  /* ---------- 队列：只在右边提一句「排上了」 ---------- */
+  function paintQueue(rows){
+    S.queue = rows || [];
+    if (!S.queue.length) { queueEl.hidden = true; queueEl.innerHTML = ''; S.open = false; return; }
+    var n = S.queue.length;
+    var running = S.queue[0] && S.queue[0].status === 'running';
+    var ahead = Math.max(0, n - (running ? 1 : 0));
+    var text = running && !ahead ? T.running : (T.queued + (ahead ? (T.ahead.trim() + ' ' + ahead) : '') + T.openQ);
+    var html = '<span class="rm-pill" data-act="toggle"><i>⏳</i> ' + esc(text) + '</span>';
+    if (S.open) {
+      html += '<div class="rm-pop"><div class="rm-pop-hd">' +
+              (EN ? 'Queue — oldest first' : '队列 · 按提交先后，一个跑完再跑下一个') + '</div>' +
+              S.queue.map(function(q){
+                var mine = String(q.who || '') === String(S.me || '');
+                var st = q.status === 'running' ? T.runningTag : T.waitTag;
+                var btn = (mine && q.status !== 'running')
+                  ? '<button class="rm-cancel" data-cancel="' + q.id + '">' + esc(T.cancel) + '</button>' : '';
+                return '<div class="rm-qrow"><div>' + esc(q.who || '') + ' · ' +
+                       esc(String(q.text || '').slice(0, 30)) +
+                       ' <small>' + hhmm(q.created) + '</small></div>' +
+                       '<span class="rm-st' + (q.status === 'running' ? ' run' : '') + '">' + st + '</span>' +
+                       btn + '</div>';
+              }).join('') + '</div>';
+    }
+    queueEl.innerHTML = html;
+    queueEl.hidden = false;
+    paintHead(currentRoom());
+  }
+
+  function currentRoom(){
+    for (var i = 0; i < S.rooms.length; i++) if (S.rooms[i].id === S.cur) return S.rooms[i];
+    return null;
+  }
+
+  /* ---------- 轮询 ---------- */
+  function tick(){
+    if (!S.cur) return;
+    api('GET', '/factory/api/rooms/' + encodeURIComponent(S.cur) + '?after=' + S.last)
+      .then(function(d){
+        (d.messages || []).forEach(function(m){
+          var before = S.last;
+          render(m);
+          if (m.id > before) scrollBottom();
+        });
+        paintQueue(d.queue || []);
+      }).catch(function(){});
+  }
+  function startPoll(){
+    stopPoll();
+    S.timer = setInterval(function(){
+      tick();
+      if (document.hidden) return;   // 页面在后台就别刷了，回来时补一次
+      loadRooms();
+    }, 2500);
+  }
+  function stopPoll(){ if (S.timer) { clearInterval(S.timer); S.timer = 0; } }
+
+  /* ---------- 发送 ---------- */
+  function send(){
+    var text = String(inputEl.value || '').trim();
+    if (!text || !S.cur) return;
+    inputEl.value = '';
+    api('POST', '/factory/api/rooms/' + encodeURIComponent(S.cur) + '/messages', {text: text})
+      .then(function(d){
+        if (d.message) { render(d.message); scrollBottom(); }
+        if (d.queued) {
+          var q = d.queued;
+          q.status = 'queued';
+          S.queue.push(q);
+          paintQueue(S.queue);
+        }
+        loadRooms();
+      })
+      .catch(function(e){ alert(T.sendFail + '：' + e.message); });
+  }
+
+  /* ---------- 回复底下的「转自动化 / 加待办」：点了先给一张可改的卡，改完再确认 ---------- */
+  function todayStr(){
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+           '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function firstLine(text){
+    var s = String(text || '').replace(/\s+/g, ' ').trim();
+    return s.length > 40 ? s.slice(0, 40) + '…' : s;
+  }
+  function fieldVal(panel, name){
+    var el = panel.querySelector('[data-f="' + name + '"]');
+    return el ? String(el.value || '').trim() : '';
+  }
+  function panelHtml(kind, m){
+    var title = firstLine(m.content);
+    if (kind === 'todo') {
+      return '<div class="rm-ph">' + esc(T.todoHd) + '</div>' +
+        '<label class="rm-fl"><span>' + esc(T.title) + '</span>' +
+          '<input class="rm-f" data-f="title" value="' + esc(title) + '"></label>' +
+        '<div class="rm-frow">' +
+          '<label class="rm-fl"><span>' + esc(T.dateL) + '</span>' +
+            '<input class="rm-f" type="date" data-f="date" value="' + todayStr() + '"></label>' +
+          '<label class="rm-fl"><span>' + esc(T.timeL) + '</span>' +
+            '<input class="rm-f" type="time" data-f="time"></label>' +
+        '</div>' +
+        '<label class="rm-fl"><span>' + esc(T.noteL) + '</span>' +
+          '<textarea class="rm-f" rows="3" data-f="note">' + esc(m.content) + '</textarea></label>' +
+        '<div class="rm-pbtns"><button class="rm-ok" data-do="todo">' + esc(T.add) + '</button>' +
+          '<button class="rm-no" data-do="close">' + esc(T.cancelBtn) + '</button></div>';
+    }
+    return '<div class="rm-ph">' + esc(T.ruleHd) + '</div>' +
+      '<label class="rm-fl"><span>' + esc(T.nameL) + '</span>' +
+        '<input class="rm-f" data-f="name" value="' + esc(title) + '"></label>' +
+      '<label class="rm-fl"><span>' + esc(T.whenL) + '</span>' +
+        '<select class="rm-f" data-f="when">' +
+          '<option value="0 9 * * *">' + esc(T.whenDaily) + '</option>' +
+          '<option value="0 9 * * 1">' + esc(T.whenWeekly) + '</option>' +
+          '<option value="">' + esc(T.whenManual) + '</option>' +
+        '</select></label>' +
+      '<label class="rm-fl"><span>' + esc(T.promptL) + '</span>' +
+        '<textarea class="rm-f" rows="3" data-f="prompt">' + esc(m.content) + '</textarea></label>' +
+      '<div class="rm-pbtns"><button class="rm-ok" data-do="rule">' + esc(T.create) + '</button>' +
+        '<button class="rm-no" data-do="close">' + esc(T.cancelBtn) + '</button></div>';
+  }
+  function openConvert(btn){
+    var acts = btn.closest('.rm-acts');
+    if (!acts) return;
+    var panel = acts.parentNode.querySelector('.rm-panel');
+    var m = S.byId[acts.dataset.mid];
+    if (!panel || !m) return;
+    var kind = btn.dataset.conv;
+    if (panel.dataset.kind === kind && !panel.hidden) { panel.hidden = true; return; }
+    panel.dataset.kind = kind;
+    panel.innerHTML = panelHtml(kind, m);
+    panel.hidden = false;
+    var first = panel.querySelector('input,textarea');
+    if (first) first.focus();
+  }
+  function submitConvert(panel, kind){
+    if (kind === 'todo') {
+      var todo = {title: fieldVal(panel, 'title'), date: fieldVal(panel, 'date'),
+                  time: fieldVal(panel, 'time'), note: fieldVal(panel, 'note')};
+      if (!todo.title) return;
+      api('POST', '/factory/api/todos', todo).then(function(d){
+        var day = (d.todo && d.todo.date) || todo.date;
+        panel.innerHTML = '<div class="rm-done">✓ ' + esc(T.addedTodo) + esc(day) + '</div>';
+      }).catch(function(e){ alert(e.message); });
+      return;
+    }
+    var when = fieldVal(panel, 'when');
+    var rule = {name: fieldVal(panel, 'name'),
+                when: when ? {cron: when} : {manual: true},
+                to: 'agent', prompt: fieldVal(panel, 'prompt'), visibility: 'private'};
+    if (!rule.name) return;
+    fetch('/api/rules', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                         body: JSON.stringify(rule)})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok) throw new Error((d && d.error) || 'failed');
+        panel.innerHTML = '<div class="rm-done">✓ ' + esc(T.addedRule) + esc(rule.name) + '</div>';
+      }).catch(function(e){ alert(e.message); });
+  }
+
+  /* ---------- 事件 ---------- */
+  threadEl.addEventListener('click', function(e){
+    var conv = e.target.closest('[data-conv]');
+    if (conv) { openConvert(conv); return; }
+    var btn = e.target.closest('[data-do]');
+    if (!btn) return;
+    var panel = btn.closest('.rm-panel');
+    if (!panel) return;
+    if (btn.dataset.do === 'close') { panel.hidden = true; return; }
+    submitConvert(panel, btn.dataset.do);
+  });
+
+  listEl.addEventListener('click', function(e){
+    var item = e.target.closest('.rm-item');
+    if (item && item.dataset.rid) open(item.dataset.rid);
+  });
+  sendEl.addEventListener('click', send);
+  inputEl.addEventListener('keydown', function(e){
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+  queueEl.addEventListener('click', function(e){
+    if (e.target.closest('[data-act="toggle"]')) { S.open = !S.open; paintQueue(S.queue); return; }
+    var c = e.target.closest('[data-cancel]');
+    if (c) {
+      api('POST', '/factory/api/rooms/queue/' + c.dataset.cancel + '/cancel', {})
+        .then(function(){ S.open = false; tick(); })
+        .catch(function(err){ alert(err.message); });
+    }
+  });
+  newBtn.addEventListener('click', function(){
+    formEl.hidden = !formEl.hidden;
+    if (!formEl.hidden) nameEl.focus();
+  });
+  document.getElementById('rmNewCancel').addEventListener('click', function(){
+    formEl.hidden = true; nameEl.value = ''; topicEl.value = '';
+  });
+  document.getElementById('rmNewOk').addEventListener('click', function(){
+    var name = String(nameEl.value || '').trim();
+    if (!name) { nameEl.focus(); return; }
+    api('POST', '/factory/api/rooms', {name: name, topic: String(topicEl.value || '').trim()})
+      .then(function(d){
+        formEl.hidden = true; nameEl.value = ''; topicEl.value = '';
+        S.rooms.unshift(d.room);
+        renderList();
+        open(d.room.id);
+        loadRooms();
+      })
+      .catch(function(e){ alert(e.message); });
+  });
+  topicEl.addEventListener('keydown', function(e){ if (e.key === 'Enter') document.getElementById('rmNewOk').click(); });
+
+  window.ROOMS = {
+    enter: function(){
+      if (!S.rooms.length) loadRooms().then(function(){ if (!S.cur) startPoll(); });
+      else if (!S.cur) { open(S.rooms[0].id); }
+      else { tick(); }
+      startPoll();
+    },
+    leave: stopPoll
+  };
+  // 直接落在 #tab=rooms 上时，上面那套 setView 已经跑过了，这里补一次进入
+  if (String(location.hash || '').indexOf('tab=rooms') >= 0) window.ROOMS.enter();
+})();
+</script>
 </body>
 </html>

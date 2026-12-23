@@ -151,6 +151,12 @@ def _error(exc: Exception):
     return jsonify({"ok": False, "code": "invalid", "error": text, "hint": ""}), 400
 
 
+@bp.errorhandler(FactoryError)
+def _factory_error(exc: FactoryError):
+    """FactoryError 就是「说得清为什么不行」的错，别让它变成 500。"""
+    return _error(exc)
+
+
 @bp.before_request
 def _guard():
     role = _role()
@@ -895,7 +901,121 @@ def api_chat_truncate(cid: str):
     return jsonify(_tr_payload({"ok": True, "deleted": n}))
 
 
+# ---------------- 频道 ----------------
+# 频道是公开房间：一堆人 + 一个 Agent。只有 @Agent 才让它动手，动起来之后排一条队，
+# 一个跑完再跑下一个，结果贴回原来那句话下面。
+def _rooms():
+    from .rooms import RoomStore
+    key = "factory_rooms"
+    if key not in current_app.extensions:
+        current_app.extensions[key] = RoomStore(home_dir() / "rooms.sqlite3")
+    return current_app.extensions[key]
+
+
+def _room_runner():
+    """一条守护线程跑队列；第一次有人用频道时才起，不用的人不占资源。"""
+    from .rooms import RoomRunner
+    key = "factory_room_runner"
+    if key not in current_app.extensions:
+        runner = RoomRunner(_rooms(), _svc, app=current_app._get_current_object())
+        runner.start()
+        current_app.extensions[key] = runner
+    return current_app.extensions[key]
+
+
+def _room_or_error(rid: str):
+    room = _rooms().get(rid)
+    if not room:
+        raise FactoryError("room_unknown", "没有这个频道", "可能是删掉了，刷新一下列表", 404)
+    return room
+
+
+@bp.get("/api/rooms")
+def api_rooms():
+    return jsonify(_tr_payload({"ok": True, "rooms": _rooms().list()}))
+
+
+@bp.post("/api/rooms")
+def api_room_create():
+    payload = request.get_json(silent=True) or {}
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        return _error(FactoryError("bad_room_name", "频道得有个名字", "起个短名字，比如「产品需求」", 400))
+    room = _rooms().create(name, str(payload.get("topic") or ""),
+                           by=str(_who().get("label") or ""),
+                           only_at=payload.get("only_at", True) is not False)
+    _room_runner()
+    return jsonify(_tr_payload({"ok": True, "room": room}))
+
+
+@bp.patch("/api/rooms/<rid>")
+@bp.put("/api/rooms/<rid>")
+def api_room_update(rid: str):
+    _room_or_error(rid)
+    payload = request.get_json(silent=True) or {}
+    only = payload.get("only_at", None)
+    room = _rooms().update(rid, payload.get("name"), payload.get("topic"),
+                           None if only is None else bool(only))
+    return jsonify(_tr_payload({"ok": True, "room": room}))
+
+
+@bp.delete("/api/rooms/<rid>")
+def api_room_delete(rid: str):
+    _room_or_error(rid)
+    ok = _rooms().delete(rid)
+    return jsonify(_tr_payload({"ok": bool(ok)}))
+
+
+@bp.get("/api/rooms/<rid>")
+def api_room_get(rid: str):
+    """房间现状：消息（可增量）、队列、我是谁。页面靠它轮询，别人说的话也能补上。"""
+    room = _room_or_error(rid)
+    store = _rooms()
+    try:
+        after = int(request.args.get("after") or 0)
+    except (TypeError, ValueError):
+        after = 0
+    rows = store.messages(rid, after=after) if after > 0 else store.messages(rid, limit=300)
+    return jsonify(_tr_payload({"ok": True, "room": room, "messages": rows,
+                                "queue": store.queue_list(rid, live_only=True),
+                                "me": _who()}))
+
+
+@bp.post("/api/rooms/<rid>/messages")
+def api_room_say(rid: str):
+    """在频道里说话。带 @Agent 就进队列，不带就只是聊天——不进队列、不扣额度。"""
+    from .rooms import AT_AGENT
+    room = _room_or_error(rid)
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        return _error(FactoryError("empty_message", "这句是空的", "写点什么再发", 400))
+    store = _rooms()
+    who = str(_who().get("label") or "有人")
+    msg = store.append(rid, "user", text, who=who)
+    queued = None
+    # only_at 关掉的频道：不带 @ 也让它动手（老用法，给「一个人用」的房间留的后门）
+    asked = bool(AT_AGENT.search(text)) or not int(room.get("only_at") or 0)
+    if asked:
+        _room_runner()
+        queued = store.queue_add(rid, int(msg.get("id") or 0), who, text)
+        # 前面还有几条：0 就是「轮到它了」
+        queued["position"] = store.queue_position(int(queued["id"]))
+    return jsonify(_tr_payload({"ok": True, "message": msg, "queued": queued}))
+
+
+@bp.post("/api/rooms/queue/<int:qid>/cancel")
+def api_room_queue_cancel(qid: int):
+    """撤掉一条还没开跑的。跑起来的那条不在这儿撤（那是 Agent 的终止）。"""
+    ok = _rooms().queue_cancel(qid)
+    if not ok:
+        return _error(FactoryError("queue_not_cancellable", "这条已经跑起来了，撤不掉",
+                                   "等它跑完，或者去系统参数里停掉 Agent", 409))
+    return jsonify(_tr_payload({"ok": True}))
+
+
 # 回复已经拿全了，但一次性塞给页面就是「卡三十秒然后哗一下出现」。
+
 # 这里按小块推下去，页面边收边显示；阶段和 Agent 的原始输出行也一起推。
 _CHUNK = 24
 
