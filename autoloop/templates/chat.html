@@ -431,6 +431,8 @@
 .src-form .ft{display:flex;gap:8px;align-items:center;justify-content:flex-end}
 .src-form .ft .left{margin-right:auto;font-size:11.5px;color:var(--faint);line-height:1.6}
 .src-hint{font-size:11.5px;color:var(--faint);line-height:1.75}
+/* 连接器地址是目录还是单个文件，读到的范围差很多，这句要能看清 */
+.src-form .src-scope{color:var(--ink-2,#475569)}
 .src-msg{font-size:12px;line-height:1.6}
 .src-msg.ok{color:#2B7A3D}
 .src-msg.bad{color:#B3231C}
@@ -3181,7 +3183,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   };
 
   var S = {sources: [], connectors: [], editing: null, columns: [], msg: '',
-           objects: [], objHint: '', objManual: false, objLoading: false};
+           objects: [], objHint: '', objScope: '', objManual: false, objLoading: false};
 
   function esc(v){
     return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){
@@ -3245,7 +3247,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 
   /* 对象下拉：跟 @ 菜单同一个接口列对象（Excel 目录就是文件×工作表） */
   function loadObjects(cid, kind, cur){
-    S.objects = []; S.objHint = '';
+    S.objects = []; S.objHint = ''; S.objScope = '';
     if (!cid || !kind) { S.objLoading = false; return Promise.resolve(); }
     S.objLoading = true;
     return fetch('/factory/api/chat-mentions?connector=' + encodeURIComponent(cid) +
@@ -3256,6 +3258,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
           return {key: String(o.key || ''), label: String(o.label || o.key || '')};
         }).filter(function(o){ return o.key; });
         S.objHint = String((d && (d.hint || d.message)) || '');
+        S.objScope = String((d && d.scope) || '');
         S.objLoading = false;
         if (cur && S.objects.every(function(o){ return o.key !== cur; }))
           S.objects.unshift({key: cur, label: cur});
@@ -3289,6 +3292,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }
     html += '<input id="srcObj" value="' + esc(cur) + '" placeholder="' + esc(objPh()) + '"' +
             (manual ? '' : ' hidden') + '>';
+    // 地址填目录还是填单个文件，决定这里能选到几张表——插件说了就摆在对象下面
+    if (S.objScope) html += '<div class="src-hint src-scope">' + esc(S.objScope) + '</div>';
     // 一个都没列出来时，优先说「为什么空」（目录不存在 / 里面没表），比干巴巴一句「先选一张表」有用
     if (!S.objLoading && S.objHint) html += '<div class="src-hint">' + esc(S.objHint) + '</div>';
     else if (!S.objects.length && !S.objLoading) html += '<div class="src-hint">' + esc(T.objEmpty) + '</div>';

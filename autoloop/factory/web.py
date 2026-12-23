@@ -1573,6 +1573,10 @@ def api_chat_mentions():
         except conn.ConnectorError as exc:
             rows, err = [], exc
         payload = {"ok": True, "connector": cid, "kind": kind, "objects": rows}
+        # 「地址填目录还是填单个文件」决定能选到哪些表，让插件自己说一句范围
+        scope = conn.scope_desc(cid, kind)
+        if scope:
+            payload["scope"] = scope
         if not rows:
             # 空菜单最坑的是「不知道是没这个对象，还是连接器配错了」——把原因一起回去
             hint = conn.search_hint(cid, kind, q, err)

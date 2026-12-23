@@ -26,7 +26,8 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 TYPE = {
-    "label": "Excel 目录",
+    # 地址既能填目录也能填单个文件，叫「Excel 目录」会让人以为只能填文件夹
+    "label": "本地 Excel",
     "host": "",
     "baseUrl": "",
     "auth": "none",
@@ -36,10 +37,16 @@ TYPE = {
     "kinds": [
         {"id": "s", "label": "工作表"},
     ],
-    # 「地址」在这里是文件夹路径，没有仓库也没有令牌
+    # 「地址」在这里是路径，没有仓库也没有令牌
     "fields": {
-        "baseUrl": {"label": "目录 / 文件",
-                    "placeholder": "C:\\path\\to\\报表目录 或 C:\\path\\a.xlsx"},
+        "baseUrl": {
+            "label": "目录或单个文件",
+            "placeholder": "C:\\path\\to\\报表目录 或 C:\\path\\a.xlsx",
+            # 填目录还是填具体文件，行为不一样，必须写在界面上，别让人去猜
+            "help": "填目录：这个目录里（含子目录，最多三层）所有 .xlsx / .xlsm / .csv 的每张工作表，"
+                    "都能在待办源里选。填单个文件：只有这个文件的工作表能选，看不到别的表。"
+                    "相对路径按数据目录算。",
+        },
         "defaultRepo": {"hidden": True},
         "token": {"hidden": True},
     },
@@ -415,12 +422,15 @@ def probe(ctx):
     try:
         base = _target(ctx)
     except Exception as exc:  # noqa: BLE001
-        step("path", "目录", False, getattr(exc, "message", str(exc)))
+        step("path", "路径", False, getattr(exc, "message", str(exc)))
         return steps
     if not base.exists():
-        step("path", "目录", False, f"没有这个路径：{base}")
+        step("path", "路径", False, f"没有这个路径：{base}")
         return steps
-    step("path", "目录", True, f"{base.name or base}" + ("（单个文件）" if base.is_file() else ""))
+    if base.is_file():
+        step("path", "路径", True, f"{base}（单个文件：只读它的工作表）")
+    else:
+        step("path", "路径", True, f"{base}（目录：含子目录，最多三层）")
 
     try:
         files = _files(ctx)
@@ -428,7 +438,7 @@ def probe(ctx):
         step("files", "表格文件", False, getattr(exc, "message", str(exc)))
         return steps
     if not files:
-        step("files", "表格文件", False, "这个目录里没有 .xlsx / .xlsm / .csv")
+        step("files", "表格文件", False, "这个路径下没有 .xlsx / .xlsm / .csv")
         return steps
     step("files", "表格文件", True, f"{len(files)} 个，例如 {files[0].name}")
 
@@ -444,6 +454,27 @@ def probe(ctx):
     except Exception as exc:  # noqa: BLE001
         step("read", "读表", False, str(exc)[:160])
     return steps
+
+
+def describe_scope(ctx, kind: str = "") -> str:
+    """这个连接器现在读的范围是「一整个目录」还是「单个文件」——界面上要明说。
+
+    地址填什么，决定待办源能选到多少张表；用户看不到这句就会以为「怎么只有这几张表」。
+    """
+    try:
+        base = _target(ctx)
+    except Exception:  # noqa: BLE001
+        return ""
+    if base.is_file():
+        return f"地址填的是单个文件 {base.name}：只能选它的工作表，看不到别的表。"
+    if base.is_dir():
+        try:
+            n = len(_files(ctx))
+        except Exception:  # noqa: BLE001
+            n = 0
+        return (f"地址填的是目录 {base}：目录里 {n} 个表（含子目录，最多三层），每张工作表都能选。"
+                if n else f"地址填的是目录 {base}：里面还没找到 .xlsx / .xlsm / .csv。")
+    return ""
 
 
 def _sheet_items(ctx, file_kw: str = "", sheet_kw: str = "", limit: int = 20):

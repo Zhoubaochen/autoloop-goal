@@ -1332,6 +1332,25 @@ def search_objects(cid: str, kind: str, q: str = "", limit: int = 20) -> list[di
     return plugin.search(ctx, kind, q, limit)
 
 
+def scope_desc(cid: str, kind: str = "") -> str:
+    """连接器自己说一句「这次读的范围是什么」。
+
+    同一个「地址」在不同类型下含义差别很大（Excel 是路径：填目录=整个目录的表都能选，
+    填单个文件=只有它的表），界面上不写清楚，用户就会以为「怎么只能选到这几张」。
+    插件可以定义 `describe_scope(ctx, kind)` 把这话说出来；没定义就不说。
+    """
+    try:
+        cfg = get_connector(cid, with_secret=True)
+        secret = cfg.pop("_secret", {})
+        plugin, ctx = _ctx_for(cfg, secret)
+        fn = plugin.fn("describe_scope")
+        if fn is None:
+            return ""
+        return str(fn(ctx, kind) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def search_hint(cid: str, kind: str, q: str = "", error=None) -> str:
     """搜不到 / 搜出错时，回一句「大概是哪儿的问题」。
 
