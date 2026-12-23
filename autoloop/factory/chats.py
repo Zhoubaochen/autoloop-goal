@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS chats (
   project TEXT,
   actor   TEXT,
   created TEXT,
-  updated TEXT
+  updated TEXT,
+  agent_session TEXT,
+  session_agent TEXT
 );
 CREATE TABLE IF NOT EXISTS messages (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,8 +85,16 @@ class ChatStore:
         ccols = {r["name"] for r in self._conn.execute("PRAGMA table_info(chats)")}
         if "project" not in ccols:
             self._conn.execute("ALTER TABLE chats ADD COLUMN project TEXT")
+        # agent_session / session_agent：这段会话续的是哪台 Agent 的哪个原生会话。
+        # 只有「同一台 Agent 的同一个会话」才能续，换 Agent 或换目录都得重开。
+        if "agent_session" not in ccols:
+            self._conn.execute("ALTER TABLE chats ADD COLUMN agent_session TEXT")
+        if "session_agent" not in ccols:
+            self._conn.execute("ALTER TABLE chats ADD COLUMN session_agent TEXT")
         # 补列之前的老会话是 NULL，页面拿到 None 会当成「绑了个叫 None 的项目」
         self._conn.execute("UPDATE chats SET project='' WHERE project IS NULL")
+        self._conn.execute("UPDATE chats SET agent_session='' WHERE agent_session IS NULL")
+        self._conn.execute("UPDATE chats SET session_agent='' WHERE session_agent IS NULL")
 
     # ---------- 会话 ----------
     def create(self, title: str = "", agent: str = "", actor: str = "local",
@@ -136,11 +146,34 @@ class ChatStore:
         """把这段会话绑到一个工厂项目上（空＝解绑，回到默认工作区）。
 
         只改显示与干活目录，不动 messages：换目录不该重开会话。
+        但 Agent 的原生会话是按目录存的（OpenCode 尤其），换目录再续那个 session
+        等于在别的项目上下文里干活，所以这里顺手把原生会话丢掉。
         """
         with self._lock:
             cur = self._conn.execute(
-                "UPDATE chats SET project=?, updated=? WHERE id=?",
+                "UPDATE chats SET project=?, agent_session='', session_agent='', updated=? "
+                "WHERE id=?",
                 (str(project or ""), _now(), str(cid or "")))
+            self._conn.commit()
+        return bool(cur.rowcount)
+
+    def session(self, cid: str) -> dict:
+        """这段会话续着的 Agent 原生会话：{id, agent}。没有就返回空串。"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT agent_session, session_agent FROM chats WHERE id=?",
+                (str(cid or ""),)).fetchone()
+        if not row:
+            return {"id": "", "agent": ""}
+        return {"id": str(row["agent_session"] or ""),
+                "agent": str(row["session_agent"] or "")}
+
+    def set_session(self, cid: str, session: str, agent: str = "") -> bool:
+        """记下（或清空）这段会话续着的 Agent 原生会话。"""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE chats SET agent_session=?, session_agent=? WHERE id=?",
+                (str(session or ""), str(agent or ""), str(cid or "")))
             self._conn.commit()
         return bool(cur.rowcount)
 
@@ -229,7 +262,11 @@ class ChatStore:
             cur = self._conn.execute(
                 f"DELETE FROM messages WHERE chat_id=? AND id {op} ?",
                 (str(cid or ""), int(mid)))
-            self._conn.execute("UPDATE chats SET updated=? WHERE id=?", (_now(), str(cid or "")))
+            # 消息被截断了，Agent 那边的原生会话还记着被删掉的那几轮：
+            # 继续续它，模型会接着一段页面上并不存在的对话说话。丢掉重开。
+            self._conn.execute(
+                "UPDATE chats SET agent_session='', session_agent='', updated=? WHERE id=?",
+                (_now(), str(cid or "")))
             self._conn.commit()
         return int(cur.rowcount or 0)
 

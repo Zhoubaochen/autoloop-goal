@@ -690,7 +690,90 @@ def resolve_argv(agent_cfg: dict, prompt: str, agent_type: str = "", cwd: str = 
         return argv
     command = command_of(cfg)
     at = normalize_icode_agent(agent_type) or normalize_icode_agent(cfg.get("agent"))
-    return build_argv(command, prompt, agent_type=at, cwd=cwd)
+    argv = build_argv(command, prompt, agent_type=at, cwd=cwd)
+    if (session_id or json_output) and adapter in _SESSION_FLAGS:
+        argv = _inject_session_flags(argv, adapter, session_id, json_output)
+    return argv
+
+
+# 各家 CLI 的会话参数不一样，这里按适配器登记：子命令后面插哪几个 flag。
+# OpenCode：--session <id>（有就续、没有就建），--format json 打印 JSONL（每行带 sessionID）。
+_SESSION_FLAGS = {
+    "opencode": {"session": ["--session", None], "json": ["--format", "json"]},
+}
+
+
+def _inject_session_flags(argv: list, adapter: str, session_id: str,
+                          json_output: bool) -> list:
+    """把会话/结构化输出参数插到子命令（run）后面，位置不对 CLI 会当成提示词。"""
+    spec = _SESSION_FLAGS.get(adapter) or {}
+    extra: list = []
+    if session_id and spec.get("session"):
+        flag, _ = spec["session"]
+        extra += [flag, session_id]
+    if json_output and spec.get("json"):
+        extra += list(spec["json"])
+    if not extra:
+        return argv
+    argv = list(argv)
+    # 子命令一般是 argv[1]（opencode run …）；带包装脚本时往后找第一个裸词
+    at = 1
+    for i, a in enumerate(argv[:3]):
+        if str(a) in ("run", "exec", "chat"):
+            at = i + 1
+            break
+    return argv[:at] + extra + argv[at:]
+
+
+def _split_session_output(output: str, adapter: str = "") -> tuple[str, str]:
+    """把 --json / --format json 的输出拆成「正文」和「会话 id」。
+
+    iCode：一个 JSON 对象 `{"session_id": "...", "result": "..."}`。
+    OpenCode：JSONL，每行一个事件，`sessionID` 在行上、正文在 `part.type=="text"`。
+    认不出来就原样返回，绝不让解析把 Agent 的回答吞掉。
+    """
+    text = str(output or "")
+    if not text.strip():
+        return text, ""
+    # OpenCode：一行一个 JSON 事件
+    if adapter == "opencode" or text.lstrip().startswith('{"type"'):
+        sid = ""
+        chunks: list[str] = []
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        parsed = 0
+        for ln in lines:
+            s = ln.strip()
+            if not s.startswith("{"):
+                continue
+            try:
+                ev = json.loads(s)
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(ev, dict):
+                continue
+            parsed += 1
+            sid = str(ev.get("sessionID") or ev.get("session_id") or sid or "")
+            part = ev.get("part") if isinstance(ev.get("part"), dict) else {}
+            if str(ev.get("type") or part.get("type") or "") == "text":
+                piece = str(part.get("text") or ev.get("text") or "")
+                if piece:
+                    chunks.append(piece)
+        if parsed and chunks:
+            return "\n".join(chunks).strip(), sid
+        if parsed:
+            # 只拿到了事件、没拿到正文（例如这一轮全是工具调用）：别把 JSONL 当回答
+            return "", sid
+        return text, ""
+    try:
+        payload = json.loads(text)
+    except (ValueError, TypeError):
+        return text, ""
+    if isinstance(payload, dict) and ("result" in payload or "session_id" in payload):
+        sid = str(payload.get("session_id") or "").strip()
+        result_text = payload.get("result")
+        return str(result_text if result_text is not None
+                   else (payload.get("error") or "")), sid
+    return text, ""
 
 
 def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
@@ -790,19 +873,11 @@ def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
     output = clean(proc.stdout).strip()
     captured_session = ""
     if capture_session and output:
-        # iCode --json 返回 {"session_id": "...", "result": "..."}。
-        # 把 result 还原成普通回复，后面的回执解析逻辑完全不用改。
-        try:
-            payload = json.loads(output)
-        except (ValueError, TypeError):
-            payload = None
-        if isinstance(payload, dict) and ("result" in payload or "session_id" in payload):
-            captured_session = str(payload.get("session_id") or "").strip()
-            result_text = payload.get("result")
-            output = str(result_text if result_text is not None
-                         else (payload.get("error") or ""))
-            if captured_session:
-                debug("agent", "iCode 会话已回读", session=captured_session)
+        # 两家 CLI 的 JSON 形状不同（iCode 一个对象、OpenCode 一行一条），
+        # 在这一个函数里把「会话 id」和「真正要说的话」拆出来，后面逻辑全不用改。
+        output, captured_session = _split_session_output(output, adapter)
+        if captured_session:
+            debug("agent", "会话已回读", session=captured_session, adapter=adapter or "icode")
     err_text = clean(proc.stderr).strip()
     if not output and err_text:
         output = err_text

@@ -723,7 +723,8 @@ def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
 def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
            use_agent: bool = False, ticket_id: str = "", agent: str = "",
            history: list[dict] | None = None, emit=None, scope: str = "",
-           refresh: bool = False, images: list[str] | None = None) -> dict:
+           refresh: bool = False, images: list[str] | None = None,
+           session_id: str = "") -> dict:
     """执行一句话，返回 {reply, actions, ticket, refresh}。
 
     默认走 Agent：把这句话连同「页面上有什么、工单现在什么状态」一起交给配置的
@@ -732,7 +733,12 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
 
     history 是这段对话的前几轮（会话页才传）；emit(kind, data) 用来把进度推给页面，
     kind 有 stage（一句话进度）、log（Agent 原始输出行）、action（执行了哪一步）。
+    session_id 是这段会话要续的 Agent 原生会话：入口设一次，中途的补问都跟着走。
     """
+    from . import session_state
+    # 每一句话都从这里开始：把上一句留在同一线程里的会话状态清掉，只带上入口给的。
+    # 不这么做，Flask 复用的线程会让上一段会话的 id 漏到下一段完全不相干的对话里。
+    session_state.reset(session_id)
     def say(text_: str) -> None:
         if emit:
             try:
@@ -1885,14 +1891,22 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
               actor: str = "local", timeout: int = 300, correction: str = "",
               agent: str = "", history: list[dict] | None = None,
               on_line=None, refresh: bool = False,
-              images: list[str] | None = None) -> dict:
+              images: list[str] | None = None, session_id: str = "") -> dict:
     """把这一句交给「对话用 Agent」，拿回 {action,...} 计划；Agent 不在就把异常抛出去。
 
     管工厂的动作一律回到本模块的白名单执行；真要动手做事（改代码、跑命令、写文件）
     走 task 动作，由 run_task 交给 Agent 自己做完。
     history 是这段对话的前几轮，让它能接住「这个」「继续」；on_line 拿来把 Agent
     正在打的行实时推给页面，不然页面只能干等几十秒。
+    session_id 是这段会话上次续到的 Agent 原生会话：传了就续上，让模型自己记着
+    前面说过什么，我们不用再把历史整段重灌一遍。
     """
+    from . import session_state
+    resume = str(session_id or "").strip() or session_state.current()
+    # 已经有原生会话时，历史只留最后一轮当「锚」：会话里本来就有前文，
+    # 再灌十几轮等于同一段话进两遍，既费 token 又可能和会话里的版本打架。
+    if resume and history:
+        history = history[-2:]
     ctx, conn_env = _gather_ctx(svc, text, pid, ticket_id, refresh=refresh,
                                 images=images)
     tainted = _context_tainted(svc)
@@ -1915,7 +1929,11 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
         raise FactoryError("agent_unknown", f"没有叫「{agent}」的 Agent",
                            "能用来对话的有：" + ("、".join(chatty) or "（一个都没配）"))
     res = svc._agent(shim, cwd, f"chat-{int(time.time() * 1000)}", agent=agent,
-                     timeout=timeout, on_line=on_line, extra_env=conn_env or None)
+                     timeout=timeout, on_line=on_line, extra_env=conn_env or None,
+                     session_id=resume)
+    # 这轮 Agent 用的会话 id（首次对话就是它新建的那个）：记在进程里，
+    # 调用方（会话页）回头落到 chat.sqlite3，下一句才续得上。
+    session_state.note(str(res.get("session") or ""))
     if not res.get("ok"):
         raise FactoryError("agent_failed", str(res.get("error") or "Agent 调用失败")[:200],
                            "检查设置页里的 Agent 是否可用", 502)

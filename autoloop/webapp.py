@@ -787,8 +787,6 @@ def create_app(source) -> Flask:
                 # 打 @ 时每敲一下都会解析引用，纯查不改；记下来一天几百条，没信息量
                 or path.startswith(("/factory/api/chat-mentions",
                                     "/api/chat-mentions"))
-                # 频道里说的话是业务内容，不是「谁改了配置」：说一句记一条会把审计表变成聊天记录
-                or (re.match(r"^/factory/api/rooms/[^/]+/messages$", path) is not None)
                 # 审计页自己读数据不算「有人来过」：翻一次页就写一条，看的人越多表越脏
                 or path == "/api/admin/audit"):
             return resp

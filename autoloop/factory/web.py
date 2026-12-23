@@ -21,7 +21,7 @@ from autoloop.config import home_dir, load_json, save_config_value
 from autoloop.log import info as log_info
 from autoloop.security import role_allows
 
-from . import calendar_view, msg_en
+from . import calendar_view, msg_en, session_state
 from . import live
 from . import todos as todo_store
 from . import todo_sources as todo_src
@@ -785,7 +785,7 @@ def _quote_meta(raw, store=None, cid: str = "") -> dict | None:
     """「引用某条消息」：只留画得出来的三样——哪条、谁说的、说了什么。
 
     整段正文不复制进来（正文在库里已经有），只留一小截给人看。前端传的 id 可能是
-    别人会话里的编号，所以给了 store 就核对一下这条到底在不在同一段会话/频道里，
+    别人会话里的编号，所以给了 store 就核对一下这条到底在不在同一段会话里，
     不在就退回「只记文字不记 id」，别让页面点过去跳到别人的消息上。
     """
     if not isinstance(raw, dict):
@@ -1068,6 +1068,12 @@ def api_assistant_stream():
     q: queue.Queue = queue.Queue()
     app = current_app._get_current_object()
     svc = _svc()
+    # 这段会话上一句续到了 Agent 的哪个原生会话：同一个人、同一台 Agent 才继续用。
+    # 换了 Agent（甚至是换了个模型）旧会话就是别人说的上下文，宁可重开也别串。
+    sess = chats.session(cid)
+    if sess["id"] and agent and sess["agent"] and sess["agent"] != agent:
+        chats.set_session(cid, "", "")
+        sess = {"id": "", "agent": ""}
     # 页面每轮带一个轮次号；点了「终止」就等于把这个号对应的开关举起来
     turn = str(payload.get("turn") or "").strip()
     cancel = threading.Event()
@@ -1102,7 +1108,11 @@ def api_assistant_stream():
                                 ticket_id=str(payload.get("ticket") or ""),
                                 agent=agent, history=history, emit=emit, scope=cid,
                                 refresh=bool(payload.get("refresh")),
-                                images=[s["path"] for s in shots])
+                                images=[s["path"] for s in shots],
+                                session_id=sess["id"])
+                sid = session_state.captured() or sess["id"]
+                if sid and sid != sess["id"]:
+                    chats.set_session(cid, sid, agent or sess["agent"])
         except AgentCancelled as exc:
             # 人点了终止：这轮不算回答，历史里只留一句「已终止」
             msg = "已终止这一轮。" + ("" if exc.confirmed else "（Agent 进程可能还没退干净）")
