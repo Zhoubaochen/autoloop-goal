@@ -1532,10 +1532,17 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function paintMe(me){
     if (!me) return;
     S.me = me;
-    if (meNameEl) meNameEl.textContent = me.label || me.ip || (EN ? 'Me' : '我是…');
-    if (meBtn) meBtn.title = (me.note ? me.note + '\n' : '')
+    var tip = (me.note ? me.note + '\n' : '')
       + (EN ? 'You appear as “' + (me.label || '') + '” (IP ' + me.ip + ')'
             : '在别人眼里你是「' + (me.label || '') + '」，来自 ' + me.ip);
+    if (meNameEl) meNameEl.textContent = me.label || me.ip || (EN ? 'Me' : '我是…');
+    if (meBtn) meBtn.title = tip;
+    // 频道页那颗同名按钮跟这里共用一份数据，别让两处显示打架
+    var rmNameEl = document.getElementById('rmMeName');
+    var rmBtn = document.getElementById('rmMeBtn');
+    if (rmNameEl) rmNameEl.textContent = me.label || me.ip || (EN ? 'Me' : '我是…');
+    if (rmBtn) rmBtn.title = tip;
+    try { document.dispatchEvent(new CustomEvent('me-changed', {detail: me})); } catch (e) {}
   }
   function loadMe(){
     return fetch('/factory/api/me').then(function(r){ return r.json(); }).then(function(d){
@@ -1580,6 +1587,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     pop.onclick = function(e){ if (e.target === pop) close(); };
   }
   if (meBtn) meBtn.onclick = editMe;
+  // 频道页那颗同名按钮以前只是个死标签，点了没反应；两边共用同一个弹窗
+  var rmMeBtnInit = document.getElementById('rmMeBtn');
+  if (rmMeBtnInit) rmMeBtnInit.onclick = editMe;
   loadMe();
 
   // ---------- 增量同步：别人说的话 + 后台还在跑的那一轮 ----------
@@ -3394,6 +3404,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   };
 
   var S = {rooms: [], cur: '', last: 0, byId: {}, queue: [], open: false, timer: 0, me: ''};
+
+  // 改了显示名之后，聊天那边画完会广播一次；这里跟着换，别让「我自己」的判断用旧名字
+  document.addEventListener('me-changed', function(e){
+    var me = e && e.detail;
+    if (!me) return;
+    S.me = me.label || '';
+    if (meNameEl) meNameEl.textContent = S.me || T.me;
+  });
 
   function esc(s){
     return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
