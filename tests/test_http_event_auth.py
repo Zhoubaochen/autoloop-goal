@@ -141,9 +141,15 @@ class EventEndpointTest(unittest.TestCase):
                 self.access_token_hash = hash_token(main)
                 self.cli_key = ""
 
-        return create_app(Src(kernel, cfg)).test_client()
+        c = create_app(Src(kernel, cfg)).test_client()
+        # 这些用例讲的是「外部系统从外面打进来」：来源必须不是本机回环，
+        # 否则本机免口令（0.22.83）会把它当管理员放过去。
+        c.environ_base["REMOTE_ADDR"] = PEER
+        return c
 
     MAIN = GuardSourceKeyTest.MAIN
+    # 外部系统打进来的来源地址（不能是回环：本机回环现在免口令）
+    PEER = "203.0.113.7"
     SRC = GuardSourceKeyTest.SRC
 
     def _post(self, client, key):
@@ -195,12 +201,12 @@ class EventEndpointTest(unittest.TestCase):
         self.assertEqual(d["origin"], "http")
         self.assertEqual(d["etype"], "ui.test")
         self.assertEqual(d["object"], "o")
-        self.assertEqual(d["via_ip"], "127.0.0.1")
+        self.assertEqual(d["via_ip"], PEER)
         self.assertEqual(d["via_by"], "ci", "台账要记到具体持有人，不是笼统的「临时令牌」")
         # 导出 MD 也带上这一行，离线看记录时同样能追责
         md = c.get(f"/api/jobs/{jid}/export.md", headers=h).get_data(as_text=True)
         self.assertIn("投递来源", md)
-        self.assertIn("127.0.0.1", md)
+        self.assertIn(PEER, md)
         self.assertIn("ci", md)
 
     def test_object_outside_rule_scope_returns_202_not_job(self):

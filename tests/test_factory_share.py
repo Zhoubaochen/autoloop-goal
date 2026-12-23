@@ -199,6 +199,9 @@ class ShareWebTest(unittest.TestCase):
         self.app.config["TESTING"] = True
         self.app.config["FACTORY_HOME"] = str(self.tmp / "factory")
         self.client = self.app.test_client()
+        # 这组用例讲的是「别人从内网进来」的边界。test_client 默认来源是 127.0.0.1，
+        # 而本机回环现在免口令（0.22.83），不显式标成内网 IP 就测不到口令那一路。
+        self.client.environ_base["REMOTE_ADDR"] = "192.168.1.20"
         self.auth = {"Authorization": "Bearer secret"}
 
     def tearDown(self):

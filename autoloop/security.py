@@ -277,6 +277,25 @@ class Guard:
             return True
         return bool(self.require_auth) and self.has_token()
 
+    # ---- 0) 本机就是本机：回环来的请求不问口令 ----
+    def is_local_client(self, remote: str, headers) -> bool:
+        """这次请求是不是「就在这台机器的浏览器上打开的」。
+
+        判定看两件事：来源地址是回环（127.0.0.1 / ::1），且 Host 也是回环或
+        localhost。后者是必要的：挡 DNS rebinding，别让一个解析到 127.0.0.1 的
+        外站域名混成本机。
+
+        为什么按请求判而不是按监听地址判：`hub.host` 常常是 0.0.0.0（好让同事从
+        内网访问），那时整站都得要口令。但坐在本机前面的人不该被自己家的口令拦
+        一次，所以本机这一步单独放行，内网其他人照旧要口令。
+        """
+        ip = (remote or "").strip()
+        if ip.lower().startswith("::ffff:"):
+            ip = ip[7:]
+        if not is_loopback(ip):
+            return False
+        return is_loopback(_host_name(headers.get("Host", "")))
+
     # ---- 1) Host：挡 DNS rebinding ----
     def host_ok(self, host_header: str) -> bool:
         """IP 字面量和 localhost 一律放行（它们骗不到浏览器）；域名必须是显式配置的
@@ -365,18 +384,25 @@ class Guard:
                 return ""
         return role
 
-    def role_from_request(self, headers, query=None) -> str:
+    def role_from_request(self, headers, query=None, remote: str = "") -> str:
         """一次请求是谁：优先会话票（Cookie 里只有 sid），其次口令。
 
         口令那路是给 CLI / 脚本用的（`Authorization: Bearer`、`?token=`），
         浏览器走会话票，这样 Cookie 里不再躺着一个能直接 curl 的口令。
+
+        本机回环来的请求直接算管理员：自己家的机器不该跟自己要口令。
+        **但带了凭据就按凭据算**——在本机打开一张访客令牌，还是访客，
+        不能因为「这台机器的 IP 是本机」就把访客升成管理员。
         """
         if not self.auth_required:
             return "admin"
         role = self.session_role(self.sid_from(headers))
         if role:
             return role
-        return self.role_of(self.token_from(headers, query)) or "none"
+        role = self.role_of(self.token_from(headers, query))
+        if role:
+            return role
+        return "admin" if self.is_local_client(remote, headers) else "none"
 
     def token_from(self, headers, query=None) -> str:
         auth = headers.get("Authorization", "") or ""
@@ -422,15 +448,15 @@ class Guard:
             return True
         return self.matches(self.token_from(headers, query))
 
-    def identity(self, headers, query=None) -> str:
+    def identity(self, headers, query=None, remote: str = "") -> str:
         """这个请求是谁：admin（主口令 / 本机免登录）/ guest（临时令牌）/ none。
 
         admin 能改参数、发令牌、建/停任务；guest 只能看和回答拍板。
         """
-        return self.role_from_request(headers, query)
+        return self.role_from_request(headers, query, remote)
 
     # ---- 总判定 ----
-    def check(self, method: str, path: str, headers, query=None):
+    def check(self, method: str, path: str, headers, query=None, remote: str = ""):
         """放行返回 None；否则返回 (状态码, 给人看的原因)。"""
         if not self.host_ok(headers.get("Host", "")):
             return 403, "Host 不在白名单：可能是 DNS rebinding，或反代没配 hub.publicUrl"
@@ -439,6 +465,9 @@ class Guard:
         if (method.upper() in WHICH_METHODS or base == "/v1/answer") \
                 and not self.origin_ok(headers):
             return 403, "跨站请求被挡：写操作必须来自本页"
+        # 本机回环：不问口令。同源那条仍然要先过，否则别人站上的脚本能借本机身份动手
+        if self.is_local_client(remote, headers):
+            return None
         if base in OPEN_PATHS:
             return None
         # 内网分享页：给同事看的只读页，靠不可猜的 slug 当钥匙。

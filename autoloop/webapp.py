@@ -924,7 +924,7 @@ def create_app(source) -> Flask:
             return _login_response(_login_page("/", "这个邀请链接已失效或已经用过"), 401)
         # 2) 判定本请求（Host / 同源 / 凭据）
         verdict = guard.check(request.method, request.path, request.headers,
-                              request.args)
+                              request.args, remote=request.remote_addr or "")
         if verdict is not None:
             code, why = verdict
             if code == 401:
@@ -968,7 +968,7 @@ def create_app(source) -> Flask:
                         target += "?" + urlencode(rest)
                     return _set_sid(redirect(target, code=302), sid)
         # 认出来的人分两种：主口令 = 管理员；临时令牌 = 只能看和回答问题
-        who = guard.identity(request.headers, request.args)
+        who = guard.identity(request.headers, request.args, request.remote_addr or "")
         if who != "admin" and request.path == "/v1/events" and guard.source_key \
                 and guard.token_from(request.headers) == guard.source_key:
             who = "admin"      # 仅限事件入口：sourceKey 只换「能投事件」，不换其它权限
@@ -4128,7 +4128,7 @@ def create_app(source) -> Flask:
         key = auth[7:].strip() if auth.startswith("Bearer ") else ""
         # 凭据三选一：sourceKey（老配法）、主口令/页面会话、访问令牌页签发的临时令牌。
         # 临时令牌是推荐做法：单独吊销、能设到期、持有人在访客台账里有名有姓。
-        role = guard.role_from_request(request.headers, request.args)
+        role = guard.role_from_request(request.headers, request.args, request.remote_addr or "")
         if source.source_key and key != source.source_key and role != "admin" \
                 and not (role == "guest" and key):
             return jsonify({"error": "bad key"}), 401

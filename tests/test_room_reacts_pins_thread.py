@@ -114,7 +114,7 @@ def test_pins_carry_the_text(tmp_path):
     assert store.unpin(rid, m["id"]) is False
 
 
-def test_pin_api_and_delete_channel_cleans_up(tmp_path):
+def test_pin_api_and_delete_channel_cleans_up(tmp_path, home):
     app = _app(tmp_path)
     with app.test_client() as c:
         rid = c.post("/factory/api/rooms", json={"name": "产品需求"}).get_json()["room"]["id"]
