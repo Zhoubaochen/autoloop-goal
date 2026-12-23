@@ -1344,8 +1344,22 @@ def search_hint(cid: str, kind: str, q: str = "", error=None) -> str:
     except ConnectorError:
         return "这个连接器已经不存在了，刷新页面看下"
     secret = cfg.pop("_secret", {}) or {}
+    # 配置缺东西比「搜不到」更根本，先说这个
+    try:
+        plugin, ctx = _ctx_for(cfg, secret)
+    except ConnectorError as exc:
+        return str(exc.message or exc)
+    fn = getattr(plugin.module, "explain", None)
     if error is not None:
-        # 菜单里给人看的是「大概是哪类问题 + 该怎么办」，不把整段异常栈倒进去
+        # 插件自己最清楚这个错在自己这儿是什么意思（本地路径不存在 ≠ 远端 404），先问它
+        if callable(fn):
+            try:
+                said = fn(ctx, kind, q, error)
+                if said:
+                    return str(said)
+            except Exception:  # noqa: BLE001 - 解释失败不该把菜单弄挂
+                pass
+        # 兜底：菜单里给人看的是「大概是哪类问题 + 该怎么办」，不把整段异常栈倒进去
         code = str(getattr(error, "code", "") or "")
         short = _ERR_HEAD.get(code, "取不到数据")
         hint = str(getattr(error, "hint", "") or "")
@@ -1353,21 +1367,16 @@ def search_hint(cid: str, kind: str, q: str = "", error=None) -> str:
             return f"{short}：{hint}"
         msg = str(getattr(error, "message", "") or error)
         return f"{short}：{msg[:100]}{'…' if len(msg) > 100 else ''}"
-    # 配置缺东西比「搜不到」更根本，先说这个
-    try:
-        plugin, ctx = _ctx_for(cfg, secret)
-    except ConnectorError as exc:
-        return str(exc.message or exc)
     base = str(cfg.get("baseUrl") or "").strip()
     # 保存时会把 TYPE 里的示例地址填进来，还是那个示例就等于没填
     if not base or base == str(plugin.meta.get("baseUrl") or ""):
         return "连接器还没填地址，去「系统参数 → 连接器」补上再试"
-    if not secret.get("token"):
+    # 本地 Excel 这类「不用登录」的连接器没有口令这回事，别拿口令去解释空结果
+    if not secret.get("token") and str(plugin.meta.get("auth") or "") != "none":
         return "连接器还没填口令/密码，取不到数据"
-    fn = getattr(plugin.module, "explain", None)
     if callable(fn):
         try:
-            said = fn(ctx, kind, q, error)
+            said = fn(ctx, kind, q, None)
             if said:
                 return str(said)
         except Exception:  # noqa: BLE001 - 解释失败不该把菜单弄挂

@@ -424,6 +424,10 @@
   font:inherit;font-size:12.5px;padding:6px 8px;background:var(--surface);color:var(--ink);outline:none}
 .src-form input:focus,.src-form select:focus{border-color:var(--blue,#3370FF)}
 .src-form .f2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+/* 对象那一行：优先给下拉（Excel 目录里到底有哪些表，人记不住） */
+.src-form .f-obj{align-items:flex-start}
+.obj-row{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.obj-row [hidden]{display:none}
 .src-form .ft{display:flex;gap:8px;align-items:center;justify-content:flex-end}
 .src-form .ft .left{margin-right:auto;font-size:11.5px;color:var(--faint);line-height:1.6}
 .src-hint{font-size:11.5px;color:var(--faint);line-height:1.75}
@@ -3148,32 +3152,36 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   if (!mask || !body || !btn) return;
 
   var T = EN ? {
-    loading: 'Loading…', none: 'No source yet. Point at a WPS sheet or a Confluence page table.',
+    loading: 'Loading…', none: 'No source yet. Point at a WPS sheet, an Excel folder, or a Confluence page table.',
     add: 'New source', syncAll: 'Sync all', sync: 'Sync', edit: 'Edit', del: 'Delete',
     label: 'Name', conn: 'Connector', kind: 'Object', obj: 'Sheet / page',
     objPh: 'WPS: sheet name   Confluence: page id or title',
+    objPick: '(pick one)', objManual: 'Type it myself…', objEmpty: 'This connector lists no objects — type the name below.',
     test: 'Preview', mapTitle: 'Title col', mapDate: 'Date col', mapTime: 'Time col',
     mapNote: 'Note col', mapDone: 'Done col', doneVals: 'Done values',
     save: 'Save', cancel: 'Cancel', opt: '(none)',
-    needPreview: 'Hit Preview first to load the columns.',
+    needPreview: 'Pick a sheet first — its columns show up here once read.',
     saved: 'Saved', synced: 'Synced', never: 'never synced',
     confirmDel: 'Delete this source and the to-dos it synced?',
-    pick: 'Choose a connector that supports reading tables (WPS / Confluence).'
+    pick: 'Choose a connector that supports reading tables (WPS / Excel / Confluence).'
   } : {
-    loading: '读配置中…', none: '还没有待办源。可以指向一张 WPS 数据表，或一个 Confluence 页面里的表格。',
+    loading: '读配置中…', none: '还没有待办源。可以指向一张 WPS 数据表、一个 Excel 目录里的工作表，或一个 Confluence 页面里的表格。',
     add: '新建源', syncAll: '全部同步', sync: '同步', edit: '改', del: '删',
-    label: '名称', conn: '连接器', kind: '对象', obj: '表 / 页面',
+    label: '名称', conn: '连接器', kind: '种类', obj: '对象',
     objPh: 'WPS 填数据表名；Confluence 填页面 ID 或标题',
+    objPhSheet: '文件名::工作表名，例如 周报.xlsx::Sheet1',
+    objPick: '（还没选）', objManual: '手填…', objEmpty: '这个连接器没列出对象，手填一个名字。',
     test: '试读', mapTitle: '标题列', mapDate: '日期列', mapTime: '时间列',
     mapNote: '备注列', mapDone: '完成列', doneVals: '完成值',
     save: '保存', cancel: '取消', opt: '（不映射）',
-    needPreview: '点一下「试读」，拿到列名再选。',
+    needPreview: '先选一张表，读完列名就能在这儿挑。',
     saved: '已保存', synced: '同步完成', never: '还没同步过',
     confirmDel: '删掉这个源，连同它同步进来的待办？',
-    pick: '先选一个能读表的连接器（WPS / Confluence）。'
+    pick: '先选一个能读表的连接器（WPS / Excel / Confluence）。'
   };
 
-  var S = {sources: [], connectors: [], editing: null, columns: [], msg: '', busy: false};
+  var S = {sources: [], connectors: [], editing: null, columns: [], msg: '',
+           objects: [], objHint: '', objManual: false, objLoading: false};
 
   function esc(v){
     return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){
@@ -3207,11 +3215,126 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     });
   }
 
+  function connById(id){
+    for (var i = 0; i < S.connectors.length; i++) if (S.connectors[i].id === id) return S.connectors[i];
+    return null;
+  }
   function connectorName(id){
-    var hit = null;
-    for (var i = 0; i < S.connectors.length; i++) if (S.connectors[i].id === id) hit = S.connectors[i];
+    var hit = connById(id);
     return hit ? (hit.name || hit.id) + '（' + (hit.typeLabel || hit.type) + '）' : id;
   }
+  /* 种类不能写死成「数据表 / 页面」：Excel 目录的对象是「工作表」，
+     连接器认哪些种类由插件自己声明，这里照着它给。 */
+  function kindsOf(cid){
+    var c = connById(cid);
+    var ks = (c && c.kinds) || [];
+    if (ks.length) return ks;
+    return [{id: 't', label: EN ? 'Sheet' : '数据表'}, {id: 'p', label: EN ? 'Page' : '页面'}];
+  }
+  function kindLabel(k){
+    var hit = null;
+    for (var i = 0; i < S.connectors.length; i++){
+      var ks = S.connectors[i].kinds || [];
+      for (var j = 0; j < ks.length; j++) if (ks[j].id === k && !hit) hit = ks[j];
+    }
+    if (hit) return hit.label;
+    return k === 'p' ? (EN ? 'Page' : '页面')
+         : k === 't' ? (EN ? 'Sheet' : '数据表')
+         : (EN ? 'Sheet' : '工作表');
+  }
+
+  /* 对象下拉：跟 @ 菜单同一个接口列对象（Excel 目录就是文件×工作表） */
+  function loadObjects(cid, kind, cur){
+    S.objects = []; S.objHint = '';
+    if (!cid || !kind) { S.objLoading = false; return Promise.resolve(); }
+    S.objLoading = true;
+    return fetch('/factory/api/chat-mentions?connector=' + encodeURIComponent(cid) +
+                 '&kind=' + encodeURIComponent(kind))
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        S.objects = ((d && d.objects) || []).map(function(o){
+          return {key: String(o.key || ''), label: String(o.label || o.key || '')};
+        }).filter(function(o){ return o.key; });
+        S.objHint = String((d && (d.hint || d.message)) || '');
+        S.objLoading = false;
+        if (cur && S.objects.every(function(o){ return o.key !== cur; }))
+          S.objects.unshift({key: cur, label: cur});
+      })
+      .catch(function(e){
+        S.objLoading = false;
+        S.objects = cur ? [{key: cur, label: cur}] : [];
+        S.objHint = e.message || '';
+      });
+  }
+
+  function objPh(){
+    var k = (S.editing && S.editing.kind) || '';
+    var c = connById((S.editing || {}).connector);
+    if (k === 's' || (c && c.type === 'xlsx')) return T.objPhSheet;
+    return T.objPh;
+  }
+
+  function objPickerHtml(cur){
+    cur = String(cur || '');
+    var manual = S.objManual || !S.objects.length;
+    var html = '';
+    if (S.objects.length){
+      var opts = '<option value="">' + esc(T.objPick) + '</option>';
+      S.objects.forEach(function(o){
+        opts += '<option value="' + esc(o.key) + '"' + (o.key === cur ? ' selected' : '') + '>' +
+                esc(o.label) + '</option>';
+      });
+      opts += '<option value="__manual__"' + (manual ? ' selected' : '') + '>' + esc(T.objManual) + '</option>';
+      html += '<select id="srcObjPick"' + (manual ? ' hidden' : '') + '>' + opts + '</select>';
+    }
+    html += '<input id="srcObj" value="' + esc(cur) + '" placeholder="' + esc(objPh()) + '"' +
+            (manual ? '' : ' hidden') + '>';
+    // 一个都没列出来时，优先说「为什么空」（目录不存在 / 里面没表），比干巴巴一句「先选一张表」有用
+    if (!S.objLoading && S.objHint) html += '<div class="src-hint">' + esc(S.objHint) + '</div>';
+    else if (!S.objects.length && !S.objLoading) html += '<div class="src-hint">' + esc(T.objEmpty) + '</div>';
+    return html;
+  }
+
+  function previewMsg(d){
+    var msg = (EN ? 'Columns: ' : '读到列：') + (S.columns.join(' / ') || '—') +
+            (EN ? ' · rows ' : ' · 行数 ') + (d.rows || 0) +
+            (EN ? ' · mapped ' : ' · 能对上 ') + (d.mapped || 0) +
+            (d.skipped ? (EN ? ' · skipped ' : ' · 跳过 ') + d.skipped : '');
+    // 列已经读到了、但没选日期列时，「能对上 0」看着像失败，其实只是还没映射
+    if (!d.mapped && S.columns.length)
+      msg += EN ? ' · pick a date column to count them' : ' · 选好日期列才会算出能对上几条';
+    var tb = d.tables || [];
+    if (tb.length > 1){
+      msg += (EN ? ' · page has ' : ' · 这一页有 ') + tb.length + (EN ? ' tables: ' : ' 张表：') +
+        tb.map(function(t){
+          return t.index + ') ' + (t.head || []).slice(0, 3).join('/') +
+                 (EN ? ' (' + t.rows + ' rows)' : '（' + t.rows + ' 行）');
+        }).join('  ') +
+        (EN ? '. Put #N after the page id to pick one.' : '。选哪张：在页面后面加 #序号');
+    }
+    return msg;
+  }
+
+  /* 读完列名就能选「标题列 / 日期列」了——不用先点一次试读 */
+  function runPreview(cfg, quiet){
+    if (!cfg.connector || !cfg.object){
+      S.msg = '!' + (EN ? 'Pick a table first.' : '先选一张表。');
+      render();
+      return;
+    }
+    if (!quiet){ S.msg = ''; render(); }
+    api('POST', '/factory/api/todo-sources/preview', cfg).then(function(d){
+      S.columns = d.columns || [];
+      S.msg = previewMsg(d);
+      if (!S.editing.mapping) S.editing.mapping = {};
+      render();
+    }).catch(function(e){
+      S.columns = [];
+      S.msg = '!' + errors(e);
+      render();
+    });
+  }
+
 
   function itemHtml(src){
     var last = src.lastSync || {};
@@ -3258,7 +3381,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }).join('');
     if (c.connector && conns.every(function(x){ return x.id !== c.connector; }))
       connOpts += '<option value="' + esc(c.connector) + '" selected>' + esc(c.connector) + '（缺）</option>';
-    var kind = c.kind || 't';
+    // 连接器没选就先默认第一个能读表的：种类才跟着它走
+    var cid = c.connector || (conns[0] && conns[0].id) || '';
+    var kinds = kindsOf(cid);
+    var kind = c.kind && kinds.some(function(k){ return k.id === c.kind; }) ? c.kind : (kinds[0] || {}).id;
     return '<div class="src-form">' +
       '<div class="f"><span class="fl">' + esc(T.label) + '</span>' +
         '<input id="srcLabel" value="' + esc(c.label || '') + '" placeholder="' + esc(EN ? 'Weekly to-dos' : '周会待办') + '"></div>' +
@@ -3266,11 +3392,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         '<select id="srcConn">' + (connOpts || ('<option value="">' + esc(T.pick) + '</option>')) + '</select></div>' +
       '<div class="f"><span class="fl">' + esc(T.kind) + '</span>' +
         '<select id="srcKind">' +
-          '<option value="t"' + (kind === 't' ? ' selected' : '') + '>' + (EN ? 'Sheet' : '数据表') + '</option>' +
-          '<option value="p"' + (kind === 'p' ? ' selected' : '') + '>' + (EN ? 'Page' : '页面') + '</option>' +
+          kinds.map(function(k){
+            return '<option value="' + esc(k.id) + '"' + (k.id === kind ? ' selected' : '') + '>' +
+                   esc(k.label) + '</option>';
+          }).join('') +
         '</select></div>' +
-      '<div class="f"><span class="fl">' + esc(T.obj) + '</span>' +
-        '<input id="srcObj" value="' + esc(c.object || '') + '" placeholder="' + esc(T.objPh) + '"></div>' +
+      '<div class="f f-obj"><span class="fl">' + esc(T.obj) + '</span>' +
+        '<div class="obj-row">' + objPickerHtml(c.object) + '</div></div>' +
       '<div class="f2">' +
         selectHtml('mapTitle', T.mapTitle, S.columns, m.title) +
         selectHtml('mapDate', T.mapDate, S.columns, m.date) +
@@ -3331,37 +3459,31 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       return;
     }
     if (act === 'add'){
-      S.editing = {mapping: {}, doneValues: [], kind: 't'};
-      S.columns = []; S.msg = ''; render(); return;
+      var first = S.connectors.filter(function(x){ return x.canRows; })[0];
+      var ks = kindsOf(first && first.id);
+      S.editing = {mapping: {}, doneValues: [], connector: (first && first.id) || '',
+                   kind: (ks[0] || {}).id || 't', object: ''};
+      S.columns = []; S.msg = ''; S.objects = []; S.objHint = ''; S.objManual = false;
+      render();
+      loadObjects(S.editing.connector, S.editing.kind, '').then(render);
+      return;
     }
     if (act === 'cancel'){ S.editing = null; S.columns = []; S.msg = ''; render(); return; }
     if (act === 'edit'){
       S.editing = S.sources.filter(function(x){ return x.id === id; })[0] || null;
-      S.columns = []; S.msg = ''; render(); return;
+      S.columns = []; S.msg = ''; S.objects = []; S.objHint = ''; S.objManual = false;
+      render();
+      // 打开就能看见列名，不用先按一次试读
+      if (S.editing){
+        loadObjects(S.editing.connector, S.editing.kind, S.editing.object).then(function(){
+          render();
+          runPreview(readForm(), true);
+        });
+      }
+      return;
     }
     if (act === 'test'){
-      var cfg = readForm();
-      S.editing = Object.assign({}, S.editing, cfg);   // 试读会重绘表单，先把刚填的记下来
-      S.msg = ''; render();
-      api('POST', '/factory/api/todo-sources/preview', cfg).then(function(d){
-        S.columns = d.columns || [];
-        var msg = (EN ? 'Columns: ' : '读到列：') + S.columns.join(' / ') +
-                (EN ? ' · rows ' : ' · 行数 ') + (d.rows || 0) +
-                (EN ? ' · mapped ' : ' · 能对上 ') + (d.mapped || 0) +
-                (d.skipped ? (EN ? ' · skipped ' : ' · 跳过 ') + d.skipped : '');
-        var tb = d.tables || [];
-        if (tb.length > 1){
-          msg += (EN ? ' · page has ' : ' · 这一页有 ') + tb.length + (EN ? ' tables: ' : ' 张表：') +
-            tb.map(function(t){
-              return t.index + ') ' + (t.head || []).slice(0, 3).join('/') +
-                     (EN ? ' (' + t.rows + ' rows)' : '（' + t.rows + ' 行）');
-            }).join('  ') +
-            (EN ? '. Put #N after the page id to pick one.' : '。选哪张：在页面后面加 #序号');
-        }
-        S.msg = msg;
-        if (!S.editing.mapping.title && S.columns.length) S.editing.mapping = S.editing.mapping || {};
-        render();
-      }).catch(function(e){ S.msg = '!' + errors(e); render(); });
+      runPreview(readForm(), false);
       return;
     }
     if (act === 'save'){
@@ -3404,6 +3526,47 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         if (window.__calReload) window.__calReload();
         load();
       }).catch(function(e){ alert(errors(e)); });
+    }
+  });
+
+  // 换连接器 / 换种类 → 重新列对象；选完对象 → 直接读数，列名马上就位
+  mask.addEventListener('change', function(e){
+    var id = e.target && e.target.id;
+    if (!id || !S.editing) return;
+    function keep(cfg){ S.editing = Object.assign({}, S.editing, cfg); return cfg; }
+    if (id === 'srcConn' || id === 'srcKind'){
+      var cfg = keep(readForm());
+      if (id === 'srcConn'){
+        var ks = kindsOf(cfg.connector);
+        S.editing.kind = (ks[0] || {}).id || 't';
+      }
+      S.editing.object = '';
+      S.columns = []; S.msg = ''; S.objects = []; S.objHint = ''; S.objManual = false;
+      render();
+      loadObjects(S.editing.connector, S.editing.kind, '').then(render);
+      return;
+    }
+    if (id === 'srcObjPick'){
+      var v = String(e.target.value || '');
+      var cfg2 = keep(readForm());
+      if (v === '__manual__'){
+        S.objManual = true;
+        S.editing.object = '';
+        S.columns = []; S.msg = '';
+        render();
+        var box = document.getElementById('srcObj');
+        if (box) box.focus();
+        return;
+      }
+      S.objManual = false;
+      S.editing.object = v;
+      render();
+      if (v) runPreview(readForm(), true);
+      return;
+    }
+    if (id === 'srcObj'){
+      var cfg3 = keep(readForm());
+      if (cfg3.object) runPreview(cfg3, true);
     }
   });
 

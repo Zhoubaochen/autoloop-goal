@@ -27,6 +27,7 @@ from . import todos as todo_store
 from . import todo_sources as todo_src
 from .chats import ChatStore
 from .service import FactoryError, FactoryService, _TL
+from ..connectors import ConnectorError
 from ..identity import IdentityStore
 
 bp = Blueprint("factory", __name__, url_prefix="/factory")
@@ -155,6 +156,16 @@ def _error(exc: Exception):
 def _factory_error(exc: FactoryError):
     """FactoryError 就是「说得清为什么不行」的错，别让它变成 500。"""
     return _error(exc)
+
+
+@bp.errorhandler(ConnectorError)
+def _connector_error(exc):
+    """连接器的错本来就带 code / hint（比如「现有的表：Sheet1」），别被兜底成一句 invalid。"""
+    body = exc.as_dict()
+    if _en():
+        body["message"] = msg_en.to_en(body.get("message") or "")
+        body["hint"] = msg_en.to_en(body.get("hint") or "")
+    return jsonify(body), int(exc.status or 400)
 
 
 @bp.before_request
@@ -1443,6 +1454,9 @@ def _connector_options() -> list[dict]:
             out.append({"id": c.get("id"), "name": c.get("name"),
                         "type": c.get("type"), "typeLabel": c.get("typeLabel"),
                         "canRows": bool(plugin and plugin.ok and plugin.fn("rows")),
+                        # 这个连接器认哪些对象种类（Excel 目录是「工作表」，WPS 是「数据表」…）：
+                        # 页面的「种类」下拉照这个来，别再写死 t/p
+                        "kinds": conn.kinds_of(c),
                         "hasSecret": bool(c.get("hasSecret"))})
         return out
     except Exception:  # noqa: BLE001 - 连接器目录坏了不该把日历面板也拖死

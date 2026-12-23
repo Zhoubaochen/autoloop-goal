@@ -487,6 +487,25 @@ def search_any(ctx, kind, q, limit=20):
     return _sheet_items(ctx, _dec(kind).strip().lower(), str(q or "").strip().lower(), limit)
 
 
+def explain(ctx, kind, q, error=None):
+    """下拉是空的，人说一句「为什么空」，别让他以为是自己不会用。"""
+    if error is not None:
+        return str(getattr(error, "message", "") or error)
+    try:
+        base = _target(ctx)
+    except Exception as exc:  # noqa: BLE001
+        return str(exc) or "目录没配对"
+    if not base.exists():
+        return f"这个路径不存在：{base}；在「系统参数 → 连接器」里改成实际存在的文件夹"
+    files = _files(ctx)
+    if not files:
+        return (f"这个文件夹里没有能读的表（只看 .xlsx / .xlsm / .csv，"
+                f"子目录最多三层）：{base}")
+    names = "、".join(p.name for p in files[:5])
+    return (f"有 {len(files)} 个文件（{names}{'…' if len(files) > 5 else ''}），"
+            f"但没匹配上「{q}」；清空关键字就全列出来，或直接手填 文件名::工作表名")
+
+
 def resolve(ctx, kind, key):
     fname, sheet_name = _split(key, kind)
     path = _locate(ctx, fname)
@@ -555,7 +574,9 @@ def rows(ctx, kind, key, limit=500):
     path = _locate(ctx, fname)
     sheet = _pick_sheet(path, sheet_name)
     if not sheet:
-        raise ctx.error("connector_not_found", f"{path.name} 里没有 {sheet_name}", "", 404)
+        names = "、".join(_sheet_names(path)[:8]) or "（这个文件里没有工作表）"
+        raise ctx.error("connector_not_found", f"{path.name} 里没有「{sheet_name or '工作表'}」",
+                        f"有的表：{names}", 404)
     grid = _grid(path, sheet, want + 1)
     if not grid:
         return {"columns": [], "rows": [], "source": f"{path.name} / {sheet}"}
