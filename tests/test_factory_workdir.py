@@ -1,4 +1,4 @@
-"""会话 / 频道可以选工厂项目，选了就用那个项目的目录当 Agent 的工作目录。
+"""会话可以选工厂项目，选了就用那个项目的目录当 Agent 的工作目录。
 
 用户的拍板：「让用户选，没选用默认 workspace」。所以这里锁三件事——
 没绑就落回 workspace；绑了就真的进那个目录；目录不在了要直说，不能偷偷在别处干活。
@@ -12,7 +12,6 @@ import pytest
 
 from autoloop.factory import assistant as A
 from autoloop.factory.chats import ChatStore
-from autoloop.factory.rooms import RoomStore
 from autoloop.factory.service import FactoryError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,37 +43,6 @@ def test_chat_project_can_be_cleared(tmp_path):
 
 def test_set_project_on_unknown_chat_is_false(tmp_path):
     assert _chats(tmp_path).set_project("nope", "p1") is False
-
-
-# ---------- 频道侧存储 ----------
-def _rooms(tmp_path) -> RoomStore:
-    return RoomStore(tmp_path / "rooms.sqlite3")
-
-
-def test_room_keeps_project_and_only_changes_it_when_asked(tmp_path):
-    st = _rooms(tmp_path)
-    rid = st.create("产品需求", project="p1")["id"]
-    assert st.get(rid)["project"] == "p1"
-    st.update(rid, "产品需求2")            # 没提 project：不动
-    assert st.get(rid)["project"] == "p1"
-    st.update(rid, project="")             # 明确传空：解绑
-    assert st.get(rid)["project"] == ""
-
-
-def test_old_room_table_gets_the_column(tmp_path):
-    """老库没有 project 列，升级后必须能补上，否则一开页面就报 no such column。"""
-    import sqlite3
-    db = tmp_path / "rooms.sqlite3"
-    conn = sqlite3.connect(db)
-    conn.execute("CREATE TABLE rooms (id TEXT PRIMARY KEY, name TEXT, topic TEXT,"
-                 " only_at INTEGER, created TEXT, by TEXT)")
-    conn.execute("INSERT INTO rooms VALUES ('r1','老频道','',1,'2026-01-01','小周')")
-    conn.commit()
-    conn.close()
-    st = _rooms(tmp_path)
-    assert st.get("r1")["project"] == ""
-    st.update("r1", project="p1")
-    assert st.get("r1")["project"] == "p1"
 
 
 # ---------- 真干活落在哪 ----------
@@ -116,7 +84,7 @@ def test_broken_binding_says_so_instead_of_working_elsewhere(tmp_path, monkeypat
 # ---------- 接口与页面 ----------
 def test_web_wires_project_through():
     src = (SRC / "factory" / "web.py").read_text(encoding="utf-8")
-    assert 'project=str(payload.get("project") or "")' in src, "新建会话/频道要能带项目"
+    assert 'project=str(payload.get("project") or "")' in src, "新建会话要能带项目"
     assert 'if "project" in payload:' in src, "改会话绑定不能要求必须带标题"
     assert "payload.get(\"project\", None) is not None" in src, "流式接口：页面选了就以页面为准"
     assert "chats.set_project(cid, proj)" in src
@@ -137,7 +105,7 @@ def test_agent_argv_follows_the_cwd_flag_of_each_cli():
 
 def test_chat_page_has_the_folder_picker():
     html = (TPL / "chat.html").read_text(encoding="utf-8")
-    assert 'id="workDir"' in html and 'id="rmWorkDir"' in html, "会话和频道各要一个下拉"
+    assert 'id="workDir"' in html, "会话要有个下拉"
     assert "function mountWorkDir(" in html
     assert "/factory/api/projects" in html
     assert "project: S.project || ''" in html, "发消息要把选中的项目带上"

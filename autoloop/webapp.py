@@ -967,11 +967,6 @@ def create_app(source) -> Flask:
                         from urllib.parse import urlencode
                         target += "?" + urlencode(rest)
                     return _set_sid(redirect(target, code=302), sid)
-        # 跨服务的频道接口：来的是另一台机器的服务，没有会话也没有角色，
-        # 凭据是请求里的频道邀请码（端点自己校验）。Host/同源那两道已经在上面过了。
-        if request.path.startswith("/factory/api/fed/"):
-            request.environ["al_role"] = "fed"
-            return None
         # 认出来的人分两种：主口令 = 管理员；临时令牌 = 只能看和回答问题
         who = guard.identity(request.headers, request.args, request.remote_addr or "")
         if who != "admin" and request.path == "/v1/events" and guard.source_key \
