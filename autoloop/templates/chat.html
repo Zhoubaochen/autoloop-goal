@@ -504,6 +504,15 @@
   color:#3b4a5a;background:#eef3f8;border:1px solid var(--line);border-radius:999px}
 .rm-bot-chip .x{cursor:pointer;color:var(--faint);font-size:12px;line-height:1}
 .rm-bot-chip .x:hover{color:#c0392b}
+.rm-bot-chip{cursor:pointer}
+.rm-bot-chip:hover{background:#e3ecf7}
+/* 频道输入框里打 @ 弹出的候选：只放能叫的人和它属于哪台机器 */
+.rm-at{left:0;right:auto;width:min(340px,100%)}
+.rm-at .it{cursor:pointer}
+.rm-at .it.on{background:#eef3f8;color:var(--ink)}
+.rm-at .it .k{color:var(--ink-2,#475569)}
+.rm-at .it .d{max-width:66%}
+.rm-at .hd{display:flex;justify-content:space-between;gap:8px}
 .rm-inv-panel{position:absolute;top:52px;right:18px;z-index:40;width:420px;max-width:calc(100% - 36px);
   padding:14px;background:var(--surface);border:1px solid var(--line-strong);border-radius:10px;
   box-shadow:0 12px 30px rgba(20,30,45,.14);display:grid;gap:8px}
@@ -843,11 +852,12 @@ textarea.rm-f{resize:vertical;line-height:1.6}
         <div class="ch-box">
           <div class="ch-quote-bar" id="rmThreadBar" hidden></div>
           <div class="ch-quote-bar" id="rmQuoteBar" hidden></div>
+          <div class="ch-ment rm-at" id="rmMent"></div>
           <textarea id="rmInput" rows="1"
             placeholder="{{ 'Say something…' if ui_lang == 'en' else '在频道里说话…' }}"></textarea>
           <div class="ch-tools">
             <div class="ch-tools-l">
-              <span class="rm-tip">{{ '@Agent = work · plain text = chat' if ui_lang == 'en' else '@Agent 才动手，其余只是聊天' }}</span>
+              <span class="rm-tip">{{ '@ to pick who works · plain text = chat' if ui_lang == 'en' else '@ 选人，@Agent 才动手，其余只是聊天' }}</span>
               <select class="ch-proj" id="rmWorkDir"
                 title="{{ 'Which project folder the agent works in this channel' if ui_lang == 'en' else '这个频道里 Agent 在哪个项目目录里干活' }}"></select>
               <span class="ch-path" id="rmWorkPath"></span>
@@ -3911,7 +3921,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     invCopied: EN ? 'Copied' : '复制好了',
     invRevoke: EN ? 'Revoke' : '撤销',
     invEmpty: EN ? 'No invite yet.' : '还没发过邀请。',
-    fedError: EN ? 'remote unreachable' : '对面连不上'
+    fedError: EN ? 'remote unreachable' : '对面连不上',
+    /* 输入框里打 @ 弹候选 */
+    atHd: EN ? 'Call someone' : '叫谁',
+    atHint: EN ? '↑↓ pick · Enter to insert · Esc to close' : '↑↓ 挑 · Enter 放进去 · Esc 收起',
+    atLocal: EN ? 'this machine' : '本机',
+    atLocalNote: EN ? 'the agent here does the work' : '这台机器上的 Agent 干活',
+    atRemoteNote: EN ? 'another machine' : '另一台机器上的 bot',
+    atPickTip: EN ? 'Pick this one' : '选它',
+    atPh: EN ? 'Type @ to pick who works' : '打 @ 挑人要谁干'
   };
 
   var S = {rooms: [], cur: '', last: 0, byId: {}, queue: [], open: false, timer: 0, me: '',
@@ -3981,6 +3999,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   /* ---------- 房间 ---------- */
   function open(rid){
     S.cur = rid; S.last = 0; S.byId = {}; S.open = false; S.bots = [];
+    atClose(); if (at) at.mute = -1;
     threadEl.innerHTML = '';
     if (invPanel) { invPanel.hidden = true; S.invOpen = false; }
     if (invLinkRow) invLinkRow.hidden = true;
@@ -4085,6 +4104,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       .then(function(d){ S.bots = d.bots || []; paintHead(S.curRoom); })
       .catch(function(err){ alert(err.message); });
   });
+  // 点胶囊就是把这个人放进输入框，省得手打 abc@bot
+  chipsEl.addEventListener('click', function(e){
+    if (e.target.closest('[data-bot-drop]')) return;
+    var c = e.target.closest('[data-bot-insert]');
+    if (!c) return;
+    atInsert(c.dataset.botInsert);
+  });
 
   if (joinBtn) joinBtn.addEventListener('click', function(){
     joinForm.hidden = !joinForm.hidden;
@@ -4164,7 +4190,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     (S.bots || []).forEach(function(b){
       var nm = String(b.name || '');
       if (!nm) return;
-      chips.push('<span class="rm-bot-chip">@' + esc(nm.replace(/^@/, '')) +
+      chips.push('<span class="rm-bot-chip" data-bot-insert="' + esc(nm) + '" title="' + esc(T.atPickTip) + '">@' + esc(nm.replace(/^@/, '')) +
         '<span class="x" data-bot-drop="' + esc(nm) + '" title="' + esc(T.invRevoke) + '">✕</span></span>');
     });
     chipsEl.innerHTML = chips.join('');
@@ -4476,11 +4502,116 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
   function stopPoll(){ if (S.timer) { clearInterval(S.timer); S.timer = 0; } }
 
+  /* ---------- 打 @ 就列出能叫的人：本机的 Agent + 这儿的远端 bot ---------- */
+  var mentEl = document.getElementById('rmMent');
+  var at = {open: false, items: [], cur: 0, start: -1, end: -1, mute: -1};
+
+  function atCands(){
+    var out = [{tok: 'Agent', note: T.atLocalNote, local: true}];
+    (S.bots || []).forEach(function(b){
+      var nm = String(b.name || '').replace(/^@/, '');
+      if (nm) out.push({tok: nm, note: T.atRemoteNote, local: false});
+    });
+    return out;
+  }
+
+  /* 光标前面那段里，最后一个 @ 到光标之间，就是正在找的名字。
+     「前面不是字母数字」才算喊人：中文直接连着打（「看一下@」）要弹，
+     而 someone@x.com 那种邮箱不弹。 */
+  function atCtx(){
+    if (!inputEl) return null;
+    var v = String(inputEl.value || '');
+    var pos = inputEl.selectionStart;
+    if (pos === null || pos === undefined || pos < 0) return null;
+    if (inputEl.selectionEnd !== pos) return null;
+    var m = /(?:^|[^A-Za-z0-9._%+\-])[@＠]([^\s]*)$/.exec(v.slice(0, pos));
+    if (!m) return null;
+    return {start: pos - m[1].length - 1, end: pos, q: m[1]};
+  }
+
+  function atClose(){
+    if (!at) return;
+    at.open = false; at.items = []; at.cur = 0;
+    if (!mentEl) return;
+    mentEl.classList.remove('on');
+    mentEl.innerHTML = '';
+  }
+
+  function atPaint(){
+    if (!mentEl) return;
+    if (!at.open || !at.items.length) { atClose(); return; }
+    var h = '<div class="hd"><span>' + esc(T.atHd) + '</span><span>' + esc(T.atHint) + '</span></div>';
+    at.items.forEach(function(it, i){
+      h += '<div class="it' + (i === at.cur ? ' on' : '') + '" data-at-pick="' + i + '"' +
+        ' title="' + esc(T.atPickTip) + '">' +
+        '<span class="k">@' + esc(it.tok) + '</span>' +
+        '<span class="d">' + esc(it.note) + '</span></div>';
+    });
+    mentEl.innerHTML = h;
+    mentEl.classList.add('on');
+  }
+
+  function atSync(){
+    if (!inputEl || inputEl.disabled || int0(S.cur && S.curRoom && S.curRoom.federated)) { atClose(); return; }
+    var c = atCtx();
+    if (!c || c.start === at.mute) { atClose(); return; }
+    var q = String(c.q || '').toLowerCase();
+    var all = atCands().filter(function(it){
+      return !q || String(it.tok).toLowerCase().indexOf(q) > -1;
+    });
+    if (!all.length) { atClose(); return; }
+    at.open = true; at.items = all; at.start = c.start; at.end = c.end;
+    if (at.cur >= all.length) at.cur = 0;
+    atPaint();
+  }
+
+  /* 把人名放进输入框：菜单里挑的会在光标处替换掉「@xxx」，胶囊点进来的是插在光标处 */
+  function atPick(i){
+    var it = at.items[i];
+    if (!it || !inputEl) return;
+    var v = String(inputEl.value || '');
+    var pre = v.slice(0, at.start), post = v.slice(at.end);
+    if (post && !/^\s/.test(post)) post = ' ' + post;
+    var ins = '@' + it.tok + ' ';
+    inputEl.value = pre + ins + post;
+    var pos = pre.length + ins.length;
+    try { inputEl.setSelectionRange(pos, pos); } catch (err) {}
+    atClose();
+    inputEl.focus();
+  }
+
+  function atInsert(name){
+    var nm = String(name || '').replace(/^@/, '').trim();
+    if (!nm || !inputEl || inputEl.disabled) return;
+    var v = String(inputEl.value || '');
+    var s = inputEl.selectionStart, e = inputEl.selectionEnd;
+    if (s === null || s === undefined) { s = v.length; e = v.length; }
+    var pre = v.slice(0, s), post = v.slice(e);
+    var head = (!pre || /\s$/.test(pre)) ? '' : ' ';
+    var ins = head + '@' + nm + ' ';
+    inputEl.value = pre + ins + post;
+    var pos = pre.length + ins.length;
+    try { inputEl.setSelectionRange(pos, pos); } catch (err) {}
+    atClose();
+    inputEl.focus();
+  }
+
+  if (mentEl) {
+    // 用 mousedown 并把默认行为挡掉，否则 textarea 先失焦、菜单先关，点了个空
+    mentEl.addEventListener('mousedown', function(e){
+      var it = e.target.closest('[data-at-pick]');
+      if (!it) return;
+      e.preventDefault();
+      atPick(int0(it.dataset.atPick));
+    });
+  }
+
   /* ---------- 发送 ---------- */
   function send(){
     var text = String(inputEl.value || '').trim();
     if (!text || !S.cur) return;
     inputEl.value = '';
+    atClose();
     var q = S.quote;
     var th = int0(S.thread);
     api('POST', '/factory/api/rooms/' + encodeURIComponent(S.cur) + '/messages',
@@ -4671,8 +4802,24 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   });
   sendEl.addEventListener('click', send);
   inputEl.addEventListener('keydown', function(e){
+    // 候选开着的时候，方向键和 Enter 先归菜单用，别一按就把话发出去
+    if (at.open && at.items.length) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); at.cur = (at.cur + 1) % at.items.length; atPaint(); return; }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault(); at.cur = (at.cur - 1 + at.items.length) % at.items.length; atPaint(); return;
+      }
+      if ((e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) && !e.isComposing) {
+        e.preventDefault(); atPick(at.cur); return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault(); at.mute = at.start; atClose(); return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
+  inputEl.addEventListener('input', atSync);
+  inputEl.addEventListener('click', atSync);
+  inputEl.addEventListener('blur', function(){ setTimeout(atClose, 0); });
   queueEl.addEventListener('click', function(e){
     if (e.target.closest('[data-act="toggle"]')) { S.open = !S.open; paintQueue(S.queue); return; }
     var c = e.target.closest('[data-cancel]');
