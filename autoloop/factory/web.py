@@ -781,6 +781,45 @@ def api_assistant():
 # ---------------- 会话记忆 ----------------
 # 聊天记录单独一个 sqlite（home/chat.sqlite3）：它跟工单事实没有一致性要求，
 # 混进 facts 只会让重放变慢；但关掉页面再回来，人说的话必须还在。
+def _quote_meta(raw, store=None, cid: str = "") -> dict | None:
+    """「引用某条消息」：只留画得出来的三样——哪条、谁说的、说了什么。
+
+    整段正文不复制进来（正文在库里已经有），只留一小截给人看。前端传的 id 可能是
+    别人会话里的编号，所以给了 store 就核对一下这条到底在不在同一段会话/频道里，
+    不在就退回「只记文字不记 id」，别让页面点过去跳到别人的消息上。
+    """
+    if not isinstance(raw, dict):
+        return None
+    try:
+        mid = int(raw.get("id") or 0)
+    except (TypeError, ValueError):
+        mid = 0
+    source = None
+    if store is not None and mid:
+        source = store.message(cid, mid)
+        if not source:
+            mid = 0
+    text = " ".join(str(raw.get("text") or "").split())
+    if not text and source:
+        text = " ".join(str(source.get("content") or "").split())
+    if not text and not mid:
+        return None
+    if not text:
+        return None
+    return {"id": mid, "by": " ".join(str(raw.get("by") or "").split())[:40],
+            "text": text[:160]}
+
+
+def _meta_with(images: list | None = None, quote: dict | None = None) -> str:
+    """消息 meta：图和引用都塞在这一个 JSON 里，老页面读到不认识的键会自己忽略。"""
+    box: dict = {}
+    if images:
+        box["images"] = images
+    if quote:
+        box["quote"] = quote
+    return json.dumps(box, ensure_ascii=False) if box else ""
+
+
 def _chats() -> ChatStore:
     key = "factory_chats"
     if key not in current_app.extensions:
@@ -999,9 +1038,14 @@ def api_room_get(rid: str):
     except (TypeError, ValueError):
         after = 0
     rows = store.messages(rid, after=after) if after > 0 else store.messages(rid, limit=300)
+    me = _who()
+    # 回应、置顶连着消息一起给：页面重画时不用再多问一次
+    mine = str(me.get("label") or "")
+    reacts = store.reacts_of(rid, [int(r["id"]) for r in rows], mine)
     return jsonify(_tr_payload({"ok": True, "room": room, "messages": rows,
+                                "reacts": reacts, "pins": store.pins(rid),
                                 "queue": store.queue_list(rid, live_only=True),
-                                "me": _who()}))
+                                "me": me}))
 
 
 @bp.post("/api/rooms/<rid>/messages")
@@ -1015,9 +1059,21 @@ def api_room_say(rid: str):
         return _error(FactoryError("empty_message", "这句是空的", "写点什么再发", 400))
     store = _rooms()
     who = str(_who().get("label") or "有人")
-    msg = store.append(rid, "user", text, who=who)
+    # 引用某条消息：存下「回的是哪句」，@Agent 时也把被引用的原文带给它
+    quote = _quote_meta(payload.get("quote"), store, rid)
+    meta = _meta_with(None, quote)
+    # 在某条串里说话：记下根消息号，回答也落回同一条串
+    try:
+        root = int(payload.get("thread") or 0)
+    except (TypeError, ValueError):
+        root = 0
+    if root and store.message(rid, root):
+        box = json.loads(meta) if meta else {}
+        box["thread"] = root
+        meta = json.dumps(box, ensure_ascii=False)
+    msg = store.append(rid, "user", text, who=who, meta=meta)
     queued = None
-    # only_at 关掉的频道：不带 @ 也让它动手（老用法，给「一个人用」的房间留的后门）
+    # only_at 关掉的频道：不带 @ 也让它动手（老用法，给「一个人用」的房间留个后门）
     asked = bool(AT_AGENT.search(text)) or not int(room.get("only_at") or 0)
     if asked:
         _room_runner()
@@ -1025,6 +1081,46 @@ def api_room_say(rid: str):
         # 前面还有几条：0 就是「轮到它了」
         queued["position"] = store.queue_position(int(queued["id"]))
     return jsonify(_tr_payload({"ok": True, "message": msg, "queued": queued}))
+
+
+@bp.post("/api/rooms/<rid>/messages/<int:mid>/reacts")
+def api_room_react(rid: str, mid: int):
+    """给一条消息表态：看过 / 已办 / 想法。同一个人再点一次就是撤掉。"""
+    _room_or_error(rid)
+    store = _rooms()
+    if not store.message(rid, mid):
+        return _error(FactoryError("message_unknown", "没有这条消息", "刷新一下频道", 404))
+    payload = request.get_json(silent=True) or {}
+    kind = str(payload.get("kind") or "").strip()
+    if not kind:
+        return _error(FactoryError("kind_required", "没说是哪种回应", "点图标就行", 400))
+    who = str(_who().get("label") or "有人")
+    rows = store.react(rid, mid, who, kind)
+    return jsonify(_tr_payload({"ok": True, "msg": mid, "reacts": rows}))
+
+
+@bp.post("/api/rooms/<rid>/pins")
+def api_room_pin(rid: str):
+    """把一条钉到频道头上：置顶只存「哪条被谁钉的」，正文还在消息里。"""
+    _room_or_error(rid)
+    store = _rooms()
+    payload = request.get_json(silent=True) or {}
+    try:
+        mid = int(payload.get("mid") or 0)
+    except (TypeError, ValueError):
+        mid = 0
+    if not mid or not store.message(rid, mid):
+        return _error(FactoryError("message_unknown", "没有这条消息", "刷新一下频道", 404))
+    store.pin(rid, mid, str(_who().get("label") or ""))
+    return jsonify(_tr_payload({"ok": True, "pins": store.pins(rid)}))
+
+
+@bp.delete("/api/rooms/<rid>/pins/<int:mid>")
+def api_room_unpin(rid: str, mid: int):
+    _room_or_error(rid)
+    store = _rooms()
+    ok = store.unpin(rid, mid)
+    return jsonify(_tr_payload({"ok": bool(ok), "pins": store.pins(rid)}))
 
 
 @bp.post("/api/rooms/queue/<int:qid>/cancel")
@@ -1126,12 +1222,16 @@ def api_assistant_stream():
     by_name = str(me.get("label") or "")
     # echo=False：这句已经在这段会话里了（编辑后重发、重新生成），别再存一遍
     echo = payload.get("echo", True) is not False
+    # 引用某条消息：界面上是「回它这句」，Agent 那边得看见被引用的原文才知道在说哪句
+    quote = _quote_meta(payload.get("quote"), chats, cid)
+    # 引用了哪句就把它摆在这句话前面：只把「你说的是哪句」交给 Agent，落库的仍是原话
+    ask = text if not quote else (f"（引用{quote['by'] or '上一条'}：{quote['text']}）\n{text}")
     usermid = 0
     if (text or shots) and echo:
         # 只贴了图没写字也要留一条：否则历史里看不见这句，会话标题也永远是「新会话」
         body_text = text or ((f"（发了 {len(shots)} 张图，没写字）" if not _en()
                               else f"(sent {len(shots)} image(s), no text)") if shots else "")
-        meta = chats.dumps_meta({"images": shot_meta}) if shot_meta else ""
+        meta = _meta_with(shot_meta, quote)
         usermid = chats.append(cid, "user", body_text, meta, by=by_name).get("id") or 0
 
     actor = _actor()
@@ -1176,7 +1276,7 @@ def api_assistant_stream():
         _TL.cancel = cancel
         try:
             with app.app_context():
-                result = handle(svc, text, proj, actor=actor,
+                result = handle(svc, ask, proj, actor=actor,
                                 use_agent=use_agent,
                                 ticket_id=str(payload.get("ticket") or ""),
                                 agent=agent, history=history, emit=emit, scope=cid,

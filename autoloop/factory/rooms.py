@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import threading
@@ -53,6 +54,24 @@ CREATE TABLE IF NOT EXISTS room_queue (
   error   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_room_queue ON room_queue(room, status, id);
+-- 回应：一个人对一条消息只能表一次态，再点就是撤掉
+CREATE TABLE IF NOT EXISTS room_reacts (
+  room  TEXT NOT NULL,
+  msg   INTEGER NOT NULL,
+  who   TEXT NOT NULL,
+  kind  TEXT NOT NULL,
+  ts    TEXT,
+  PRIMARY KEY (room, msg, who, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_room_reacts ON room_reacts(room, msg);
+-- 置顶：钉在频道头的那几条结论，只记「哪条被谁钉的」，正文还在 room_msgs 里
+CREATE TABLE IF NOT EXISTS room_pins (
+  room TEXT NOT NULL,
+  msg  INTEGER NOT NULL,
+  by   TEXT,
+  ts   TEXT,
+  PRIMARY KEY (room, msg)
+);
 """
 
 # 「@Agent」「@agent」「＠Agent」都算叫它；@Agent 后面跟的才是活。
@@ -147,6 +166,8 @@ class RoomStore:
         with self._lock:
             self._conn.execute("DELETE FROM room_msgs WHERE room=?", (str(rid or ""),))
             self._conn.execute("DELETE FROM room_queue WHERE room=?", (str(rid or ""),))
+            self._conn.execute("DELETE FROM room_reacts WHERE room=?", (str(rid or ""),))
+            self._conn.execute("DELETE FROM room_pins WHERE room=?", (str(rid or ""),))
             cur = self._conn.execute("DELETE FROM rooms WHERE id=?", (str(rid or ""),))
             self._conn.commit()
         return bool(cur.rowcount)
@@ -181,10 +202,85 @@ class RoomStore:
             rows = self._conn.execute(sql, tuple(args)).fetchall()
         return [dict(r) for r in rows]
 
+    def message(self, rid: str, mid: int) -> dict | None:
+        """取一条消息：引用时要核对「引的那句真在这个频道里」，还要它的原文。"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM room_msgs WHERE room=? AND id=?",
+                (str(rid or ""), int(mid))).fetchone()
+        return dict(row) if row else None
+
     def history(self, rid: str, turns: int = 6) -> list[dict]:
         rows = self.messages(rid, limit=max(2, int(turns) * 2))
         return [{"role": "user" if r["role"] == "user" else "bot", "content": r["content"]}
                 for r in rows if str(r["content"] or "").strip()]
+
+    # ---------- 回应：看过 / 已办 / 想法 ----------
+    def react(self, rid: str, mid: int, who: str, kind: str) -> list[dict]:
+        """同一个人同一种表态再点一次就是撤掉。返回这条消息最新的回应统计。"""
+        kind = str(kind or "").strip()[:12]
+        who = str(who or "").strip()[:40]
+        if not kind or not who:
+            return self.reacts_of(rid, [mid], who).get(int(mid), [])
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM room_reacts WHERE room=? AND msg=? AND who=? AND kind=?",
+                (str(rid or ""), int(mid), who, kind)).fetchone()
+            if row:
+                self._conn.execute(
+                    "DELETE FROM room_reacts WHERE room=? AND msg=? AND who=? AND kind=?",
+                    (str(rid or ""), int(mid), who, kind))
+            else:
+                self._conn.execute(
+                    "INSERT INTO room_reacts (room,msg,who,kind,ts) VALUES (?,?,?,?,?)",
+                    (str(rid or ""), int(mid), who, kind, _now()))
+            self._conn.commit()
+        return self.reacts_of(rid, [mid], who).get(int(mid), [])
+
+    def reacts_of(self, rid: str, mids: list[int], me: str = "") -> dict:
+        """{消息号: [{kind, n, mine}]}：只算这页看得到的消息。"""
+        ids = [int(m) for m in (mids or []) if int(m or 0)]
+        if not ids:
+            return {}
+        marks = ",".join("?" * len(ids))
+        sql = ("SELECT msg, kind, who FROM room_reacts WHERE room=? AND msg IN (%s)" % marks)
+        with self._lock:
+            rows = self._conn.execute(sql, tuple([str(rid or "")] + ids)).fetchall()
+        out: dict[int, dict] = {}
+        for r in rows:
+            by_kind = out.setdefault(int(r["msg"]), {})
+            box = by_kind.setdefault(str(r["kind"]), {"kind": str(r["kind"]), "n": 0,
+                                                     "mine": False, "who": []})
+            box["n"] += 1
+            box["who"].append(str(r["who"] or ""))
+            if me and str(r["who"] or "") == me:
+                box["mine"] = True
+        return {mid: sorted(v.values(), key=lambda x: -x["n"]) for mid, v in out.items()}
+
+    # ---------- 置顶：钉在频道头的那几条 ----------
+    def pin(self, rid: str, mid: int, by: str = "") -> bool:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO room_pins (room,msg,by,ts) VALUES (?,?,?,?)",
+                (str(rid or ""), int(mid), str(by or "")[:40], _now()))
+            self._conn.commit()
+        return True
+
+    def unpin(self, rid: str, mid: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM room_pins WHERE room=? AND msg=?",
+                                     (str(rid or ""), int(mid)))
+            self._conn.commit()
+        return bool(cur.rowcount)
+
+    def pins(self, rid: str) -> list[dict]:
+        """钉住的那几条：连原文一起给，页面不用再问一次。"""
+        sql = ("SELECT p.msg, p.by, p.ts, m.role, m.who, m.content FROM room_pins p "
+               "JOIN room_msgs m ON m.id = p.msg AND m.room = p.room "
+               "WHERE p.room=? ORDER BY p.ts DESC, p.msg DESC")
+        with self._lock:
+            rows = self._conn.execute(sql, (str(rid or ""),)).fetchall()
+        return [dict(r) for r in rows]
 
     # ---------- 队列 ----------
     def queue_add(self, rid: str, msg_id: int, who: str, text: str) -> dict:
@@ -289,6 +385,37 @@ class RoomRunner:
     def stop(self) -> None:
         self._stop.set()
 
+    def _quote_of(self, room: str, mid: int) -> dict | None:
+        """这条消息引用了谁：从它的 meta 里取出 {by, text}，没有就 None。"""
+        if not mid:
+            return None
+        row = self.store.message(room, mid)
+        if not row:
+            return None
+        raw = str(row.get("meta") or "").strip()
+        if raw[:1] != "{":
+            return None
+        try:
+            meta = json.loads(raw)
+        except ValueError:
+            return None
+        quote = meta.get("quote") if isinstance(meta, dict) else None
+        return quote if isinstance(quote, dict) and quote.get("text") else None
+
+    def _thread_meta(self, room: str, mid: int) -> str:
+        """这句话是在某条串里说的，回答也要落回同一条串——不然它跑到频道外面去了。"""
+        if not mid:
+            return ""
+        try:
+            row = self.store.message(room, mid) or {}
+            raw = str(row.get("meta") or "").strip()
+            if raw[:1] != "{":
+                return ""
+            root = json.loads(raw).get("thread")
+            return json.dumps({"thread": int(root)}, ensure_ascii=False) if root else ""
+        except Exception:  # noqa: BLE001 - 串信息坏了不影响回答贴出来
+            return ""
+
     def _run_one(self, item: dict) -> None:
         from .assistant import handle
 
@@ -296,6 +423,15 @@ class RoomRunner:
         room = str(item.get("room") or "")
         text = _clean(str(item.get("text") or ""))
         qid = int(item.get("id") or 0)
+        # 这句话如果是「回某一条」，把它引用的原文一起带上：Agent 只看得到这句话，
+        # 不知道「它」指的是哪句，问出来就会答非所问
+        ask = text
+        try:
+            quoted = self._quote_of(room, int(item.get("msg_id") or 0))
+        except Exception:  # noqa: BLE001 - 取引用失败不能挡住这条活
+            quoted = None
+        if quoted:
+            ask = f"（引用{quoted.get('by') or '上一条'}：{quoted.get('text') or ''}）\n{text}"
         try:
             ctx = self.app.app_context() if self.app is not None else None
             if ctx:
@@ -304,7 +440,7 @@ class RoomRunner:
                 svc = self.svc_factory()
                 # 这个频道绑了哪个工厂项目，就在谁的目录里干活；没绑＝默认工作区
                 pid = str((self.store.get(room) or {}).get("project") or "")
-                res = handle(svc, text, pid, actor=str(item.get("who") or "local"),
+                res = handle(svc, ask, pid, actor=str(item.get("who") or "local"),
                              use_agent=True, agent="",
                              history=self.store.history(room), scope="room:" + room)
             finally:
@@ -313,6 +449,7 @@ class RoomRunner:
             reply = str(res.get("reply") or res.get("message") or "（没有回答）")
             self.store.append(room, "bot", reply, who="Agent",
                               dur=round(time.time() - started, 2),
+                              meta=self._thread_meta(room, int(item.get("msg_id") or 0)),
                               reply_to=int(item.get("msg_id") or 0), qid=qid)
             self.store.queue_finish(qid, "done")
         except Exception as exc:  # noqa: BLE001 - 一条失败不能把整条队列弄死

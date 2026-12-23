@@ -257,6 +257,24 @@
 .ch-shot .x:hover{background:rgba(17,24,39,.86)}
 .m .ch-pics{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .m .ch-pics a{display:block;border-radius:10px;overflow:hidden;border:1px solid var(--line);line-height:0}
+
+/* 引用某条消息：上面那条是「正要发给谁之前先看被引用的原文」，下面那条是发出去之后贴在消息里 */
+.ch-quote-bar{display:flex;align-items:flex-start;gap:8px;margin:2px 0 8px;padding:7px 9px;
+  border-left:2px solid var(--blue,#3370FF);border-radius:0 8px 8px 0;background:var(--blue-soft,#f3f7ff)}
+.ch-quote-bar[hidden]{display:none}
+.ch-quote-bar .qt{flex:1;min-width:0;font-size:12px;line-height:1.6;color:var(--ink-2,#475569)}
+.ch-quote-bar .qt b{font-weight:600;color:var(--ink,#1f2329)}
+.ch-quote-bar .qt span{display:block;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-quote-bar .qx{border:0;background:none;color:var(--faint);font-size:14px;line-height:1;cursor:pointer;
+  padding:2px 4px;border-radius:4px;flex:0 0 auto}
+.ch-quote-bar .qx:hover{background:rgba(17,24,39,.06);color:var(--ink)}
+.m .ch-quote{display:grid;gap:1px;margin:0 0 6px;padding:5px 9px;border-left:2px solid var(--line-strong);
+  border-radius:0 6px 6px 0;background:var(--surface-2,#f6f7f9);cursor:pointer;max-width:520px}
+.m .ch-quote:hover{border-left-color:var(--blue,#3370FF)}
+.m .ch-quote b{font-size:11.5px;font-weight:600;color:var(--muted)}
+.m .ch-quote span{font-size:12px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m.flash{animation:chflash 1.1s ease-out}
+@keyframes chflash{0%{background:rgba(51,112,255,.14)}100%{background:transparent}}
 .m .ch-pics img{max-width:220px;max-height:180px;width:auto;object-fit:contain;background:var(--surface-2);display:block}
 .ch-pic-load{font-size:12px;color:var(--muted);padding:2px 0}
 
@@ -501,6 +519,70 @@
 .rm-reply .rm-who{font-size:11.5px;color:var(--muted);margin-bottom:4px}
 /* 回复底下这两个图标是「提议」，不是自动执行：点了才展开可改的确认卡 */
 .rm-acts{display:flex;gap:6px;margin-top:6px;opacity:.8;transition:opacity .12s}
+/* 引用块：贴在正文上方，点一下跳回被引用的那条 */
+.rm-quote{display:grid;gap:1px;margin:2px 0 5px;padding:5px 9px;border-left:2px solid var(--line-strong);
+  border-radius:0 6px 6px 0;background:#f6f7f9;cursor:pointer;max-width:520px}
+.rm-quote:hover{border-left-color:#3370ff}
+.rm-quote b{font-size:11.5px;font-weight:600;color:var(--muted)}
+.rm-quote span{font-size:12px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rm-msg.flash{animation:rmflash 1.1s ease-out}
+@keyframes rmflash{0%{background:rgba(51,112,255,.14)}100%{background:transparent}}
+/* 回应：一排小胶囊，点一下加上再点撤掉；右边那个虚线加号只放三个预设 */
+.rm-rx{display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap}
+.rm-rx .rx{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;
+  border:1px solid var(--line-strong);background:var(--surface);font-size:12px;color:var(--ink-2);cursor:pointer}
+.rm-rx .rx:hover{border-color:#c3d3f7;background:#fafcff}
+.rm-rx .rx.mine{border-color:#b9cdfb;background:#f3f7ff;color:#1d4ed8}
+.rm-rx .rx .n{font-variant-numeric:tabular-nums;font-weight:600}
+.rm-rx svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round;display:block}
+.rm-rx .add{width:24px;height:24px;border-radius:999px;border:1px dashed var(--line-strong);
+  background:var(--surface);color:var(--muted);font-size:14px;line-height:1;cursor:pointer;padding:0}
+.rm-rx .add:hover{border-color:#c3d3f7;color:#1d4ed8;background:#fafcff}
+.rm-rx .add svg{width:12px;height:12px;margin:auto}
+.rm-rx-pop{position:relative;display:inline-flex;align-items:center}
+/* 面板从「+」右边滑出来，不盖住上面的正文、也不压下面的操作条 */
+.rm-rx-pop .pop{position:absolute;left:32px;top:50%;transform:translateY(-50%);z-index:4;display:flex;gap:4px;padding:5px 6px;
+  background:#fff;border:1px solid var(--line-strong);border-radius:999px;box-shadow:0 6px 18px rgba(17,24,39,.10)}
+.rm-rx-pop .pop button{width:28px;height:28px;border-radius:999px;border:0;background:none;cursor:pointer;
+  display:grid;place-items:center;padding:0}
+.rm-rx-pop .pop button:hover{background:var(--surface-2)}
+.rm-rx-pop .pop svg{width:15px;height:15px;fill:none;stroke:var(--ink-2);stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round}
+/* display 规则会盖掉 hidden，凡是被 display 设过的都要自己兜一句，否则默认就摊开着 */
+.rm-rx-pop .pop[hidden]{display:none}
+/* 串：收起只留一行「N 条回复」，展开后回复缩进一条竖线 */
+.rm-tw{display:inline-flex;align-items:center;gap:6px;margin-top:7px;padding:3px 9px 3px 7px;
+  border-radius:999px;border:1px solid var(--line);background:var(--surface-2);
+  font-size:12px;color:var(--ink-2);cursor:pointer}
+.rm-tw[hidden]{display:none}
+.rm-tw:hover{border-color:#c3d3f7;background:#fafcff;color:#1d4ed8}
+.rm-tw .n{font-weight:600;color:var(--ink)}
+.rm-tw .faces{display:flex}
+.rm-tw .faces i{width:16px;height:16px;border-radius:999px;background:#dfe4ec;
+  border:2px solid var(--surface-2);margin-left:-5px}
+.rm-tw .faces i:first-child{margin-left:0}
+.rm-kids{margin-top:8px;padding-left:12px;border-left:2px solid var(--line);display:grid;gap:10px}
+.rm-kids[hidden]{display:none}
+.rm-kids .rm-msg{grid-template-columns:22px 1fr}
+.rm-kids .rm-av{width:22px;height:22px;font-size:10px}
+.rm-kids .rm-reply{padding:7px 10px;font-size:12.5px}
+.rm-kids .rm-tx{font-size:12.5px}
+/* 置顶：钉在频道头上的一条，正文里不重复 */
+.rm-pins{margin:0 0 2px;padding:8px 12px;border-bottom:1px solid var(--line);background:#fbfcfe}
+.rm-pins[hidden]{display:none}
+.rm-pin{display:flex;align-items:center;gap:8px;padding:2px 0;font-size:12.5px;color:var(--ink-2);cursor:default}
+.rm-pin .pin{flex:0 0 auto;color:#1d4ed8}
+.rm-pin .pin svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round;display:block}
+.rm-pin .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rm-pin .tx b{font-weight:600;color:var(--ink)}
+.rm-pin .who{flex:0 0 auto;color:var(--faint);font-size:11.5px}
+.rm-pin .un{border:0;background:none;color:var(--faint);font-size:12px;cursor:pointer;padding:0 3px;border-radius:4px}
+.rm-pin .un:hover{background:rgba(17,24,39,.06);color:var(--ink)}
+.rm-pin-more{border:0;background:none;color:#1d4ed8;font-size:11.5px;cursor:pointer;border-radius:999px;
+  padding:2px 8px;margin-left:auto}
+.rm-pin-more:hover{background:#e7efff}
 .rm-msg:hover .rm-acts,.rm-acts:focus-within{opacity:1}
 .rm-act{font:inherit;font-size:12px;color:var(--muted);background:none;border:1px solid transparent;
   border-radius:6px;padding:2px 7px;cursor:pointer}
@@ -604,6 +686,7 @@ textarea.rm-f{resize:vertical;line-height:1.6}
         <div class="ch-box">
           <div class="ch-ment" id="mention"></div>
           <div class="ch-shots" id="shots"></div>
+          <div class="ch-quote-bar" id="quoteBar" hidden></div>
           <textarea id="chatInput" rows="1"
             placeholder="{{ 'Say what you want to do — create a ticket, run a goal, sync issues…' if ui_lang == 'en' else '说一句要干什么：建个工单、跑一下目标、同步 issue…' }}"></textarea>
           <div class="ch-tools">
@@ -679,6 +762,7 @@ textarea.rm-f{resize:vertical;line-height:1.6}
       </header>
 
       <div class="ch-scroll-wrap">
+        <div class="rm-pins" id="rmPins" hidden></div>
         <div class="ch-scroll" id="rmScroller">
           <div class="ch-thread" id="rmThread"></div>
         </div>
@@ -687,6 +771,8 @@ textarea.rm-f{resize:vertical;line-height:1.6}
 
       <div class="ch-composer">
         <div class="ch-box">
+          <div class="ch-quote-bar" id="rmThreadBar" hidden></div>
+          <div class="ch-quote-bar" id="rmQuoteBar" hidden></div>
           <textarea id="rmInput" rows="1"
             placeholder="{{ 'Say something…' if ui_lang == 'en' else '在频道里说话…' }}"></textarea>
           <div class="ch-tools">
@@ -776,7 +862,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var agentPick = null;
   try { agentPick = localStorage.getItem('autoloop.chatAgent'); } catch (e) {}
   var S = {chat: null, busy: false, list: [], chats: [], turn: '', stopping: false, pin: false,
-           project: ''};
+           project: '', quote: null};
 
   function agentValue(){
     if (agentPick !== null) return agentPick;
@@ -1089,7 +1175,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     regen: '<svg viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/>' +
            '<path d="M20.5 3.5v5.5H15"/></svg>',
     check: '<svg viewBox="0 0 24 24"><path d="M20 6.5 9.3 17.2 4 12"/></svg>',
-    code: '<svg viewBox="0 0 24 24"><path d="M9 7.5 4 12l5 4.5"/><path d="M15 7.5 20 12l-5 4.5"/></svg>'
+    code: '<svg viewBox="0 0 24 24"><path d="M9 7.5 4 12l5 4.5"/><path d="M15 7.5 20 12l-5 4.5"/></svg>',
+    quote: '<svg viewBox="0 0 24 24"><path d="M9.5 6.5H5.5a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1.2"/>' +
+           '<path d="M9.5 6.5v6.2c0 3-1.4 4.6-3.8 5.3"/>' +
+           '<path d="M20.5 6.5h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1.2"/>' +
+           '<path d="M20.5 6.5v6.2c0 3-1.4 4.6-3.8 5.3"/></svg>'
   };
   // 复制：优先剪贴板 API，http 下没有就走 textarea 兜底
   function copyText(text, btn){
@@ -1138,6 +1228,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     box.appendChild(actBtn('copy',
       EN ? 'Copy this message' : '复制这段内容',
       function(btn){ copyText(el.dataset.raw == null ? bodyText(el) : el.dataset.raw, btn); }));
+    // 引用这条：把原文摆到输入框上方，等你说下一句时一起带上
+    box.appendChild(actBtn('quote',
+      EN ? 'Quote this message' : '引用这条消息',
+      function(){
+        var who = el.dataset.role === 'me'
+          ? ((m && m.by) || (EN ? 'me' : '我')) : 'Agent';
+        setQuote({id: el.dataset.id || '', by: String(who),
+                  text: (el.dataset.raw == null ? bodyText(el) : el.dataset.raw).slice(0, 200)});
+        if (input) input.focus();
+      }));
     if (el.dataset.role === 'me') {
       box.appendChild(actBtn('resend',
         EN ? 'Put it back in the box and send again' : '把这句话放回输入框再发一次',
@@ -1160,6 +1260,53 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         function(){ regenerate(el); }));
     }
   }
+  // ---------- 引用某条消息 ----------
+  // 只做一件事：把被引用的那句原文记在 S.quote 里，发送时随这句话一起交给后端。
+  // 落库的仍是用户原话，引用单独存在消息的 meta 里，所以历史消息能原样再贴一次。
+  var quoteBar = document.getElementById('quoteBar');
+  function setQuote(q){
+    S.quote = q || null;
+    renderQuoteBar();
+  }
+  function renderQuoteBar(){
+    if (!quoteBar) return;
+    var q = S.quote;
+    if (!q || !q.text) { quoteBar.hidden = true; quoteBar.innerHTML = ''; return; }
+    quoteBar.hidden = false;
+    quoteBar.innerHTML = '';
+    var t = document.createElement('div');
+    t.className = 'qt';
+    var b = document.createElement('b');
+    b.textContent = (EN ? 'Quoting ' : '引用 ') + (q.by || (EN ? 'previous message' : '上一条'));
+    var s = document.createElement('span');
+    s.textContent = q.text;
+    t.appendChild(b); t.appendChild(s);
+    var x = document.createElement('button');
+    x.type = 'button'; x.className = 'qx'; x.textContent = '✕';
+    x.title = EN ? 'Cancel quote' : '不用引用了';
+    x.onclick = function(){ setQuote(null); if (input) input.focus(); };
+    quoteBar.appendChild(t); quoteBar.appendChild(x);
+  }
+  // 引用块：贴在消息正文上面，点一下跳回被引用的那条
+  function quoteBlock(q){
+    var box = document.createElement('div');
+    box.className = 'ch-quote';
+    box.title = EN ? 'Jump to the quoted message' : '跳回被引用的那条';
+    var b = document.createElement('b');
+    b.textContent = q.by || (EN ? 'previous message' : '上一条');
+    var s = document.createElement('span');
+    s.textContent = q.text || '';
+    box.appendChild(b); box.appendChild(s);
+    box.onclick = function(){
+      var mid = String(q.id || '');
+      var tgt = mid ? thread.querySelector('.m[data-id="' + mid + '"]') : null;
+      if (!tgt) { flash(EN ? 'That message is not on this page' : '被引用的那条不在当前这段里'); return; }
+      tgt.scrollIntoView({block: 'center', behavior: 'smooth'});
+      tgt.classList.add('flash');
+      setTimeout(function(){ tgt.classList.remove('flash'); }, 1200);
+    };
+    return box;
+  }
   // 小字只放人话。老数据里存过 not_understood / project_ambiguous 这种错误码，一律不显示
   function cleanMeta(s){
     var t = String(s == null ? '' : s).trim();
@@ -1171,15 +1318,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 老消息是纯字符串，按原样当小字用。
   function parseMeta(s){
     var t = String(s == null ? '' : s).trim();
-    if (!t || t.charAt(0) !== '{') return {line: t, refs: null, images: null};
+    if (!t || t.charAt(0) !== '{') return {line: t, refs: null, images: null, quote: null};
     try {
       var o = JSON.parse(t);
       if (o && typeof o === 'object') {
         return {line: String(o.line || ''), refs: o.refs || null,
-                images: Array.isArray(o.images) ? o.images : null};
+                images: Array.isArray(o.images) ? o.images : null,
+                quote: o.quote && o.quote.text ? o.quote : null};
       }
     } catch (e) {}
-    return {line: t, refs: null, images: null};
+    return {line: t, refs: null, images: null, quote: null};
   }
   // 消息里带的图：本机刚发的用 dataURL 先显示，刷新后换成服务端的图片地址
   function attachPics(el, imgs){
@@ -1224,6 +1372,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     appendStamp(el, m || {});
     attachActs(el, m || {});
     renderRefCards(el, text, pm.refs);
+    // 引用块贴在正文上方：先看到「我说的是哪句」，再读这句话本身
+    if (pm.quote) el.querySelector('.body').insertAdjacentElement('beforebegin', quoteBlock(pm.quote));
     return el;
   }
   // 时间戳：今天只给时分，早于今天就带上月日，跨年再带上年
@@ -2405,7 +2555,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     input.value = '';
     closeMent();
     autoGrow();
-    runTurn(text, {echo: true, images: shots});
+    runTurn(text, {echo: true, images: shots, quote: S.quote});
+    setQuote(null);
   }
 
   // 一轮对话：echo=true 才把这句话当新消息存下来；编辑后重发、重新生成都走 echo=false
@@ -2445,6 +2596,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function runTurn(text, opts){
     opts = opts || {};
     var shots = opts.images || [];
+    var quote = opts.quote || null;
     if ((!text && !shots.length) || S.busy) return;
     var echo = opts.echo !== false;
     var empty = thread.querySelector('.ch-empty');
@@ -2460,8 +2612,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     meObj.by = (S.me && S.me.label) || '';
     if (echo) {
       // 本地这一条先用 dataURL 把图显示出来；页面刷新后再从服务端地址读
-      var echoMeta = shots.length
-        ? JSON.stringify({images: shots.map(function(s){ return {name: s.name, url: s.data}; })})
+      var echoMeta = (shots.length || quote)
+        ? JSON.stringify({images: shots.length ? shots.map(function(s){ return {name: s.name, url: s.data}; }) : undefined,
+                          quote: quote || undefined})
         : '';
       push('me', text, echoMeta, false, meObj);
     }
@@ -2508,6 +2661,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       body: JSON.stringify({text: text, project: S.project || '', ticket: '', actor: '',
                             agent: agentValue(), chat: S.chat || '', echo: echo,
                             turn: S.turn,
+                            quote: quote || null,
                             images: shots.map(function(s){ return {name: s.name, data: s.data}; })})
     }).then(function(res){
       if (!res.ok) {
@@ -3652,10 +3806,32 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     create: EN ? 'Create' : '创建',
     cancelBtn: EN ? 'Cancel' : '算了',
     addedTodo: EN ? 'Added to calendar: ' : '已加到日历：',
-    addedRule: EN ? 'Automation created: ' : '已创建自动化：'
+    addedRule: EN ? 'Automation created: ' : '已创建自动化：',
+    /* 引用某条：图标在消息底下，点了原文就摆到输入框上方 */
+    quote: EN ? 'Quote' : '引用',
+    quoteTip: EN ? 'Quote this message in your next one' : '在下一句里引用这条',
+    quoting: EN ? 'Quoting ' : '引用 ',
+    quoteCancel: EN ? 'Cancel quote' : '不用引用了',
+    quoteJump: EN ? 'Jump to the quoted message' : '跳回被引用的那条',
+    quoteGone: EN ? 'That message is not on this page' : '被引用的那条不在当前这段里',
+    prevOne: EN ? 'previous message' : '上一条',
+    /* 串：把一条讨论收成一条线，不占频道正文 */
+    thread: EN ? 'Reply in thread' : '回复进串',
+    threadTip: EN ? 'Keep this discussion under one message' : '把这条的讨论收进一条串里',
+    threadBar: EN ? 'Replying in thread of ' : '在串里回复 ',
+    threadSend: EN ? 'Replying in thread — cancel' : '正在串里回复，点 ✕ 取消',
+    /* 置顶 */
+    pin: EN ? 'Pin' : '置顶',
+    unpin: EN ? 'Unpin' : '取消置顶',
+    pinTip: EN ? 'Pin this to the top of the channel' : '把这条钉到频道最上面',
+    unpinTip: EN ? 'Unpin' : '取消置顶',
+    pinMore: EN ? 'and' : '还有',
+    pinLess: EN ? 'Collapse' : '收起',
+    pinned: EN ? 'Pinned' : '置顶'
   };
 
-  var S = {rooms: [], cur: '', last: 0, byId: {}, queue: [], open: false, timer: 0, me: ''};
+  var S = {rooms: [], cur: '', last: 0, byId: {}, queue: [], open: false, timer: 0, me: '',
+           quote: null, thread: 0, reacts: {}, pins: [], openThreads: {}, pinOpen: false};
 
   // 改了显示名之后，聊天那边画完会广播一次；这里跟着换，别让「我自己」的判断用旧名字
   document.addEventListener('me-changed', function(e){
@@ -3727,6 +3903,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       paintHead(d.room);
       mountDir(d.room);
       threadEl.innerHTML = '';
+      S.reacts = d.reacts || {};
+      S.openThreads = {};
+      S.pinOpen = false;
+      paintPins(d.pins || []);
       (d.messages || []).forEach(function(m){ render(m); });
       S.me = (d.me && d.me.label) || '';
       meNameEl.textContent = S.me || T.me;
@@ -3762,30 +3942,233 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     chipsEl.innerHTML = chips.join('');
   }
 
+  /* ---------- 引用某条：原文摆到输入框上方，发送时一起交给后端 ---------- */
+  var rmQuoteEl = document.getElementById('rmQuoteBar');
+  function setRmQuote(q){
+    S.quote = q || null;
+    paintRmQuote();
+  }
+  function paintRmQuote(){
+    if (!rmQuoteEl) return;
+    var q = S.quote;
+    if (!q || !q.text) { rmQuoteEl.hidden = true; rmQuoteEl.innerHTML = ''; return; }
+    rmQuoteEl.hidden = false;
+    rmQuoteEl.innerHTML = '<div class="qt"><b>' + esc(T.quoting + (q.by || T.prevOne)) + '</b>' +
+      '<span>' + esc(q.text) + '</span></div>' +
+      '<button class="qx" type="button" data-quote-x="1" title="' + esc(T.quoteCancel) + '">✕</button>';
+  }
+  if (rmQuoteEl) {
+    rmQuoteEl.addEventListener('click', function(e){
+      if (!e.target.closest('[data-quote-x]')) return;
+      setRmQuote(null);
+      if (inputEl) inputEl.focus();
+    });
+  }
+
+  /* ---------- 串：这条要说的话挂在哪条下面 ---------- */
+  var rmThreadEl = document.getElementById('rmThreadBar');
+  function setThread(root){
+    S.thread = int0(root);
+    paintThreadBar();
+  }
+  function paintThreadBar(){
+    if (!rmThreadEl) return;
+    var root = int0(S.thread);
+    var src = root ? S.byId[root] : null;
+    if (!root) { rmThreadEl.hidden = true; rmThreadEl.innerHTML = ''; return; }
+    var head = src ? String(src.content || '').replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+    rmThreadEl.hidden = false;
+    rmThreadEl.innerHTML = '<div class="qt"><b>' + esc(T.threadBar + (src ? (src.who || 'Agent') : '')) +
+      '</b><span>' + esc(head || ('#' + root)) + '</span></div>' +
+      '<button class="qx" type="button" data-thread-x="1" title="' + esc(T.cancelBtn) + '">✕</button>';
+  }
+  if (rmThreadEl) {
+    rmThreadEl.addEventListener('click', function(e){
+      if (!e.target.closest('[data-thread-x]')) return;
+      setThread(0);
+      if (inputEl) inputEl.focus();
+    });
+  }
+
+  /* ---------- 置顶 ---------- */
+  function togglePin(mid){
+    if (!mid || !S.cur) return;
+    var pinned = S.pins.some(function(p){ return int0(p.msg) === int0(mid); });
+    var base = '/factory/api/rooms/' + encodeURIComponent(S.cur) + '/pins';
+    var req = pinned ? api('DELETE', base + '/' + int0(mid)) : api('POST', base, {mid: int0(mid)});
+    req.then(function(d){
+      paintPins(d.pins || []);
+      paintPinBtns();
+    }).catch(function(e){ alert(e.message); });
+  }
+  // 置顶/取消置顶这两个字写在每条消息的操作条里，钉完要跟着换
+  function paintPinBtns(){
+    var btns = threadEl.querySelectorAll('.rm-act[data-pin]');
+    for (var i = 0; i < btns.length; i++) {
+      var mid = int0(btns[i].getAttribute('data-pin'));
+      var on = S.pins.some(function(p){ return int0(p.msg) === mid; });
+      var lab = btns[i].querySelector('.pa');
+      if (lab) lab.textContent = on ? T.unpin : T.pin;
+      btns[i].classList.toggle('on', on);
+    }
+  }
+  var pinsEl = document.getElementById('rmPins');
+  if (pinsEl) {
+    pinsEl.addEventListener('click', function(e){
+      if (e.target.closest('[data-pin-more]')) { S.pinOpen = !S.pinOpen; paintPins(S.pins); return; }
+      var un = e.target.closest('[data-unpin]');
+      if (un) togglePin(int0(un.getAttribute('data-unpin')));
+    });
+  }
+
+  // 消息里带的引用：要么是「谁说的 + 原文一句」，要么没有。meta 是 JSON 串
+  function metaQuote(m){
+    var raw = String((m && m.meta) || '').trim();
+    if (raw.charAt(0) !== '{') return null;
+    try {
+      var o = JSON.parse(raw);
+      return o && o.quote && o.quote.text ? o.quote : null;
+    } catch (e) { return null; }
+  }
+  function quoteHtml(q){
+    if (!q) return '';
+    return '<div class="rm-quote" data-jump="' + esc(String(q.id || '')) + '" title="' +
+           esc(EN ? 'Jump to the quoted message' : '跳回被引用的那条') + '">' +
+           '<b>' + esc(q.by || (EN ? 'previous' : '上一条')) + '</b>' +
+           '<span>' + esc(q.text || '') + '</span></div>';
+  }
+
+  // 三种回应只用三个手画图标：看过 / 已办 / 想法。不做 emoji 大面板——内部十个人，
+  // 要的是「一眼知道谁看过」，不是表情包
+  var RX = {
+    eye: '<svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>',
+    done: '<svg viewBox="0 0 24 24"><path d="M20 6.5 9.3 17.2 4 12"/></svg>',
+    idea: '<svg viewBox="0 0 24 24"><path d="M9.5 18h5"/><path d="M10.5 21h3"/><path d="M12 3a5.5 5.5 0 0 0-3.3 9.9c.5.4.8 1 .8 1.6v.5h5v-.5c0-.6.3-1.2.8-1.6A5.5 5.5 0 0 0 12 3z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24"><path d="M12 17v4.5"/><path d="M8 3.5h8l-1 6 2.5 3.5H6.5L9 9.5z"/></svg>'
+  };
+  var RX_KINDS = ['eye', 'done', 'idea'];
+
+  function metaThread(m){
+    var raw = String((m && m.meta) || '').trim();
+    if (raw.charAt(0) !== '{') return 0;
+    try { var o = JSON.parse(raw); return int0(o && o.thread); } catch (e) { return 0; }
+  }
+  function int0(v){ var n = parseInt(v, 10); return isFinite(n) && n > 0 ? n : 0; }
+
+  function rxRow(mid){
+    var list = (S.reacts[String(mid)] || []);
+    var html = list.map(function(r){
+      return '<button class="rx' + (r.mine ? ' mine' : '') + '" data-rx="' + esc(r.kind) + '" data-mid="' + mid +
+             '" title="' + esc(rxName(r.kind)) + '">' + (RX[r.kind] || RX.eye) +
+             '<span class="n">' + (r.n || 1) + '</span></button>';
+    }).join('');
+    html += '<span class="rm-rx-pop"><button class="add" data-rx-open="1" title="' +
+            esc(EN ? 'React' : '回应') + '">+</button>' +
+            '<span class="pop" hidden>' + RX_KINDS.map(function(k){
+              return '<button data-rx="' + k + '" data-mid="' + mid + '" title="' + esc(rxName(k)) + '">' + RX[k] + '</button>';
+            }).join('') + '</span></span>';
+    return html;
+  }
+  function rxName(k){
+    if (k === 'done') return EN ? 'Done' : '已办';
+    if (k === 'idea') return EN ? 'Idea' : '想法';
+    return EN ? 'Seen' : '看过';
+  }
+  function paintRx(mid){
+    var el = threadEl.querySelector('.rm-msg[data-mid="' + mid + '"]');
+    var box = el && el.querySelector('.rm-rx');
+    if (box) box.innerHTML = rxRow(mid);
+  }
+
   function render(m){
     if (!m || S.byId[m.id]) return;
     S.byId[m.id] = m;
+    var qh = quoteHtml(metaQuote(m));
+    var root = metaThread(m);
+    var rx = '<div class="rm-rx">' + rxRow(m.id) + '</div>';
+    var threadBox = (root ? '' : '<div class="rm-tw" data-tw="' + m.id + '" hidden></div><div class="rm-kids" hidden></div>');
+    var acts = '<button class="rm-act" data-quote="' + m.id + '" title="' + esc(T.quoteTip) + '">❝ ' + esc(T.quote) + '</button>' +
+               '<button class="rm-act" data-thread="' + m.id + '" title="' + esc(T.threadTip) + '">◧ ' + esc(T.thread) + '</button>' +
+               '<button class="rm-act" data-pin="' + m.id + '" title="' + esc(T.pinTip) + '">' +
+                 '<span class="pa">' + (S.pins.some(function(p){ return int0(p.msg) === int0(m.id); }) ? T.unpin : T.pin) + '</span></button>';
     var html;
     if (m.role === 'bot') {
       var target = m.reply_to && S.byId[m.reply_to] ? S.byId[m.reply_to].who : '';
       // 转自动化 / 加待办都放在回复底下当图标：点了才展开可改的确认框，改完再点才真加
-      html = '<div class="rm-msg"><div class="rm-av bot">A</div><div>' +
+      html = '<div class="rm-msg" data-mid="' + m.id + '"' + (root ? ' data-parent="' + root + '"' : '') +
+             '><div class="rm-av bot">A</div><div>' +
              '<div class="rm-hd"><b>' + (EN ? 'Agent' : 'Agent') + '</b><span>' + hhmm(m.ts) + '</span>' +
              (target ? '<span class="rm-chip">' + esc(T.forWhom) + esc(target) + '</span>' : '') +
-             '</div><div class="rm-reply">' + esc(m.content) + '</div>' +
+             '</div>' + qh + '<div class="rm-reply">' + esc(m.content) + '</div>' + rx +
              '<div class="rm-acts" data-mid="' + m.id + '">' +
                '<button class="rm-act" data-conv="rule" title="' + esc(T.ruleTip) + '">⟳ ' + esc(T.toRule) + '</button>' +
                '<button class="rm-act" data-conv="todo" title="' + esc(T.todoTip) + '">▤ ' + esc(T.toTodo) + '</button>' +
-             '</div><div class="rm-panel" hidden></div></div></div>';
+               acts +
+             '</div><div class="rm-panel" hidden></div>' + threadBox + '</div></div>';
     } else {
       var s = String(m.who || '?');
-      html = '<div class="rm-msg"><div class="rm-av">' + esc(s.slice(-2)) + '</div><div>' +
+      html = '<div class="rm-msg" data-mid="' + m.id + '"' + (root ? ' data-parent="' + root + '"' : '') +
+             '><div class="rm-av">' + esc(s.slice(-2)) + '</div><div>' +
              '<div class="rm-hd"><b>' + esc(s) + '</b><span>' + hhmm(m.ts) + '</span></div>' +
-             '<div class="rm-tx">' + paintText(m.content) + '</div></div></div>';
+             qh + '<div class="rm-tx">' + paintText(m.content) + '</div>' + rx +
+             '<div class="rm-acts" data-mid="' + m.id + '">' + acts + '</div>' +
+             threadBox + '</div></div>';
     }
     threadEl.insertAdjacentHTML('beforeend', html);
     if (m.id > S.last) S.last = m.id;
+    regroup();
   }
+
+  // 串里的回复一律塞回根消息下面：谁先到不影响结果，所以每来一条都重排一次
+  function regroup(){
+    var kids = threadEl.querySelectorAll('.rm-msg[data-parent]');
+    for (var i = 0; i < kids.length; i++) {
+      var node = kids[i], root = node.getAttribute('data-parent');
+      var box = threadEl.querySelector('.rm-msg[data-mid="' + root + '"] > div > .rm-kids');
+      if (!box || box === node.parentNode) continue;
+      box.appendChild(node);
+    }
+    var roots = threadEl.querySelectorAll('.rm-msg[data-mid] > div > .rm-kids');
+    for (var j = 0; j < roots.length; j++) {
+      var kb = roots[j], mid = kb.parentNode.parentNode.getAttribute('data-mid');
+      var tw = kb.parentNode.querySelector('.rm-tw');
+      var n = kb.children.length;
+      if (!tw) continue;
+      if (!n) { tw.hidden = true; continue; }
+      tw.hidden = false;
+      var last = kb.lastElementChild;
+      var lastTs = last && last.querySelector('.rm-hd span') ? last.querySelector('.rm-hd span').textContent : '';
+      var open = !!S.openThreads[mid];
+      kb.hidden = !open;
+      tw.innerHTML = '<span class="faces"><i></i><i></i><i></i></span><span class="n">' + n +
+        (EN ? (n > 1 ? ' replies' : ' reply') : ' 条回复') + '</span>' +
+        (lastTs ? '<span>' + esc(open ? (EN ? 'collapse' : '收起') : lastTs) + '</span>' : '');
+    }
+  }
+
+  /* ---------- 置顶：钉在频道头上，正文里不重复 ---------- */
+  function paintPins(list){
+    S.pins = list || [];
+    var box = document.getElementById('rmPins');
+    if (!box) return;
+    if (!S.pins.length) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    var show = S.pinOpen ? S.pins : S.pins.slice(0, 1);
+    var html = show.map(function(p){
+      var txt = String(p.content || '').replace(/\s+/g, ' ').trim();
+      if (txt.length > 70) txt = txt.slice(0, 70) + '…';
+      return '<div class="rm-pin"><span class="pin">' + RX.pin + '</span>' +
+             '<span class="tx">' + esc(txt) + '</span>' +
+             '<span class="who">' + esc(p.who || p.by || '') + '</span>' +
+             '<button class="un" data-unpin="' + p.msg + '" title="' + esc(T.unpinTip) + '">✕</button></div>';
+    }).join('');
+    if (S.pins.length > 1) {
+      html += '<button class="rm-pin-more" data-pin-more="1">' +
+              (S.pinOpen ? esc(T.pinLess) : (T.pinMore + ' ' + (S.pins.length - 1))) + '</button>';
+    }
+    box.innerHTML = html;
+  }
+
 
   function scrollBottom(){
     try { scroller.scrollTop = scroller.scrollHeight; } catch (e) {}
@@ -3830,6 +4213,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!S.cur) return;
     api('GET', '/factory/api/rooms/' + encodeURIComponent(S.cur) + '?after=' + S.last)
       .then(function(d){
+        // 别人点的回应也要跟上：这次返回了哪些消息，就只重画那几条
+        // 只重画真变了的那几条——每轮都重画会把刚点开的「回应」面板一起刷掉
+        var fresh = d.reacts || {};
+        Object.keys(fresh).forEach(function(k){
+          var a = JSON.stringify(S.reacts[k] || []), b = JSON.stringify(fresh[k] || []);
+          if (a === b) return;
+          S.reacts[k] = fresh[k];
+          paintRx(k);
+        });
+        if (d.pins && JSON.stringify(d.pins) !== JSON.stringify(S.pins)) paintPins(d.pins);
         (d.messages || []).forEach(function(m){
           var before = S.last;
           render(m);
@@ -3853,9 +4246,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var text = String(inputEl.value || '').trim();
     if (!text || !S.cur) return;
     inputEl.value = '';
-    api('POST', '/factory/api/rooms/' + encodeURIComponent(S.cur) + '/messages', {text: text})
+    var q = S.quote;
+    var th = int0(S.thread);
+    api('POST', '/factory/api/rooms/' + encodeURIComponent(S.cur) + '/messages',
+        {text: text, quote: q || null, thread: th || null})
       .then(function(d){
         if (d.message) { render(d.message); scrollBottom(); }
+        if (q) setRmQuote(null);
+        if (th) setThread(0);
         if (d.queued) {
           var q = d.queued;
           q.status = 'queued';
@@ -3960,6 +4358,70 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   threadEl.addEventListener('click', function(e){
     var conv = e.target.closest('[data-conv]');
     if (conv) { openConvert(conv); return; }
+    // 回应：点已有的胶囊＝加上/撤掉，点虚线加号＝展开三个预设
+    var open = e.target.closest('[data-rx-open]');
+    if (open) {
+      var pop = open.parentNode.querySelector('.pop');
+      if (pop) pop.hidden = !pop.hidden;
+      return;
+    }
+    var rx = e.target.closest('[data-rx]');
+    if (rx) {
+      var rmid = int0(rx.getAttribute('data-mid'));
+      var pop0 = rx.closest('.pop');
+      if (pop0) pop0.hidden = true;
+      api('POST', '/factory/api/rooms/' + encodeURIComponent(S.cur) + '/messages/' + rmid + '/reacts',
+          {kind: rx.getAttribute('data-rx')})
+        .then(function(d){ S.reacts[String(rmid)] = d.reacts || []; paintRx(rmid); })
+        .catch(function(err){ alert(err.message); });
+      return;
+    }
+    // 串：展开 / 收起
+    var tw = e.target.closest('[data-tw]');
+    if (tw) {
+      var tk = tw.getAttribute('data-tw');
+      S.openThreads[tk] = !S.openThreads[tk];
+      regroup();
+      return;
+    }
+    // 在串里回复：把根消息记在输入框上面
+    var th = e.target.closest('[data-thread]');
+    if (th) {
+      var rootId = int0(th.getAttribute('data-thread'));
+      var src = S.byId[rootId];
+      var rootOf = src ? (metaThread(src) || rootId) : rootId;
+      setThread(rootOf);
+      if (inputEl) inputEl.focus();
+      return;
+    }
+    // 置顶 / 取消置顶
+    var pn = e.target.closest('[data-pin]');
+    if (pn) { togglePin(int0(pn.getAttribute('data-pin'))); return; }
+    var un = e.target.closest('[data-unpin]');
+    if (un) { togglePin(int0(un.getAttribute('data-unpin'))); return; }
+    if (e.target.closest('[data-pin-more]')) { S.pinOpen = !S.pinOpen; paintPins(S.pins); return; }
+    // 引用这条：原文摆到输入框上方，光标直接落在输入框里
+    var qb = e.target.closest('[data-quote]');
+    if (qb) {
+      var mid = String(qb.dataset.quote || '');
+      var src = S.byId[mid];
+      if (!src) return;
+      setRmQuote({id: mid, by: String(src.who || (src.role === 'bot' ? 'Agent' : '')),
+                  text: String(src.content || '').replace(/\s+/g, ' ').trim().slice(0, 200)});
+      if (inputEl) inputEl.focus();
+      return;
+    }
+    // 点消息里那块引用：跳回被引用的那条
+    var jq = e.target.closest('[data-jump]');
+    if (jq) {
+      var tid = String(jq.dataset.jump || '');
+      var tgt = tid ? threadEl.querySelector('.rm-msg[data-mid="' + tid + '"]') : null;
+      if (!tgt) { alert(T.quoteGone); return; }
+      tgt.scrollIntoView({block: 'center', behavior: 'smooth'});
+      tgt.classList.add('flash');
+      setTimeout(function(){ tgt.classList.remove('flash'); }, 1200);
+      return;
+    }
     var btn = e.target.closest('[data-do]');
     if (!btn) return;
     var panel = btn.closest('.rm-panel');

@@ -1,3 +1,50 @@
+## 0.22.82 — 频道像 Slack 了：回应、串、置顶，再加引用某条消息
+
+### 回应：不用回一句话也能表态
+
+每条消息悬停出「回应」，弹四个自绘图标——看过（眼睛）、已办（勾）、想法（灯泡）、
+置顶（图钉）。同一个人再点一次就取消。计数按人去重，鼠标停在胶囊上能看到是谁点的。
+自绘 SVG 而不是 emoji，因为无头截图和部分 Windows 字体下 emoji 会渲染成方框。
+
+回应落在新表 `room_reacts(room,msg,who,kind)`，主键就是这三列，所以「同一人同一表情
+同一条消息」天然只有一行，点两次就是删掉。
+
+### 串：回复收成一行，点开才铺开
+
+消息操作条里多一个「回复进串」。走这条路的回复不再平铺在频道里，而是收成根消息下面
+一行「N 条回复」的小胶囊；点开在根消息下方缩进渲染，带竖线和小一号头像，再点收起。
+Agent 在这个串里的回答会落回同一条串（消息 meta 记 `thread: 根 id`，`RoomRunner` 读它
+决定落点），所以一轮追问不会散成一堆互不相干的楼层。
+
+### 置顶：钉在频道头
+
+操作条里的图钉能把消息钉到频道顶部，`#rmPins` 常驻在滚动区上方。超过两条折叠成
+「还有 N 条」，可以逐条取消置顶。存 `room_pins(room,msg,by,ts)`。
+
+删频道时 `room_reacts` / `room_pins` 一起清，不留孤儿行。
+
+### 引用某条消息（会话 + 频道）
+
+消息操作条的「引用」把那条消息挂到输入框上方，发出去时引用原文跟着落进消息 meta 的
+`quote: {id, by, text}`（不新建表）。给 Agent 的提示词前面拼一句
+「（引用<昵称>：<原文>）」，落库仍是用户原话，历史记录不会被污染。
+消息里的引用块可点，跳回原消息并高亮；原消息已经不在了就提示一句，不会跳空。
+
+引用会核对 id 是否真在同一会话/频道，不在就归零；原文和昵称都压空白并截断
+（160 / 40 字），避免有人贴一整篇进来把气泡撑爆。
+
+### 接口
+
+- `POST /api/rooms/<rid>/messages/<mid>/reacts` `{kind}` → 该消息最新统计（含 `mine`）
+- `POST /api/rooms/<rid>/pins` `{mid}` / `DELETE /api/rooms/<rid>/pins/<mid>`
+- `GET /factory/api/rooms/<rid>` 多返回 `reacts`、`pins`
+- `POST /factory/api/rooms/<rid>/messages` 多接受 `quote`、`thread`
+
+测试：新增 `tests/test_quote_reply.py` 9 passed、`tests/test_room_reacts_pins_thread.py`
+8 passed；频道/会话相关回归 74 passed + 42 subtests（`test_factory_members` 与
+`test_factory_chaos` 两条在基线版本上同样失败，mock agent 在 test 阶段没给出用例清单，
+与本次改动无关）。
+
 ## 0.22.81 — Excel 连接器的「地址」到底是目录还是文件，界面上说清楚
 
 ### 之前只有 placeholder 里露了半句
