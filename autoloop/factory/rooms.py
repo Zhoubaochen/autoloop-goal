@@ -231,6 +231,15 @@ class RoomStore:
                 (str(status or "done"), _now(), str(error or "")[:400], int(qid)))
             self._conn.commit()
 
+    def reset_stale(self) -> int:
+        """进程启动时清一次：上一轮进程死掉留下的 running 是僵尸，不清就永远卡着队列。"""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE room_queue SET status='error', ended=?, error=? WHERE status='running'",
+                (_now(), "服务重启，这条没跑完"))
+            self._conn.commit()
+        return int(cur.rowcount or 0)
+
     def queue_cancel(self, qid: int) -> bool:
         """撤掉一条还没开跑的：跑起来的不能从这儿撤（那是 Agent 的终止）。"""
         with self._lock:
@@ -255,6 +264,10 @@ class RoomRunner:
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
+        try:
+            self.store.reset_stale()
+        except Exception:  # noqa: BLE001 - 清僵尸失败也要把线程起起来
+            pass
         self._thread = threading.Thread(target=self._loop, name="room-runner", daemon=True)
         self._thread.start()
 

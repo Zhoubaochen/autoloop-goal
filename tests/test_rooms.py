@@ -95,3 +95,17 @@ def test_history_is_what_the_agent_remembers(tmp_path):
     st.append(rid, "bot", "看完了", who="Agent")
     assert st.history(rid) == [{"role": "user", "content": "先看这块"},
                                {"role": "bot", "content": "看完了"}]
+
+
+def test_restart_clears_zombie_running(tmp_path):
+    """进程被杀时正在跑的那条会永远停在 running，起服务时必须清掉，否则整个队列卡死。"""
+    st = _store(tmp_path)
+    rid = st.create("频道")["id"]
+    msg = st.append(rid, "user", "@Agent 跑个长任务", who="小周")
+    q = st.queue_add(rid, msg["id"], "小周", "@Agent 跑个长任务")
+    st.queue_claim()
+    assert st.queue_item(q["id"])["status"] == "running"
+    assert st.queue_claim() is None            # 正在跑，别人等着
+    assert st.reset_stale() == 1
+    assert st.queue_item(q["id"])["status"] == "error"
+    assert st.queue_item(q["id"])["error"]      # 带上原因，不吞

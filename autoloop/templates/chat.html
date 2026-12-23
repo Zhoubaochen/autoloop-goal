@@ -455,12 +455,11 @@
 .rm-app[hidden]{display:none}
 .rm-newform{padding:10px;border:1px solid var(--line);border-radius:8px;background:#fbfcfd;display:grid;gap:6px}
 .rm-newform[hidden]{display:none}
-.rm-newform input{width:100%;font-size:12.5px;padding:5px 8px}
+.rm-newform input{width:100%;font-size:13px;padding:5px 8px}
 .rm-newacts{display:flex;gap:6px}
-.rm-mini{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--surface);
+.rm-mini{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--surface);
   border-radius:6px;padding:3px 10px;cursor:pointer;color:var(--ink)}
 .rm-mini.pri{background:var(--blue);border-color:var(--blue);color:#fff}
-.rm-foot{padding:10px 12px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted);line-height:1.7}
 .rm-item{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:6px;align-items:center;
   padding:8px 9px;border-radius:8px;cursor:pointer}
 .rm-item:hover{background:var(--surface-2)}
@@ -469,8 +468,8 @@
 .rm-hash{color:var(--faint);font-size:13px}
 .rm-item.on .rm-hash{color:var(--blue)}
 .rm-nm{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rm-meta{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rm-badge{font-size:10.5px;color:#fff;background:var(--blue);border-radius:999px;padding:0 6px;line-height:17px}
+.rm-meta{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rm-badge{font-size:11.5px;color:#fff;background:var(--blue);border-radius:999px;padding:0 6px;line-height:17px}
 .rm-badge.q{background:#b45309}
 .rm-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
 .rm-chip{font-size:11.5px;border:1px solid var(--line);background:#fbfcfd;border-radius:999px;
@@ -488,46 +487,46 @@
   font-size:13px;line-height:1.75;white-space:pre-wrap;word-break:break-word}
 .rm-reply .rm-who{font-size:11.5px;color:var(--muted);margin-bottom:4px}
 /* 回复底下这两个图标是「提议」，不是自动执行：点了才展开可改的确认卡 */
-.rm-acts{display:flex;gap:6px;margin-top:6px;opacity:.55;transition:opacity .12s}
+.rm-acts{display:flex;gap:6px;margin-top:6px;opacity:.8;transition:opacity .12s}
 .rm-msg:hover .rm-acts,.rm-acts:focus-within{opacity:1}
-.rm-act{font:inherit;font-size:11.5px;color:var(--muted);background:none;border:1px solid transparent;
+.rm-act{font:inherit;font-size:12px;color:var(--muted);background:none;border:1px solid transparent;
   border-radius:6px;padding:2px 7px;cursor:pointer}
 .rm-act:hover{color:#1d4ed8;background:#f4f7ff;border-color:#dde6fb}
 .rm-panel{margin-top:6px;border:1px dashed #cfd8ea;border-radius:10px;background:#fafbff;padding:10px 12px}
 .rm-ph{font-size:12px;color:#4b5563;font-weight:600;margin-bottom:8px}
 .rm-fl{display:flex;flex-direction:column;gap:3px;margin-bottom:7px}
-.rm-fl>span{font-size:11.5px;color:var(--muted)}
-.rm-f{font:inherit;font-size:12.5px;color:inherit;background:#fff;border:1px solid var(--line);
+.rm-fl>span{font-size:12px;color:var(--muted)}
+.rm-f{font:inherit;font-size:13px;color:inherit;background:#fff;border:1px solid var(--line);
   border-radius:7px;padding:5px 8px;width:100%;box-sizing:border-box}
 .rm-f:focus{outline:none;border-color:#9db6ea;box-shadow:0 0 0 3px rgba(79,124,214,.12)}
 textarea.rm-f{resize:vertical;line-height:1.6}
 .rm-frow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .rm-pbtns{display:flex;gap:8px;margin-top:2px}
-.rm-ok{font:inherit;font-size:12.5px;color:#fff;background:#2f6bd8;border:none;border-radius:7px;
+.rm-ok{font:inherit;font-size:13px;color:#fff;background:#2f6bd8;border:none;border-radius:7px;
   padding:5px 14px;cursor:pointer}
 .rm-ok:hover{background:#275ec2}
-.rm-no{font:inherit;font-size:12.5px;color:var(--muted);background:#fff;border:1px solid var(--line);
+.rm-no{font:inherit;font-size:13px;color:var(--muted);background:#fff;border:1px solid var(--line);
   border-radius:7px;padding:5px 12px;cursor:pointer}
-.rm-done{font-size:12.5px;color:#1f7a3f}
-.rm-queue{position:absolute;right:20px;bottom:132px;z-index:6;display:flex;flex-direction:column;
+.rm-done{font-size:13px;color:#1f7a3f}
+.rm-queue{position:absolute;right:20px;bottom:10px;z-index:6;display:flex;flex-direction:column-reverse;
   align-items:flex-end;gap:6px;max-width:70%}
 .rm-pill{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#7a6a55;
   background:#fbf7f1;border:1px solid #f0e4d3;border-radius:999px;padding:3px 10px;cursor:pointer}
 .rm-pill b{color:#8a5a12;font-weight:600}
 .rm-pop{background:var(--surface);border:1px solid var(--line);border-radius:10px;
   box-shadow:var(--shadow-2);padding:6px;min-width:280px}
-.rm-pop-hd{font-size:11.5px;color:var(--muted);padding:4px 8px 6px}
+.rm-pop-hd{font-size:12px;color:var(--muted);padding:4px 8px 6px}
 .rm-qrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;
   padding:5px 8px;border-radius:6px;font-size:12.5px}
 .rm-qrow:hover{background:var(--surface-2)}
-.rm-qrow small{color:var(--faint);font-size:11px}
-.rm-st{font-size:10.5px;border-radius:4px;padding:0 6px;line-height:17px;background:var(--surface-2);color:#6b7280}
+.rm-qrow small{color:var(--faint);font-size:12px}
+.rm-st{font-size:11.5px;border-radius:4px;padding:0 6px;line-height:17px;background:var(--surface-2);color:#6b7280}
 .rm-st.run{background:#eff6ff;color:#1d4ed8}
-.rm-cancel{font-size:11px;color:var(--muted);border:0;background:none;cursor:pointer;padding:0 2px}
+.rm-cancel{font-size:12px;color:var(--muted);border:0;background:none;cursor:pointer;padding:0 2px}
 .rm-cancel:hover{color:var(--bad)}
-.rm-tip{font-size:11.5px;color:var(--faint)}
-.rm-empty{padding:10px;font-size:12.5px;color:var(--muted);line-height:1.8}
-.rm-del{font-size:11px;color:var(--muted);border:0;background:none;cursor:pointer}
+.rm-tip{font-size:12px;color:var(--faint)}
+.rm-empty{padding:10px;font-size:13px;color:var(--muted);line-height:1.8}
+.rm-del{font-size:12px;color:var(--muted);border:0;background:none;cursor:pointer}
 .rm-del:hover{color:var(--bad)}
 @media (max-width:900px){
   .rm-app{grid-template-columns:1fr}
@@ -647,7 +646,6 @@ textarea.rm-f{resize:vertical;line-height:1.6}
         </div>
       </div>
       <div class="ch-list" id="rmList"></div>
-      <div class="rm-foot">{{ 'No @Agent, no action: plain chat costs nothing and never queues.' if ui_lang == 'en' else '不带 @Agent 就是聊天：不进队列，也不扣额度。' }}</div>
     </aside>
 
     <section class="ch-room" id="rmRoom">
@@ -672,7 +670,7 @@ textarea.rm-f{resize:vertical;line-height:1.6}
       <div class="ch-composer">
         <div class="ch-box">
           <textarea id="rmInput" rows="1"
-            placeholder="{{ 'Say something — @Agent to make it work' if ui_lang == 'en' else '在频道里说话…要 Agent 动手就 @Agent' }}"></textarea>
+            placeholder="{{ 'Say something…' if ui_lang == 'en' else '在频道里说话…' }}"></textarea>
           <div class="ch-tools">
             <span class="rm-tip">{{ '@Agent = work · plain text = chat' if ui_lang == 'en' else '@Agent 才动手，其余只是聊天' }}</span>
             <div class="ch-tools-r">
@@ -682,7 +680,6 @@ textarea.rm-f{resize:vertical;line-height:1.6}
             </div>
           </div>
         </div>
-        <div class="ch-hint">{{ 'Messages without @Agent do not queue and cost nothing.' if ui_lang == 'en' else '不带 @Agent 的消息不会进队列，也不会扣额度。' }}</div>
       </div>
     </section>
   </div>
@@ -3365,7 +3362,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     delAsk: EN ? 'Delete this channel and its history?' : '删掉这个频道和里面的记录？',
     forWhom: EN ? 'for ' : '给 ',
     sendFail: EN ? 'Send failed' : '没发出去',
-    onlyAt: EN ? 'Only @Agent replies' : '只有 @Agent 才会回应',
+    allReply: EN ? 'Every message gets a reply' : '每句都会回',
+    loading: EN ? 'Loading…' : '读取中…',
     busy: EN ? 'busy ' : '队列 ',
     today: EN ? 'today ' : '今天 ',
     me: EN ? 'Me' : '我是…',
@@ -3376,8 +3374,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 : '把这条回答变成定时任务（先改，再确认）',
     todoTip: EN ? 'Add a todo to the calendar (you confirm first)'
                 : '把这条回答加进日历（先改，再确认）',
-    todoHd: EN ? 'Add as todo — edit before saving' : '加个待办 · 改完再点添加',
-    ruleHd: EN ? 'Turn into automation — edit before saving' : '转成自动化 · 改完再点创建',
+    todoHd: EN ? 'Add as todo' : '加个待办',
+    ruleHd: EN ? 'Turn into automation' : '转成自动化',
     title: EN ? 'Title' : '标题',
     dateL: EN ? 'Date' : '哪天',
     timeL: EN ? 'Time' : '几点',
@@ -3454,8 +3452,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     for (var i = 0; i < S.rooms.length; i++) if (S.rooms[i].id === rid) room = S.rooms[i];
     if (room) paintHead(room);
     renderList();
+    threadEl.innerHTML = '<div class="rm-empty">' + esc(T.loading) + '</div>';
     return api('GET', '/factory/api/rooms/' + encodeURIComponent(rid)).then(function(d){
       paintHead(d.room);
+      threadEl.innerHTML = '';
       (d.messages || []).forEach(function(m){ render(m); });
       S.me = (d.me && d.me.label) || '';
       meNameEl.textContent = S.me || T.me;
@@ -3471,7 +3471,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     titleEl.textContent = '# ' + (room.name || '');
     subEl.textContent = room.topic || '';
     var chips = [];
-    if (room.only_at) chips.push('<span class="rm-chip blue">' + esc(T.onlyAt) + '</span>');
+    if (!room.only_at) chips.push('<span class="rm-chip blue">' + esc(T.allReply) + '</span>');
     if (S.queue.length) chips.push('<span class="rm-chip">' + esc(T.busy) + S.queue.length + '</span>');
     chipsEl.innerHTML = chips.join('');
   }
@@ -3578,7 +3578,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         }
         loadRooms();
       })
-      .catch(function(e){ alert(T.sendFail + '：' + e.message); });
+      .catch(function(e){
+        if (!String(inputEl.value || '').trim()) inputEl.value = text;
+        alert(T.sendFail + '：' + e.message);
+      });
   }
 
   /* ---------- 回复底下的「转自动化 / 加待办」：点了先给一张可改的卡，改完再确认 ---------- */
@@ -3638,7 +3641,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     panel.innerHTML = panelHtml(kind, m);
     panel.hidden = false;
     var first = panel.querySelector('input,textarea');
-    if (first) first.focus();
+    // 先把卡露出来再聚焦：focus 默认会把输入框滚进视野，正好把下面的按钮顶出屏幕
+    try { panel.scrollIntoView({block: 'end'}); } catch (e) {}
+    if (first) { try { first.focus({preventScroll: true}); } catch (e) { first.focus(); } }
   }
   function submitConvert(panel, kind){
     if (kind === 'todo') {

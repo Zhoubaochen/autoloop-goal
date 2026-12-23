@@ -8,19 +8,19 @@
     </div>
   </div>
   <nav class="menu">
-    <a class="nav{% if nav_active == 'chat' %} on{% endif %}" data-panel="chat" href="/factory/chat" data-tip="{{ 'Chat' if ui_lang == 'en' else '会话' }}">
+    <a class="nav{% if nav_active == 'chat' %} on{% endif %}" data-panel="chat" href="/factory/chat" data-tip="{{ 'Chat' if ui_lang == 'en' else '会话' }}" title="{{ 'Chat' if ui_lang == 'en' else '会话' }}">
       <i class="ni" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.9L3 21l1.9-5a8.3 8.3 0 0 1-.9-3.8 8.4 8.4 0 0 1 8.4-9 8.4 8.4 0 0 1 8.6 8.3z"></path></svg></i>
       <span class="nl">{{ 'Chat' if ui_lang == 'en' else '会话' }}</span>
     </a>
-    <a class="nav{% if nav_active == 'goals' %} on{% endif %}" data-panel="goals" href="/v3/" data-tip="{{ 'Goals' if ui_lang == 'en' else '目标' }}">
+    <a class="nav{% if nav_active == 'goals' %} on{% endif %}" data-panel="goals" href="/v3/" data-tip="{{ 'Goals' if ui_lang == 'en' else '目标' }}" title="{{ 'Goals' if ui_lang == 'en' else '目标' }}">
       <i class="ni" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4.5"></circle><circle cx="12" cy="12" r="1"></circle></svg></i>
       <span class="nl">{{ 'Goals' if ui_lang == 'en' else '目标' }}</span>
     </a>
-    <a class="nav{% if nav_active in ['rules', 'jobs', 'cards'] %} on{% endif %}" data-panel="rules" href="/?panel=rules" data-tip="{{ 'Automation' if ui_lang == 'en' else '自动化' }}">
+    <a class="nav{% if nav_active in ['rules', 'jobs', 'cards'] %} on{% endif %}" data-panel="rules" href="/?panel=rules" data-tip="{{ 'Automation' if ui_lang == 'en' else '自动化' }}" title="{{ 'Automation' if ui_lang == 'en' else '自动化' }}">
       <i class="ni" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12z"></path></svg></i>
       <span class="nl">{{ 'Automation' if ui_lang == 'en' else '自动化' }}</span><span class="badge warn" id="navCards" style="display:none">0</span>
     </a>
-    <a class="nav{% if nav_active == 'factory' %} on{% endif %}" data-panel="factory" href="/factory" data-tip="{{ 'Software factory' if ui_lang == 'en' else '软件工厂' }}">
+    <a class="nav{% if nav_active == 'factory' %} on{% endif %}" data-panel="factory" href="/factory" data-tip="{{ 'Software factory' if ui_lang == 'en' else '软件工厂' }}" title="{{ 'Software factory' if ui_lang == 'en' else '软件工厂' }}">
       <i class="ni" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 3 7.5l9 4.5 9-4.5L12 3z"></path><path d="M3 12.5 12 17l9-4.5"></path><path d="M3 17 12 21.5 21 17"></path></svg></i>
       <span class="nl">{{ 'Software factory' if ui_lang == 'en' else '软件工厂' }}</span>
     </a>
