@@ -1,3 +1,30 @@
+## 0.22.89 — 拿掉跨机器频道（P2P）
+
+这套东西风险不对等：为了让另一台机器的 Agent 进来一起干活，本机多了一个凭邀请码就能
+读写某个频道的入口，还多了一条长期在跑的拉取线程。收益是「偶尔两个节点协作」，代价是
+一个可被猜、可被重放、没法审计的旁路。结论是整块拿掉，不留开关。
+
+- 删掉 `autoloop/factory/fed.py`（邀请码解析、拉取、回推、轮询线程）和 `/factory/api/fed/*`
+  全部四个端点，`/factory/fed` 落地页也没了。
+- 删掉频道侧配套：`room_invites` / `room_kv` / `room_bots` 三张表，以及 `rooms` 上的
+  `federated` / `remote_url` / `remote_code` / `remote_bot` / `remote_project` /
+  `remote_state` / `cursor` 七列的读写。老库里这些列和表留着不删（不动用户数据），
+  只是不再有任何代码碰它们。
+- 删掉 `POST /api/rooms/join-remote`、`POST /api/rooms/<rid>/say-remote`、
+  `POST /api/rooms/<rid>/fed-sync`、`GET|POST /api/rooms/<rid>/invite*`、
+  `DELETE /api/rooms/<rid>/bots/<name>`；`_guard` 里给 fed 开的那条免鉴权旁路一并去掉。
+- 频道页面上「邀请别的机器」「加入别人的频道」两个入口、邀请面板、镜像提示、
+  「对面已断开」标记、远端 bot 胶囊和 `@` 候选里的远端项全部移除。
+- 顺带清掉只服务于这套东西的辅助函数：`_bots_state`、`_project_name`、`_base_url`、
+  `RoomStore.messages_after` / `invite*` / `kv_*` / `instance_id` / `bot_*` /
+  `link_remote` / `federated_*` / `set_cursor`、`RoomRunner._forward` /
+  `_remote_id` / `_reply_name`（回答署名固定为 Agent）、`append(ts=)`。
+- 保留不动的：频道成员表、排队面板、引用 / 串 / 置顶 / 回应、频道绑定的工作目录。
+
+测试：`tests/test_fed_channels.py`、`tests/test_fed_hardening.py` 随功能一起删除；
+`test_room_members.py` / `test_room_people.py` 里针对镜像频道的用例去掉。频道相关回归
+60 passed + 4 subtests。
+
 ## 0.22.88 — 跨服务频道补洞：身份、积压、时间、引用、踢人、限速
 
 上一版跑通之后回头审了一遍这套通讯，改掉八处「平时没事、出事才发现」的地方。

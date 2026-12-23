@@ -12,14 +12,11 @@ from __future__ import annotations
 
 import json
 import re
-import secrets
 import sqlite3
 import threading
 import time
 import uuid
 from pathlib import Path
-
-from autoloop.log import warn
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS rooms (
@@ -75,23 +72,6 @@ CREATE TABLE IF NOT EXISTS room_pins (
   ts   TEXT,
   PRIMARY KEY (room, msg)
 );
--- 邀请：别的机器凭这串不可猜的 code 加入本机这个频道（A 端）
-CREATE TABLE IF NOT EXISTS room_invites (
-  code    TEXT PRIMARY KEY,
-  room    TEXT NOT NULL,
-  bot     TEXT,
-  by      TEXT,
-  created TEXT,
-  expires TEXT,
-  revoked INTEGER DEFAULT 0,
-  bound   TEXT,
-  bound_at TEXT
-);
--- 本机身份：一张邀请只认第一台来报到的机器，靠这串 uuid 认出「还是同一台」
-CREATE TABLE IF NOT EXISTS room_kv (
-  k TEXT PRIMARY KEY,
-  v TEXT
-);
 -- 成员：进过这个频道的人。说过话、点开看一眼都算——面板要回答的是「谁在这儿」，
 -- 不是「谁发过言」，光靠 room_msgs 聚合答不了这个问题。
 CREATE TABLE IF NOT EXISTS room_members (
@@ -101,16 +81,6 @@ CREATE TABLE IF NOT EXISTS room_members (
   seen  TEXT,
   seen_at INTEGER DEFAULT 0,
   PRIMARY KEY (room, who)
-);
--- 远端成员：哪个频道里挂着谁家的 bot（A 端）
-CREATE TABLE IF NOT EXISTS room_bots (
-  room   TEXT NOT NULL,
-  name   TEXT NOT NULL,
-  url    TEXT,
-  invite TEXT,
-  joined TEXT,
-  seen   TEXT,
-  PRIMARY KEY (room, name)
 );
 """
 
@@ -148,25 +118,7 @@ class RoomStore:
             self._conn.execute("ALTER TABLE rooms ADD COLUMN project TEXT")
         # 补列之前的老房间是 NULL，页面拿到 None 会当成「有个叫 None 的项目」
         self._conn.execute("UPDATE rooms SET project='' WHERE project IS NULL")
-        # 跨服务频道：federated=1 表示「这是一个别人机器上频道在本地的镜子」，
-        # 本地只读它们、不自己拉 Agent；remote_url/code/bot 是回去的路和身份。
-        for col, ddl in (("federated", "INTEGER DEFAULT 0"),
-                         ("remote_url", "TEXT"), ("remote_code", "TEXT"),
-                         ("remote_bot", "TEXT"), ("cursor", "INTEGER DEFAULT 0"),
-                         # 对面那个频道绑的项目叫什么：只带名字、不带路径，
-                         # B 这边要靠它告诉人「对面在哪个项目里干活，这台机器上没有」
-                         ("remote_project", "TEXT"),
-                         # 对面把我们踢了 / 频道没了：B 端要知道自己已经说不上话了
-                         ("remote_state", "TEXT")):
-            if col not in cols:
-                self._conn.execute(f"ALTER TABLE rooms ADD COLUMN {col} {ddl}")
-        self._conn.execute("UPDATE rooms SET federated=0 WHERE federated IS NULL")
-        self._conn.execute("UPDATE rooms SET cursor=0 WHERE cursor IS NULL")
-        icols = {r["name"] for r in self._conn.execute("PRAGMA table_info(room_invites)")}
-        for col, ddl in (("bound", "TEXT"), ("bound_at", "TEXT")):
-            if col not in icols:
-                self._conn.execute(f"ALTER TABLE room_invites ADD COLUMN {col} {ddl}")
-        # 队列要记得这条是排给哪个 Agent 的：一个频道里可能既有本机 Agent，也有远端 bot
+        # 队列要记得这条是排给哪个 Agent 的（一个频道里的 Agent 可能不止一个）
         qcols = {r["name"] for r in self._conn.execute("PRAGMA table_info(room_queue)")}
         if "agent" not in qcols:
             self._conn.execute("ALTER TABLE room_queue ADD COLUMN agent TEXT")
@@ -230,20 +182,15 @@ class RoomStore:
             self._conn.execute("DELETE FROM room_queue WHERE room=?", (str(rid or ""),))
             self._conn.execute("DELETE FROM room_reacts WHERE room=?", (str(rid or ""),))
             self._conn.execute("DELETE FROM room_pins WHERE room=?", (str(rid or ""),))
-            self._conn.execute("DELETE FROM room_bots WHERE room=?", (str(rid or ""),))
             self._conn.execute("DELETE FROM room_members WHERE room=?", (str(rid or ""),))
-            self._conn.execute("DELETE FROM room_invites WHERE room=?", (str(rid or ""),))
             cur = self._conn.execute("DELETE FROM rooms WHERE id=?", (str(rid or ""),))
             self._conn.commit()
         return bool(cur.rowcount)
 
     # ---------- 消息 ----------
     def append(self, rid: str, role: str, content: str, who: str = "", meta: str = "",
-               dur: float | None = None, reply_to: int = 0, qid: int = 0,
-               ts: str | None = None) -> dict:
-        # ts 由调用方给：镜像频道要把对面那条消息的原始时间搬过来，
-        # 否则一屏历史全显示「拉到的那一刻」，看着像同时说的。
-        ts = str(ts or "").strip() or _now()
+               dur: float | None = None, reply_to: int = 0, qid: int = 0) -> dict:
+        ts = _now()
         sec = round(float(dur), 2) if dur is not None else None
         with self._lock:
             cur = self._conn.execute(
@@ -268,18 +215,6 @@ class RoomStore:
             args.append(int(limit))
         with self._lock:
             rows = self._conn.execute(sql, tuple(args)).fetchall()
-        return [dict(r) for r in rows]
-
-    def messages_after(self, rid: str, after: int = 0, limit: int = 200) -> list[dict]:
-        """从 after 往后按 id 升序取至多 limit 条——跨服务同步专用。
-
-        `messages(limit=)` 取的是「最新的 N 条」，用它做同步，积压超过 N 条时
-        中间那段会被跳过而且没人知道。这里改成从头往后取，取不完下次接着取。
-        """
-        sql = "SELECT * FROM room_msgs WHERE room=? AND id > ? ORDER BY id LIMIT ?"
-        with self._lock:
-            rows = self._conn.execute(
-                sql, (str(rid or ""), int(after or 0), max(1, int(limit or 200)))).fetchall()
         return [dict(r) for r in rows]
 
     def people(self, rid: str, limit: int = 60) -> list[dict]:
@@ -329,10 +264,7 @@ class RoomStore:
                 for r in rows]
 
     def agent_name(self, rid: str) -> str:
-        """这个频道是哪个 Agent 在答：镜子频道是远端那个 bot，本地频道是本机 Agent。"""
-        row = self.get(rid) or {}
-        if int(row.get("federated") or 0) and str(row.get("remote_bot") or "").strip():
-            return str(row["remote_bot"]).strip()
+        """这个频道里回答的 Agent 署名。"""
         return "Agent"
 
     def message(self, rid: str, mid: int) -> dict | None:
@@ -505,188 +437,6 @@ class RoomStore:
         return bool(cur.rowcount)
 
 
-    # ---------- 跨服务频道：邀请、远端成员、镜子频道 ----------
-    def invite(self, rid: str, bot: str = "", by: str = "", hours: int = 72) -> dict:
-        """给这个频道发一张邀请：code 就是凭据，别的机器凭它加入。
-
-        bot 是「对方接入后在这个频道里叫什么」，比如 `abc@bot`。
-        """
-        code = "inv-" + secrets.token_urlsafe(18).replace("-", "").replace("_", "")
-        created = _now()
-        expires = time.strftime("%Y-%m-%dT%H:%M:%S",
-                                time.localtime(time.time() + max(1, int(hours)) * 3600))
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO room_invites (code,room,bot,by,created,expires,revoked) "
-                "VALUES (?,?,?,?,?,?,0)",
-                (code, str(rid or ""), str(bot or "")[:40], str(by or "")[:40], created, expires))
-            self._conn.commit()
-        return {"code": code, "room": rid, "bot": str(bot or "")[:40],
-                "created": created, "expires": expires}
-
-    def invite_get(self, code: str) -> dict | None:
-        """凭 code 找邀请。只认没过期、没撤销的。"""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM room_invites WHERE code=?", (str(code or "").strip(),)).fetchone()
-        if not row:
-            return None
-        rec = dict(row)
-        if int(rec.get("revoked") or 0):
-            return None
-        exp = str(rec.get("expires") or "")
-        if exp and exp < _now():
-            return None
-        return rec
-
-    def invites(self, rid: str) -> list[dict]:
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM room_invites WHERE room=? AND revoked=0 "
-                "ORDER BY created DESC", (str(rid or ""),)).fetchall()
-        return [dict(r) for r in rows]
-
-    def invite_revoke(self, code: str) -> bool:
-        with self._lock:
-            cur = self._conn.execute(
-                "UPDATE room_invites SET revoked=1 WHERE code=?", (str(code or ""),))
-            self._conn.commit()
-        return bool(cur.rowcount)
-
-    def invite_revoke_bot(self, rid: str, bot: str) -> int:
-        """把这个 bot 的那几张邀请一起作废——把人请出去以后，旧链接不能再回来。"""
-        with self._lock:
-            cur = self._conn.execute(
-                "UPDATE room_invites SET revoked=1 WHERE room=? AND bot=? AND revoked=0",
-                (str(rid or ""), str(bot or "")))
-            self._conn.commit()
-        return int(cur.rowcount or 0)
-
-    def invite_claim(self, code: str, instance: str) -> str:
-        """认一下这张邀请是谁在用。返回 ok / taken。
-
-        一张邀请只服务一台机器：同一个 code 被两台机器拿去报到，两台的同名 bot
-        会同时答同一句话，A 那边看到两份回答。第一台认领之后就锁给它。
-        """
-        inst = str(instance or "").strip()
-        if not inst:
-            return "ok"
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT bound FROM room_invites WHERE code=?", (str(code or ""),)).fetchone()
-            if not row:
-                return "taken"
-            bound = str(row["bound"] or "").strip()
-            if not bound:
-                self._conn.execute(
-                    "UPDATE room_invites SET bound=?, bound_at=? WHERE code=?",
-                    (inst[:64], _now(), str(code or "")))
-                self._conn.commit()
-                return "ok"
-            if bound == inst[:64]:
-                return "ok"
-            return "taken"
-
-    # ---------- 本机小状态 ----------
-    def kv_get(self, key: str, default: str = "") -> str:
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT v FROM room_kv WHERE k=?", (str(key or ""),)).fetchone()
-        return str(row["v"] or "") if row else default
-
-    def kv_set(self, key: str, value: str) -> None:
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO room_kv (k,v) VALUES (?,?) "
-                "ON CONFLICT(k) DO UPDATE SET v=excluded.v",
-                (str(key or ""), str(value or "")))
-            self._conn.commit()
-
-    def instance_id(self) -> str:
-        """这台机器的身份证：第一次用时生成，之后一直用它认邀请。"""
-        got = self.kv_get("instance")
-        if not got:
-            got = uuid.uuid4().hex
-            self.kv_set("instance", got)
-        return got
-
-    def set_remote_state(self, rid: str, state: str) -> None:
-        """镜子频道跟对面断了（被踢 / 频道被删）：记一笔，页面要能说清楚。"""
-        with self._lock:
-            self._conn.execute("UPDATE rooms SET remote_state=? WHERE id=?",
-                               (str(state or ""), str(rid or "")))
-            self._conn.commit()
-
-    def federated_by(self, url: str, code: str, bot: str) -> dict | None:
-        """同一张邀请重复粘进来时找回原来那间镜子，别建第二间。"""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM rooms WHERE federated=1 AND remote_url=? AND "
-                "remote_code=? AND remote_bot=?",
-                (str(url or "").rstrip("/"), str(code or ""), str(bot or ""))).fetchone()
-        return dict(row) if row else None
-
-    def bot_join(self, rid: str, name: str, url: str = "", invite: str = "") -> dict:
-        """登记一个远端 bot 成员（A 端）。同一个名字再来就是刷新地址，不重复占位。"""
-        ts = _now()
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO room_bots (room,name,url,invite,joined,seen) VALUES (?,?,?,?,?,?) "
-                "ON CONFLICT(room,name) DO UPDATE SET url=excluded.url, "
-                "invite=excluded.invite, seen=excluded.seen",
-                (str(rid or ""), str(name or "")[:40], str(url or "")[:200],
-                 str(invite or "")[:80], ts, ts))
-            self._conn.commit()
-        return {"room": rid, "name": str(name or "")[:40], "url": url, "joined": ts}
-
-    def bots(self, rid: str) -> list[dict]:
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM room_bots WHERE room=? ORDER BY joined", (str(rid or ""),)).fetchall()
-        return [dict(r) for r in rows]
-
-    def bot_touch(self, rid: str, name: str) -> None:
-        with self._lock:
-            self._conn.execute("UPDATE room_bots SET seen=? WHERE room=? AND name=?",
-                               (_now(), str(rid or ""), str(name or "")))
-            self._conn.commit()
-
-    def bot_leave(self, rid: str, name: str) -> bool:
-        with self._lock:
-            cur = self._conn.execute("DELETE FROM room_bots WHERE room=? AND name=?",
-                                     (str(rid or ""), str(name or "")))
-            self._conn.commit()
-        return bool(cur.rowcount)
-
-    def link_remote(self, name: str, url: str, code: str, bot: str, topic: str = "",
-                    remote_project: str = "") -> dict:
-        """B 端：把别人的频道在本地建一个镜子。本地不跑自己的 Agent，只同步消息。"""
-        rid = "f" + uuid.uuid4().hex[:10]
-        ts = _now()
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO rooms (id,name,topic,only_at,project,created,by,federated,"
-                "remote_url,remote_code,remote_bot,remote_project,cursor) "
-                "VALUES (?,?,?,1,'',?,?,1,?,?,?,?,0)",
-                (rid, str(name or "远端频道")[:40], str(topic or "")[:80], ts,
-                 str(bot or "")[:40], str(url or "").rstrip("/"), str(code or ""),
-                 str(bot or "")[:40], str(remote_project or "")[:80]))
-            self._conn.commit()
-        return self.get(rid) or {}
-
-    def federated_rooms(self) -> list[dict]:
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM rooms WHERE federated=1 ORDER BY created").fetchall()
-        return [dict(r) for r in rows]
-
-    def set_cursor(self, rid: str, cursor: int) -> None:
-        with self._lock:
-            self._conn.execute("UPDATE rooms SET cursor=? WHERE id=?",
-                               (int(cursor or 0), str(rid or "")))
-            self._conn.commit()
-
-
 class RoomRunner:
     """一条守护线程：谁 @ 了 Agent，就按先后一件一件干，干完把结果贴回房间。"""
 
@@ -773,57 +523,18 @@ class RoomRunner:
                 if ctx:
                     ctx.pop()
             reply = str(res.get("reply") or res.get("message") or "（没有回答）")
-            self.store.append(room, "bot", reply, who=self._reply_name(room),
+            self.store.append(room, "bot", reply, who="Agent",
                               dur=round(time.time() - started, 2),
                               meta=self._thread_meta(room, int(item.get("msg_id") or 0)),
                               reply_to=int(item.get("msg_id") or 0), qid=qid)
             self.store.queue_finish(qid, "done")
-            # 镜子频道：这句话是替对面那个频道答的，得贴回去，否则 A 里的人永远看不到
-            self._forward(room, reply, int(item.get("msg_id") or 0))
         except Exception as exc:  # noqa: BLE001 - 一条失败不能把整条队列弄死
             hint = str(getattr(exc, "hint", "") or "").strip()
             msg = f"这条没跑成：{exc}" + (f"\n{hint}" if hint else "")
-            self.store.append(room, "bot", msg, who=self._reply_name(room),
+            self.store.append(room, "bot", msg, who="Agent",
                               dur=round(time.time() - started, 2),
                               reply_to=int(item.get("msg_id") or 0), qid=qid)
             self.store.queue_finish(qid, "error", str(exc))
-            # 对面也得知道「叫了但没干成」，不然 A 那边只看到一句没人理
-            self._forward(room, msg, int(item.get("msg_id") or 0))
-
-    def _reply_name(self, room: str) -> str:
-        """镜像频道里，本机 Agent 替那个 bot 说话，署名就用那个 bot 的名字（A 那边也这么显示）。"""
-        row = self.store.get(room) or {}
-        if int(row.get("federated") or 0) and str(row.get("remote_bot") or "").strip():
-            return str(row["remote_bot"]).strip()
-        return "Agent"
-
-    def _forward(self, room: str, text: str, mid: int = 0) -> None:
-        """回答贴回对面那台机器。失败了只在本地留一条提示，不重试——重试会重复贴。"""
-        row = self.store.get(room) or {}
-        if not int(row.get("federated") or 0):
-            return
-        from . import fed
-        try:
-            fed.push_reply(self.store, row, text, self._remote_id(room, mid))
-        except Exception as exc:  # noqa: BLE001 - 回传失败不能把本地记录搞没
-            hint = str(getattr(exc, "hint", "") or "").strip()
-            self.store.append(room, "bot",
-                              "这条没贴回对面：" + str(exc) + (f"\n{hint}" if hint else ""),
-                              who="系统")
-            warn("rooms", "回传远端频道失败", room=room, error=str(exc))
-
-    def _remote_id(self, room: str, mid: int) -> int:
-        """本地镜像消息 → 对面那条消息的 id（回帖要对得上原话）。"""
-        if not mid:
-            return 0
-        row = self.store.message(room, mid) or {}
-        raw = str(row.get("meta") or "")
-        if raw[:1] != "{":
-            return 0
-        try:
-            return int(json.loads(raw).get("fed_id") or 0)
-        except (ValueError, TypeError):
-            return 0
 
     def _loop(self) -> None:
         while not self._stop.is_set():

@@ -45,8 +45,8 @@ def test_people_skip_rows_without_a_name(tmp_path):
     assert st.people(rid) == []
 
 
-def test_api_room_get_carries_people_and_bots(tmp_path, monkeypatch):
-    """页面靠 api_room_get 一次性拿到「人」和「bot」，右栏不用再单独问一次。"""
+def test_api_room_get_carries_people(tmp_path, monkeypatch):
+    """页面靠 api_room_get 一次性拿到「人」，右栏不用再单独问一次。"""
     import autoloop.factory.web as webmod
 
     st = _store(tmp_path)
@@ -65,4 +65,3 @@ def test_api_room_get_carries_people_and_bots(tmp_path, monkeypatch):
     body = json.loads(res.data.decode())
     assert res.status_code == 200
     assert [p["name"] for p in body["people"]] == ["阿岚"]
-    assert isinstance(body["bots"], list)

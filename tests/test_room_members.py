@@ -3,10 +3,7 @@
 用户原话：「你不列出来咋知道谁在频道里呢」——光靠 room_msgs 聚合答不了这个问题，
 所以另存一张 room_members，打开频道就记一笔。
 
-顺带锁住两件事：
-- 队列条目要记「排给哪个 Agent」，一个频道里可能既有本机 Agent 也有别家机器挂进来的 bot；
-- 镜像频道里也允许说话（贴到对面，署名是那个 bot），不再是只读。
-"""
+顺带锁住一件事：队列条目要记「排给哪个 Agent」，将来一个频道里不止一个 Agent。"""
 
 from __future__ import annotations
 
@@ -81,16 +78,6 @@ def test_queue_falls_back_to_room_agent_when_old_rows_have_none(tmp_path):
     assert st.queue_list(rid)[0]["agent"] == "Agent"
 
 
-def test_mirror_room_queue_is_labelled_with_the_far_bot(tmp_path):
-    st = _store(tmp_path)
-    room = st.link_remote("产品需求", "http://127.0.0.1:4200", "code1", "abc@bot",
-                          remote_project="autoloop-goal")
-    st.queue_add(room["id"], 0, "小周", "看下接口")
-    assert st.queue_list(room["id"])[0]["agent"] == "abc@bot"
-    assert room["remote_project"] == "autoloop-goal"
-    assert st.agent_name(room["id"]) == "abc@bot"
-
-
 def test_room_get_carries_members_and_join_api_adds_one(tmp_path, monkeypatch):
     import autoloop.factory.web as webmod
     from flask import Flask
@@ -112,22 +99,3 @@ def test_room_get_carries_members_and_join_api_adds_one(tmp_path, monkeypatch):
 
     again = json.loads(client.get(f"/factory/api/rooms/{rid}").data)
     assert [m["name"] for m in again["members"]] == ["阿岚"]
-
-
-def test_say_remote_refuses_on_a_local_room(tmp_path, monkeypatch):
-    """本机频道走普通 /messages，不该被这条路接走：口径错了就是两条消息。"""
-    import autoloop.factory.web as webmod
-    from flask import Flask
-
-    st = _store(tmp_path)
-    rid = st.create("产品需求", by="小周")["id"]
-
-    app = Flask(__name__)
-    app.register_blueprint(webmod.bp)
-    monkeypatch.setattr(webmod, "_rooms", lambda: st)
-    monkeypatch.setattr(webmod, "_who", lambda: {"label": "小周", "role": "owner"})
-
-    res = app.test_client().post(f"/factory/api/rooms/{rid}/say-remote",
-                                 json={"text": "在吗"})
-    assert res.status_code == 400
-    assert "not_federated" in res.data.decode()
