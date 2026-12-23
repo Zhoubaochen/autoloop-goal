@@ -127,6 +127,17 @@ def _who() -> dict:
     return rec
 
 
+def _project_name(pid) -> str:
+    """频道绑的项目叫什么名。跨机器只送这个名字过去：路径在对面没意义。"""
+    key = str(pid or "").strip()
+    if not key:
+        return ""
+    try:
+        return str((_svc().get_project(key) or {}).get("name") or key)
+    except Exception:  # noqa: BLE001 - 项目读不到就退回 id，别把邀请搞失败
+        return key
+
+
 def _deny():
     return jsonify({"ok": False, "error": "当前角色没有这个操作权限"}), 403
 
@@ -987,6 +998,12 @@ def _room_runner():
     return current_app.extensions[key]
 
 
+# 每个邀请码上次来拉的时间：轮询密集时挡一下，别让远端把本机的库刷爆
+_FED_PULL_AT: dict = {}
+# 每个镜像频道上次手动同步的时间：页面多开时别把同一份拉取放大成好几份
+_FED_SYNC_AT: dict = {}
+
+
 def _fed_poller():
     """跨服务频道的同步线程：本地挂了别人的频道，就定时去对面拉新消息。"""
     from .fed import FedPoller
@@ -1062,6 +1079,24 @@ def api_room_delete(rid: str):
     return jsonify(_tr_payload({"ok": bool(ok)}))
 
 
+def _bots_state(store, rid: str) -> list[dict]:
+    """远端 bot 名单 + 还在不在线：看着是「远端」，其实那台机器早就关了，很误导人。"""
+    now = time.time()
+    out = []
+    for b in store.bots(rid):
+        row = dict(b)
+        online = False
+        seen = str(row.get("seen") or "")
+        if seen:
+            try:
+                online = (now - time.mktime(time.strptime(seen, "%Y-%m-%dT%H:%M:%S"))) < 90
+            except ValueError:
+                online = False
+        row["online"] = online
+        out.append(row)
+    return out
+
+
 @bp.get("/api/rooms/<rid>")
 def api_room_get(rid: str):
     """房间现状：消息（可增量）、队列、我是谁。页面靠它轮询，别人说的话也能补上。"""
@@ -1078,10 +1113,24 @@ def api_room_get(rid: str):
     reacts = store.reacts_of(rid, [int(r["id"]) for r in rows], mine)
     return jsonify(_tr_payload({"ok": True, "room": room, "messages": rows,
                                 "reacts": reacts, "pins": store.pins(rid),
-                                "bots": store.bots(rid),
+                                "bots": _bots_state(store, rid),
                                 "people": store.people(rid),
+                                "members": store.members(rid),
                                 "queue": store.queue_list(rid, live_only=True),
                                 "me": me}))
+
+
+@bp.post("/api/rooms/<rid>/join")
+def api_room_join(rid: str):
+    """打开频道就算进来了：成员名单靠这个，不光靠「谁发过言」。"""
+    _room_or_error(rid)
+    who = str(_who().get("label") or "").strip()
+    if not who:
+        return jsonify(_tr_payload({"ok": True, "members": _rooms().members(rid)}))
+    store = _rooms()
+    store.join(rid, who)
+    return jsonify(_tr_payload({"ok": True, "members": store.members(rid),
+                                "bots": store.bots(rid)}))
 
 
 @bp.post("/api/rooms/<rid>/messages")
@@ -1113,10 +1162,48 @@ def api_room_say(rid: str):
     asked = bool(AT_AGENT.search(text)) or not int(room.get("only_at") or 0)
     if asked:
         _room_runner()
-        queued = store.queue_add(rid, int(msg.get("id") or 0), who, text)
+        # 这个频道是本机 Agent 在干；镜子频道走的是 fed.pull 那条路，署远端 bot 的名字
+        queued = store.queue_add(rid, int(msg.get("id") or 0), who, text, agent="Agent")
         # 前面还有几条：0 就是「轮到它了」
         queued["position"] = store.queue_position(int(queued["id"]))
     return jsonify(_tr_payload({"ok": True, "message": msg, "queued": queued}))
+
+
+@bp.post("/api/rooms/<rid>/say-remote")
+def api_room_say_remote(rid: str):
+    """在镜子频道里说一句：落本地，同时贴到对面那台机器的频道里。
+
+    盖的名字是这个镜子对的 bot（`abc@bot`）——A 那边只认这张脸。
+    """
+    room = _room_or_error(rid)
+    if not int(room.get("federated") or 0):
+        return _error(FactoryError("not_federated", "这个频道就在本机",
+                                   "直接在本机频道里说话就行", 400))
+    if str(room.get("remote_state") or "") == "removed":
+        return _error(FactoryError("bot_removed", "对面已经把这个频道收回了",
+                                   "这里说的话传不过去，重新让对面邀请一次", 409))
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        return _error(FactoryError("empty_message", "这句是空的", "写点什么再发", 400))
+    if len(text) > 8000:
+        return _error(FactoryError("too_long", "这条太长了（超过 8000 字）",
+                                   "拆成几条发，或者发文件", 413))
+    store = _rooms()
+    bot = str(room.get("remote_bot") or "").strip() or "远端"
+    from . import fed
+    try:
+        res = fed.push_reply(store, room, text)
+    except fed.FedError as exc:
+        return _error(FactoryError("fed_say_failed", str(exc), exc.hint, 400))
+    except OSError as exc:
+        return _error(FactoryError("fed_unreachable", f"对面连不上：{exc}",
+                                   "确认对面那台机器的服务还开着", 502))
+    meta = json.dumps({"fed_id": int(res.get("id") or 0), "fed_out": 1,
+                       "fed_by": bot}, ensure_ascii=False)
+    msg = store.append(rid, "bot", text, who=bot, meta=meta)
+    return jsonify(_tr_payload({"ok": True, "message": msg,
+                                "remote_id": int(res.get("id") or 0)}))
 
 
 @bp.post("/api/rooms/<rid>/messages/<int:mid>/reacts")
@@ -1237,10 +1324,13 @@ def api_room_invite_revoke(rid: str, code: str):
 
 @bp.delete("/api/rooms/<rid>/bots/<name>")
 def api_room_bot_remove(rid: str, name: str):
-    """把一个远端 bot 请出去：它手上的 code 仍然有效，但频道里不再显示它。"""
+    """把一个远端 bot 请出去：它手上的 code 一起作废，频道里也不再显示它。"""
     _room_or_error(rid)
-    ok = _rooms().bot_leave(rid, name)
-    return jsonify(_tr_payload({"ok": bool(ok), "bots": _rooms().bots(rid)}))
+    store = _rooms()
+    ok = store.bot_leave(rid, name)
+    # 只删成员不撤邀请，等于「请出去以后还能自己回来」——踢人要踢干净
+    store.invite_revoke_bot(rid, name)
+    return jsonify(_tr_payload({"ok": bool(ok), "bots": store.bots(rid)}))
 
 
 def _invite_or_error():
@@ -1261,10 +1351,13 @@ def api_fed_handshake():
     """B 端来报到：验证 code，登记这个 bot 是频道成员，把最近的消息给它。"""
     inv = _invite_or_error()
     payload = request.get_json(silent=True) or {}
-    bot = str(payload.get("bot") or inv.get("bot") or "").strip()
-    if not bot:
-        return _error(FactoryError("bot_required", "没说自己是哪个 bot",
-                                   "比如 abc@bot", 400))
+    inst = str(payload.get("instance") or "").strip()
+    if not _invite_claim(inv, inst):
+        return _error(FactoryError("invite_taken", "这张邀请已经被另一台机器用了",
+                                   "让对面再发一张新的邀请链接，一张邀请只给一台机器", 409))
+    # bot 名字以邀请为准：请求体里自报的名字只能用来核对，不能用来改名。
+    # 否则拿着 abc 的 code 就能以 xyz@bot 的身份替别人说话。
+    bot = _bot_from_invite(inv, payload.get("bot"))
     store = _rooms()
     rid = str(inv["room"])
     room = store.get(rid)
@@ -1273,25 +1366,83 @@ def api_fed_handshake():
     store.bot_join(rid, bot, url=str(payload.get("url") or ""), invite=str(inv["code"]))
     from . import fed
     got = fed.host_messages(store, rid, after=0, limit=60)
+    # 只带项目名字过去，不带路径：路径在这台机器上有意义，在那台机器上没有。
+    # B 那边要靠这个名字告诉人「对面在哪个项目里干活，这台机器上没有」。
     return jsonify(_tr_payload({"ok": True, "bot": bot,
                                 "room": {"id": rid, "name": room.get("name"),
-                                         "topic": room.get("topic") or ""},
+                                         "topic": room.get("topic") or "",
+                                         "project_name": _project_name(room.get("project"))},
                                 "messages": got["messages"], "cursor": got["cursor"]}))
+
+
+def _invite_claim(inv: dict, instance: str) -> bool:
+    """一张邀请只认一台机器（老邀请没带 instance 的照旧放行）。"""
+    if not str(instance or "").strip():
+        return True
+    return _rooms().invite_claim(str(inv.get("code") or ""), instance) == "ok"
+
+
+def _bot_from_invite(inv: dict, asked) -> str:
+    """凭证上写的是谁，就只能是誰。请求体里的名字只能对上，不能改。"""
+    bound = str(inv.get("bot") or "").strip()
+    want = str(asked or "").strip()
+    if bound and want and want != bound:
+        raise FactoryError("bot_mismatch",
+                           f"这张邀请是给 {bound} 的，不能说成 {want}",
+                           "用邀请上写的那个名字，或者让对面重新发一张", 403)
+    bot = bound or want
+    if not bot:
+        raise FactoryError("bot_required", "没说自己是哪个 bot", "比如 abc@bot", 400)
+    return bot[:40]
+
+
+def _fed_pull_gap(code: str, gap: float = 1.5) -> bool:
+    """同一个 code 太频繁地拉就挡一下。
+
+    只挡「上次拉空了还接着来」的那种空转：上次有货说明对面在追积压，放行。
+    """
+    now = time.time()
+    last, had = _FED_PULL_AT.get(code) or (0.0, 0)
+    return not (now - last < gap and int(had or 0) == 0)
+
+
+def _fed_pull_note(code: str, count: int) -> None:
+    _FED_PULL_AT[code] = (time.time(), int(count or 0))
 
 
 @bp.get("/api/fed/pull")
 def api_fed_pull():
     """B 端来拉新消息。只给这个频道的消息，别的什么都给不了。"""
     inv = _invite_or_error()
+    if not _invite_claim(inv, str(request.args.get("instance") or "").strip()):
+        return _error(FactoryError("invite_taken", "这张邀请已经被另一台机器用了",
+                                   "让对面再发一张新的邀请链接", 409))
     try:
         after = int(request.args.get("after") or 0)
     except (TypeError, ValueError):
         after = 0
     rid = str(inv["room"])
-    _rooms().bot_touch(rid, str(inv.get("bot") or ""))
+    bot = str(inv.get("bot") or "").strip()
+    store = _rooms()
+    room = store.get(rid)
+    if not room:
+        return _error(FactoryError("room_unknown", "这个频道已经不在了", "让对面重新建", 404))
+    # 被请出去了：还留着 code 也不能再读这个频道的消息
+    if bot and not any(str(b.get("name") or "") == bot for b in store.bots(rid)):
+        return _error(FactoryError("bot_removed", f"你（{bot}）已经被移出这个频道",
+                                   "让频道里的人重新邀请一次", 403))
+    if not _fed_pull_gap(str(inv["code"])):
+        return jsonify(_tr_payload({"ok": True, "messages": [], "cursor": after,
+                                    "truncated": False, "throttled": True,
+                                    "room": {"name": room.get("name"),
+                                             "topic": room.get("topic") or ""}}))
+    store.bot_touch(rid, bot)
     from . import fed
-    got = fed.host_messages(_rooms(), rid, after=after)
-    return jsonify(_tr_payload({"ok": True, **got}))
+    got = fed.host_messages(store, rid, after=after)
+    _fed_pull_note(str(inv["code"]), len(got.get("messages") or []))
+    return jsonify(_tr_payload({"ok": True, "room": {"name": room.get("name"),
+                                                     "topic": room.get("topic") or ""},
+                                **got}))
 
 
 @bp.post("/api/fed/say")
@@ -1299,13 +1450,17 @@ def api_fed_say():
     """B 端把回答贴回来：这条消息在 A 这边的作者就是这个 bot。"""
     inv = _invite_or_error()
     payload = request.get_json(silent=True) or {}
-    bot = str(payload.get("bot") or inv.get("bot") or "").strip()
-    if not bot:
-        return _error(FactoryError("bot_required", "没说自己是哪个 bot", "比如 abc@bot", 400))
+    if not _invite_claim(inv, str(payload.get("instance") or "").strip()):
+        return _error(FactoryError("invite_taken", "这张邀请已经被另一台机器用了",
+                                   "让对面再发一张新的邀请链接", 409))
+    bot = _bot_from_invite(inv, payload.get("bot"))
     store = _rooms()
     rid = str(inv["room"])
     if not store.get(rid):
         return _error(FactoryError("room_unknown", "这个频道已经不在了", "让对面重新建", 404))
+    if bot and not any(str(b.get("name") or "") == bot for b in store.bots(rid)):
+        return _error(FactoryError("bot_removed", f"你（{bot}）已经被移出这个频道",
+                                   "让频道里的人重新邀请一次", 403))
     from . import fed
     try:
         got = fed.host_say(store, rid, bot, str(payload.get("text") or ""),
@@ -1332,7 +1487,10 @@ def api_room_join_remote():
     try:
         got = fed.join(_rooms(), link, bot)
     except fed.FedError as exc:
-        return _error(FactoryError("fed_join_failed", str(exc), exc.hint, 400))
+        # 对面说的是什么错，就照原样转出去：冒充 / 邀请被别的机器用了，得能分开看
+        code = str(getattr(exc, "code", "") or "") or "fed_join_failed"
+        status = 409 if code == "invite_taken" else 403 if code == "bot_mismatch" else 400
+        return _error(FactoryError(code, str(exc), exc.hint, status))
     except ValueError as exc:
         return _error(FactoryError("bad_link", str(exc), "复制整条邀请链接过来", 400))
     except OSError as exc:
@@ -1345,10 +1503,18 @@ def api_room_join_remote():
 
 @bp.post("/api/rooms/<rid>/fed-sync")
 def api_room_fed_sync(rid: str):
-    """手动催一次同步（页面点刷新时用，别等轮询）。"""
+    """手动催一次同步（页面点刷新时用，别等轮询）。
+
+    页面每 2.5 秒会 tick 一次；三个标签页开着就是三份并发拉取。
+    这里按房间挡到 2 秒一次，多的直接回「刚同步过」。
+    """
     room = _room_or_error(rid)
     if not int(room.get("federated") or 0):
         return jsonify(_tr_payload({"ok": True, "added": 0, "queued": 0}))
+    now = time.time()
+    if now - float(_FED_SYNC_AT.get(rid) or 0) < 2.0:
+        return jsonify(_tr_payload({"ok": True, "added": 0, "queued": 0, "throttled": True}))
+    _FED_SYNC_AT[rid] = now
     from . import fed
     got = fed.pull(_rooms(), room)
     _room_runner()

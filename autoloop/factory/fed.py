@@ -67,10 +67,16 @@ def make_link(base: str, code: str) -> str:
 
 
 def parse_link(raw: str) -> tuple[str, str]:
-    """拆邀请链接 → (base, code)。只认 http(s)，受不了别的东西。"""
+    """拆邀请链接 → (base, code)。只认 http(s)，受不了别的东西。
+
+    这是唯一让人手输地址的地方，所以在这里挡住不该被请求的目标：
+    带账号密码的 URL、`file:`、以及云主机元数据那种链路本地地址。
+    """
     text = str(raw or "").strip()
     if not text:
         raise ValueError("邀请链接是空的")
+    if len(text) > 500:
+        raise ValueError("这串太长了，不像是邀请链接")
     if "://" not in text:
         text = "http://" + text
     parts = urllib.parse.urlsplit(text)
@@ -84,6 +90,15 @@ def parse_link(raw: str) -> tuple[str, str]:
         code = tail if tail.startswith("inv-") else ""
     if not code:
         raise ValueError("链接里没有 code（应该是 …/factory/fed?c=inv-…）")
+    # 先确认「这确实是张邀请」，再看它指向哪儿——否则把 bot 名字粘进来时
+    # 会被当成带账号密码的 URL，报一句完全不相干的错
+    if parts.username or parts.password:
+        raise ValueError("链接里不该带账号密码")
+    host = (parts.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("链接里没有主机地址")
+    if host.startswith("169.254.") or host in ("metadata.google.internal",):
+        raise ValueError("这个地址不能当频道用")
     return parts.scheme + "://" + parts.netloc, code
 
 
@@ -100,7 +115,8 @@ def _post(url: str, payload: dict, timeout: float = TIMEOUT) -> dict:
             info = json.loads(body)
         except ValueError:
             info = {}
-        raise FedError(info.get("error") or f"对面回 {exc.code}", info.get("hint") or "")
+        raise FedError(info.get("error") or f"对面回 {exc.code}", info.get("hint") or "",
+                       info.get("code") or "")
 
 
 def _get(url: str, timeout: float = TIMEOUT) -> dict:
@@ -114,24 +130,54 @@ def _get(url: str, timeout: float = TIMEOUT) -> dict:
             info = json.loads(body)
         except ValueError:
             info = {}
-        raise FedError(info.get("error") or f"对面回 {exc.code}", info.get("hint") or "")
+        raise FedError(info.get("error") or f"对面回 {exc.code}", info.get("hint") or "",
+                       info.get("code") or "")
 
 
 class FedError(Exception):
-    def __init__(self, message: str, hint: str = ""):
+    def __init__(self, message: str, hint: str = "", code: str = ""):
         super().__init__(message)
         self.hint = hint
+        self.code = str(code or "")
 
 
 # ---------------- A 端：持有频道的那台 ----------------
 
+def _meta_quote(meta_raw) -> dict:
+    """从消息 meta 里抠出「引用」那一小段：跨节点也要能看到它在回哪句。"""
+    raw = str(meta_raw or "")
+    if raw[:1] != "{":
+        return {}
+    try:
+        box = json.loads(raw)
+    except ValueError:
+        return {}
+    q = box.get("quote")
+    if not isinstance(q, dict):
+        return {}
+    text = " ".join(str(q.get("text") or "").split())[:160]
+    if not text and not q.get("id"):
+        return {}
+    return {"id": int(q.get("id") or 0),
+            "by": " ".join(str(q.get("by") or "").split())[:40], "text": text}
+
+
 def host_messages(store, room: str, after: int = 0, limit: int = 200) -> dict:
-    rows = store.messages(room, after=int(after or 0), limit=int(limit or 200))
+    """从 after 往后给，按 id 顺序，一次最多 limit 条。
+
+    以前是「取最新 N 条 + 光标跳到最大 id」：积压超过 N 条时中间那段永久丢失，
+    而且两边都看不出来。现在取不完就把 truncated 标出来，光标停在最后一条，
+    对面立刻再来一轮。
+    """
+    limit = max(1, int(limit or 200))
+    rows = store.messages_after(room, after=int(after or 0), limit=limit)
     out = [{"id": int(r["id"]), "role": r.get("role") or "user",
             "who": r.get("who") or "", "content": r.get("content") or "",
-            "ts": r.get("ts") or ""} for r in rows]
-    cursor = max([m["id"] for m in out], default=int(after or 0))
-    return {"messages": out, "cursor": cursor}
+            "ts": r.get("ts") or "", "reply_to": int(r.get("reply_to") or 0),
+            "quote": _meta_quote(r.get("meta"))}
+           for r in rows]
+    cursor = int(out[-1].get("id") or 0) if out else int(after or 0)
+    return {"messages": out, "cursor": cursor, "truncated": len(out) >= limit}
 
 
 def host_say(store, room: str, bot: str, text: str, reply_to: int = 0) -> dict:
@@ -139,6 +185,8 @@ def host_say(store, room: str, bot: str, text: str, reply_to: int = 0) -> dict:
     text = str(text or "").strip()
     if not text:
         raise FedError("回的内容是空的")
+    if len(text) > 20000:
+        raise FedError("这条太长了", "超过两万字，拆成几条发，或者放到文件里")
     msg = store.append(room, "bot", text, who=str(bot or "远端 Agent"),
                        meta=json.dumps({"fed": "in"}, ensure_ascii=False),
                        reply_to=int(reply_to or 0))
@@ -163,69 +211,171 @@ def _fed_ids(store, rid: str) -> set[int]:
     return got
 
 
+def _fed_map(store, rid: str) -> dict:
+    """远端消息 id → 本机这条的 id：引用和串要对得上原话。"""
+    got: dict = {}
+    for row in store.messages(rid, limit=400):
+        raw = str(row.get("meta") or "")
+        if raw[:1] != "{":
+            continue
+        try:
+            fid = json.loads(raw).get("fed_id")
+        except ValueError:
+            continue
+        if fid:
+            got[int(fid)] = int(row.get("id") or 0)
+    return got
+
+
+def _mirror_meta(fid: int, who: str, quote: dict | None = None,
+                 qmap: dict | None = None) -> str:
+    box: dict = {"fed_id": int(fid or 0), "fed_by": who or ""}
+    if isinstance(quote, dict) and (quote.get("text") or quote.get("id")):
+        q = {"id": int((qmap or {}).get(int(quote.get("id") or 0), 0)),
+             "by": str(quote.get("by") or "")[:40],
+             "text": str(quote.get("text") or "")[:160]}
+        if q["id"] or q["text"]:
+            box["quote"] = q
+    return json.dumps(box, ensure_ascii=False)
+
+
 def join(store, raw_link: str, bot: str) -> dict:
-    """B 端加入：报到 → 建镜子频道 → 灌最近这段历史。"""
+    """B 端加入：报到 → 建镜子频道（同一张邀请再粘一次就复用）→ 灌历史。
+
+    报到时候带上本机身份（instance），一张邀请只认一台机器：
+    否则同一个 code 贴到两台机器上，两台同名 bot 会同时答同一句话。
+    """
     base, code = parse_link(raw_link)
     bot = str(bot or "").strip()
     if not bot:
         raise FedError("给自己起个名字", "比如 abc@bot，A 那边 @ 的就是它")
     info = _post(base + "/factory/api/fed/handshake",
-                 {"code": code, "bot": bot, "url": base})
+                 {"code": code, "bot": bot, "url": base,
+                  "instance": store.instance_id()})
     if not info.get("ok"):
         raise FedError(info.get("error") or "对面没答应", info.get("hint") or "")
     room = info.get("room") or {}
-    link = store.link_remote(str(room.get("name") or "远端频道"), base, code, bot,
-                             str(room.get("topic") or ""))
+    name = str(room.get("name") or "远端频道")
+    topic = str(room.get("topic") or "")
+    old = store.federated_by(base, code, bot)
+    if old:
+        # 同一个频道同一张邀请：更新那间镜子，别在列表里长出第二个一模一样的
+        store.update(str(old["id"]), name or None, topic)
+        store.set_remote_state(str(old["id"]), "")
+        link = store.get(str(old["id"])) or old
+    else:
+        link = store.link_remote(name, base, code, bot, topic,
+                                 remote_project=str(room.get("project_name") or ""))
     rid = str(link["id"])
+    fmap = _fed_map(store, rid)
     for m in info.get("messages") or []:
-        meta = json.dumps({"fed_id": int(m.get("id") or 0),
-                           "fed_by": m.get("who") or ""}, ensure_ascii=False)
-        store.append(rid, str(m.get("role") or "user"), str(m.get("content") or ""),
-                     who=str(m.get("who") or ""), meta=meta)
-    store.set_cursor(rid, int(info.get("cursor") or 0))
+        fid = int(m.get("id") or 0)
+        if fid and fid in fmap:
+            continue
+        row = store.append(rid, str(m.get("role") or "user"), str(m.get("content") or ""),
+                           who=str(m.get("who") or ""),
+                           meta=_mirror_meta(fid, m.get("who") or "", m.get("quote"), fmap),
+                           ts=str(m.get("ts") or ""),
+                           reply_to=fmap.get(int(m.get("reply_to") or 0), 0))
+        if fid:
+            fmap[fid] = int(row["id"])
+    cur = int(info.get("cursor") or 0)
+    if cur > int(link.get("cursor") or 0):
+        store.set_cursor(rid, cur)
     return {"room": store.get(rid), "base": base, "bot": bot,
             "messages": len(info.get("messages") or [])}
 
 
 def pull(store, room: dict) -> dict:
-    """拉一次新消息，落本地；叫到我的那几条顺手排进队列。"""
+    """拉一次新消息，落本地；叫到我的那几条顺手排进队列。
+
+    一次没拉完（对面还有积压）就接着拉，最多五轮——不然要等下一个轮询周期，
+    消息多的时候看着像卡住了。
+    """
     rid = str(room.get("id") or "")
     base = str(room.get("remote_url") or "").rstrip("/")
     code = str(room.get("remote_code") or "")
     bot = str(room.get("remote_bot") or "")
-    after = int(room.get("cursor") or 0)
     if not base or not code:
         return {"added": 0, "queued": 0}
-    qs = urllib.parse.urlencode({"code": code, "after": after})
-    try:
-        data = _get(base + "/factory/api/fed/pull?" + qs)
-    except (FedError, OSError, ValueError):
-        # 对面没开、网断了：下次再来，不能把同步线程搞死
-        return {"added": 0, "queued": 0, "error": "unreachable"}
-    seen = _fed_ids(store, rid)
+    if str(room.get("remote_state") or "") == "removed":
+        return {"added": 0, "queued": 0, "state": "removed"}
+    inst = store.instance_id()
     added = queued = 0
-    for m in data.get("messages") or []:
-        fid = int(m.get("id") or 0)
-        if not fid or fid in seen:
-            continue
-        # 这条是本机 bot 自己贴回 A 的回答，A 那边又原样返回来了：
-        # 本地已经有一条，别再存一遍（同一个名字说两次，人会以为 Agent 答了两遍）
-        if str(m.get("role") or "") == "bot" and str(m.get("who") or "") == bot:
-            continue
-        meta = json.dumps({"fed_id": fid, "fed_by": m.get("who") or ""}, ensure_ascii=False)
-        row = store.append(rid, str(m.get("role") or "user"), str(m.get("content") or ""),
-                           who=str(m.get("who") or ""), meta=meta)
-        added += 1
-        text = str(m.get("content") or "")
-        # A 里的人 @ 了我：排一条队，交给本机 Agent（回答会回传到 A）
-        if str(m.get("role") or "") == "user" and mentions(text, bot):
-            store.queue_add(rid, int(row["id"]), str(m.get("who") or "远端"),
-                            strip_mention(text, bot))
-            queued += 1
-    cur = int(data.get("cursor") or 0)
-    if cur > after:
-        store.set_cursor(rid, cur)
+    for _ in range(5):
+        cur_room = store.get(rid) or room
+        after = int(cur_room.get("cursor") or 0)
+        qs = urllib.parse.urlencode({"code": code, "after": after, "instance": inst})
+        try:
+            data = _get(base + "/factory/api/fed/pull?" + qs)
+        except FedError as exc:
+            # 被移出 / 频道被删 / 邀请被作废：这件事必须让人看见，不能静默地一直拉空
+            if exc.code in ("bot_removed", "room_unknown", "code_invalid"):
+                _mark_lost(store, rid, exc)
+                return {"added": added, "queued": queued, "state": exc.code}
+            return {"added": added, "queued": queued, "error": "unreachable"}
+        except (OSError, ValueError):
+            return {"added": added, "queued": queued, "error": "unreachable"}
+        seen = _fed_ids(store, rid)
+        fmap = _fed_map(store, rid)
+        _sync_room_head(store, rid, data.get("room") or {})
+        for m in data.get("messages") or []:
+            fid = int(m.get("id") or 0)
+            if not fid or fid in seen:
+                continue
+            # 这条是本机 bot 自己贴回 A 的回答，A 那边又原样返回来了：
+            # 本地已经有一条，别再存一遍（同一个名字说两次，人会以为 Agent 答了两遍）
+            if str(m.get("role") or "") == "bot" and str(m.get("who") or "") == bot:
+                seen.add(fid)
+                continue
+            row = store.append(rid, str(m.get("role") or "user"), str(m.get("content") or ""),
+                               who=str(m.get("who") or ""),
+                               meta=_mirror_meta(fid, m.get("who") or "", m.get("quote"), fmap),
+                               ts=str(m.get("ts") or ""),
+                               reply_to=fmap.get(int(m.get("reply_to") or 0), 0))
+            added += 1
+            fmap[fid] = int(row["id"])
+            text = str(m.get("content") or "")
+            # A 里的人 @ 了我：排一条队，交给本机 Agent（回答会回传到 A）
+            if str(m.get("role") or "") == "user" and mentions(text, bot):
+                store.queue_add(rid, int(row["id"]), str(m.get("who") or "远端"),
+                                strip_mention(text, bot), agent=bot)
+                queued += 1
+        cur = int(data.get("cursor") or 0)
+        if cur > after:
+            store.set_cursor(rid, cur)
+        if not data.get("truncated"):
+            break
     return {"added": added, "queued": queued}
+
+
+def _sync_room_head(store, rid: str, head: dict) -> None:
+    """对面改了频道名/主题，镜子跟着改——不然本地永远显示加入那天的名字。"""
+    name = str(head.get("name") or "").strip()
+    topic = str(head.get("topic") or "")
+    cur = store.get(rid) or {}
+    if not name or name == str(cur.get("name") or ""):
+        if topic == str(cur.get("topic") or ""):
+            return
+    store.update(rid, name or None, topic)
+
+
+_LOST_TEXT = {
+    "bot_removed": "对面把你移出了这个频道，这里说的话传不过去了。",
+    "code_invalid": "对面把这张邀请作废了（多半是把你移出了这个频道），这里说的话传不过去了。",
+    "room_unknown": "对面这个频道已经删掉了，这里说的话传不过去了。",
+}
+
+
+def _mark_lost(store, rid: str, exc: Exception) -> None:
+    """被移出 / 频道没了：在频道里留一句人话，并把镜子标成断了。"""
+    cur = store.get(rid) or {}
+    if str(cur.get("remote_state") or "") == "removed":
+        return
+    store.set_remote_state(rid, "removed")
+    text = _LOST_TEXT.get(str(getattr(exc, "code", "") or ""), str(exc))
+    store.append(rid, "bot", text, who="系统",
+                 meta=json.dumps({"fed_sys": 1}, ensure_ascii=False))
 
 
 def push_reply(store, room: dict, text: str, reply_to: int = 0) -> dict:
@@ -236,7 +386,8 @@ def push_reply(store, room: dict, text: str, reply_to: int = 0) -> dict:
     if not base or not code:
         raise FedError("这个频道没记着回去的路")
     res = _post(base + "/factory/api/fed/say",
-                {"code": code, "bot": bot, "text": text, "reply_to": int(reply_to or 0)})
+                {"code": code, "bot": bot, "text": text,
+                 "reply_to": int(reply_to or 0), "instance": store.instance_id()})
     if not res.get("ok"):
         raise FedError(res.get("error") or "对面没收下这条回答")
     return res

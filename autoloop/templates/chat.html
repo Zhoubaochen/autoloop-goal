@@ -499,6 +499,8 @@
 .rm-side .it{display:flex;align-items:center;gap:7px;padding:3px 4px;border-radius:7px;min-width:0}
 .rm-side .it:hover{background:var(--surface-2)}
 .rm-side .it[data-mention]{cursor:pointer}
+.rm-side .it.off{opacity:.5}
+.rm-side .it.off .tag{background:#f4f4f5;border-color:#e6e6e8;color:#8a8f99}
 .rm-side .av{flex:0 0 auto;width:20px;height:20px;display:flex;align-items:center;justify-content:center;
   font-size:11px;line-height:1;color:#475569;background:#eef2f7;border-radius:50%;
   font-family:"Fragment Mono",ui-monospace,monospace;overflow:hidden}
@@ -579,6 +581,7 @@
 .rm-chip{font-size:11.5px;border:1px solid var(--line);background:#fbfcfd;border-radius:999px;
   padding:1px 9px;color:var(--ink-2);white-space:nowrap}
 .rm-chip.blue{background:#eff6ff;border-color:#dbe8ff;color:#1d4ed8}
+.rm-chip.warn{background:#fff8ec;border-color:#f3e2c4;color:#8a5a10}
 .rm-msg{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;margin-bottom:14px}
 .rm-av{width:28px;height:28px;border-radius:50%;background:#dbe4f0;color:#3d5a80;font-size:11.5px;
   display:flex;align-items:center;justify-content:center}
@@ -687,6 +690,7 @@ textarea.rm-f{resize:vertical;line-height:1.6}
 .rm-qrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;
   padding:5px 8px;border-radius:6px;font-size:12.5px}
 .rm-qrow:hover{background:var(--surface-2)}
+.rm-qgrp{font-size:11.5px;color:var(--faint);padding:6px 8px 2px;letter-spacing:.2px}
 .rm-qrow small{color:var(--faint);font-size:12px}
 .rm-st{font-size:11.5px;border-radius:4px;padding:0 6px;line-height:17px;background:var(--surface-2);color:#6b7280}
 .rm-st.run{background:#eff6ff;color:#1d4ed8}
@@ -834,7 +838,7 @@ textarea.rm-f{resize:vertical;line-height:1.6}
             <button class="rm-mini pri" id="rmJoinOk" type="button">{{ 'Join' if ui_lang == 'en' else '加入' }}</button>
             <button class="rm-mini" id="rmJoinCancel" type="button">{{ 'Cancel' if ui_lang == 'en' else '取消' }}</button>
           </div>
-          <div class="rm-newhint">{{ '加入后只读镜像对面频道；对面 @ 你的 bot 名字，这台机器上的 Agent 才会答。' if ui_lang != 'en' else 'Join mirrors the remote channel read-only; the Agent here answers only when someone @-mentions your bot name.' }}</div>
+          <div class="rm-newhint">{{ 'Join mirrors the remote channel; you can speak here and it posts as your bot name. The Agent here answers only when someone @-mentions your bot.' if ui_lang != 'en' else 'Join mirrors the remote channel; typing here posts as your bot name. The Agent here answers only when someone @-mentions your bot.' }}</div>
         </div>
       </div>
       <div class="ch-list" id="rmList"></div>
@@ -3974,7 +3978,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 
   var S = {rooms: [], cur: '', last: 0, byId: {}, queue: [], open: false, timer: 0, me: '',
            quote: null, thread: 0, reacts: {}, pins: [], openThreads: {}, pinOpen: false,
-           bots: [], people: [], curRoom: null, invOpen: false};
+           bots: [], people: [], members: [], fed: false, curRoom: null, invOpen: false};
 
   // 改了显示名之后，聊天那边画完会广播一次；这里跟着换，别让「我自己」的判断用旧名字
   document.addEventListener('me-changed', function(e){
@@ -3983,6 +3987,12 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     S.me = me.label || '';
     if (meNameEl) meNameEl.textContent = S.me || T.me;
     paintSide();
+    // 换了名字就是换了个人进来：成员名单跟着补一条
+    if (S.cur && S.me) {
+      api('POST', '/factory/api/rooms/' + encodeURIComponent(S.cur) + '/join', {})
+        .then(function(j){ if (j && j.members && S.cur) { S.members = j.members; paintSide(); } })
+        .catch(function(){});
+    }
   });
 
   function esc(s){
@@ -4040,21 +4050,33 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   /* ---------- 房间 ---------- */
   function open(rid){
     S.cur = rid; S.last = 0; S.byId = {}; S.open = false; S.bots = []; S.people = [];
+    S.members = [];
     atClose(); if (at) at.mute = -1;
     threadEl.innerHTML = '';
     if (invPanel) { invPanel.hidden = true; S.invOpen = false; }
     if (invLinkRow) invLinkRow.hidden = true;
     var room = null;
     for (var i = 0; i < S.rooms.length; i++) if (S.rooms[i].id === rid) room = S.rooms[i];
-    if (room) { paintHead(room); setMirror(int0(room.federated)); }
+    if (room) { paintHead(room); setMirror(int0(room.federated), room); }
     renderList();
     threadEl.innerHTML = '<div class="rm-empty">' + esc(T.loading) + '</div>';
     return api('GET', '/factory/api/rooms/' + encodeURIComponent(rid)).then(function(d){
       S.curRoom = d.room;
       S.bots = d.bots || [];
       S.people = d.people || [];
+      S.members = d.members || [];
+      // 打开就算进来了：成员名单不能只靠「谁发过言」，光看的人也得在名单里
+      api('POST', '/factory/api/rooms/' + encodeURIComponent(rid) + '/join', {})
+        .then(function(j){
+          if (S.cur !== rid) return;
+          if (j && (j.members || j.bots)) {
+            S.members = j.members || S.members;
+            S.bots = j.bots || S.bots;
+            paintHead(S.curRoom);
+          }
+        }).catch(function(){});
       paintHead(d.room);
-      setMirror(int0(d.room.federated));
+      setMirror(int0(d.room.federated), d.room);
       mountDir(d.room);
       threadEl.innerHTML = '';
       S.reacts = d.reacts || {};
@@ -4183,24 +4205,33 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var lastSync = 0;
   function syncRemote(){
     if (!S.cur || !S.curRoom || !int0(S.curRoom.federated)) return;
+    if (document.hidden) return;              // 后台标签页不用替前台拉
     var now = Date.now();
-    if (now - lastSync < 4000) return;
+    if (now - lastSync < 8000) return;        // 后端也有轮询，这里只是让「打开就是最新」
     lastSync = now;
     api('POST', '/factory/api/rooms/' + encodeURIComponent(S.cur) + '/fed-sync', {})
-      .then(function(d){ if (d && (d.added || d.queued)) tick(true); })
+      .then(function(d){ if (d && (d.added || d.queued || d.state)) tick(true); })
       .catch(function(){});
   }
 
-  /* ---------- 镜像频道：说不了话，别让人在这儿自言自语 ---------- */
+  /* ---------- 镜像频道：能在这边说一句，话会以这个 bot 的名字贴到对面 ---------- */
   var inputPh = inputEl ? inputEl.placeholder : '';
-  function setMirror(on){
+  function setMirror(on, room){
+    S.fed = !!on;
     if (!inputEl) return;
-    inputEl.disabled = !!on;
-    inputEl.placeholder = on
-      ? (EN ? 'This channel lives on another machine — speak over there'
-            : '这是别的机器上的频道，说话要去那边说')
-      : inputPh;
-    if (sendEl) sendEl.disabled = !!on;
+    // 以前这里把输入框禁掉了：看着像个死频道，人只能跑到对面那台机器上说话。
+    // 现在允许在本机说，绕一圈贴到对面频道，署名是这条镜子对的 bot。
+    var dead = String(((room || S.curRoom || {}).remote_state) || '') === 'removed';
+    inputEl.disabled = dead;
+    var bot = String(((room || S.curRoom || {}).remote_bot) || '').replace(/^@/, '').trim();
+    var who = bot ? '@' + bot : (EN ? 'the bot' : '这个 bot');
+    inputEl.placeholder = !on
+      ? inputPh
+      : (dead
+        ? (EN ? 'Connection to that machine is closed' : '对面已经断开了，这里说的话传不过去')
+        : (EN ? 'Type here — it posts to the other machine as ' + who
+              : '在这台机器上说一句，会以 ' + who + ' 的名字发到对面频道'));
+    if (sendEl) sendEl.disabled = dead;
   }
 
   /* ---------- 工作目录：这个频道里的 Agent 在哪个项目目录里干活 ---------- */  // 跟会话页共用同一份下拉逻辑（window.__alMountWorkDir），选了就记在频道上
@@ -4225,6 +4256,21 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var chips = [];
     if (int0(room.federated)) {
       chips.push('<span class="rm-remote-tag" title="' + esc(T.remoteTip) + '">' + esc(T.remote) + '</span>');
+      // 对面把我们踢了 / 频道没了：说清楚，别让人对着一个传不出去的输入框打字
+      if (String(room.remote_state || '') === 'removed') {
+        chips.push('<span class="rm-chip warn" title="' +
+          esc(EN ? 'That channel rejected this machine or was deleted. What you type here will not reach it.'
+                 : '对面已经把这个频道收回（或者把你移出了）。这里打的字传不过去。') + '">' +
+          esc(EN ? 'connection closed' : '对面已断开') + '</span>');
+      }
+      // 对面在哪个项目里干活、这台机器上有没有：说清楚，别让人以为两个节点在同一个目录
+      var rp = String(room.remote_project || '').trim();
+      if (rp) {
+        chips.push('<span class="rm-chip warn" title="' +
+          esc(EN ? 'That project lives on the other machine. Pick a local project below if this node should work in a folder here.'
+                 : '那个项目在对面那台机器上。要让这台机器的 Agent 也在某个目录里干活，在下面选一个本机项目。') + '">' +
+          esc((EN ? 'over there: ' : '对面在「') + rp + (EN ? '' : '」里干活')) + '</span>');
+      }
     }
     if (!room.only_at) chips.push('<span class="rm-chip blue">' + esc(T.allReply) + '</span>');
     if (S.queue.length) chips.push('<span class="rm-chip">' + esc(T.busy) + S.queue.length + '</span>');
@@ -4258,6 +4304,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (appEl) appEl.classList.add('has-side');
     var me = String(S.me || '');
     var ppl = [];
+    // 名单 = 进过这个频道的人（成员表）+ 说过话的人（老数据没有成员记录，用发言补）
+    (S.members || []).forEach(function(p){
+      var nm = String((p && p.name) || '').trim();
+      if (nm && ppl.indexOf(nm) < 0) ppl.push(nm);
+    });
     (S.people || []).forEach(function(p){
       var nm = String((p && p.name) || '').trim();
       if (nm && ppl.indexOf(nm) < 0) ppl.push(nm);
@@ -4277,18 +4328,22 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     h += '</div>';
 
     // Agent：本机一个，剩下的是别人那台机器进来的 bot；点一下就把它的名字放进输入框
-    var ags = [{name: 'Agent', local: true, note: T.atLocalNote}];
+    var ags = [{name: 'Agent', local: true, note: T.atLocalNote, online: true}];
     (S.bots || []).forEach(function(b){
       var nm = String((b && b.name) || '').replace(/^@/, '').trim();
-      if (nm) ags.push({name: nm, local: false, note: T.atRemoteNote});
+      // 对面那台机器的服务关掉了，这里还在名单里：标出来，别让人 @ 一个死人
+      if (nm) ags.push({name: nm, local: false, note: T.atRemoteNote, online: b.online !== false});
     });
     h += '<div class="grp"><div class="hd">' + esc(T.sideAgents) +
       '<span class="n">' + ags.length + '</span></div>';
     ags.forEach(function(a){
-      h += '<div class="it" data-mention="' + esc(a.name) + '" title="' + esc(a.note) + '">' +
+      h += '<div class="it' + (a.online ? '' : ' off') + '" data-mention="' + esc(a.name) +
+        '" title="' + esc(a.online ? a.note : (EN ? 'That machine is not answering right now'
+                                                : '那台机器的服务联系不上')) + '">' +
         '<span class="av ag">' + AGENT_ICON + '</span>' +
         '<span class="nm">' + (a.local ? esc(a.name) : '@' + esc(a.name)) + '</span>' +
-        '<span class="tag">' + esc(a.local ? T.sideLocal : T.remote) + '</span></div>';
+        '<span class="tag">' + esc(a.local ? T.sideLocal
+          : (a.online ? T.remote : (EN ? 'offline' : '联系不上'))) + '</span></div>';
     });
     h += '</div>';
     sideEl.innerHTML = h;
@@ -4542,22 +4597,34 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var n = S.queue.length;
     var running = S.queue[0] && S.queue[0].status === 'running';
     var ahead = Math.max(0, n - (running ? 1 : 0));
+    // 谁在排队：一个频道里可能有本机 Agent，也有别家机器挂进来的 bot，得分开说
+    var ags = [];
+    S.queue.forEach(function(q){
+      var a = String(q.agent || 'Agent');
+      if (ags.indexOf(a) < 0) ags.push(a);
+    });
+    var who = ags.length === 1 ? ags[0] : (ags.length + (EN ? ' agents' : ' 个 Agent'));
     var text = running && !ahead ? T.running : (T.queued + (ahead ? (T.ahead.trim() + ' ' + ahead) : '') + T.openQ);
-    var html = '<span class="rm-pill" data-act="toggle"><i>⏳</i> ' + esc(text) + '</span>';
+    var html = '<span class="rm-pill" data-act="toggle"><i>⏳</i> ' + esc(who) + ' · ' + esc(text) + '</span>';
     if (S.open) {
       html += '<div class="rm-pop"><div class="rm-pop-hd">' +
-              (EN ? 'Queue — oldest first' : '队列 · 按提交先后，一个跑完再跑下一个') + '</div>' +
-              S.queue.map(function(q){
-                var mine = String(q.who || '') === String(S.me || '');
-                var st = q.status === 'running' ? T.runningTag : T.waitTag;
-                var btn = (mine && q.status !== 'running')
-                  ? '<button class="rm-cancel" data-cancel="' + q.id + '">' + esc(T.cancel) + '</button>' : '';
-                return '<div class="rm-qrow"><div>' + esc(q.who || '') + ' · ' +
-                       esc(String(q.text || '').slice(0, 30)) +
-                       ' <small>' + hhmm(q.created) + '</small></div>' +
-                       '<span class="rm-st' + (q.status === 'running' ? ' run' : '') + '">' + st + '</span>' +
-                       btn + '</div>';
-              }).join('') + '</div>';
+              (EN ? 'Queue — oldest first' : '队列 · 按提交先后，一个跑完再跑下一个') + '</div>';
+      ags.forEach(function(ag){
+        html += '<div class="rm-qgrp">' + esc(ag) + '</div>';
+        S.queue.filter(function(q){ return String(q.agent || 'Agent') === ag; })
+          .forEach(function(q){
+            var mine = String(q.who || '') === String(S.me || '');
+            var st = q.status === 'running' ? T.runningTag : T.waitTag;
+            var btn = (mine && q.status !== 'running')
+              ? '<button class="rm-cancel" data-cancel="' + q.id + '">' + esc(T.cancel) + '</button>' : '';
+            html += '<div class="rm-qrow"><div>' + esc(q.who || '') + ' · ' +
+                   esc(String(q.text || '').slice(0, 30)) +
+                   ' <small>' + hhmm(q.created) + '</small></div>' +
+                   '<span class="rm-st' + (q.status === 'running' ? ' run' : '') + '">' + st + '</span>' +
+                   btn + '</div>';
+          });
+      });
+      html += '</div>';
     }
     queueEl.innerHTML = html;
     queueEl.hidden = false;
@@ -4596,6 +4663,22 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         if (d.people && JSON.stringify(d.people) !== JSON.stringify(S.people)) {
           S.people = d.people;
           paintSide();
+        }
+        // 名单会变（有人刚点进来）：只在真变了才重画，免得每 2.5 秒把 hover 状态刷掉
+        if (d.members && JSON.stringify(d.members) !== JSON.stringify(S.members)) {
+          S.members = d.members;
+          paintSide();
+        }
+        // 频道被对面改名 / 被踢出：频道头要跟着变（输入框的可用状态也归它管）
+        if (d.room) {
+          var a = [d.room.name, d.room.topic, d.room.remote_state, d.room.project].join('\u0001');
+          var b = [(S.curRoom || {}).name, (S.curRoom || {}).topic,
+                   (S.curRoom || {}).remote_state, (S.curRoom || {}).project].join('\u0001');
+          if (a !== b) {
+            S.curRoom = d.room;
+            paintHead(d.room);
+            setMirror(int0(d.room.federated), d.room);
+          }
         }
       }).catch(function(){});
   }
@@ -4659,7 +4742,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
 
   function atSync(){
-    if (!inputEl || inputEl.disabled || int0(S.cur && S.curRoom && S.curRoom.federated)) { atClose(); return; }
+    if (!inputEl || inputEl.disabled) { atClose(); return; }
     var c = atCtx();
     if (!c || c.start === at.mute) { atClose(); return; }
     var q = String(c.q || '').toLowerCase();
@@ -4721,8 +4804,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     atClose();
     var q = S.quote;
     var th = int0(S.thread);
-    api('POST', '/factory/api/rooms/' + encodeURIComponent(S.cur) + '/messages',
-        {text: text, quote: q || null, thread: th || null})
+    // 镜子频道：本地落一条，同时贴到对面那台机器（署名这条镜子对的 bot）
+    var fedRoom = !!int0((S.curRoom || {}).federated);
+    var url = '/factory/api/rooms/' + encodeURIComponent(S.cur) +
+              (fedRoom ? '/say-remote' : '/messages');
+    api('POST', url, fedRoom ? {text: text} : {text: text, quote: q || null, thread: th || null})
       .then(function(d){
         if (d.message) { render(d.message); scrollBottom(); }
         if (q) setRmQuote(null);
