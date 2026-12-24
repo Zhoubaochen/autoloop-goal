@@ -394,6 +394,14 @@
 .ch-kb.on{background:rgba(51,112,255,.10);border-color:rgba(51,112,255,.55);color:var(--blue,#3370FF)}
 .ch-kb.on .dot{background:var(--blue,#3370FF)}
 .kb-wrap{margin-top:10px;display:flex;flex-direction:column;gap:6px;max-width:660px}
+.kb-fold{display:flex;align-items:center;gap:7px;width:100%;padding:5px 2px;border:none;
+  background:none;cursor:pointer;font-size:11.5px;color:var(--muted);text-align:left}
+.kb-fold:hover{color:var(--ink)}
+.kb-fold .kb-caret{font-size:10px;color:var(--faint);transition:transform .12s}
+.kb-fold-t{font-weight:600}
+.kb-fold-s{color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kb-cards{display:flex;flex-direction:column;gap:6px}
+.kb-cards[hidden]{display:none}
 .kb-card{border:1px solid var(--line);border-radius:10px;background:var(--surface);
   padding:9px 11px;transition:border-color .12s}
 .kb-card:hover{border-color:var(--line-strong)}
@@ -3023,12 +3031,34 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       }
     });
   }
+  // 来源默认折起来：答案本身要能一眼读完，卡片是「凭什么这么说」的证据，想看再点。
   function drawKbCards(el, kb){
     var cards = (kb && kb.cards) || [];
     if (!cards.length) return;
     var box = document.createElement('div');
     box.className = 'kb-wrap';
-    cards.forEach(function(c){ box.appendChild(kbCard(c, box, kb.q || '')); });
+    var hd = document.createElement('button');
+    hd.type = 'button';
+    hd.className = 'kb-fold';
+    hd.setAttribute('aria-expanded', 'false');
+    var seen = [];
+    cards.forEach(function(c){ if (seen.indexOf(c.badge) < 0) seen.push(c.badge); });
+    hd.innerHTML = '<span class="kb-caret">▸</span>'
+      + '<span class="kb-fold-t">' + (EN ? 'Sources' : '参考来源') + ' ' + cards.length + '</span>'
+      + '<span class="kb-fold-s">' + seen.join(' / ') + '</span>';
+    var body = document.createElement('div');
+    body.className = 'kb-cards';
+    body.hidden = true;
+    cards.forEach(function(c){ body.appendChild(kbCard(c, body, kb.q || '')); });
+    hd.onclick = function(){
+      var open = body.hidden;
+      body.hidden = !open;
+      hd.setAttribute('aria-expanded', open ? 'true' : 'false');
+      hd.querySelector('.kb-caret').textContent = open ? '▾' : '▸';
+      if (open) down(false);
+    };
+    box.appendChild(hd);
+    box.appendChild(body);
     el.appendChild(box);
     down();
   }

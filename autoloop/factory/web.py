@@ -1299,15 +1299,11 @@ def api_assistant_stream():
             snap = {}
         saved_meta = (chats.dumps_meta({"line": meta, "refs": snap})
                       if (snap.get("objects") or snap.get("errors")) else meta)
-        # 这一轮垫给 Agent 的资料，也挂在这条回答下面：人能看到「它凭什么这么说」
+        # 这一轮垫给 Agent 的资料，也挂在这条回答下面（前端默认折起来，点开才铺卡片）
         cards = kb_ctx.get("cards") or []
         if cards:
-            line = meta or ""
-            suffix = ("参考 %d 条来源" % len(cards))
-            line = (line + " · " + suffix) if line else suffix
-            saved_meta = chats.dumps_meta({"line": line, "refs": snap,
+            saved_meta = chats.dumps_meta({"line": meta, "refs": snap,
                                            "kb": {"q": text, "cards": cards, "used": len(cards)}})
-            meta = line
         dur = round(time.time() - started, 2)
         saved = chats.append(cid, "bot", reply, saved_meta, dur=dur)
         # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
