@@ -1,7 +1,10 @@
 """个人待办：会话日历里自己记的事，跟工单、目标、自动化规则分开存。
 
 存在数据目录的 `todos.json` 里（跟 rules.json 平级），一条一个 dict：
-`{id, title, date, time, repeat, until, note, done, created_at, done_at}`。
+`{id, title, date, time, time_end, repeat, until, note, done, created_at, done_at}`。
+
+`time` 是开始时间，`time_end` 是结束时间（都可空）：只有 `time` 就是「这个点开始办」，
+两个都有就是一段「09:30–11:00」的占用，日历上按区间显示。
 
 `date` 是起点（第一次落在哪天），`repeat` 是重复粒度：
 `none|daily|weekly|biweekly|monthly|yearly`；`until` 是重复到哪天为止，
@@ -106,6 +109,8 @@ def _load() -> list[dict]:
                     "title": title,
                     "date": day,
                     "time": str(r.get("time") or "").strip(),
+                    # 存量数据没有 time_end：空就是「只有开始、没有结束」
+                    "time_end": str(r.get("time_end") or "").strip(),
                     "repeat": _repeat_or_none(r.get("repeat")),
                     "until": str(r.get("until") or "").strip(),
                     # 单次完成：重复待办里已经勾掉的那几天，系列本身还活着
@@ -165,6 +170,24 @@ def _clean_time(value) -> str:
         datetime.strptime(text, "%H:%M")
     except ValueError as exc:
         raise TodoError("bad_time", f"时间不是有效的点分：{text}") from exc
+    return text
+
+
+def _clean_time_end(value, start: str = "") -> str:
+    """结束时间可空；填了必须晚于开始时间，否则这条在日历上是一段反向的区间。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if not TIME_RE.match(text):
+        raise TodoError("bad_time_end", f"结束时间要写成 11:00 这种格式，收到：{text}")
+    try:
+        datetime.strptime(text, "%H:%M")
+    except ValueError as exc:
+        raise TodoError("bad_time_end", f"结束时间不是有效的点分：{text}") from exc
+    if not start:
+        raise TodoError("bad_time_end", "填了结束时间就得有开始时间，先把开始时间补上")
+    if text <= start:
+        raise TodoError("bad_time_end", f"结束时间要晚于开始时间（{start}），收到：{text}")
     return text
 
 
@@ -355,10 +378,12 @@ def add_todo(payload: dict) -> dict:
     if not (re.match(r"^td_[0-9a-zA-Z]{4,32}$", keep_id) and
             not any(r["id"] == keep_id for r in rows)):
         keep_id = "td_" + uuid.uuid4().hex[:10]
+    tm = _clean_time(payload.get("time"))
     row = {"id": keep_id,
            "title": _clean_title(payload.get("title")),
            "date": start,
-           "time": _clean_time(payload.get("time")),
+           "time": tm,
+           "time_end": _clean_time_end(payload.get("time_end"), tm),
            "repeat": _clean_repeat(payload.get("repeat")),
            "until": _clean_until(payload.get("until"), start),
            "skip": _clean_skip(payload.get("skip")),
@@ -385,8 +410,14 @@ def update_todo(tid: str, payload: dict) -> dict:
             row["title"] = _clean_title(payload.get("title"))
         if "date" in payload:
             row["date"] = _clean_date(payload.get("date"))
-        if "time" in payload:
-            row["time"] = _clean_time(payload.get("time"))
+        if "time" in payload or "time_end" in payload:
+            # 起止是一段区间，得一起判：只改开始时间时，原有的结束时间不能落到它前面
+            new_time = (_clean_time(payload.get("time")) if "time" in payload
+                        else str(row.get("time") or ""))
+            new_end = (_clean_time_end(payload.get("time_end"), new_time) if "time_end" in payload
+                       else _clean_time_end(row.get("time_end"), new_time))
+            row["time"] = new_time
+            row["time_end"] = new_end
         if "repeat" in payload:
             row["repeat"] = _clean_repeat(payload.get("repeat"))
         if "until" in payload:
@@ -434,12 +465,14 @@ def upsert_external(source: str, items: list[dict]) -> dict:
         title = _clean_title(item.get("title"))
         day = _clean_date(item.get("date"))
         tm = _clean_time(item.get("time"))
+        # 外部表里带「结束时间」列才填；带了但不合法就整条不同步，别偷偷丢掉这半段
+        tm_end = _clean_time_end(item.get("time_end") if item.get("time_end") else "", tm)
         note = str(item.get("note") or "")[:NOTE_MAX]
         done = bool(item.get("done"))
         row = mine.get(ext)
         if row is None:
             rows.append({"id": "td_" + uuid.uuid4().hex[:10], "title": title, "date": day,
-                         "time": tm, "repeat": "none", "until": "", "skip": [],
+                         "time": tm, "time_end": tm_end, "repeat": "none", "until": "", "skip": [],
                          "note": note, "done": done, "source": src, "ext_id": ext,
                          "synced_at": now, "created_at": now,
                          "done_at": now if done else ""})
@@ -454,6 +487,9 @@ def upsert_external(source: str, items: list[dict]) -> dict:
             changed = True
         if row.get("time", "") != tm:
             row["time"] = tm
+            changed = True
+        if str(row.get("time_end") or "") != tm_end:
+            row["time_end"] = tm_end
             changed = True
         if row.get("note", "") != note:
             row["note"] = note

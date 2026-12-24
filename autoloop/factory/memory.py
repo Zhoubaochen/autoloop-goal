@@ -620,6 +620,44 @@ def describe_files(paths, with_global: bool = False) -> list[dict]:
     return [file_info(p) for p in items]
 
 
+def candidate_files(limit: int = 40) -> list[dict]:
+    """数据目录里现成的 md：挂文件时不用凭记忆手敲路径。
+
+    只扫这几处（够用又不至于把整个 home 掀一遍）：home 根、memory/、notes/、docs/，
+    浅一层子目录，单文件超过 FILES_CHARS*4 的也列出来但标 huge。返回的 path 是
+    相对 home 的写法，跟人手动填的口径一致。
+    """
+    from autoloop.config import home_dir
+    base = home_dir()
+    roots = [base, base / "memory", base / "notes", base / "docs"]
+    out: list[dict] = []
+    seen: set[str] = set()
+    for root in roots:
+        try:
+            if not root.is_dir():
+                continue
+            entries = sorted(root.glob("*.md"))
+            subs = [d for d in root.iterdir() if d.is_dir() and d.name not in ("logs", "data", ".git")]
+            for d in subs[:5]:
+                entries.extend(sorted(d.glob("*.md")))
+        except OSError:
+            continue
+        for f in entries:
+            try:
+                rel = str(f.relative_to(base)).replace("\\", "/")
+                size = f.stat().st_size
+            except (OSError, ValueError):
+                continue
+            if rel in seen:
+                continue
+            seen.add(rel)
+            out.append({"path": rel, "name": f.name, "size": int(size),
+                        "huge": size > FILES_CHARS * 4})
+            if len(out) >= limit:
+                return out
+    return out
+
+
 def files_lines(cid: str = "") -> list[str]:
     """把挂着的 md 拼成提示词里的几行。读不到的文件不在提示词里抱怨，跳过就行。"""
     paths = global_files()

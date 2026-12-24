@@ -128,6 +128,15 @@
 .mem-files button{font-size:11.5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);
   background:#fff;color:var(--ink-2);cursor:pointer}
 .mem-files button:hover{border-color:var(--line-strong)}
+/* 挂 md 的输入行：给下拉选现成的，也允许手填路径。字要小，别把抽屉顶开 */
+.mem-files .mf-add{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:7px}
+.mem-files .mf-add select,.mem-files .mf-add input{flex:1 1 128px;min-width:0;border:1px solid var(--line-strong);
+  border-radius:6px;font:inherit;font-size:11.5px;padding:4px 7px;color:var(--ink);background:#fff;outline:none}
+.mem-files .mf-add select:focus,.mem-files .mf-add input:focus{border-color:var(--blue,#3370FF)}
+.mem-files .mf-msg{margin-top:6px;font-size:11px;line-height:1.55;color:var(--faint)}
+.mem-files .mf-msg.ok{color:#2B7A3D}
+.mem-files .mf-msg.bad{color:#B3231C}
+.mem-files .chip i.st{cursor:default;color:var(--faint)}
 .mem-foot{flex:0 0 auto;border-top:1px solid var(--line);padding:9px 14px;font-size:11.5px;
   color:var(--faint);line-height:1.6}
 .mem-foot a{color:var(--ink-2);text-decoration:none;border-bottom:1px dotted var(--line-strong)}
@@ -447,7 +456,21 @@
   border-radius:6px;background:var(--surface);font-size:13px;line-height:1.5;cursor:pointer}
 .cal-row:hover{border-color:var(--line-strong)}
 .cal-row .k{flex:0 0 auto;font-size:11.5px;color:var(--muted);margin-top:1px}
-.cal-row .tx{flex:1;min-width:0;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 待办内容可能是一整段：默认两行、点「展开」看全文，别一律压成一行省略号 */
+.cal-row .bd{flex:1;min-width:0}
+.cal-row .ln{display:flex;align-items:flex-start;gap:6px;min-width:0}
+.cal-row .tx{flex:1;min-width:0;color:var(--ink);white-space:pre-wrap;word-break:break-word;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.cal-row.exp .tx{-webkit-line-clamp:unset;display:block;overflow:visible}
+/* 展开后：时间跟「收起」先占一行，正文单独占满整行，别被挤成一根细条 */
+.cal-row.exp .ln{flex-wrap:wrap}
+.cal-row.exp .tm,.cal-row.exp .ex{order:0}
+.cal-row.exp .tx{order:1;flex:1 1 100%;margin-top:2px}
+.cal-row .ex{flex:0 0 auto;border:0;background:none;color:var(--blue,#3370FF);font:inherit;
+  font-size:11.5px;cursor:pointer;padding:0 2px;line-height:1.5}
+.cal-row .ex[hidden]{display:none}
+.cal-row .nt{margin:4px 0 0;font-size:12px;color:var(--muted);white-space:pre-wrap;word-break:break-word;line-height:1.65}
+.cal-row .nt[hidden]{display:none}
 .cal-row .tm{flex:0 0 auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:var(--faint)}
 .cal-row.done .tx{color:var(--faint);text-decoration:line-through}
 /* 从日历格子点过来的那条待办：在右侧列表里标出来，不然一天好几条看不出来指的是谁 */
@@ -461,11 +484,17 @@
 .cal-row .del:hover{color:#B3231C}
 .cal-empty{font-size:12.5px;color:var(--faint);padding:10px 2px;line-height:1.7}
 .cal-add{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:10px}
-.cal-add input{border:1px solid var(--line-strong);border-radius:6px;font:inherit;font-size:13px;
+.cal-add input,.cal-add textarea{border:1px solid var(--line-strong);border-radius:6px;font:inherit;font-size:13px;
   padding:7px 9px;color:var(--ink);background:var(--surface);outline:none;min-width:0}
-.cal-add input:focus{border-color:var(--blue,#3370FF)}
-.cal-add .row{display:flex;gap:6px}
-.cal-add .row input.t{flex:0 0 82px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+.cal-add input:focus,.cal-add textarea:focus{border-color:var(--blue,#3370FF)}
+/* 输入框跟着内容长高：一句话就一行，写长了也不至于只能看见半句 */
+.cal-add textarea{resize:none;line-height:1.55;max-height:120px;overflow:auto;font-family:inherit}
+.cal-add .row{display:flex;gap:6px;align-items:center}
+/* 时间用原生 time 控件：不让人手敲冒号和数字 */
+.cal-add .row input.t{flex:1 1 0;min-width:0;font-size:12.5px;padding:6px 7px;
+  font-variant-numeric:tabular-nums}
+.cal-add .sep{flex:0 0 auto;color:var(--faint);font-size:12px}
+.cal-add .tlbl{flex:0 0 auto;font-size:12px;color:var(--faint)}
 .cal-add .row button{flex:1;border:1px solid var(--blue,#3370FF);background:var(--blue,#3370FF);color:#FFF;
   border-radius:6px;font:inherit;font-size:13px;padding:7px 10px;cursor:pointer;white-space:nowrap}
 .cal-add .row button:disabled{opacity:.5;cursor:default}
@@ -696,10 +725,16 @@
       </div>
       <div class="cal-side-list" id="calDayList"></div>
       <form class="cal-add" id="calAddForm">
-        <input id="calAddTitle" autocomplete="off"
-          placeholder="{{ 'Add a to-do for this day…' if ui_lang == 'en' else '给这天加一条待办…' }}">
+        <!-- 内容可能是一整段：用 textarea 自己长高，Enter 提交、Shift+Enter 换行 -->
+        <textarea id="calAddTitle" rows="1" autocomplete="off"
+          placeholder="{{ 'Add a to-do for this day… (Shift+Enter for a new line)' if ui_lang == 'en' else '给这天加一条待办…（Shift+Enter 换行）' }}"></textarea>
         <div class="row">
-          <input class="t" id="calAddTime" autocomplete="off" placeholder="09:30">
+          <span class="tlbl">{{ 'Time' if ui_lang == 'en' else '时间' }}</span>
+          <input class="t" id="calAddTime" type="time" step="60" autocomplete="off"
+                 title="{{ 'Start time (optional)' if ui_lang == 'en' else '开始时间（可空）' }}">
+          <span class="sep">–</span>
+          <input class="t" id="calAddEnd" type="time" step="60" autocomplete="off"
+                 title="{{ 'End time (optional, later than start)' if ui_lang == 'en' else '结束时间（可空，要晚于开始）' }}">
           <button type="submit" id="calAddBtn">{{ 'Add' if ui_lang == 'en' else '加进去' }}</button>
         </div>
         <div class="row r2">
@@ -1765,53 +1800,134 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       .catch(function(){});
   }
   // 这段会话挂的 md：全局那几份只读展示（要改去系统参数），会话自己的能加能摘。
+  // 一律在抽屉里操作，不再弹 window.prompt：内嵌浏览器会把 prompt 吞掉，
+  // 点「挂 md」像没反应一样——所以改成「下拉选现成的 + 手填路径 + 一行结果」。
+  var mfCandidates = [];
+  function mfSize(n){
+    n = Number(n) || 0;
+    if (n >= 1024 * 1024) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  }
+  function mfMsg(text, bad){
+    var el = document.getElementById('mfMsg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'mf-msg' + (text ? (bad ? ' bad' : ' ok') : '');
+  }
+  function mfChip(f, removable){
+    var name = String(f.path || '').split(/[\\/]/).pop();
+    var st = f.readable ? mfSize(f.size) : (EN ? 'not readable' : '读不到');
+    return '<span class="chip' + (removable ? '' : ' g') + '" title="' + memEsc(f.full || f.path) + '">' +
+      '<b>' + memEsc(name) + '</b>' +
+      '<i class="st">' + memEsc(st) + '</i>' +
+      (removable ? '<i data-drop="' + memEsc(f.path) + '" title="' + (EN ? 'unmount' : '摘掉') + '">×</i>' : '') +
+      '</span>';
+  }
   function paintFiles(d){
     if (!memFiles) return;
-    var chat = (d && d.paths) || [];
+    // 注意：d.paths 是字符串数组，d.items 才是带 path/readable/size 的对象。
+    // 早先这里拿 paths 当对象用，f.path 恒为 undefined → 卡片名是空的、
+    // 一律显示「读不到」，看着就像「挂了没反应」。
+    var chat = (d && d.items) || [];
     var g = ((d && d.global) || []);
     var html = '<div class="row"><span>' + (EN ? 'Memory files' : '记忆文件') + '</span>';
-    g.forEach(function(f){
-      html += '<span class="chip g" title="' + memEsc(f.full) + '">'
-        + '<b>' + memEsc(f.path.split(/[\\/]/).pop()) + '</b>'
-        + (f.readable ? '' : (EN ? '<i>unreadable</i>' : '<i>读不到</i>')) + '</span>';
-    });
-    chat.forEach(function(f){
-      html += '<span class="chip" title="' + memEsc(f.full) + '">'
-        + '<b>' + memEsc(f.path.split(/[\\/]/).pop()) + '</b>'
-        + (f.readable ? '' : (EN ? '<i>unreadable</i>' : '<i>读不到</i>'))
-        + '<i data-drop="' + memEsc(f.path) + '" title="' + (EN ? 'remove' : '摘掉') + '">×</i></span>';
-    });
-    html += '<button type="button" id="memFileAdd">' + (EN ? '+ add md' : '＋ 挂 md') + '</button></div>';
+    if (!chat.length && !g.length) html += '<span class="mf-msg">' + (EN ? 'none mounted' : '还没挂任何 md') + '</span>';
+    g.forEach(function(f){ html += mfChip(f, false); });
+    chat.forEach(function(f){ html += mfChip(f, true); });
+    html += '</div>';
+    var opts = mfCandidates.filter(function(c){ return !c.mounted; });
+    html += '<div class="mf-add">' +
+      '<select id="mfPick"><option value="">' + (EN ? 'pick a file…' : '从已有文件里选…') + '</option>' +
+      opts.map(function(c){
+        return '<option value="' + memEsc(c.path) + '">' + memEsc(c.name) +
+               (c.huge ? (EN ? ' (big)' : '（偏大）') : '') + '</option>';
+      }).join('') + '</select>' +
+      '<input id="mfPath" placeholder="' + (EN ? 'or type a path, e.g. notes/team.md'
+                                               : '或手填路径，如 notes/团队.md') + '">' +
+      '<button type="button" id="mfGo">' + (EN ? 'Mount' : '挂上') + '</button>' +
+      '</div><div class="mf-msg" id="mfMsg"></div>';
     memFiles.innerHTML = html;
-    var add = document.getElementById('memFileAdd');
-    if (add) add.onclick = function(){
-      if (!S.chat) return;
-      var p = window.prompt(EN ? 'Path of a .md to mount for this chat (relative to data dir is fine)'
-                               : '挂哪个 md 给这段会话用（相对路径按数据目录算）', '');
-      if (p == null || !p.trim()) return;
-      memFileWrite('add', p.trim());
-    };
+    var pick = document.getElementById('mfPick');
+    var path = document.getElementById('mfPath');
+    var go = document.getElementById('mfGo');
+    if (pick) pick.onchange = function(){ if (pick.value) path.value = pick.value; };
+    function submit(){
+      var p = String((path && path.value) || '').trim();
+      if (!p) {
+        mfMsg(EN ? 'Pick a file or type a path first.' : '先选一个文件，或者把路径填上。', true);
+        if (path) path.focus();
+        return;
+      }
+      memFileWrite('add', p);
+    }
+    if (go) go.onclick = submit;
+    if (path) path.onkeydown = function(e){ if (e.key === 'Enter') { e.preventDefault(); submit(); } };
     Array.prototype.forEach.call(memFiles.querySelectorAll('[data-drop]'), function(x){
       x.onclick = function(){ memFileWrite('remove', x.getAttribute('data-drop')); };
     });
   }
   function memFileWrite(act, path){
-    if (!S.chat) return;
+    if (!S.chat) { mfMsg(EN ? 'Open a chat first.' : '先打开一段会话。', true); return; }
+    mfMsg(EN ? 'Saving…' : '正在处理…', false);
     var body = {};
     body[act === 'remove' ? 'remove' : 'add'] = path;
     fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/memory-files', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body)})
       .then(function(r){ return r.json(); })
-      .then(function(d){ if (d && d.ok) paintFiles(d); })
-      .catch(function(){});
+      .then(function(d){
+        if (d && d.ok) {
+          paintFiles(d);
+          mfMsg(d.notice || (EN ? 'Saved' : '已保存'), !!(d.added && !d.added.readable));
+          loadCandidates();
+        } else {
+          mfMsg((d && d.message) || (EN ? 'Failed' : '没成功'), true);
+        }
+      })
+      .catch(function(err){ mfMsg((EN ? 'Request failed: ' : '请求失败：') + (err && err.message || ''), true); });
+  }
+  function loadCandidates(){
+    var q = S.chat ? ('?cid=' + encodeURIComponent(S.chat)) : '';
+    return fetch('/factory/api/memory/files/candidates' + q)
+      .then(function(r){ return r.json(); })
+      .then(function(d){ if (d && d.ok) mfCandidates = d.items || []; })
+      .catch(function(){ mfCandidates = []; });
   }
   function loadFiles(){
-    if (!S.chat || !memFiles) return;
+    if (!memFiles) return;
+    if (!S.chat) {
+      memFiles.innerHTML = '<div class="row"><span>' + (EN ? 'Memory files' : '记忆文件') + '</span>' +
+        '<span class="mf-msg">' + (EN ? 'Open a chat first.' : '先打开一段会话再挂。') + '</span></div>';
+      return;
+    }
     fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/memory-files')
-      .then(function(r){ return r.json(); })
-      .then(function(d){ if (d && d.ok) paintFiles(d); })
-      .catch(function(){});
+      .then(function(r){
+        return r.json().then(function(d){ d.__status = r.status; return d; });
+      })
+      .then(function(d){
+        if (d && d.ok) { paintFiles(d); return; }
+        // 接口不通也要说话：不然抽屉里空着，人以为「点了没反应」
+        memFiles.innerHTML = '<div class="row"><span>' + (EN ? 'Memory files' : '记忆文件') + '</span>' +
+          '<span class="mf-msg bad">' + memEsc((d && d.message) || (EN ? 'Failed to load' : '读取失败')) +
+          '（' + ((d && d.__status) || '—') + '）</span></div>';
+      })
+      .catch(function(err){
+        memFiles.innerHTML = '<div class="row"><span>' + (EN ? 'Memory files' : '记忆文件') + '</span>' +
+          '<span class="mf-msg bad">' + (EN ? 'Request failed: ' : '请求失败：') +
+          memEsc((err && err.message) || '') + '</span></div>';
+      });
+    loadCandidates().then(function(){
+      // 候选回来再补一次下拉（第一次渲染时它还是空的）
+      var pick = document.getElementById('mfPick');
+      if (!pick || !mfCandidates.length) return;
+      var opts = mfCandidates.filter(function(c){ return !c.mounted; });
+      pick.innerHTML = '<option value="">' + (EN ? 'pick a file…' : '从已有文件里选…') + '</option>' +
+        opts.map(function(c){
+          return '<option value="' + memEsc(c.path) + '">' + memEsc(c.name) +
+                 (c.huge ? (EN ? ' (big)' : '（偏大）') : '') + '</option>';
+        }).join('');
+    });
   }
   function loadMemory(){
     loadFiles();
@@ -2917,7 +3033,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     undo: EN ? 'Undo' : '撤销',
     restored: EN ? 'Restored' : '已恢复',
     delFail: EN ? 'Delete failed' : '删除失败',
-    undoFail: EN ? 'Could not restore' : '恢复失败'
+    undoFail: EN ? 'Could not restore' : '恢复失败',
+    // 注意：不能叫 more，上面 T.more(n) 是「还有 N 条」的函数，同名会把函数覆盖掉
+    moreLabel: EN ? 'More' : '展开',
+    less: EN ? 'Less' : '收起',
+    expand: EN ? 'Show the whole thing' : '展开看全文',
+    endBeforeStart: EN ? 'End time must be later than start time.' : '结束时间要晚于开始时间。',
+    endNeedsStart: EN ? 'Set a start time before the end time.' : '填结束时间之前先填开始时间。'
   };
   var REPEAT_LABEL = {};
   for (var ri = 0; ri < T.repeats.length; ri++) REPEAT_LABEL[T.repeats[ri][0]] = T.repeats[ri][1];
@@ -2934,6 +3056,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var formEl = document.getElementById('calAddForm');
   var titleInput = document.getElementById('calAddTitle');
   var timeInput = document.getElementById('calAddTime');
+  var timeEndInput = document.getElementById('calAddEnd');
   var repeatInput = document.getElementById('calAddRepeat');
   var untilInput = document.getElementById('calAddUntil');
   var toastEl = document.getElementById('calToast');
@@ -3082,6 +3205,24 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (EN) return T.wd[(d.getDay() + 6) % 7] + ' ' + T.months[d.getMonth()] + ' ' + d.getDate();
     return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 周' + T.wd[(d.getDay() + 6) % 7];
   }
+  // 起止时段：只有开始就一个点，两个都有就是 09:30–11:00
+  function timeLabel(it){
+    var a = String((it && it.time) || ''), b = String((it && it.timeEnd) || '');
+    if (a && b) return a + '–' + b;
+    return a;
+  }
+  // 内容超过两行、或者带备注：给个「展开」，别把整段压在省略号里
+  function fitExpand(){
+    var rows = dayListEl.querySelectorAll('.cal-row[data-kind="todo"]');
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i], tx = row.querySelector('.tx'), ex = row.querySelector('.ex');
+      if (!tx || !ex || tx.tagName !== 'SPAN') continue;   // 正在就地编辑的那行不动
+      if (row.classList.contains('exp')) { ex.hidden = false; ex.textContent = T.less; continue; }
+      var over = tx.scrollHeight > tx.clientHeight + 1;
+      ex.textContent = T.expand;
+      ex.hidden = !(over || !!row.querySelector('.nt'));
+    }
+  }
   function paintSide(){
     dayTitleEl.textContent = dayTitle(S.sel);
     var rows = itemsOf(S.sel);
@@ -3098,6 +3239,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         // 重复待办：这一格只是系列里的一次，勾它只该勾这一次
         var isRep = it.repeat && it.repeat !== 'none';
         var isSkipped = !!it.skipped;
+        var tm = timeLabel(it), note = String(it.note || '').trim();
         return '<div class="cal-row' + (it.status === 'done' ? ' done' : '') + '" data-id="' + escQ(it.id) + '" data-kind="todo"' +
                ' data-on="' + escQ(it.date || S.sel) + '" data-repeat="' + escQ(it.repeat || 'none') + '"' +
                ' data-skipped="' + (isSkipped ? '1' : '0') + '"' +
@@ -3106,9 +3248,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                escQ(isSkipped ? (EN ? 'Undo this one' : '取消勾选（这次还回来）')
                               : isRep ? (EN ? 'Mark this one done' : '只勾这一次')
                                       : (EN ? 'Mark done' : '标记完成')) + '"></span>' +
+               '<div class="bd"><div class="ln">' +
                '<span class="tx" data-act="edit">' + escQ(it.title) + '</span>' +
                rp +
-               (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
+               (tm ? '<span class="tm">' + escQ(tm) + '</span>' : '') +
+               '<button type="button" class="ex" data-act="ex" hidden>' + escQ(T.expand) + '</button>' +
+               '</div>' +
+               (note ? '<div class="nt" hidden>' + escQ(note) + '</div>' : '') +
+               '</div>' +
                '<button type="button" class="del" data-act="del" title="' + escQ(T.del) + '">×</button>' +
                '</div>';
       }
@@ -3118,6 +3265,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
              (it.time ? '<span class="tm">' + escQ(it.time) + '</span>' : '') +
              '</div>';
     }).join('');
+    fitExpand();
     // 从格子点过来的那条：标出来并滚到它，一天有好几条时才分得清
     if (S.focusTodo) {
       var f = dayListEl.querySelector('.cal-row[data-kind="todo"][data-id="' + S.focusTodo + '"]');
@@ -3141,16 +3289,25 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     S.loadedRange = '';
     return load();
   }
+  function autoGrow(){
+    // 输入框跟着内容长高；上限交给 CSS 的 max-height，超了内部滚
+    titleInput.style.height = 'auto';
+    titleInput.style.height = Math.min(titleInput.scrollHeight || 0, 120) + 'px';
+  }
   function addTodo(){
     var title = (titleInput.value || '').trim();
     if (!title) { titleInput.focus(); return; }
     var time = (timeInput.value || '').trim();
-    var body = {title: title, date: S.sel, time: time,
+    var timeEnd = (timeEndInput.value || '').trim();
+    if (timeEnd && !time) { alert(T.endNeedsStart); timeInput.focus(); return; }
+    if (timeEnd && time && timeEnd <= time) { alert(T.endBeforeStart); timeEndInput.focus(); return; }
+    var body = {title: title, date: S.sel, time: time, time_end: timeEnd,
                 repeat: repeatInput.value || 'none', until: (untilInput.value || '')};
     api('POST', '/factory/api/todos', body)
       .then(function(){
-        titleInput.value = ''; timeInput.value = '';
+        titleInput.value = ''; timeInput.value = ''; timeEndInput.value = '';
         repeatInput.value = 'none'; untilInput.value = '';
+        autoGrow();
         // 新加的待办可能落在别的月份：把视图对到那天
         S.ym = startOfMonth(parseISO(S.sel));
         return reload();
@@ -3163,6 +3320,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function hideToast(){ toastEl.hidden = true; if (S_undoTimer) { clearTimeout(S_undoTimer); S_undoTimer = 0; } }
   function showUndo(row){
     S_undo = {kind: 'create', id: row.id, title: row.title, date: row.baseDate || row.date, time: row.time || '',
+              time_end: row.timeEnd || '',
               note: row.note || '', repeat: row.repeat || 'none', until: row.until || '', skip: row.skip || [],
               done: row.status === 'done'};
     toastMsgEl.textContent = T.deleted(row.title);
@@ -3307,6 +3465,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var act = (e.target.closest('[data-act]') || {}).dataset;
     var id = row.dataset.id;
     if (!act) return;
+    if (act.act === 'ex') {
+      // 展开／收起：内容长的和带备注的都靠它看全文
+      var open = row.classList.toggle('exp');
+      var nt = row.querySelector('.nt');
+      if (nt) nt.hidden = !open;
+      fitExpand();
+      return;
+    }
     if (act.act === 'done') {
       var on = e.target.classList.contains('on');
       var repeat = row.dataset.repeat || 'none';
@@ -3348,12 +3514,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       return;
     }
     if (act.act === 'edit') {
-      // 就地改名：点标题换成输入框，回车存、Esc 撤
+      // 就地改名：点标题换成多行输入框，回车存、Shift+Enter 换行、Esc 撤
       var tx = row.querySelector('.tx');
+      if (!tx || tx.tagName !== 'SPAN') return;
       var old = tx.textContent;
-      var inp = document.createElement('input');
-      inp.value = old; inp.className = 'tx';
-      inp.style.cssText = 'border:1px solid var(--blue,#3370FF);border-radius:4px;padding:1px 5px;font:inherit;min-width:0;flex:1';
+      var inp = document.createElement('textarea');
+      inp.value = old; inp.className = 'tx'; inp.rows = 2;
+      inp.style.cssText = 'border:1px solid var(--blue,#3370FF);border-radius:4px;padding:2px 5px;' +
+        'font:inherit;min-width:0;flex:1;resize:none;line-height:1.5;min-height:2.6em;display:block;' +
+        '-webkit-line-clamp:unset;overflow:auto';
       tx.replaceWith(inp); inp.focus(); inp.select();
       var done = false;
       function save(commit){
@@ -3365,6 +3534,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
           .then(reload).catch(function(err){ alert(err.message); paintSide(); });
       }
       inp.addEventListener('keydown', function(ev){
+        if (ev.key === 'Enter' && ev.shiftKey) return;      // Shift+Enter 留给换行
         if (ev.key === 'Enter') { ev.preventDefault(); save(true); }
         if (ev.key === 'Escape') { ev.preventDefault(); save(false); }
       });
@@ -3372,6 +3542,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }
   });
   formEl.addEventListener('submit', function(e){ e.preventDefault(); addTodo(); });
+  // Enter 直接加进去，Shift+Enter 换行（内容可以是一整段）
+  titleInput.addEventListener('input', autoGrow);
+  titleInput.addEventListener('keydown', function(e){
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      addTodo();
+    }
+  });
   document.addEventListener('keydown', function(e){
     if (S.view !== 'cal') return;
     var t = e.target || {};

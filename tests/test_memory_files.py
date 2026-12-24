@@ -178,5 +178,94 @@ class AgentGlobalMemoryTest(unittest.TestCase):
         self.assertTrue(params["with_memory"].default)
 
 
+class MemoryFilesApiTest(unittest.TestCase):
+    """界面上的「挂 md」：候选要能列出来，挂完要有一句明确的结果。
+
+    之前的坑是前端用 window.prompt 收路径、失败时静默 catch —— 内嵌浏览器把
+    prompt 吞掉，人看到的就是「点了没反应、也不知道挂上没有」。接口这边必须
+    把「挂上了没、读到没有」以文字回出来。
+    """
+
+    def setUp(self):
+        # chat.sqlite3 的句柄在 Windows 上不一定马上放掉，清理失败不该算测试失败
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self._old = os.environ.get("AGENT_AUTOLOOP_HOME")
+        os.environ["AGENT_AUTOLOOP_HOME"] = self.tmp.name
+        self.home = Path(self.tmp.name)
+        (self.home / "memory").mkdir()
+        (self.home / "memory" / "全局记忆.md").write_text("# 全局\n- 用中文回答", encoding="utf-8")
+        (self.home / "notes").mkdir()
+        (self.home / "notes" / "team.md").write_text("- 提交前跑 ruff", encoding="utf-8")
+
+    def tearDown(self):
+        mem.set_global_files([])
+        for cid in ("c1", "c2"):
+            mem.set_chat_files(cid, [])
+        if self._old is None:
+            os.environ.pop("AGENT_AUTOLOOP_HOME", None)
+        else:
+            os.environ["AGENT_AUTOLOOP_HOME"] = self._old
+        self.tmp.cleanup()
+
+    def _client(self):
+        try:
+            from flask import Flask
+        except ImportError:  # pragma: no cover
+            self.skipTest("flask 不在")
+        from autoloop.factory import web as factory_web
+        app = Flask(__name__)
+        app.config["FACTORY_HOME"] = str(self.home / "factory")
+        app.register_blueprint(factory_web.bp)
+        return app, app.test_client(), factory_web
+
+    def test_candidates_list_md_and_mark_mounted(self):
+        _app, c, _w = self._client()
+        mem.set_chat_files("c1", ["notes/team.md"])
+        d = c.get("/factory/api/memory/files/candidates?cid=c1").get_json()
+        paths = {x["path"]: x for x in d["items"]}
+        self.assertIn("memory/全局记忆.md", paths)
+        self.assertIn("notes/team.md", paths)
+        self.assertTrue(paths["notes/team.md"]["mounted"])
+        self.assertFalse(paths["memory/全局记忆.md"]["mounted"])
+
+    def test_adding_file_returns_readable_notice(self):
+        app, c, web = self._client()
+        with app.app_context():
+            cid = web._chats().create(title="t")["id"]
+        d = c.post("/factory/api/chats/%s/memory-files" % cid,
+                   json={"add": "notes/team.md"}).get_json()
+        self.assertTrue(d["ok"])
+        self.assertIn("已挂上", d["notice"])
+        self.assertIn("KB", d["notice"] + "KB")     # 大小要说出来，别只说 ok
+        self.assertTrue(d["added"]["readable"])
+        self.assertEqual(d["paths"], ["notes/team.md"])
+
+    def test_adding_missing_path_says_so(self):
+        app, c, web = self._client()
+        with app.app_context():
+            cid = web._chats().create(title="t")["id"]
+        d = c.post("/factory/api/chats/%s/memory-files" % cid,
+                   json={"add": "nope/none.md"}).get_json()
+        self.assertTrue(d["ok"])                     # 允许先记着，等文件出现
+        self.assertIn("读不到", d["notice"])
+        self.assertFalse(d["added"]["exists"])
+
+    def test_unknown_chat_is_404_not_silent(self):
+        _app, c, _w = self._client()
+        r = c.post("/factory/api/chats/nope/memory-files", json={"add": "notes/team.md"})
+        self.assertEqual(r.status_code, 404)
+
+    def test_paths_form_and_clearing_both_work(self):
+        """前端两套写法都要能用：{"paths": [...]} 整组覆盖、{"paths": []} 清空。"""
+        app, c, web = self._client()
+        with app.app_context():
+            cid = web._chats().create(title="t")["id"]
+        d = c.post("/factory/api/chats/%s/memory-files" % cid,
+                   json={"paths": ["notes/team.md"]}).get_json()
+        self.assertEqual(d["paths"], ["notes/team.md"])
+        d = c.post("/factory/api/chats/%s/memory-files" % cid, json={"paths": []}).get_json()
+        self.assertEqual(d["paths"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

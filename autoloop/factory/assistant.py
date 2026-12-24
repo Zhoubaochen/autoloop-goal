@@ -983,8 +983,12 @@ def _guess_source(args: dict, raw: str) -> tuple[str, str]:
 
 
 def _todo_label(row: dict) -> str:
-    """一条待办的一行人话：12-26 15:00 交周报 · 每周 到 2027-01-31。"""
-    head = " ".join(p for p in (str(row.get("date") or ""), str(row.get("time") or "")) if p)
+    """一条待办的一行人话：12-26 15:00–16:00 交周报 · 每周 到 2027-01-31。"""
+    tm = str(row.get("time") or "")
+    end = str(row.get("time_end") or "")
+    if tm and end:
+        tm = tm + "–" + end
+    head = " ".join(p for p in (str(row.get("date") or ""), tm) if p)
     line = f"{head} {str(row.get('title') or '')}".strip()
     repeat = str(row.get("repeat") or "none")
     if repeat and repeat != "none":
@@ -1058,6 +1062,8 @@ def _todo_exec(act: str, raw: str, args: dict) -> dict:
                 "title": title,
                 "date": str(args.get("date") or "").strip() or got["date"],
                 "time": str(args.get("time") or "").strip() or got["time"],
+                # 用户说了时段（「三点到四点开会」）才有结束时间，只有开始就留空
+                "time_end": str(args.get("time_end") or "").strip(),
                 "repeat": str(args.get("repeat") or "").strip() or got["repeat"],
                 "until": str(args.get("until") or "").strip() or got["until"],
                 "note": str(args.get("note") or "").strip(),
@@ -1603,7 +1609,9 @@ _ACTION_DOC = """括号里是这个动作要填的字段（都平铺在顶层）
 个人待办（跟工单、目标、自动化都不是一回事，是用户自己日历上的一行事）：
 - todo_add：记一条待办。用户说「记个待办：明天下午三点交周报」「提醒我周五交周报」就是它。
   （title 必填，就是这件事本身，别把时间词写进 title；
-   date 起点 YYYY-MM-DD；time 定点 HH:MM 可省；repeat 取值 none/daily/weekly/biweekly/monthly/yearly，
+   date 起点 YYYY-MM-DD；time 定点 HH:MM 可省；time_end 结束时间 HH:MM 可省
+   （用户说「三点到四点开会」才填 time_end，只有一个时间点就别填；要晚于 time）；
+   repeat 取值 none/daily/weekly/biweekly/monthly/yearly，
    用户说「每天/每周三/每两周/每月5号/每年」才填，否则 none；until 重复到哪天 YYYY-MM-DD 可省）
   时间写不全没关系，服务端会自己从原话里读「明天三点」这类说法，你只填 title 也能落。
 - todo_list：看还没做的待办（无）

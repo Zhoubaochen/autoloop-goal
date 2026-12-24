@@ -1447,6 +1447,18 @@ def api_memory_files_write():
     return jsonify({"ok": True, "paths": paths, "items": mem.describe_files(paths)})
 
 
+@bp.get("/api/memory/files/candidates")
+def api_memory_file_candidates():
+    """能挂的 md 候选：数据目录里现成的那几份，省得让人凭记忆敲路径。"""
+    from . import memory as mem
+    cid = str(request.args.get("cid") or "")
+    mounted = set(mem.global_files()) | set(mem.chat_files(cid)) if cid else set(mem.global_files())
+    items = mem.candidate_files()
+    for it in items:
+        it["mounted"] = it["path"] in mounted
+    return jsonify({"ok": True, "items": items})
+
+
 @bp.get("/api/chats/<cid>/memory-files")
 def api_chat_memory_files(cid: str):
     """这段会话额外挂的 md（叠加在全局之上，只影响这段）。"""
@@ -1468,6 +1480,7 @@ def api_chat_memory_files_write(cid: str):
         return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
     body = request.get_json(silent=True) or {}
     cur = mem.chat_files(cid)
+    add = drop = ""
     if "paths" in body:
         raw = body.get("paths")
         if isinstance(raw, str):
@@ -1480,8 +1493,28 @@ def api_chat_memory_files_write(cid: str):
         if add and add not in paths:
             paths.append(add)
     paths = mem.set_chat_files(cid, paths)
+    # 界面要说清楚「到底挂上没有、读到没有」：只回 ok 的话，人看不出区别
+    info = mem.file_info(add) if add else None
+    if info is None:
+        notice = "已更新"
+    elif not info["exists"]:
+        notice = "已记下 %s，但这个路径现在读不到（文件不存在）" % add
+    elif not info["readable"]:
+        notice = "已挂上 %s，但它不是能读的 .md / .txt" % add
+    else:
+        notice = "已挂上 %s（%s）" % (add, _size_text(info["size"]))
     return jsonify({"ok": True, "paths": paths, "items": mem.describe_files(paths),
-                    "global": mem.describe_files(mem.global_files())})
+                    "global": mem.describe_files(mem.global_files()),
+                    "notice": notice, "added": info})
+
+
+def _size_text(size: int) -> str:
+    n = int(size or 0)
+    if n >= 1024 * 1024:
+        return "%.1f MB" % (n / 1024.0 / 1024.0)
+    if n >= 1024:
+        return "%.1f KB" % (n / 1024.0)
+    return "%d B" % n
 
 
 @bp.get("/api/memory.md")
