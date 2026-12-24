@@ -108,11 +108,23 @@ class Knowledge:
             return {"ok": False, "error": str(exc)[:200]}
 
     def reindex(self) -> dict:
-        """手动重建本地索引，返回各来源条数。"""
+        """手动重建：本地重灌一遍，外部源全量重拉（这样删掉的页也能回收）。"""
         rt = self._ensure()
         if rt is None:
             return {"error": self.error or "索引不可用"}
-        return rt.reindex()
+        out = {"local": rt.reindex()}
+        try:
+            out["external"] = rt.sync_external(force=True)
+        except Exception as exc:  # noqa: BLE001
+            out["external"] = {"error": str(exc)[:200]}
+        return out
+
+    def sync(self, force: bool = False) -> dict:
+        """只同步外部源（增量）。给接口和排查用。"""
+        rt = self._ensure()
+        if rt is None:
+            return {"error": self.error or "索引不可用"}
+        return rt.sync_external(force=force)
 
     def stats(self) -> dict:
         rt = self._ensure()
@@ -305,6 +317,12 @@ class Knowledge:
                 title, ts, url = row[0] or sid, row[1] or "", row[2] or ""
         except Exception:  # noqa: BLE001
             pass
+        if not url or title == sid:
+            # 外部源条目不在本地索引里，标题和「在源里打开」的链接只能问源。
+            meta = rt.describe(hit) or {}
+            title = meta.get("title") or title
+            url = meta.get("url") or url
+            ts = ts or meta.get("ts") or ""
         return {"ok": True, "id": sid, "source": source, "title": title,
                 "ts": ts, "url": url, "body": body,
                 "terms": _hl_terms(q)}

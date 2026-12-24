@@ -11,9 +11,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional
 
-from .base import Hit, blend
-from .index import LocalIndex, build, fingerprint
-from .sources import ExcelSource, GiteeSource, MockWikiSource
+from .base import Hit, blend, trim_chat
+from .index import LocalIndex, build, fingerprint, replace_source, write_docs
+from .sources import ConfluenceSource, ExcelSource, GiteeSource, MockWikiSource
+
+
+def _stamp() -> str:
+    """同步游标：Confluence 的 lastModified 认日期，这里给到日期就够。"""
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime())
 
 
 
@@ -26,7 +31,7 @@ ROUTE_PRIOR = {
     # 否则刚刚聊过同话题的对话会把文档挤下去。
     "define": {"wiki": 1.2, "gitee": 1.0, "local": 0.85, "excel": 0.9},
     "code": {"gitee": 1.2, "local": 0.72, "wiki": 0.85, "excel": 0.75},
-    "context": {"local": 1.1},
+    "context": {"local": 1.1, "wiki": 1.0, "gitee": 0.9},
 }
 
 # 分流用的朴素规则：先判断"要不要检索"，再判断"检索哪儿"。
@@ -79,6 +84,9 @@ class Retriever:
         self._fp_lock = threading.Lock()
         self._building = False
         self._watch: threading.Thread | None = None
+        self._syncing = False
+        self._sync_lock = threading.Lock()
+        self.last_sync = 0.0
         self.last_counts: dict = {}
         if fixtures:
             fx = lambda *p: os.path.join(fixtures, *p)
@@ -91,6 +99,15 @@ class Retriever:
                 self.sources["gitee"] = GiteeSource(fx("gitee"))
             if os.path.isdir(fx("wiki")):
                 self.sources["wiki"] = MockWikiSource(fx("wiki"))
+        # 有 Confluence 配置就用真接口（云端/DC/本地 mock 都是这套 REST），
+        # 没有才退回 fixtures 里的 md 替身——离线开发和评测不该依赖网络。
+        base = os.environ.get("AUTOLOOP_KB_CONFLUENCE_BASE", "").strip()
+        if base:
+            self.sources["wiki"] = ConfluenceSource(
+                base,
+                token=os.environ.get("AUTOLOOP_KB_CONFLUENCE_TOKEN", "").strip(),
+                space=os.environ.get("AUTOLOOP_KB_CONFLUENCE_SPACE", "").strip(),
+            )
         self.warm()
         if watch:
             self.start_watcher()
@@ -116,6 +133,13 @@ class Retriever:
             pass
         try:
             self.index.search("预热", limit=1)
+        except Exception:
+            pass
+        # 外部源还没进过索引（首次启动 / 换了新数据目录）：后台拉一次，不挡启动。
+        # 真源上千页时这一步要几十秒，绝不能放在 warm() 里同步做。
+        try:
+            if any(not self.synced(k) for k in self._syncable()):
+                self._sync_in_background()
         except Exception:
             pass
 
@@ -189,6 +213,9 @@ class Retriever:
         while True:
             try:
                 time.sleep(self.TICK)
+                # 外部源：按间隔在后台拉增量，不占请求路径
+                if (time.time() - self.last_sync) >= self.SYNC_EVERY:
+                    self._sync_in_background()
                 fp = self._source_fp()
                 if fp == self._fp:
                     pending, since = "", 0.0
@@ -202,12 +229,77 @@ class Retriever:
             except Exception:
                 pending, since = "", 0.0
 
+    # ---------------- 外部源同步 ----------------
+    # wiki 是千级页面，不能每次提问都拿 CQL 现查：页面灌进索引，查询只读本地表；
+    # 后台每 SYNC_EVERY 秒拉一次「上次同步之后改过的页」，第一轮全量。
+    # 删页靠 force 全量重建回收，增量只负责新增和改过。
+    SYNC_EVERY = 600.0
+
+    def _syncable(self) -> Dict[str, object]:
+        return {k: v for k, v in self.sources.items() if hasattr(v, "iter_pages")}
+
+    def synced(self, key: str) -> bool:
+        try:
+            return bool(self.index.get_meta("sync:" + key))
+        except Exception:
+            return False
+
+    def sync_external(self, force: bool = False, page_size: int = 100) -> dict:
+        """把外部源同步进索引。返回各源条数；任何单源失败都不影响其它源。
+
+        整轮串行：启动时后台会自动拉一次，手动点同步/重建又可能同时进来。
+        两轮 replace_source 交错会互相把对方的代回收掉，表现为「1200 页只剩 1000 条」。
+        """
+        with self._sync_lock:
+            out: Dict[str, dict] = {}
+            for key, src in self._syncable().items():
+                since = "" if force else self.index.get_meta("sync:" + key)
+                try:
+                    docs = src.iter_pages(since=since, page_size=page_size)
+                except Exception as exc:  # noqa: BLE001 - 单个源挂了不该拖垮整轮
+                    out[key] = {"error": str(exc)[:140]}
+                    continue
+                docs = [d for d in docs if d.get("id") and (d.get("body") or d.get("title"))]
+                first = force or not self.synced(key)
+                if first:
+                    res = replace_source(self.index, docs, key)
+                else:
+                    res = {"docs": write_docs(self.index, docs, key), "pruned": 0, "gen": 0}
+                res["first"] = first
+                out[key] = res
+                self.index.set_meta("sync:" + key, _stamp())
+            if out:
+                self.last_sync = time.time()
+            return out
+
+    def _sync_in_background(self, force: bool = False) -> None:
+        if self._syncing:
+            return
+        self._syncing = True
+
+        def run():
+            try:
+                self.sync_external(force=force)
+            except Exception:
+                pass
+            finally:
+                self._syncing = False
+
+        threading.Thread(target=run, name="kb-ext-sync", daemon=True).start()
+
+    def sync_async(self, force: bool = False) -> bool:
+        if self._syncing:
+            return False
+        self._sync_in_background(force=force)
+        return True
+
     def stats(self) -> dict:
         out = self.index.stats()
         out["sources"] = sorted(self.sources)
         out["stale"] = self.stale()
         out["counts"] = self.last_counts
         out["watching"] = self._watch is not None and self._watch.is_alive()
+        out["synced"] = {k: self.synced(k) for k in self._syncable()}
         return out
 
     # ---------------- 主入口 ----------------
@@ -234,7 +326,9 @@ class Retriever:
         if name == "status":
             use = [k for k in ("excel",) if k in self.sources]
         elif name == "code":
-            use = [k for k in ("gitee",) if k in self.sources]
+            # 代码类问题不止在仓库里：接口长什么样、规范怎么写多半在 wiki。
+            # 早先这里只查 gitee，「挂 md 用哪个接口」这种题就永远找不到 wiki 页。
+            use = [k for k in ("gitee", "wiki") if k in self.sources]
         else:
             use = list(self.sources)
 
@@ -246,32 +340,60 @@ class Retriever:
         # 门槛用覆盖度过后的分数，不再看 FTS 原始 bm25（跨源不可比）。
         strong = [h for h in local if h.meta.get("cover", 0) >= 0.8]
         need_external = not (len(strong) >= 2 and strong[0].score >= 0.75)
-        if name == "context":
-            need_external = False
+        # context（「刚才那个」「上面说的」）以前完全不查外部源：一旦问句里带个
+        # 「想/要」被判成上下文，wiki 就整个不参与了，答案是空的。上下文只在
+        # 本地有强命中时才敢不查外部，否则一样要找出处。
 
         if need_external and use:
-            with ThreadPoolExecutor(max_workers=min(3, len(use))) as pool:
-                futs = {}
-                for key in use:
-                    src = self.sources[key]
-                    futs[key] = pool.submit(timed, key, lambda s=src: s.search(rq, limit=limit, since=since))
-                for key, fut in futs.items():
-                    hits = fut.result()
-                    if key == "gitee" and name == "code":
-                        hits = hits + self.sources["gitee"].search_code(rq, limit=3)
-                    groups.append(hits)
+            # 已经灌进索引的源不再现查：wiki 上千页时每次都打 CQL 会把问答拖到几百毫秒，
+            # 而且源一挂就什么都查不到。索引里那份就是它的缓存，后台按 SYNC_EVERY 续。
+            live = [k for k in use if not self.synced(k)]
+            self._last_live = live
+            if live:
+                with ThreadPoolExecutor(max_workers=min(3, len(live))) as pool:
+                    futs = {}
+                    for key in live:
+                        src = self.sources[key]
+                        futs[key] = pool.submit(timed, key, lambda s=src: s.search(rq, limit=limit, since=since))
+                    for key, fut in futs.items():
+                        hits = fut.result()
+                        if key == "gitee" and name == "code":
+                            hits = hits + self.sources["gitee"].search_code(rq, limit=3)
+                        groups.append(hits)
+            else:
+                self._last_live = []
 
         fused = blend(groups, limit=limit, priors=ROUTE_PRIOR.get(name, {}))
 
         # 第二遍：一条强命中都没有，通常不是"库里没有"，而是用户换了说法。
         # 这时把覆盖门槛从 0.5 放到 0.34 再捞一次，宁可多给几条也别答"查不到"。
+        # 索引化之后本地就是全量，放宽只放宽本地这一轮。
         if len(fused) < 2:
             timings["loose"] = 1.0
             loose: List[List[Hit]] = [timed("local_loose", lambda: self.index.search(
                 rq, limit=limit, kinds=kinds, pid=pid, since=since, min_cover=0.34))]
-            for key in use:
-                loose.append(self.sources[key].search(rq, limit=limit, since=since, min_cover=0.34))
+            for key in (getattr(self, "_last_live", []) or []):
+                try:
+                    loose.append(self.sources[key].search(rq, limit=limit, since=since, min_cover=0.34))
+                except Exception:
+                    pass
             fused = blend(groups + loose, limit=limit, priors=ROUTE_PRIOR.get(name, {}))
+
+        # 去重：同一个 id 可能既来自索引又来自实时查询，只留分高的那条，
+        # 否则同一张卡片在结果里出现两次。
+        if fused:
+            best: Dict[str, Hit] = {}
+            for h in fused:
+                cur = best.get(h.id)
+                if cur is None or (h.score or 0) > (cur.score or 0):
+                    best[h.id] = h
+            fused = sorted(best.values(), key=lambda h: h.score or 0, reverse=True)
+
+        # 会话抢位：同一个问题问过几遍，就有几条一字不差的会话消息排在文档前面，
+        # 卡片一屏全是「我之前说过的话」。会话是过程记录，不是结论——最多留两条，
+        # 而且内容重复的只留一条。
+        fused = trim_chat(fused, keep=2)
+        fused = fused[:limit]
 
         total = round((time.perf_counter() - t0) * 1000, 1)
         return {
@@ -287,6 +409,18 @@ class Retriever:
             return src.fetch(hit.id.split(":", 1)[1])
         rows = self.index.conn.execute("select body from doc where id = ?", (hit.id,)).fetchall()
         return rows[0]["body"] if rows else ""
+
+    def describe(self, hit: Hit) -> Dict[str, str]:
+        """外部源条目的标题/链接。它们不在本地索引里（索引只存本机数据），
+        只能回头问源；本地条目返回空，交给索引里的行去答。"""
+        src = self.sources.get(hit.source)
+        fn = getattr(src, "describe", None) if src else None
+        if not fn or not hit.id.startswith((hit.source or "") + ":"):
+            return {}
+        try:
+            return fn(hit.id.split(":", 1)[1]) or {}
+        except Exception:  # noqa: BLE001 - 补标题失败不该影响看全文
+            return {}
 
     def health(self) -> dict:
         out = {k: v.health() for k, v in self.sources.items()}

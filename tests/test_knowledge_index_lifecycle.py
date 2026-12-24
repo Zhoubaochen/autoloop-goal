@@ -142,3 +142,34 @@ def test_restart_catches_changes_made_while_down(home):
     while time.time() < deadline and rt2.stats()["docs"] != 2:
         time.sleep(0.05)
     assert rt2.stats()["docs"] == 2
+
+
+def test_phrase_hit_does_not_starve_other_docs(home):
+    """整串短语只命中一两条时，也要再按词并一轮。
+
+    真实踩到的场景：问「epoch 作废是立即生效的吗」，wiki 正文写的是「…立即生效的」，
+    短语一条都不中；两条会话消息一字不差，于是候选里只剩会话，文档页整批消失。
+    """
+    idx = LocalIndex(os.path.join(home, "k.sqlite3"))
+    idx.add(id="chat:1", kind="chat", title="epoch 作废是立即生效的吗",
+            body="epoch 作废是立即生效的吗", source="local")
+    idx.add(id="chat:2", kind="chat", title="epoch 作废是立即生效的吗",
+            body="epoch 作废是立即生效的吗", source="local")
+    idx.add(id="wiki:p001", kind="wiki", title="交付物分享链接",
+            body="epoch 作废是立即生效的，老链接当场失效", source="wiki")
+    idx.commit()
+    ids = [h.id for h in idx.search("epoch 作废是立即生效的吗", limit=8)]
+    assert "wiki:p001" in ids, "短语命中了两条会话，文档不该因此被挤掉"
+
+
+def test_trim_chat_limits_chat_flood():
+    from autoloop.factory.knowledge.base import Hit, trim_chat
+    hits = [Hit(id="chat:%d" % i, source="local", title="同一个问题 %d" % (i % 2),
+                snippet="同一个问题", meta={"kind": "chat"}) for i in range(5)]
+    hits.append(Hit(id="wiki:p1", source="wiki", title="文档", meta={"kind": "wiki"}))
+    out = trim_chat(hits, keep=2)
+    assert sum(1 for h in out if h.meta.get("kind") == "chat") == 2
+    assert any(h.id == "wiki:p1" for h in out)
+    # 只有会话可给时（纯上下文追问）一条都不裁
+    only_chat = [h for h in hits if h.id.startswith("chat:")]
+    assert len(trim_chat(only_chat, keep=2)) == len(only_chat)

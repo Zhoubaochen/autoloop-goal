@@ -29,6 +29,7 @@ SCHEMA = [
 SCHEMA_INDEXES = [
     "create index if not exists doc_gen on doc(gen)",
     "create index if not exists doc_kind on doc(kind)",
+    "create index if not exists doc_source_gen on doc(source, gen)",
 ]
 
 TAG = re.compile(r"<[^>]+>")
@@ -65,6 +66,9 @@ class LocalIndex:
         cols = {r["name"] for r in self.conn.execute("pragma table_info(doc)").fetchall()}
         if "gen" not in cols:
             self.conn.execute("alter table doc add column gen integer default 0")
+        # 早期版本的行没有 source（老表根本没这列，补列后是 NULL）。
+        # 按源回收是靠 source 过滤的，NULL 会被漏掉、永远留在库里，所以先归一。
+        self.conn.execute("update doc set source = 'local' where source is null or source = ''")
         for sql in SCHEMA_INDEXES:
             self.conn.execute(sql)
         self.conn.commit()
@@ -102,21 +106,54 @@ class LocalIndex:
     # 每次重建给一个越来越大的 gen；灌完把 gen 落后的整批删掉。
     # 这样「源里已经没了的东西」不会留下来，也不用先清空（清空会有一段空窗期，
     # 重建期间来查的人会看到半个库）。
-    def next_gen(self) -> int:
+    #
+    # gen 按 source 分段。原因：本地数据一改就整库重建，重建上千页的 wiki 纯属陪跑；
+    # 分开之后 excel 改一格只换 excel 的代号，wiki 那一代原地不动。
+    def next_gen(self, source: str = "") -> int:
         with self.lock:
-            row = self.conn.execute("select coalesce(max(gen), 0) from doc").fetchone()
+            if source:
+                row = self.conn.execute(
+                    "select coalesce(max(gen), 0) from doc where source = ?",
+                    (source,)).fetchone()
+            else:
+                row = self.conn.execute("select coalesce(max(gen), 0) from doc").fetchone()
         return int(row[0] or 0) + 1
 
-    def drop_older(self, gen: int) -> int:
+    def drop_older(self, gen: int, source: str = "") -> int:
         with self.lock:
-            stale = [r[0] for r in self.conn.execute(
-                "select id from doc where gen < ?", (gen,)).fetchall()]
+            if source:
+                stale = [r[0] for r in self.conn.execute(
+                    "select id from doc where gen < ? and source = ?", (gen, source)).fetchall()]
+            else:
+                stale = [r[0] for r in self.conn.execute(
+                    "select id from doc where gen < ?", (gen,)).fetchall()]
             if stale:
                 self.conn.executemany("delete from doc_fts where did = ?",
                                       [(i,) for i in stale])
-                self.conn.execute("delete from doc where gen < ?", (gen,))
+                self.conn.commit()
+                if source:
+                    self.conn.execute("delete from doc where gen < ? and source = ?",
+                                      (gen, source))
+                else:
+                    self.conn.execute("delete from doc where gen < ?", (gen,))
             self.conn.commit()
         return len(stale)
+
+    def count_source(self, source: str) -> int:
+        with self.lock:
+            row = self.conn.execute(
+                "select count(*) from doc where source = ?", (source,)).fetchone()
+        return int(row[0] or 0)
+
+    def delete_source(self, source: str) -> int:
+        with self.lock:
+            ids = [r[0] for r in self.conn.execute(
+                "select id from doc where source = ?", (source,)).fetchall()]
+            if ids:
+                self.conn.executemany("delete from doc_fts where did = ?", [(i,) for i in ids])
+                self.conn.execute("delete from doc where source = ?", (source,))
+            self.conn.commit()
+        return len(ids)
 
     def stats(self) -> dict:
         with self.lock:
@@ -143,14 +180,17 @@ class LocalIndex:
         if not ph:
             return []
         rows = self._match(ph, limit * 4, kinds, pid, since)
-        if len(rows) < 2:
-            loose = or_terms(q)
-            if loose and loose != ph:
-                seen = {r["did"] for r in rows}
-                for r in self._match(loose, limit * 4, kinds, pid, since):
-                    if r["did"] not in seen:
-                        rows.append(r)
-                        seen.add(r["did"])
+        # 短语命中的候选永远要再并一次「按词 OR」：只靠整串短语会把话说得不一样的
+        # 正确文档整批挡在外面。实测问「epoch 作废是立即生效的吗」时，只有两条
+        # 会话消息刚好一字不差，wiki 正文写的是「…立即生效的」，短语一条都不中，
+        # 结果文档页整批消失、只剩自己聊过的话。
+        loose = or_terms(q)
+        if loose and loose != ph:
+            seen = {r["did"] for r in rows}
+            for r in self._match(loose, limit * 4, kinds, pid, since):
+                if r["did"] not in seen:
+                    rows.append(r)
+                    seen.add(r["did"])
         out = []
         for r in rows:
             body = r["body"] or ""
@@ -216,13 +256,47 @@ def _read_json(path: str, default):
         return default
 
 
+# --------------------------------------------------------------------------
+# 外部源写入：外部源的 doc 和本地 doc 存在同一张表，靠 source 区分
+# --------------------------------------------------------------------------
+
+def write_docs(idx: LocalIndex, docs: Iterable[dict], source: str, gen: int = 0) -> int:
+    """把一批外部源文档写进索引（按 id 覆盖），返回写入条数。
+
+    gen 传 0 表示「增量更新」：只动这几条，不动同一源的其它行。
+    """
+    n = 0
+    for d in docs:
+        idx.add(id=d["id"], kind=d.get("kind") or source, pid=d.get("pid") or "",
+                title=d.get("title") or "", body=d.get("body") or "",
+                ts=d.get("ts") or "", source=source,
+                trusted=d.get("trusted") or "worker_evidence",
+                url=d.get("url") or "", gen=gen or d.get("gen") or 0)
+        n += 1
+    idx.commit()
+    return n
+
+
+def replace_source(idx: LocalIndex, docs: Iterable[dict], source: str) -> dict:
+    """整源替换：换一代写完再回收这一源的旧代，别的源不受影响。
+
+    千级页面全量重灌一次是几十秒的活，所以只在首次同步和手动 reindex 时走这条；
+    平时走 write_docs 增量补。
+    """
+    gen = idx.next_gen(source)
+    docs = list(docs)
+    n = write_docs(idx, docs, source, gen=gen)
+    pruned = idx.drop_older(gen, source)
+    return {"docs": n, "pruned": pruned, "gen": gen}
+
+
 def build(idx: LocalIndex, home: str, gen: int = 0) -> dict:
     """重建本地索引，返回各来源的条数，方便一眼看出哪块没灌进去。
 
     不清空整表：给这一轮一个 gen，灌完再把 gen 落后的整批回收——
     源里已经删掉的东西就是这么消失的，而且重建期间查询不会看到半个库。
     """
-    gen = gen or idx.next_gen()
+    gen = gen or idx.next_gen("local")
     counts = {"chat": 0, "fact": 0, "todo": 0, "rule": 0, "memory": 0, "artifact": 0}
 
     # 会话消息（人说的算拍板，agent 说的算推断）
@@ -323,8 +397,9 @@ def build(idx: LocalIndex, home: str, gen: int = 0) -> dict:
                 counts["artifact"] += 1
 
     idx.commit()
-    # 灌完再回收：这一轮没写到的（源里删了、改了 id 的）到这里整批消失
-    counts["pruned"] = idx.drop_older(gen)
+    # 灌完再回收：这一轮没写到的（源里删了、改了 id 的）到这里整批消失。
+    # 只回收 local 这一代——外部源各有自己的代号，不能被本地重建顺手带走。
+    counts["pruned"] = idx.drop_older(gen, "local")
     counts["gen"] = gen
     return counts
 

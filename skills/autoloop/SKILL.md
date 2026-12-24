@@ -916,14 +916,70 @@ ID 或标题）、`mapping`（`title` 必填、`date` 必填，`time` / `note` /
 | --- | --- | --- |
 | WPS 表格 | 本地 `.xlsx`（`knowledge/fixtures/excel/`） | 换成在线表格 API，实现同样的 `search()`/`health()` |
 | CNB 代码 | Gitee 镜像（issue / doc / code） | 换 CNB OpenAPI，`search` + `fetch` + `code search` 三个方法 |
-| Confluence | mock md（`knowledge/fixtures/wiki/`） | `atlassian-python-api`（依赖已装）实现 `search()` 即可 |
+| Confluence | **真 REST**（配了地址就走接口，没配退回 mock md） | 已接好，换个地址就能指到内网 DC |
+
+**Confluence 已走真接口**（`ConfluenceSource`，只用三个端点：`/rest/api/content/search?cql=`、
+`/rest/api/content/{id}?expand=body.storage`、`/rest/api/space`）。开三个环境变量即生效：
+
+```powershell
+$env:AUTOLOOP_KB_CONFLUENCE_BASE = "https://wiki.example.com/confluence"   # 或本地 mock：http://127.0.0.1:8099/wiki
+$env:AUTOLOOP_KB_CONFLUENCE_TOKEN = "<Bearer token>"
+$env:AUTOLOOP_KB_CONFLUENCE_SPACE = "ENG"        # 可选，只搜一个空间
+```
+
+不配 `BASE` 就退回 `knowledge/fixtures/wiki/` 的 md 替身——离线开发和跑评测不该依赖网络。
+
+CQL 只拼我们能保证语义的子句（`type = page`、可选 `space =`、`text ~`、`lastModified >=`）；
+拼不出来的条件宁可不发，也不发一个自己都不确定的 CQL。未知子句在 mock 上直接返回 400，方便测试发现。
+
+**`text ~` 的语义**别自己发明：真 Confluence 底下是 Lucene + 相关度，多词默认 OR、返回候选再排序。
+这里踩过两次：实现成整串 substring 时问句永远匹配不上（gold set Recall@5 从 100% 假跌到 63%）；
+实现成严格 AND 又被「哪些/里/字段」这种词筛掉正确的页（p009 正文根本没有「字段」二字）。
+所以 mock 只做「有没有沾边」的粗筛 + 按命中比例排序，够不够相关交给适配器侧覆盖度打分。
+
+本地联调用 mock（带宏和表格，可以离线验解析）：
+
+```powershell
+python scripts/confluence_mock.py --port 8099 --token devtoken   # /__health 免鉴权
+```
+
+**「看全文」的标题和链接**：外部源条目不在本地索引里（索引只灌本机数据），
+`GET /api/kb/doc` 查不到行时会回头问源（`ConfluenceSource.describe`）补 `title` / `url`，
+否则卡片只剩一个 id，点不开原文。
 
 替身目录可用 `AUTOLOOP_KB_FIXTURES` 指到别处。要加一个新源：在 `knowledge/sources.py` 里实现
 `name / health() / search(q, limit, since, min_cover) / fetch(id)`，再在 `Retriever.__init__` 里注册一行。
 
-**评测**：`python scripts/eval_knowledge.py --rebuild --show` 跑 30 题 gold set（Recall@1 92.6% /
-Recall@5 100% / MRR 0.957 / p50 18ms）；`python -m pytest tests/test_knowledge_retrieval.py
-tests/test_knowledge_index_lifecycle.py -q`。
-注意 gold set 是同源出题，换说法抽检只有 7 成首位正确，真实水平按 7 成看。
+**外部源也进索引（千级页面必须这样）**
+
+以前外部源是「每次提问现查」：wiki 上千页时每问一句都打一轮 CQL。源一挂就什么都查不到，
+延迟也随页面数线性上涨。现在改成**外部源灌进本地索引**：
+
+- 首次（或手动 `reindex`）：`iter_pages` 按 100 条一页翻完整个空间，整源换代写入。
+- 之后每 600 秒（`Retriever.SYNC_EVERY`）后台拉一次 `lastModified >= 上次同步时间` 的页，
+  只覆盖改过的那几条（`write_docs`，不动同一源的其它行）。
+- **已同步的源不再在提问路径上现查**：查询只读本地表；命中不足 2 条时才回退问源。
+- 同步游标落 `meta` 表（`sync:<source>`），重启不用重新全量。
+- 增量只处理新增/修改，**删页靠 `POST /factory/api/kb/reindex` 全量回收**（换代时只回收该源）。
+- 同步整轮串行（`_sync_lock`）：启动时后台自动同步与手动重建同时进来时，
+  两轮 `replace_source` 交错会互相回收对方的代，千级 wiki 会凭空少一两百条。
+
+相关接口：`POST /factory/api/kb/sync`（`{force}`，只登记后台任务立刻返回）、
+`POST /factory/api/kb/reindex`（本地重建 + 外部源全量重拉）、`health` 里的 `sources.synced`。
+
+千级基准（本地 mock，1200 页，同一台机器）：首轮全量同步 8.8–11 秒，增量 1.0–3.2 秒，
+索引 1200 条，查询 p50 48ms / p95 96ms。
+
+**评测要用两套题**
+
+| 题集 | 出题方式 | 用途 | 现状 |
+| --- | --- | --- | --- |
+| `knowledge/fixtures/goldset.json` | 从语料反写，词都撞得上 | 防退化 | 27 题：R@1 92.6% / R@5 100% / MRR 0.957 |
+| `knowledge/fixtures/holdout.json` | 换说法重写，不复用页面措辞 | 测泛化 | 19 题：R@1 52.6% / R@5 63.2% / MRR 0.579 |
+
+跑 `python scripts/eval_knowledge.py --set all --rebuild` 同时看两套，脚本会打印差距。
+两套差距 20 个点以上说明检索在抄原词：词面检索的天花板就在这里
+（「版本号」对不上「版本串」、「卡住」对不上「阻塞」），要跨过去得加语义召回，
+不要靠往问句关键词表里堆词——那条路早前已经否决过。
 
 

@@ -2201,6 +2201,20 @@ def api_kb_reindex():
     return jsonify(_tr_payload({"ok": True, "counts": counts, "index": kb.stats()}))
 
 
+@bp.post("/api/kb/sync")
+def api_kb_sync():
+    """让外部源跟真源对齐（增量）。千级页面要几十秒，所以扔后台，立刻回一句「已开始」。"""
+    payload = request.get_json(silent=True) or {}
+    force = bool(payload.get("force"))
+    kb = _kb()
+    rt = kb._ensure()
+    if rt is None:
+        return _error(FactoryError("kb_off", "知识索引没起来", kb.error or "看服务日志", 500))
+    started = rt.sync_async(force=force)
+    return jsonify(_tr_payload({"ok": True, "started": started, "force": force,
+                                "index": kb.stats()}))
+
+
 @bp.post("/api/kb/ask")
 def api_kb_ask():
     """会话里问一句：落两条消息（我问的 + 检索结果），返回卡片给前端就地渲染。"""

@@ -2,11 +2,11 @@
 
 [English](README.en.md) · 简体中文
 
-> 当前版本 **0.22.104** · MIT · 永久免费 · 可离线部署
+> 当前版本 **0.22.105** · MIT · 永久免费 · 可离线部署
 
 [官网](https://zhoubaochen.github.io/agent-autoloop-site/) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
-![Version](https://img.shields.io/badge/version-0.22.104-4F6BFF?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.105-4F6BFF?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -206,7 +206,7 @@ hub 和连接器插件跑在**同一个**解释器里（插件是进程内 impor
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.104"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.105"}
 ```
 
 跑 CLI、装依赖都用这个路径：
@@ -485,12 +485,20 @@ python -m autoloop.watch_cli --url http://192.168.1.3:4200 --token <口令> --ru
 - 找出来的资料会被垫在问题前面交给 Agent，答案里的 `[1][2]` 能点回原文；来源卡片默认折成一行
   「参考来源 N」，点开才铺开。只想快速定位、不想让 Agent 归纳时，卡片本身就已经是答案。
 
+**外部源也进索引**：wiki 上千页时每次提问都现查太慢，源一挂就什么都查不到。所以 Confluence
+页面会灌进本地索引——首轮全量（1200 页约 9 秒），之后每 10 分钟增量拉一次改过的页；
+已同步的源查询只读本地表，命中太少才回退问源。手动入口 `POST /factory/api/kb/sync`、
+`POST /factory/api/kb/reindex`（全量重拉，删页靠它回收）。
+
 **索引会自己跟着变**：后台线程每 5 秒比一次数据文件的指纹（几毫秒，不查库、不调模型、不花 token），
 发现变了就等安静 15 秒重建一次；重建 200 多条约 0.7 秒。内容改了会替换、源里删了会跟着消失，
 不用重启，也不用点任何按钮。健康状态看 `GET /factory/api/kb/health`。
 
-评测脚本 `python scripts/eval_knowledge.py --rebuild --show`，回归用例
-`python -m pytest tests/test_knowledge_retrieval.py tests/test_knowledge_index_lifecycle.py -q`。
+**评测有两套题**：`goldset.json` 是从语料反写的（同源，R@5 100%），`holdout.json` 是换说法重写的
+（非同源，R@5 63%）。`python scripts/eval_knowledge.py --set all --rebuild` 两套一起跑并打印差距——
+只看同源那套会把「抄原词」误判成「检索准」。回归用例
+`python -m pytest tests/test_knowledge_retrieval.py tests/test_knowledge_index_lifecycle.py
+tests/test_knowledge_external_index.py tests/test_confluence_source.py tests/test_web_kb_api.py -q`。
 接口细节见 `skills/autoloop/SKILL.md` 的 3.12 节。
 
 ## 安全默认

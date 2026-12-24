@@ -14,6 +14,10 @@ import json
 import os
 import re
 from typing import List, Optional
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from html import unescape as html_unescape
 
 from .base import Hit, KnowledgeSource, cover, q_tokens, relevance
 
@@ -355,5 +359,235 @@ class MockWikiSource(KnowledgeSource):
 
     def health(self) -> dict:
         return {"ok": True, "name": self.name, "pages": len(self.pages)}
+
+
+# ------------------------------------------------------------------ Confluence
+# storage format 里真正会出现在正文里的东西：宏（info/warning/code/note…）、
+# 表格、页面引用。不处理的话，宏标题和表格内容会被当标签一起剥掉，
+# 而「表格里的字段说明」「code 宏里的命令」恰好是最有检索价值的部分。
+
+
+MACRO_BODY = re.compile(r"<ac:plain-text-body>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</ac:plain-text-body>", re.S)
+MACRO_TITLE = re.compile(r'<ac:parameter ac:name="title">(.*?)</ac:parameter>', re.S)
+PAGE_REF = re.compile(r'<ri:page[^>]*ri:content-title="([^"]*)"', re.S)
+TABLE_ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.S | re.I)
+TABLE_CELL = re.compile(r"<t[hd][^>]*>(.*?)</t[hd]>", re.S | re.I)
+
+
+def storage_to_text(html: str) -> str:
+    """把 Confluence storage format 转成能检索、能读的纯文本。
+
+    表格按行摊平成 `a | b | c`——保留行列关系，比把所有单元格连成一串强得多；
+    宏保留标题和正文（code 宏的正文就是命令本身，丢了等于没这条知识）。
+    """
+    t = html or ""
+    t = MACRO_TITLE.sub(lambda m: "\n%s\n" % _strip_tags(m.group(1)), t)
+    t = MACRO_BODY.sub(lambda m: "\n%s\n" % m.group(1), t)
+    t = PAGE_REF.sub(lambda m: m.group(1), t)
+
+    def _row(m):
+        cells = [_strip_tags(c).strip() for c in TABLE_CELL.findall(m.group(1))]
+        return "\n" + " | ".join(c for c in cells if c) + "\n"
+
+    t = TABLE_ROW.sub(_row, t)
+    t = re.sub(r"</(p|div|h[1-6]|li)>", "\n", t, flags=re.I)
+    t = re.sub(r"<br\s*/?>", "\n", t, flags=re.I)
+    t = re.sub(r"<[^>]+>", "", t)
+    t = html_unescape(t)
+    t = re.sub(r"[ \t\u00a0]+", " ", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+def _strip_tags(s: str) -> str:
+    return html_unescape(re.sub(r"<[^>]+>", "", s or ""))
+
+
+class ConfluenceError(RuntimeError):
+    pass
+
+
+class ConfluenceSource(KnowledgeSource):
+    """真 Confluence（Cloud / Data Center 都这套 REST）。
+
+    只用三个端点：
+      - GET /rest/api/content/search?cql=…   ← 召回
+      - GET /rest/api/content/{id}?expand=body.storage  ← 取正文
+      - GET /rest/api/space                  ← 健康检查
+    CQL 只拼我们能保证语义的子句：type = page、可选 space =、text ~、lastModified >=。
+    拼不出来的过滤条件宁可不发，也不发一个自己都不确定的 CQL。
+
+    本地联调用 scripts/confluence_mock.py（同样这三个端点 + 宏/表格结构）。
+    """
+
+    name = "wiki"
+    weight = 1.0
+
+    def __init__(self, base: str, token: str = "", space: str = "", timeout: float = 5.0):
+        self.base = (base or "").rstrip("/")
+        for suffix in ("/rest/api", "/wiki/rest/api", "/rest"):
+            if self.base.endswith(suffix):
+                self.base = self.base[: -len(suffix)]
+                break
+        self.token = token or ""
+        self.space = space or ""
+        self.timeout = timeout
+        self.last_error = ""
+        self._meta: Dict[str, dict] = {}   # id -> {title,url,ts}，给「看全文」补标题用
+
+    # ---------- HTTP ----------
+    def _get(self, path: str, params: dict = None) -> dict:
+        url = self.base + path
+        if params:
+            url += ("&" if "?" in url else "?") + urlencode(params)
+        req = Request(url, headers={"Accept": "application/json"})
+        if self.token:
+            req.add_header("Authorization", "Bearer " + self.token)
+        try:
+            with urlopen(req, timeout=self.timeout) as r:
+                return json.loads(r.read().decode("utf-8", "ignore") or "{}")
+        except HTTPError as exc:
+            body = ""
+            try:
+                body = exc.read().decode("utf-8", "ignore")[:200]
+            except Exception:  # noqa: BLE001
+                pass
+            raise ConfluenceError("HTTP %s %s" % (exc.code, body or exc.reason)) from exc
+        except Exception as exc:  # noqa: BLE001 - 网络/超时都归到这里
+            raise ConfluenceError(str(exc)) from exc
+
+    # ---------- 语义 ----------
+    def _cql(self, q: str, since: str = "") -> str:
+        parts = ["type = page"]
+        if self.space:
+            parts.append('space = "%s"' % self.space.replace('"', ""))
+        safe = (q or "").replace('"', " ").strip()
+        if safe:
+            parts.append('text ~ "%s"' % safe)
+        if since:
+            parts.append('lastModified >= "%s"' % since)
+        return " and ".join(parts)
+
+    @staticmethod
+    def _hit(p: dict, base: str) -> Hit:
+        body = ((p.get("body") or {}).get("storage") or {}).get("value") or ""
+        text = storage_to_text(body)
+        links = p.get("_links") or {}
+        webui = links.get("webui") or "/pages/%s" % p.get("id")
+        when = ((p.get("version") or {}).get("when") or "")[:10]
+        space = (p.get("space") or {}).get("key") or ""
+        return Hit(
+            id="wiki:%s" % p.get("id"), source="wiki",
+            title=p.get("title") or "", snippet=re.sub(r"\s+", " ", text)[:180],
+            ts=when, score=0.0, trusted="user_pinned",
+            url=base + webui,
+            meta={"space": space, "page": p.get("id"), "text": text},
+        )
+
+    def search(self, q: str, limit: int = 5, since: str = "", account: str = "",
+               min_cover: float = 0.5) -> List[Hit]:
+        try:
+            data = self._get("/rest/api/content/search", {
+                "cql": self._cql(q, since), "limit": str(max(limit * 3, 10)),
+                "expand": "body.storage,version,space",
+            })
+        except ConfluenceError as exc:
+            self.last_error = str(exc)
+            return []
+        out: List[Hit] = []
+        for p in data.get("results") or []:
+            h = self._hit(p, self.base)
+            text = h.meta.pop("text", "") or "%s\n%s" % (h.title, h.snippet)
+            s, cv = _rank(q, "%s\n%s" % (h.title, text), "user_pinned", h.ts, min_cover=min_cover)
+            if s is None:
+                continue
+            h.score, h.meta["cover"] = s, cv
+            out.append(h)
+        out.sort(key=lambda x: x.score, reverse=True)
+        return out[:limit]
+
+    def iter_pages(self, since: str = "", page_size: int = 100, max_pages: int = 0) -> List[dict]:
+        """把整站页面拉下来灌索引（千级页面必须靠这条，不能每次提问都现查）。
+
+        `since` 传上次同步时间就只拉改动过的页（增量）；首次同步或手动重建时传空。
+        真 Confluence 的 `lastModified` 是日期，所以增量粒度是天——同一天内的改动
+        靠下一页的 version.when 兜住（我们按页覆盖写，重复拉不会脏）。
+        `max_pages` 是保险丝：真源上一旦出现翻页死循环（`_links.next` 指回自己），
+        不设上限就会一直翻下去，把线程钉死。
+        """
+        out: List[dict] = []
+        start = 0
+        pages = 0
+        while True:
+            try:
+                data = self._get("/rest/api/content/search", {
+                    "cql": self._cql("", since), "start": str(start),
+                    "limit": str(page_size), "expand": "body.storage,version,space",
+                })
+            except ConfluenceError as exc:
+                self.last_error = str(exc)
+                break
+            rows = data.get("results") or []
+            for p in rows:
+                h = self._hit(p, self.base)
+                text = h.meta.pop("text", "")
+                self._meta[str(p.get("id") or "")] = {"title": h.title, "url": h.url, "ts": h.ts}
+                out.append({"id": h.id, "kind": "wiki", "title": h.title,
+                            "body": text or h.snippet, "ts": h.ts,
+                            "url": h.url, "pid": (p.get("space") or {}).get("key") or "",
+                            "trusted": "user_pinned"})
+            pages += 1
+            nxt = ((data.get("_links") or {}).get("next") or "")
+            # 分页只看 _links.next。别用 size 判是否到头：真 Confluence 的 size 是
+            # 「本页返回几条」，不是总数，拿它跟 start 比会第一页就退出（千级页面只灌进 100 条）。
+            start += len(rows)
+            if not rows or not nxt:
+                break
+            if max_pages and pages >= max_pages:
+                self.last_error = "翻页超过上限 %d 页，先停下" % max_pages
+                break
+        return out
+
+    def fetch(self, ext_id: str) -> str:
+        try:
+            p = self._get("/rest/api/content/%s" % ext_id, {"expand": "body.storage,version,space"})
+        except ConfluenceError as exc:
+            self.last_error = str(exc)
+            return ""
+        self._remember(p)
+        body = ((p.get("body") or {}).get("storage") or {}).get("value") or ""
+        return storage_to_text(body)
+
+    def _remember(self, p: dict) -> None:
+        pid = str(p.get("id") or "")
+        if not pid:
+            return
+        h = self._hit(p, self.base)
+        self._meta[pid] = {"title": h.title, "url": h.url, "ts": h.ts}
+
+    def describe(self, ext_id: str) -> dict:
+        """给「看全文」补标题和链接：外部源条目不在本地索引里，只能问源。"""
+        pid = str(ext_id or "")
+        if not pid:
+            return {}
+        hit = self._meta.get(pid)
+        if hit:
+            return hit
+        try:
+            p = self._get("/rest/api/content/%s" % pid, {"expand": "version,space"})
+        except ConfluenceError as exc:
+            self.last_error = str(exc)
+            return {}
+        self._remember(p)
+        return self._meta.get(pid) or {}
+
+    def health(self) -> dict:
+        try:
+            data = self._get("/rest/api/space", {"limit": "1"})
+            return {"ok": True, "name": self.name, "base": self.base,
+                    "spaces": data.get("size", len(data.get("results") or []))}
+        except ConfluenceError as exc:
+            return {"ok": False, "name": self.name, "base": self.base,
+                    "error": str(exc)[:200]}
 
 

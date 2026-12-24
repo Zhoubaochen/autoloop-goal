@@ -270,3 +270,27 @@ class KnowledgeSource:
 
     def health(self) -> dict:
         return {"ok": True, "name": self.name}
+
+def trim_chat(hits: List[Hit], keep: int = 2) -> List[Hit]:
+    """会话条在结果里最多留 `keep` 条，内容重复的只留一条。
+
+    同一个问题问过几遍，就有一串一字不差的会话消息（cover=1.0）排在文档前面，
+    卡片一屏全是"我之前说过的话"。会话是过程记录，结论该由文档/规则来出。
+    只在还有别的来源时才裁：纯上下文的追问（"刚才那个呢"）本来就只有会话可给。
+    """
+    others = [h for h in hits if h.source != "local" or (h.meta or {}).get("kind") != "chat"]
+    chats = [h for h in hits if h.source == "local" and (h.meta or {}).get("kind") == "chat"]
+    if not others:
+        return hits
+    out: List[Hit] = []
+    seen = set()
+    for h in hits:
+        if h.source == "local" and (h.meta or {}).get("kind") == "chat":
+            key = re.sub(r"\s+", "", (h.title or "") + (h.snippet or ""))[:80]
+            if key in seen:
+                continue
+            if sum(1 for x in out if x.source == "local" and (x.meta or {}).get("kind") == "chat") >= keep:
+                continue
+            seen.add(key)
+        out.append(h)
+    return out
