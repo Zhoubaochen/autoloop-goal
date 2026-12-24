@@ -1,12 +1,12 @@
 # AutoLoop Community Edition
 
-> Current version **0.22.103** · MIT · Free forever · Offline-ready
+> Current version **0.22.104** · MIT · Free forever · Offline-ready
 
 [Website](https://zhoubaochen.github.io/agent-autoloop-site/) · [WeChat article](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [Team edition application](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
 [English](README.en.md) · [简体中文](README.md)
 
-![Version](https://img.shields.io/badge/version-0.22.103-4F6BFF?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.104-4F6BFF?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -143,7 +143,7 @@ Ask the hub which one it is:
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.103"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.104"}
 ```
 
 Use that path for the CLI and for installing dependencies:
@@ -392,6 +392,16 @@ Goal mode separates definition, execution, evidence, and judgment. Goal v3 uses 
 6. After scripts pass, you decide: approve and archive, or send back with a reason; the reason carries into the next round.
 
 Each round's commands, script output, changes, and review report stay in that goal's run directory. Goals are private by default. When a goal is public, visitors can see only the goal and its status, not the working directory, acceptance commands, or internal data.
+
+## Knowledge lookup
+
+Ask "how does share-link invalidation work" or "which modules are high risk" in a chat and it does not need telling where to look first:
+
+- It searches **your own data** first — chats, facts, todos, automation rules, long-term memory, artifacts — indexed into `knowledge.sqlite3` (SQLite FTS5) in the data directory. Business tables are untouched.
+- Then it searches **external sources**: currently three stand-ins (a local Excel file for WPS sheets, a Gitee mirror for the CNB repo, mock markdown for Confluence). Swapping in the real thing means implementing the same `search()/fetch()` interface.
+- Matches are prepended to the Agent's prompt as material, citations in the answer point back to the original, and source cards are collapsed into one "N sources" line until clicked.
+
+**The index follows your data by itself**: a background thread compares file fingerprints every 5 seconds (a few milliseconds, no DB reads, no model calls, no tokens), then rebuilds once the change has been quiet for 15 seconds — about 0.7 s for a couple of hundred documents. Edited items are replaced, deleted ones disappear, no restart and no button. Health lives at `GET /factory/api/kb/health`; details in `skills/autoloop/SKILL.md` section 3.12.
 
 ## Security defaults
 

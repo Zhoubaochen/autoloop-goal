@@ -2193,6 +2193,14 @@ def api_kb_health():
     return jsonify(_tr_payload({"ok": True, "kb": _kb().health()}))
 
 
+@bp.post("/api/kb/reindex")
+def api_kb_reindex():
+    """手动重建索引：后台监听会自己重建，这里给一个能当场看到结果的入口。"""
+    kb = _kb()
+    counts = kb.reindex()
+    return jsonify(_tr_payload({"ok": True, "counts": counts, "index": kb.stats()}))
+
+
 @bp.post("/api/kb/ask")
 def api_kb_ask():
     """会话里问一句：落两条消息（我问的 + 检索结果），返回卡片给前端就地渲染。"""

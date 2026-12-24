@@ -2,11 +2,11 @@
 
 [English](README.en.md) · 简体中文
 
-> 当前版本 **0.22.103** · MIT · 永久免费 · 可离线部署
+> 当前版本 **0.22.104** · MIT · 永久免费 · 可离线部署
 
 [官网](https://zhoubaochen.github.io/agent-autoloop-site/) · [公众号原文](https://mp.weixin.qq.com/s/lXNxsyPbNTLZv-FyfaPnDQ) · [团队版申请](https://my.feishu.cn/share/base/form/shrcnLJ3AjdHBdCBvJBvnkfHHZb)
 
-![Version](https://img.shields.io/badge/version-0.22.103-4F6BFF?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.22.104-4F6BFF?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-11190F?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Kylin-555555?style=flat-square)
@@ -206,7 +206,7 @@ hub 和连接器插件跑在**同一个**解释器里（插件是进程内 impor
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.103"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.104"}
 ```
 
 跑 CLI、装依赖都用这个路径：
@@ -473,6 +473,25 @@ python -m autoloop.watch_cli --url http://192.168.1.3:4200 --token <口令> --ru
 6. 脚本通过后由你拍板：确认归档，或填写原因打回；打回原因会带入下一轮。
 
 每轮的命令、脚本输出、变更和复核报告都保留在该目标的 run 目录里。目标默认私有；设为公开后，访客只能看目标和状态，看不到工作目录、验收命令和内部数据。
+
+## 知识检索
+
+会话里问「分享链接怎么作废的」「哪些模块风险是高」，可以不用先教它去哪个文件里找：
+
+- 会先在**本机自己的数据**里找一遍——会话记录、事实流、待办、自动化规则、长期记忆、交付物，
+  索引落在数据目录的 `knowledge.sqlite3`（SQLite FTS5，建了就不动业务库）。
+- 再去**外部源**找：先接的是三个替身（本地 Excel 当 WPS 表格、Gitee 镜像当 CNB 代码仓、
+  mock markdown 当 Confluence），换真源只要实现同一个 `search()/fetch()` 接口。
+- 找出来的资料会被垫在问题前面交给 Agent，答案里的 `[1][2]` 能点回原文；来源卡片默认折成一行
+  「参考来源 N」，点开才铺开。只想快速定位、不想让 Agent 归纳时，卡片本身就已经是答案。
+
+**索引会自己跟着变**：后台线程每 5 秒比一次数据文件的指纹（几毫秒，不查库、不调模型、不花 token），
+发现变了就等安静 15 秒重建一次；重建 200 多条约 0.7 秒。内容改了会替换、源里删了会跟着消失，
+不用重启，也不用点任何按钮。健康状态看 `GET /factory/api/kb/health`。
+
+评测脚本 `python scripts/eval_knowledge.py --rebuild --show`，回归用例
+`python -m pytest tests/test_knowledge_retrieval.py tests/test_knowledge_index_lifecycle.py -q`。
+接口细节见 `skills/autoloop/SKILL.md` 的 3.12 节。
 
 ## 安全默认
 

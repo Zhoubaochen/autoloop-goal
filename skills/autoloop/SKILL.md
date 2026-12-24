@@ -19,7 +19,7 @@ description: 当用户要建/改一个「目标（Goal）」——写清成败�
 
 ```bash
 curl -s http://127.0.0.1:4177/v1/health
-# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.103"}
+# {"ok":true,"python":"/opt/autoloop-goal/.venv/bin/python","venv":true,"version":"0.22.104"}
 ```
 
 Windows 上同一字段形如 `C:\...\autoloop-goal-0.22.34\.venv\Scripts\python.exe`。
@@ -877,5 +877,53 @@ ID 或标题）、`mapping`（`title` 必填、`date` 必填，`time` / `note` /
 `#eBrief` / `#eAc` / `#addNote` / `.fx-case textarea`；`goal_v3.html` 的 `#f-outcome` / `#dOutcome` /
 `#srcAgentText`。系统级模板（`#systemPrompt`、`#tplContract`、`#tplAutomationDiscipline`）和评价反馈框
 故意没接，插 `@`/`/` 会污染模板语义。
+
+
+## 3.12 知识检索（/factory/api/kb/*）
+
+一句话：**问「为什么 / 怎么 / 在哪 / 是哪条」这类问题时，先把本机资料找出来垫在问题前面，答案带可点来源。**
+不是搜索框，是会话的一部分——人问出来，答案里的 [1][2] 能点回原文。
+
+**四个接口**
+
+| 接口 | 干什么 |
+| --- | --- |
+| `GET /factory/api/kb/health` | 各源是否可用 + 索引条数（`sources.index.docs`）、是否落后（`stale`）、监听线程在不在（`watching`） |
+| `POST /factory/api/kb/ask` | `{q, project}`：落两条消息（提问 + 结果），返回卡片，前端就地渲染 |
+| `GET /factory/api/kb/doc?id=&q=` | 点开一张卡看全文，`q` 用来返回要高亮的词（`terms`） |
+| `POST /factory/api/kb/sum` | SSE，把命中的几条交给 Agent 归纳（这一步才花 token） |
+| `POST /factory/api/kb/reindex` | 手动重建一次，返回各源条数。排查用，正常不需要点 |
+
+**索引为什么要管生命周期**
+
+`knowledge.sqlite3` 是本地 FTS5 索引，灌的是 AutoLoop 自己的数据：会话、事实、待办、规则、长期记忆、交付物。
+
+- 每条 doc 带一个重建代号 `gen`。重建不是先清空再灌，而是给这一轮一个新 gen，灌完把旧 gen 整批回收。
+  这样重建期间查询不会撞上空库，源里删掉/改 id 的条目也会跟着消失。
+- 同一个 id 重复灌会先删掉 `doc_fts` 里那一条再插，否则 `doc` 表替换了、全文索引里却留两份，同一条内容在结果里出现两遍。
+- 老库（没有 `gen` 列）打开时自动补列，老行 gen=0，第一次重建就回收，不用手工删索引文件。
+
+**自动刷新（不用人点，也不靠谁来问）**
+
+`Retriever` 起一个后台线程：每 5 秒对数据目录的几个文件做一次 `stat`（mtime+size）算指纹，
+变了就先记下、等它安静 15 秒再重建一次（聊天在写的时候不会一边写一边重建）。
+成本：指纹约 13ms/次、不查库不调模型；重建 200 多条约 0.7 秒，纯 sqlite 写入，**都不花 token**。
+指纹落盘在 `meta` 表里，所以服务停着的时候源被改过，下次启动也会补一次。
+
+**外部源（现在是替身）**
+
+| 逻辑源 | 现在读什么 | 接真源要做的 |
+| --- | --- | --- |
+| WPS 表格 | 本地 `.xlsx`（`knowledge/fixtures/excel/`） | 换成在线表格 API，实现同样的 `search()`/`health()` |
+| CNB 代码 | Gitee 镜像（issue / doc / code） | 换 CNB OpenAPI，`search` + `fetch` + `code search` 三个方法 |
+| Confluence | mock md（`knowledge/fixtures/wiki/`） | `atlassian-python-api`（依赖已装）实现 `search()` 即可 |
+
+替身目录可用 `AUTOLOOP_KB_FIXTURES` 指到别处。要加一个新源：在 `knowledge/sources.py` 里实现
+`name / health() / search(q, limit, since, min_cover) / fetch(id)`，再在 `Retriever.__init__` 里注册一行。
+
+**评测**：`python scripts/eval_knowledge.py --rebuild --show` 跑 30 题 gold set（Recall@1 92.6% /
+Recall@5 100% / MRR 0.957 / p50 18ms）；`python -m pytest tests/test_knowledge_retrieval.py
+tests/test_knowledge_index_lifecycle.py -q`。
+注意 gold set 是同源出题，换说法抽检只有 7 成首位正确，真实水平按 7 成看。
 
 

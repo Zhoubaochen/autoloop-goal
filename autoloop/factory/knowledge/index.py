@@ -1,7 +1,8 @@
 """本地知识索引：SQLite FTS5，一条 doc 一行，中文用「单字切分 + 短语查询」近似子串匹配。
 
 索引放在数据目录的 knowledge.sqlite3，不动业务库表结构；
-重建是幂等的（先清空再灌），所以不需要触发器，也不会和线上库抢事务。
+每条 doc 带一个重建代号 gen，灌完把旧代的整批回收——既能更新内容，
+又能让源里删掉的东西跟着消失，而且重建期间查询不会撞上空库。
 """
 from __future__ import annotations
 
@@ -17,10 +18,17 @@ from .base import Hit, cover, phrase, or_terms, relevance, seg
 SCHEMA = [
     """create table if not exists doc(
         id text primary key, kind text, pid text, title text, body text,
-        ts text, source text, trusted text, url text)""",
+        ts text, source text, trusted text, url text, gen integer)""",
     """create virtual table if not exists doc_fts using fts5(
         did unindexed, kind unindexed, pid unindexed, ts unindexed,
         stitle, sbody, tokenize='unicode61 remove_diacritics 2')""",
+    "create table if not exists meta(k text primary key, v text)",
+]
+
+# 索引建在 gen 上，所以必须在补列之后建，老库才不会在这里炸
+SCHEMA_INDEXES = [
+    "create index if not exists doc_gen on doc(gen)",
+    "create index if not exists doc_kind on doc(kind)",
 ]
 
 TAG = re.compile(r"<[^>]+>")
@@ -53,6 +61,12 @@ class LocalIndex:
         self.conn.row_factory = sqlite3.Row
         for sql in SCHEMA:
             self.conn.execute(sql)
+        # 老库没有 gen 列：补上，老行留 gen=0，下一次重建（gen>=1）会把它们整批回收
+        cols = {r["name"] for r in self.conn.execute("pragma table_info(doc)").fetchall()}
+        if "gen" not in cols:
+            self.conn.execute("alter table doc add column gen integer default 0")
+        for sql in SCHEMA_INDEXES:
+            self.conn.execute(sql)
         self.conn.commit()
 
     # ---------- 写 ----------
@@ -64,13 +78,16 @@ class LocalIndex:
 
     def add(self, *, id: str, kind: str, title: str, body: str, ts: str = "",
             pid: str = "", source: str = "local", trusted: str = "agent_claim",
-            url: str = ""):
+            url: str = "", gen: int = 0):
         body = body or ""
         with self.lock:
+            # 先按 id 把上一次灌进去的那条捞出来删掉。只做 insert or replace 是不够的：
+            # doc 表按主键替换了，doc_fts 却会再插一行，同一条内容在检索里出现两遍。
+            self.conn.execute("delete from doc_fts where did = ?", (id,))
             self.conn.execute(
-                "insert or replace into doc(id,kind,pid,title,body,ts,source,trusted,url)"
-                " values(?,?,?,?,?,?,?,?,?)",
-                (id, kind, pid, title, body[:BODY_CAP], ts, source, trusted, url),
+                "insert or replace into doc(id,kind,pid,title,body,ts,source,trusted,url,gen)"
+                " values(?,?,?,?,?,?,?,?,?,?)",
+                (id, kind, pid, title, body[:BODY_CAP], ts, source, trusted, url, gen or 0),
             )
             self.conn.execute(
                 "insert into doc_fts(did,kind,pid,ts,stitle,sbody) values(?,?,?,?,?,?)",
@@ -79,6 +96,44 @@ class LocalIndex:
 
     def commit(self):
         with self.lock:
+            self.conn.commit()
+
+    # ---------- 版本（代）回收 ----------
+    # 每次重建给一个越来越大的 gen；灌完把 gen 落后的整批删掉。
+    # 这样「源里已经没了的东西」不会留下来，也不用先清空（清空会有一段空窗期，
+    # 重建期间来查的人会看到半个库）。
+    def next_gen(self) -> int:
+        with self.lock:
+            row = self.conn.execute("select coalesce(max(gen), 0) from doc").fetchone()
+        return int(row[0] or 0) + 1
+
+    def drop_older(self, gen: int) -> int:
+        with self.lock:
+            stale = [r[0] for r in self.conn.execute(
+                "select id from doc where gen < ?", (gen,)).fetchall()]
+            if stale:
+                self.conn.executemany("delete from doc_fts where did = ?",
+                                      [(i,) for i in stale])
+                self.conn.execute("delete from doc where gen < ?", (gen,))
+            self.conn.commit()
+        return len(stale)
+
+    def stats(self) -> dict:
+        with self.lock:
+            rows = self.conn.execute(
+                "select kind, count(*) c from doc group by kind order by c desc").fetchall()
+            total = self.conn.execute("select count(*) from doc").fetchone()[0]
+        return {"docs": int(total or 0), "by_kind": {r["kind"]: r["c"] for r in rows}}
+
+    # ---------- 元信息 ----------
+    def get_meta(self, key: str) -> str:
+        with self.lock:
+            row = self.conn.execute("select v from meta where k = ?", (key,)).fetchone()
+        return row[0] if row else ""
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self.lock:
+            self.conn.execute("insert or replace into meta(k, v) values(?, ?)", (key, value))
             self.conn.commit()
 
     # ---------- 读 ----------
@@ -161,9 +216,13 @@ def _read_json(path: str, default):
         return default
 
 
-def build(idx: LocalIndex, home: str) -> dict:
-    """重建本地索引，返回各来源的条数，方便一眼看出哪块没灌进去。"""
-    idx.clear()
+def build(idx: LocalIndex, home: str, gen: int = 0) -> dict:
+    """重建本地索引，返回各来源的条数，方便一眼看出哪块没灌进去。
+
+    不清空整表：给这一轮一个 gen，灌完再把 gen 落后的整批回收——
+    源里已经删掉的东西就是这么消失的，而且重建期间查询不会看到半个库。
+    """
+    gen = gen or idx.next_gen()
     counts = {"chat": 0, "fact": 0, "todo": 0, "rule": 0, "memory": 0, "artifact": 0}
 
     # 会话消息（人说的算拍板，agent 说的算推断）
@@ -182,7 +241,7 @@ def build(idx: LocalIndex, home: str) -> dict:
             body = (r["content"] or "").strip()
             if not body:
                 continue
-            idx.add(id="chat:%s" % r["id"], kind="chat", pid=r["project"] or "",
+            idx.add(gen=gen, id="chat:%s" % r["id"], kind="chat", pid=r["project"] or "",
                     title="%s · %s" % (r["title"] or "会话", "我" if r["role"] == "user" else "agent"),
                     body=body, ts=r["ts"] or "",
                     trusted="user_pinned" if r["role"] == "user" else "agent_claim",
@@ -206,7 +265,7 @@ def build(idx: LocalIndex, home: str) -> dict:
                     counts["skipped"] = counts.get("skipped", 0) + 1
                     continue
                 seen.add(h)
-                idx.add(id="fact:%s" % rid, kind="fact", title=str(kind), body=body,
+                idx.add(gen=gen, id="fact:%s" % rid, kind="fact", title=str(kind), body=body,
                         ts=ts or "", trusted="worker_evidence", url="")
                 counts["fact"] += 1
         except sqlite3.Error:
@@ -215,7 +274,7 @@ def build(idx: LocalIndex, home: str) -> dict:
 
     # 待办
     for t in (_read_json(os.path.join(home, "todos.json"), {}) or {}).get("todos", []):
-        idx.add(id="todo:%s" % t.get("id"), kind="todo", title=t.get("title") or "",
+        idx.add(gen=gen, id="todo:%s" % t.get("id"), kind="todo", title=t.get("title") or "",
                 body="%s %s" % (t.get("title") or "", t.get("note") or ""),
                 ts=t.get("date") or "", trusted="user_pinned",
                 url="/factory/chat#tab=cal&todo=%s" % (t.get("id") or ""))
@@ -223,7 +282,7 @@ def build(idx: LocalIndex, home: str) -> dict:
 
     # 自动化规则
     for r in (_read_json(os.path.join(home, "rules.json"), {}) or {}).get("rules", []):
-        idx.add(id="rule:%s" % (r.get("id") or r.get("name")), kind="rule",
+        idx.add(gen=gen, id="rule:%s" % (r.get("id") or r.get("name")), kind="rule",
                 title=r.get("name") or "", body=json.dumps(r, ensure_ascii=False)[:4000],
                 ts=r.get("updated") or "", trusted="user_pinned", url="/?panel=rules")
         counts["rule"] += 1
@@ -235,7 +294,7 @@ def build(idx: LocalIndex, home: str) -> dict:
         try:
             for rid, scope, mkey, mval, pinned in c.execute(
                     "select id, scope, mkey, mvalue, pinned from memory"):
-                idx.add(id="memory:%s" % rid, kind="memory", title=mkey,
+                idx.add(gen=gen, id="memory:%s" % rid, kind="memory", title=mkey,
                         body=mval, ts="", trusted="user_pinned" if pinned else "agent_claim",
                         url="/factory/chat#mem")
                 counts["memory"] += 1
@@ -258,10 +317,41 @@ def build(idx: LocalIndex, home: str) -> dict:
                 except OSError:
                     continue
                 body = _strip_html(raw) if name.lower().endswith(".html") else raw
-                idx.add(id="artifact:%s/%s" % (pid, name), kind="artifact", pid=pid,
+                idx.add(gen=gen, id="artifact:%s/%s" % (pid, name), kind="artifact", pid=pid,
                         title=name, body=body, ts="",
                         trusted="worker_evidence", url="/factory/artifact/%s/%s" % (pid, name))
                 counts["artifact"] += 1
 
     idx.commit()
+    # 灌完再回收：这一轮没写到的（源里删了、改了 id 的）到这里整批消失
+    counts["pruned"] = idx.drop_older(gen)
+    counts["gen"] = gen
     return counts
+
+
+# --------------------------------------------------------------------------
+# 新鲜度：源变了才重建
+# --------------------------------------------------------------------------
+
+def fingerprint(home: str, extra: Optional[List[str]] = None) -> str:
+    """数据源的指纹：哪个文件/目录动过，指纹就变。
+
+    只看 stat 不看内容——每次提问都读一遍库不现实。
+    精度够用：写入一定会改 mtime，重启后 mtime 还在，不会白白重建。
+    """
+    parts = []
+    for name in ("chat.sqlite3", "autoloop.db", "todos.json", "rules.json",
+                 "memory.sqlite3", "artifacts"):
+        p = os.path.join(home, name)
+        try:
+            st = os.stat(p)
+            parts.append("%s:%d:%d" % (name, int(st.st_mtime), int(st.st_size)))
+        except OSError:
+            parts.append("%s:-" % name)
+    for p in extra or []:
+        try:
+            st = os.stat(p)
+            parts.append("%s:%d:%d" % (os.path.basename(p), int(st.st_mtime), int(st.st_size)))
+        except OSError:
+            continue
+    return "|".join(parts)

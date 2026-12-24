@@ -6,13 +6,16 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional
 
 from .base import Hit, blend
-from .index import LocalIndex
+from .index import LocalIndex, build, fingerprint
 from .sources import ExcelSource, GiteeSource, MockWikiSource
+
+
 
 # 场景先验：不同问题类型，各源的先验权重不同。
 # 状态类问题该看表格，知识类问题该看 wiki/issue，代码类该看仓库。
@@ -66,10 +69,17 @@ def route(q: str) -> str:
 
 
 class Retriever:
-    def __init__(self, home: str, fixtures: str = ""):
+    def __init__(self, home: str, fixtures: str = "", watch: bool = True):
         self.home = home
+        self.fixtures = fixtures or ""
         self.index = LocalIndex(os.path.join(home, "knowledge.sqlite3"))
         self.sources: Dict[str, object] = {}
+        self._fp = ""
+        self._built_at = 0.0
+        self._fp_lock = threading.Lock()
+        self._building = False
+        self._watch: threading.Thread | None = None
+        self.last_counts: dict = {}
         if fixtures:
             fx = lambda *p: os.path.join(fixtures, *p)
             if os.path.exists(fx("excel")):
@@ -82,6 +92,8 @@ class Retriever:
             if os.path.isdir(fx("wiki")):
                 self.sources["wiki"] = MockWikiSource(fx("wiki"))
         self.warm()
+        if watch:
+            self.start_watcher()
 
     def warm(self):
         """预热：openpyxl 首次导入加 xlsx 首次解析要 1~2 秒，
@@ -91,10 +103,112 @@ class Retriever:
                 src.health()
             except Exception:
                 pass
+        # 库里已经有东西就沿用（重启不该把几万条重灌一遍），但要跟盘上记的指纹对一下：
+        # 服务停着的时候源可能被改过，那次改动得在这里补上。
+        try:
+            if self.index.stats().get("docs", 0) == 0:
+                self.reindex()
+            else:
+                self._fp = self.index.get_meta("fp")
+                if not self._fp or self._fp != self._source_fp():
+                    self.refresh_if_stale()
+        except Exception:
+            pass
         try:
             self.index.search("预热", limit=1)
         except Exception:
             pass
+
+    # ---------------- 索引新鲜度 ----------------
+    def _source_fp(self) -> str:
+        return fingerprint(self.home, [self.fixtures] if self.fixtures else None)
+
+    def reindex(self, gen: int = 0) -> dict:
+        """重建一次，返回各源条数。同步调用，调用方负责别在高频路径上直接调。"""
+        counts = build(self.index, self.home, gen=gen)
+        self._fp = self._source_fp()
+        self._built_at = time.time()
+        self.last_counts = dict(counts)
+        try:
+            self.index.set_meta("fp", self._fp)   # 落盘：下次启动也能知道索引是按哪版源建的
+        except Exception:
+            pass
+        return counts
+
+    def stale(self, max_age: float = 0) -> bool:
+        fp = self._source_fp()
+        if fp != self._fp:
+            return True
+        return bool(max_age) and (time.time() - self._built_at) > max_age
+
+    def refresh_if_stale(self, max_age: float = 0, min_gap: float = 0) -> bool:
+        """源变了就在后台重建，返回「是否已发起」。
+
+        这是监听线程和手动入口共用的动作，不在检索路径上调用：
+        检索只读，谁问都一样快；新不新鲜由后台那条线负责。
+        """
+        if self._building:
+            return False
+        try:
+            if not self.stale(max_age=max_age):
+                return False
+        except Exception:
+            return False
+        if (time.time() - self._built_at) < min_gap:
+            return False
+        with self._fp_lock:
+            if self._building:
+                return False
+            self._building = True
+
+        def run():
+            try:
+                self.reindex()
+            except Exception:
+                pass
+            finally:
+                self._building = False
+
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
+    # ---------------- 后台监听 ----------------
+    # 不靠人点、也不靠谁来问：自己每 TICK 看一眼源指纹，
+    # 变了先记下、等它安静 QUIET 秒再重建（聊天在写、一次一整批重建会更贵）。
+    TICK = 5.0
+    QUIET = 15.0
+
+    def start_watcher(self) -> None:
+        if self._watch is not None:
+            return
+        self._watch = threading.Thread(target=self._watch_loop, name="kb-index-watch", daemon=True)
+        self._watch.start()
+
+    def _watch_loop(self) -> None:
+        pending, since = "", 0.0
+        while True:
+            try:
+                time.sleep(self.TICK)
+                fp = self._source_fp()
+                if fp == self._fp:
+                    pending, since = "", 0.0
+                    continue
+                if fp != pending:
+                    pending, since = fp, time.time()
+                    continue
+                if (time.time() - since) >= self.QUIET:
+                    self.refresh_if_stale()
+                    pending, since = "", 0.0
+            except Exception:
+                pending, since = "", 0.0
+
+    def stats(self) -> dict:
+        out = self.index.stats()
+        out["sources"] = sorted(self.sources)
+        out["stale"] = self.stale()
+        out["counts"] = self.last_counts
+        out["watching"] = self._watch is not None and self._watch.is_alive()
+        return out
 
     # ---------------- 主入口 ----------------
     def search(self, q: str, limit: int = 8, pid: str = "", since: str = "",
@@ -175,6 +289,11 @@ class Retriever:
         return rows[0]["body"] if rows else ""
 
     def health(self) -> dict:
-        return {k: v.health() for k, v in self.sources.items()}
+        out = {k: v.health() for k, v in self.sources.items()}
+        try:
+            out["index"] = self.stats()
+        except Exception:
+            pass
+        return out
 
 

@@ -107,6 +107,19 @@ class Knowledge:
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": str(exc)[:200]}
 
+    def reindex(self) -> dict:
+        """手动重建本地索引，返回各来源条数。"""
+        rt = self._ensure()
+        if rt is None:
+            return {"error": self.error or "索引不可用"}
+        return rt.reindex()
+
+    def stats(self) -> dict:
+        rt = self._ensure()
+        if rt is None:
+            return {"error": self.error or "索引不可用"}
+        return rt.stats()
+
     # ---------------- 卡片 ----------------
     def card(self, h: Hit) -> dict:
         kind = str(h.meta.get("kind") or "")
