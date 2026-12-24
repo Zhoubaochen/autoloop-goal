@@ -385,6 +385,46 @@
   padding:3px 10px;font-size:12px;color:var(--muted);cursor:pointer}
 .ch-fix button:hover{color:var(--ink);border-color:var(--muted)}
 
+/* ---- 知识检索：输入框旁的模式开关 + 会话里的来源卡 ---- */
+.ch-kb{border:1px solid var(--line-strong);background:var(--surface);border-radius:999px;
+  padding:3px 11px;font:inherit;font-size:12px;color:var(--muted);cursor:pointer;
+  display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.ch-kb:hover{color:var(--ink);border-color:var(--muted)}
+.ch-kb .dot{width:5px;height:5px;border-radius:50%;background:var(--faint)}
+.ch-kb.on{background:rgba(51,112,255,.10);border-color:rgba(51,112,255,.55);color:var(--blue,#3370FF)}
+.ch-kb.on .dot{background:var(--blue,#3370FF)}
+.kb-wrap{margin-top:10px;display:flex;flex-direction:column;gap:6px;max-width:660px}
+.kb-card{border:1px solid var(--line);border-radius:10px;background:var(--surface);
+  padding:9px 11px;transition:border-color .12s}
+.kb-card:hover{border-color:var(--line-strong)}
+.kb-hd{display:flex;align-items:center;gap:8px;min-width:0}
+.kb-badge{flex:0 0 auto;font-size:10.5px;line-height:1.5;padding:1px 7px;border-radius:999px;
+  background:var(--surface-2);color:var(--muted);border:1px solid var(--line)}
+.kb-card[data-src="excel"] .kb-badge{color:#1F7A4D;border-color:rgba(31,122,77,.35);background:rgba(31,122,77,.08)}
+.kb-card[data-src="wiki"] .kb-badge{color:#8A5A00;border-color:rgba(138,90,0,.35);background:rgba(138,90,0,.08)}
+.kb-card[data-src="gitee"] .kb-badge{color:#5B3FA8;border-color:rgba(91,63,168,.35);background:rgba(91,63,168,.08)}
+.kb-ti{flex:1 1 auto;min-width:0;font-size:13px;color:var(--ink);font-weight:600;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kb-score{flex:0 0 auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;color:var(--faint)}
+.kb-snip{margin-top:4px;font-size:12.5px;line-height:1.7;color:var(--muted);
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.kb-foot{margin-top:6px;display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--faint)}
+.kb-foot button{border:1px solid var(--line-strong);background:none;border-radius:6px;
+  padding:1px 8px;font:inherit;font-size:11.5px;color:var(--muted);cursor:pointer}
+.kb-foot button:hover{color:var(--ink);border-color:var(--muted)}
+.kb-doc{margin-top:8px;padding:9px 11px;border-radius:8px;background:var(--surface-2);
+  border:1px solid var(--line);font:12px/1.75 ui-monospace,Menlo,Consolas,monospace;
+  color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto}
+/* 全文里把问到的词标出来：不标的话人得自己在一整页里找那句 */
+.kb-doc mark{background:rgba(250,204,21,.35);color:inherit;border-radius:2px;padding:0 1px}
+/* 归纳按钮：结果由后端落成一条新消息，这里只管触发和进度 */
+.kb-sum-bar{margin-top:8px;display:flex;align-items:center;gap:8px;max-width:660px}
+.kb-sum-bar button{border:1px solid var(--line-strong);background:none;border-radius:999px;
+  padding:2px 10px;font:inherit;font-size:11.5px;color:var(--muted);cursor:pointer}
+.kb-sum-bar button:hover{color:var(--ink);border-color:var(--muted)}
+.kb-sum-bar button[disabled]{opacity:.55;cursor:default}
+.kb-sum-bar .kb-sum-tip{font-size:11px;color:var(--faint)}
+
 /* ---- 顶栏中缝的视图切换：会话 / 日历 ---- */
 .ch-shell .topbar{position:relative}
 .ch-tabs{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;gap:2px;
@@ -695,6 +735,8 @@
                 title="{{ 'Which project folder the agent works in this chat' if ui_lang == 'en' else '这段会话里 Agent 在哪个项目目录里干活' }}"></select>
               <span class="ch-path" id="workPath"></span>
               <select id="chatAgent" title="{{ 'Which agent understands the sentence' if ui_lang == 'en' else '这句话交给谁来理解' }}"></select>
+              <button class="ch-kb" id="kbBtn" type="button"
+                title="{{ 'Search knowledge instead of asking the agent' if ui_lang == 'en' else '不交给 Agent，直接查知识（本地 + 表格 + Wiki + 代码）' }}"><span class="dot"></span>{{ 'Knowledge' if ui_lang == 'en' else '知识' }}</button>
             </div>
             <div class="ch-tools-r">
               <button class="ch-expand" id="expandBtn" type="button"
@@ -1274,16 +1316,17 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 老消息是纯字符串，按原样当小字用。
   function parseMeta(s){
     var t = String(s == null ? '' : s).trim();
-    if (!t || t.charAt(0) !== '{') return {line: t, refs: null, images: null, quote: null};
+    if (!t || t.charAt(0) !== '{') return {line: t, refs: null, images: null, quote: null, kb: null};
     try {
       var o = JSON.parse(t);
       if (o && typeof o === 'object') {
         return {line: String(o.line || ''), refs: o.refs || null,
                 images: Array.isArray(o.images) ? o.images : null,
-                quote: o.quote && o.quote.text ? o.quote : null};
+                quote: o.quote && o.quote.text ? o.quote : null,
+                kb: o.kb && Array.isArray(o.kb.cards) ? o.kb : null};
       }
     } catch (e) {}
-    return {line: t, refs: null, images: null, quote: null};
+    return {line: t, refs: null, images: null, quote: null, kb: null};
   }
   // 消息里带的图：本机刚发的用 dataURL 先显示，刷新后换成服务端的图片地址
   function attachPics(el, imgs){
@@ -1328,6 +1371,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     appendStamp(el, m || {});
     attachActs(el, m || {});
     renderRefCards(el, text, pm.refs);
+    if (pm.kb) drawKbCards(el, pm.kb);
     // 引用块贴在正文上方：先看到「我说的是哪句」，再读这句话本身
     if (pm.quote) el.querySelector('.body').insertAdjacentElement('beforebegin', quoteBlock(pm.quote));
     return el;
@@ -2822,11 +2866,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var text = (input.value || '').trim();
     if ((!text && !PENDING.length) || S.busy) return;
     var shots = PENDING.slice();
-    PENDING = [];
-    renderShots();
-    input.value = '';
-    closeMent();
-    autoGrow();
+    PENDING = []; renderShots(); input.value = ''; closeMent(); autoGrow();
+    // 知识模式是个显式开关：开着就是「只查资料、不动手」，关着就整句交给 Agent。
+    // 中间没有「猜这句是不是问句」——Agent 那条路自己也会先检索一次垫资料。
+    if (kbOn) { runKB(text); setQuote(null); return; }
     runTurn(text, {echo: true, images: shots, quote: S.quote});
     setQuote(null);
   }
@@ -2863,6 +2906,297 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     b2.onclick = function(){ window.open('/admin', '_blank'); };
     row.appendChild(b2);
     el.appendChild(row);
+  }
+
+  // ---------- 知识检索模式：不走 Agent，直接查本地 + 表格 + Wiki + 代码 ----------
+  // 为什么单独一条路：Agent 要跑命令行、要几秒到几十秒，还可能没配好；
+  // 「这东西写在哪儿」这类问题本质是检索，几百毫秒就该给答案和来源。
+  var kbBtn = document.getElementById('kbBtn');
+  var kbOn = false;
+  try { kbOn = localStorage.getItem('autoloop.kb') === '1'; } catch (e) {}
+  function kbApply(on){
+    kbOn = !!on;
+    if (kbBtn) kbBtn.classList.toggle('on', kbOn);
+    try { localStorage.setItem('autoloop.kb', kbOn ? '1' : '0'); } catch (e) {}
+    if (input) {
+      input.placeholder = kbOn
+        ? (EN ? 'Ask the knowledge base — e.g. how does the share link expire?'
+              : '问知识库，比如：分享链接是怎么作废的')
+        : (EN ? 'Say what you want to do — create a ticket, run a goal, sync issues…'
+              : '说一句要干什么：建个工单、跑一下目标、同步 issue…');
+    }
+  }
+  function kbToggle(){ kbApply(!kbOn); }
+  if (kbBtn) {
+    kbBtn.onclick = function(){
+      kbApply(!kbOn);
+      if (input) input.focus();
+    };
+    if (kbOn) kbApply(true); else kbBtn.classList.remove('on');
+  }
+  // 页面一打开就让后端把索引和表格预热好：第一句问出来不该等一两秒
+  fetch('/factory/api/kb/health').catch(function(){});
+
+  // 一张来源卡：来源徽标 + 标题 + 摘要 + 「看全文」「打开」
+  // q 是这次问的那句：点「看全文」要带着它回后端，才知道该高亮哪些词
+  function kbCard(c, host, q){
+    var el = document.createElement('div');
+    el.className = 'kb-card';
+    el.setAttribute('data-src', c.source || 'local');
+    var hd = document.createElement('div');
+    hd.className = 'kb-hd';
+    var bd = document.createElement('span');
+    bd.className = 'kb-badge';
+    bd.textContent = c.badge || c.source || '';
+    var ti = document.createElement('span');
+    ti.className = 'kb-ti';
+    ti.textContent = c.title || c.id || '';
+    ti.title = ti.textContent;
+    var sc = document.createElement('span');
+    sc.className = 'kb-score';
+    sc.textContent = (c.score != null) ? Number(c.score).toFixed(2) : '';
+    hd.appendChild(bd); hd.appendChild(ti); hd.appendChild(sc);
+    el.appendChild(hd);
+    var sn = document.createElement('div');
+    sn.className = 'kb-snip';
+    sn.textContent = c.snippet || '';
+    el.appendChild(sn);
+    var ft = document.createElement('div');
+    ft.className = 'kb-foot';
+    var more = document.createElement('button');
+    more.type = 'button';
+    more.textContent = EN ? 'Show source' : '看全文';
+    ft.appendChild(more);
+    if (c.openable && c.url) {
+      var a = document.createElement('a');
+      a.href = c.url; a.target = '_blank'; a.rel = 'noreferrer';
+      a.style.color = 'var(--muted)';
+      a.textContent = EN ? 'Open' : '打开';
+      ft.appendChild(a);
+    }
+    var idl = document.createElement('span');
+    idl.textContent = c.id || '';
+    idl.style.fontFamily = 'ui-monospace,Menlo,Consolas,monospace';
+    ft.appendChild(idl);
+    el.appendChild(ft);
+    var opened = null;
+    more.onclick = function(){
+      if (opened) { opened.remove(); opened = null; more.textContent = EN ? 'Show source' : '看全文'; return; }
+      var box = document.createElement('div');
+      box.className = 'kb-doc';
+      box.textContent = EN ? 'loading…' : '取全文…';
+      el.appendChild(box);
+      opened = box;
+      more.textContent = EN ? 'Hide' : '收起';
+      fetch('/factory/api/kb/doc?id=' + encodeURIComponent(c.id || '')
+            + '&q=' + encodeURIComponent(q || ''))
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+          if (d && d.ok) {
+            hlInto(box, String(d.body || '').slice(0, 8000) || '（空）', d.terms);
+          } else {
+            box.textContent = (d && d.error) || (EN ? 'Failed' : '取不到');
+          }
+        })
+        .catch(function(){
+          box.textContent = EN ? 'Network error' : '网络不通，取不到';
+        });
+    };
+    return el;
+  }
+  // 把正文写成高亮版：长词先匹，别让「分享」把「分享链接」切成两半
+  function escRe(t){ return String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function hlInto(box, text, terms){
+    var s = String(text || '');
+    var ts = (terms || []).filter(function(t){ return t && String(t).length >= 2; });
+    box.textContent = '';
+    if (!ts.length) { box.textContent = s; return; }
+    var re = new RegExp('(' + ts.map(escRe).join('|') + ')', 'gi');
+    s.split(re).forEach(function(p, i){
+      if (!p) return;
+      if (i % 2 === 1) {
+        var mk = document.createElement('mark');
+        mk.textContent = p;
+        box.appendChild(mk);
+      } else {
+        box.appendChild(document.createTextNode(p));
+      }
+    });
+  }
+  function drawKbCards(el, kb){
+    var cards = (kb && kb.cards) || [];
+    if (!cards.length) return;
+    var box = document.createElement('div');
+    box.className = 'kb-wrap';
+    cards.forEach(function(c){ box.appendChild(kbCard(c, box, kb.q || '')); });
+    el.appendChild(box);
+    down();
+  }
+
+  // 归纳：检索是确定的、归纳是模型写的，所以分开给。
+  // 不打成默认自动跑，是因为一次归纳要等 Agent 十几秒——问「写在哪儿」的人不该被拖住。
+  function kbSumBar(node, q){
+    var bar = document.createElement('div');
+    bar.className = 'kb-sum-bar';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = EN ? 'Let the agent summarize' : '让 Agent 串一下';
+    var tip = document.createElement('span');
+    tip.className = 'kb-sum-tip';
+    tip.textContent = EN ? 'takes ~10s, cites [1][2]' : '约 10 秒，结论带 [1][2] 出处';
+    bar.appendChild(btn);
+    bar.appendChild(tip);
+    node.appendChild(bar);
+    down();
+
+    btn.onclick = function(){
+      bar.remove();
+      // 归纳结果自己建一条消息边流边写；写完就把 id 记下，轮询不会再插一条一样的
+      var out = botNode();
+      var stageEl = out.querySelector('.stage');
+      var stageTxt = out.querySelector('.txt');
+      var bd = out.querySelector('.body');
+      stageTxt.textContent = EN ? 'Agent is reading the hits…' : 'Agent 正在读这几条…';
+      var t0 = Date.now();
+      var acc = '';
+      var tick = setInterval(function(){
+        if (acc) return;
+        stageTxt.textContent = (EN ? 'Agent is reading the hits… '
+                                   : 'Agent 正在读这几条… ') + Math.round((Date.now() - t0) / 1000) + 's';
+      }, 1000);
+
+      function onEvt(d){
+        if (!d || !d.type) return;
+        if (d.type === 'log') {
+          // Agent 的原话行：让人看见它真在动，不是转圈
+          if (!acc) stageTxt.textContent = (EN ? 'Agent: ' : 'Agent：') + String(d.line || '').slice(0, 70);
+          return;
+        }
+        if (d.type === 'delta') {
+          stageEl.classList.add('hide');
+          acc += d.text || '';
+          bd.textContent = acc;
+          out.dataset.raw = acc;
+          down(false);
+          return;
+        }
+        if (d.type === 'error') {
+          clearInterval(tick);
+          stageEl.classList.add('hide');
+          out.className = 'm bot bad';
+          bd.textContent = (EN ? 'Summarize failed: ' : '归纳失败了：') + (d.message || '');
+          down();
+          return;
+        }
+        if (d.type === 'done') {
+          clearInterval(tick);
+          stageEl.classList.add('hide');
+          if (d.chat) S.chat = d.chat;
+          if (d.mid) { out.dataset.id = String(d.mid); S.lastId = Math.max(S.lastId || 0, d.mid); }
+          var mEl = document.createElement('div');
+          mEl.className = 'meta';
+          mEl.textContent = (EN ? 'Agent summary · ' : 'Agent 归纳 · ')
+            + (EN ? 'based on ' + (d.n || 0) + ' hits · ' : '依据 ' + (d.n || 0) + ' 条 · ')
+            + ((d.ms || 0) / 1000).toFixed(1) + 's';
+          out.appendChild(mEl);
+          appendStamp(out, {ts: d.ts || ''});
+          attachActs(out, {id: d.mid || '', content: acc});
+          down();
+        }
+      }
+
+      fetch('/factory/api/kb/sum', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({q: q, chat: S.chat || '', project: S.project || '',
+                              agent: (agentPick || '')})
+      }).then(function(res){
+        if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+        var rd = res.body.getReader(), dec = new TextDecoder(), buf = '';
+        function pump(){
+          return rd.read().then(function(x){
+            if (x.done) return;
+            buf += dec.decode(x.value, {stream: true});
+            var i;
+            while ((i = buf.indexOf('\n\n')) >= 0) {
+              var raw = buf.slice(0, i);
+              buf = buf.slice(i + 2);
+              var mm = /^data:\s*(.*)$/m.exec(raw);
+              if (!mm) continue;
+              try { onEvt(JSON.parse(mm[1])); } catch (e) {}
+            }
+            return pump();
+          });
+        }
+        return pump();
+      }).catch(function(err){
+        clearInterval(tick);
+        stageEl.classList.add('hide');
+        out.className = 'm bot bad';
+        bd.textContent = (EN ? 'Summarize failed: ' : '归纳失败了：') + (err && err.message || err);
+        down();
+      });
+    };
+  }
+
+  // 问一句：本地落两条消息（我问的 / 检索结果），返回的卡片就地画出来
+  function runKB(text, opts){
+    opts = opts || {};
+    var q = String(text || '').trim();
+    if (!q || S.busy) return;
+    var empty = thread.querySelector('.ch-empty');
+    if (empty) thread.innerHTML = '';
+    var nw = new Date();
+    var ts = nw.getFullYear() + '-' + pad2(nw.getMonth() + 1) + '-' + pad2(nw.getDate())
+           + 'T' + pad2(nw.getHours()) + ':' + pad2(nw.getMinutes()) + ':' + pad2(nw.getSeconds());
+    push('me', q, '', false, {id: '', ts: ts, by: (S.me && S.me.label) || ''});
+    S.pin = false;
+    setBusy(true);
+    var node = botNode();
+    var stageEl = node.querySelector('.stage');
+    var stageTxt = node.querySelector('.txt');
+    var bodyEl = node.querySelector('.body');
+    stageTxt.textContent = opts.auto
+      ? (EN ? 'Looks like a question — searching the knowledge base first…'
+            : '这句像是在问，先查知识库（不走 Agent）…')
+      : (EN ? 'Searching local + table + wiki + code…' : '在本地、表格、Wiki、代码里找…');
+    var started = Date.now();
+    fetch('/factory/api/kb/ask', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({q: q, chat: S.chat || '', project: S.project || ''})
+    }).then(function(res){
+      return res.json().then(function(d){
+        if (!res.ok || !d || d.ok === false) {
+          throw new Error((d && (d.message || d.error)) || ('HTTP ' + res.status));
+        }
+        return d;
+      });
+    }).then(function(d){
+      stageEl.classList.add('hide');
+      if (d.chat && d.chat !== S.chat) { S.chat = d.chat; }
+      paintBody(node, d.reply || '');
+      node.dataset.raw = d.reply || '';
+      drawKbCards(node, {cards: d.cards || [], q: q});
+      if ((d.cards || []).length >= 2) kbSumBar(node, q);
+      if (d.line) {
+        var mEl = document.createElement('div');
+        mEl.className = 'meta';
+        mEl.textContent = d.line + (opts.auto ? (EN ? ' · auto-routed' : ' · 自动路由') : '');
+        node.appendChild(mEl);
+      }
+      appendStamp(node, {ts: d.ts || ''});
+      attachActs(node, {id: d.mid || '', content: d.reply || ''});
+      down();
+      setBusy(false);
+    }).catch(function(err){
+      stageEl.classList.add('hide');
+      node.className = 'm bot bad';
+      node.querySelector('.body').textContent = (EN ? 'Search failed: ' : '检索失败了：') + (err && err.message || err);
+      appendStamp(node, {dur: (Date.now() - started) / 1000});
+      down();
+      setBusy(false);
+    });
   }
 
   function runTurn(text, opts){
@@ -3009,6 +3343,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 // 答完补上这一刻和这一轮花了多久，跟历史里看到的一致
                 appendStamp(node, {ts: ev.ts || '', dur: ev.dur});
                 renderRefCards(node, got, ev.refs || null);
+                // 这一轮给 Agent 垫过资料的话，把来源挂在答案下面：能点回原文
+                if (ev.kb && ev.kb.cards && ev.kb.cards.length) drawKbCards(node, ev.kb);
                 if (caret) caret.remove();
                 if (ev.mid) S.lastId = Math.max(S.lastId || 0, ev.mid);
                 down();

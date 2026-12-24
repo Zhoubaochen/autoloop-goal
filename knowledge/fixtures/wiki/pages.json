@@ -1,0 +1,92 @@
+[
+ {
+  "id": "p001",
+  "space": "ENG",
+  "title": "交付物分享链接的签名与 epoch 作废",
+  "parent": "平台 › 交付物 › 分享",
+  "updated": "2026-12-19",
+  "breadcrumb": "平台 › 交付物 › 分享",
+  "file": "p001.md"
+ },
+ {
+  "id": "p002",
+  "space": "ENG",
+  "title": "长期记忆的 me / project / team 三档归属",
+  "parent": "平台 › 记忆",
+  "updated": "2026-12-18",
+  "breadcrumb": "平台 › 记忆",
+  "file": "p002.md"
+ },
+ {
+  "id": "p003",
+  "space": "ENG",
+  "title": "长期记忆抽取原则：非必要不新增",
+  "parent": "平台 › 记忆",
+  "updated": "2026-12-17",
+  "breadcrumb": "平台 › 记忆",
+  "file": "p003.md"
+ },
+ {
+  "id": "p004",
+  "space": "ENG",
+  "title": "日历待办：起止时间与校验规则",
+  "parent": "产品 › 日历",
+  "updated": "2026-12-24",
+  "breadcrumb": "产品 › 日历",
+  "file": "p004.md"
+ },
+ {
+  "id": "p005",
+  "space": "ENG",
+  "title": "会话里挂记忆 md 文件的实现",
+  "parent": "平台 › 记忆",
+  "updated": "2026-12-24",
+  "breadcrumb": "平台 › 记忆",
+  "file": "p005.md"
+ },
+ {
+  "id": "p006",
+  "space": "PROD",
+  "title": "工单状态机与验收口径",
+  "parent": "产品 › 工单",
+  "updated": "2026-12-10",
+  "breadcrumb": "产品 › 工单",
+  "file": "p006.md"
+ },
+ {
+  "id": "p007",
+  "space": "PROD",
+  "title": "自动化任务调度与错过补偿",
+  "parent": "产品 › 自动化",
+  "updated": "2026-12-08",
+  "breadcrumb": "产品 › 自动化",
+  "file": "p007.md"
+ },
+ {
+  "id": "p008",
+  "space": "ENG",
+  "title": "运行包发布与 zip 打包规范",
+  "parent": "工程 › 发布",
+  "updated": "2026-12-24",
+  "breadcrumb": "工程 › 发布",
+  "file": "p008.md"
+ },
+ {
+  "id": "p009",
+  "space": "OPS",
+  "title": "审计记录口径",
+  "parent": "运维 › 审计",
+  "updated": "2026-12-05",
+  "breadcrumb": "运维 › 审计",
+  "file": "p009.md"
+ },
+ {
+  "id": "p010",
+  "space": "ENG",
+  "title": "知识检索方案：结构化优先 + 结论级索引",
+  "parent": "架构 › 检索",
+  "updated": "2026-12-24",
+  "breadcrumb": "架构 › 检索",
+  "file": "p010.md"
+ }
+]

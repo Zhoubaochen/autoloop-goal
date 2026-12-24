@@ -1167,6 +1167,19 @@ def api_assistant_stream():
     quote = _quote_meta(payload.get("quote"), chats, cid)
     # 引用了哪句就把它摆在这句话前面：只把「你说的是哪句」交给 Agent，落库的仍是原话
     ask = text if not quote else (f"（引用{quote['by'] or '上一条'}：{quote['text']}）\n{text}")
+    # 每条消息都先检索一次，资料垫在问题前面交给 Agent——不再靠「猜这是不是问句」分流。
+    # 只有一种情况不垫：这句话本身命中了工厂的动作白名单（要动手干活，垫资料只会干扰）。
+    # 方向是安全的——白名单误判最多让这一轮少了点资料，不会让动作丢。
+    kb_ctx = {"block": "", "cards": []}
+    if len(text) >= 4 and not shots:
+        try:
+            from .assistant import detect as _detect
+            if not _detect(text):
+                kb_ctx = _kb().context(text, pid=proj)
+        except Exception:  # noqa: BLE001 - 检索挂了不该让这句话发不出去
+            kb_ctx = {"block": "", "cards": []}
+    if kb_ctx.get("block"):
+        ask = str(kb_ctx["block"]) + "\n\n——\n" + ask
     usermid = 0
     if (text or shots) and echo:
         # 只贴了图没写字也要留一条：否则历史里看不见这句，会话标题也永远是「新会话」
@@ -1286,6 +1299,15 @@ def api_assistant_stream():
             snap = {}
         saved_meta = (chats.dumps_meta({"line": meta, "refs": snap})
                       if (snap.get("objects") or snap.get("errors")) else meta)
+        # 这一轮垫给 Agent 的资料，也挂在这条回答下面：人能看到「它凭什么这么说」
+        cards = kb_ctx.get("cards") or []
+        if cards:
+            line = meta or ""
+            suffix = ("参考 %d 条来源" % len(cards))
+            line = (line + " · " + suffix) if line else suffix
+            saved_meta = chats.dumps_meta({"line": line, "refs": snap,
+                                           "kb": {"q": text, "cards": cards, "used": len(cards)}})
+            meta = line
         dur = round(time.time() - started, 2)
         saved = chats.append(cid, "bot", reply, saved_meta, dur=dur)
         # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
@@ -1299,6 +1321,7 @@ def api_assistant_stream():
             q.put({"type": "done", "chat": cid, "meta": meta, "mid": saved.get("id"),
                    "dur": saved.get("dur"), "ts": saved.get("ts"),
                    "refs": snap,
+                   "kb": ({"q": text, "cards": cards} if cards else None),
                    "ticket": result.get("ticket") or "", "project": result.get("project") or "",
                    "actions": acts, "refresh": bool(result.get("refresh")),
                    "_via": result.get("_via") or "", "_confirm": bool(result.get("_confirm"))})
@@ -2154,3 +2177,167 @@ def api_sync_ticket_issue(pid: str, tid: str):
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **result}))
+
+
+# ---------------- 会话里的知识检索 ----------------
+# 为什么单开一组接口而不是塞进 assistant/stream：这条路不经过 Agent，纯检索，
+# 秒级返回，Agent 挂了也能用。要生成式归纳时再让 Agent 拿着这些卡片去写。
+def _kb():
+    key = "factory_kb"
+    if key not in current_app.extensions:
+        from .kb import Knowledge
+        inst = Knowledge(str(home_dir()))
+        inst.warm_async()      # 预热放后台，第一次提问不用等 openpyxl 解析
+        current_app.extensions[key] = inst
+    return current_app.extensions[key]
+
+
+@bp.get("/api/kb/health")
+def api_kb_health():
+    return jsonify(_tr_payload({"ok": True, "kb": _kb().health()}))
+
+
+@bp.post("/api/kb/ask")
+def api_kb_ask():
+    """会话里问一句：落两条消息（我问的 + 检索结果），返回卡片给前端就地渲染。"""
+    payload = request.get_json(silent=True) or {}
+    q = str(payload.get("q") or payload.get("text") or "").strip()
+    if not q:
+        return _error(FactoryError("kb_empty", "还没写要查什么", "在输入框里写一句，比如「分享链接是怎么作废的」", 400))
+    chats = _chats()
+    cid = str(payload.get("chat") or "").strip()
+    if not (cid and chats.exists(cid)):
+        cid = chats.create(agent="", actor=_actor(),
+                           project=str(payload.get("project") or ""))["id"]
+    me = _who()
+    chats.append(cid, "user", q, "", by=str(me.get("label") or ""))
+    got = _kb().ask(q, pid=str(payload.get("project") or ""))
+    meta = chats.dumps_meta({"line": got.get("line") or "",
+                             "kb": {"q": q, "cards": got.get("cards") or [],
+                                    "route": got.get("route") or "",
+                                    "ms": got.get("ms") or 0}})
+    saved = chats.append(cid, "bot", got.get("reply") or "", meta)
+    return jsonify(_tr_payload({
+        "ok": bool(got.get("ok")), "chat": cid, "reply": got.get("reply") or "",
+        "cards": got.get("cards") or [], "route": got.get("route") or "",
+        "ms": got.get("ms") or 0, "line": got.get("line") or "",
+        "timings": got.get("timings") or {},
+        "mid": saved.get("id"), "ts": saved.get("ts"),
+    }))
+
+
+@bp.get("/api/kb/doc")
+def api_kb_doc():
+    """点开一张卡片看全文。只读，不落库。"""
+    doc_id = str(request.args.get("id") or "").strip()
+    got = _kb().doc(doc_id, q=str(request.args.get("q") or ""))
+    if not got.get("ok"):
+        return jsonify(_tr_payload({"ok": False, "error": got.get("error") or "取不到"})), 404
+    return jsonify(_tr_payload({"ok": True, **got}))
+
+
+def _kb_runner(agent: str = "", on_line=None):
+    """给归纳用的一次性 Agent 调用：只写字，不给它工具，不许它动手改东西。
+
+    为什么不复用 assistant.handle：那条路会解析 {action,args} 并按白名单执行，
+    归纳只需要一段中文。这里直接调底层 _agent，拿到文本就回，动作面为零。
+    """
+    from pathlib import Path
+    import tempfile
+
+    svc = _svc()
+
+    def run(prompt: str) -> str:
+        scratch = Path(tempfile.gettempdir()) / "autoloop-kb"
+        scratch.mkdir(parents=True, exist_ok=True)
+        task = scratch / "prompt.txt"
+        # 命令行 Agent 常把换行吃掉：落成文件，只让它读文件
+        task.write_text(prompt, encoding="utf-8", newline="\n")
+        shim = ("读取 %s 这个文件，严格按里面的要求回答，只输出答案正文。" % task)
+        res = svc._agent(shim, str(scratch), "kb-sum-%d" % int(time.time() * 1000),
+                         agent=agent or "", timeout=120, with_memory=False,
+                         on_line=on_line)
+        if not res.get("ok"):
+            raise RuntimeError(str(res.get("error") or "Agent 调用失败")[:200])
+        return str(res.get("output") or "")
+
+    return run
+
+
+
+@bp.post("/api/kb/sum")
+def api_kb_sum():
+    """把检索到的几条串成一段话（流式）。
+
+    归纳要等 Agent 跑完才有字，十几到几十秒。所以拆成三段推：
+    先推状态（还在读）、再推 Agent 的原始输出行（真在动，不是转圈）、
+    最后按块推文字——和 assistant/stream 的观感保持一致。
+    """
+    payload = request.get_json(silent=True) or {}
+    q = str(payload.get("q") or "").strip()
+    if not q:
+        return _error(FactoryError("kb_empty", "要归纳哪一句？", "先问一句再点归纳", 400))
+    chats = _chats()
+    cid = str(payload.get("chat") or "").strip()
+    if not (cid and chats.exists(cid)):
+        return _error(FactoryError("kb_no_chat", "这段会话还没建", "先在页面上发一句", 400))
+    kb = _kb()
+    box: queue.Queue = queue.Queue()
+    # 服务实例和 app 都在请求里先抓住：后台线程里再摸 Flask 的 current_app 会炸
+    app = current_app._get_current_object()
+    run = _kb_runner(str(payload.get("agent") or ""),
+                     on_line=lambda s: box.put({"type": "log", "line": str(s)[:140]}))
+
+    def work() -> None:
+        try:
+            with app.app_context():
+                res = kb.summarize(q, run, pid=str(payload.get("project") or ""))
+        except Exception as exc:  # noqa: BLE001
+            box.put({"type": "error", "message": str(exc)[:200]})
+            return
+        if not res.get("ok"):
+            box.put({"type": "error", "message": str(res.get("error") or "归纳失败")})
+            return
+        box.put({"type": "_text", "res": res})
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def gen():
+        t0 = time.time()
+        yield "data: " + json.dumps({"type": "start"}, ensure_ascii=False) + "\n\n"
+        while True:
+            try:
+                item = box.get(timeout=15)
+            except queue.Empty:
+                yield "data: " + json.dumps(
+                    {"type": "tick", "sec": round(time.time() - t0)}, ensure_ascii=False) + "\n\n"
+                continue
+            if item["type"] in {"log", "error"}:
+                yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+                if item["type"] == "error":
+                    return
+                continue
+            res = item["res"]
+            text = str(res.get("text") or "")
+            for i in range(0, len(text), _CHUNK):
+                yield "data: " + json.dumps(
+                    {"type": "delta", "text": text[i:i + _CHUNK]}, ensure_ascii=False) + "\n\n"
+                time.sleep(0.02)
+            cards = res.get("cards") or []
+            # 只存一行小字和 sum 标记：卡片已经挂在上一轮那条消息上了，
+            # 这里再存一份，那段会话刷新后就会看到两遍同样的卡片。
+            meta = chats.dumps_meta({"line": "Agent 归纳 · 依据 %d 条 · %.1fs" %
+                                             (len(cards), (res.get("ms") or 0) / 1000.0),
+                                     "kb": {"q": q, "sum": 1, "ms": res.get("ms") or 0}})
+            saved = chats.append(cid, "bot", text, meta)
+            yield "data: " + json.dumps({"type": "done", "chat": cid, "mid": saved.get("id"),
+                                         "ts": saved.get("ts"), "n": len(cards),
+                                         "ms": res.get("ms") or 0},
+                                        ensure_ascii=False) + "\n\n"
+            return
+
+    resp = Response(stream_with_context(gen()), mimetype="text/event-stream")
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Accel-Buffering"] = "no"
+    return resp
+
