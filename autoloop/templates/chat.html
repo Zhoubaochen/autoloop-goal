@@ -400,7 +400,35 @@
 .cal-app[hidden]{display:none}
 .cal-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
 .cal-hd{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.cal-title{font-size:15.5px;font-weight:500;color:var(--ink);white-space:nowrap}
+.cal-title{font-size:15.5px;font-weight:500;color:var(--ink);white-space:nowrap;
+  display:inline-flex;align-items:center;gap:5px;border:0;background:none;font-family:inherit;
+  padding:3px 7px 3px 5px;border-radius:8px;cursor:pointer}
+.cal-title:hover{background:var(--surface-2)}
+.cal-title:focus-visible{outline:2px solid var(--blue,#3370FF);outline-offset:1px}
+.cal-title .caret{font-size:10px;color:var(--faint);transition:transform .15s}
+.cal-title[aria-expanded="true"] .caret{transform:rotate(180deg)}
+/* 月份快速跳：点标题弹一年 12 个月，省得一个月一个月点 */
+.cal-jump{position:absolute;left:18px;top:52px;z-index:40;width:236px;background:var(--surface);
+  border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 12px 32px rgba(28,31,35,.14);
+  padding:10px}
+.cal-jump[hidden]{display:none}
+.cal-jump-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px}
+.cal-jump-hd .y{font-size:13.5px;font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums}
+.cal-jump-hd button{border:1px solid var(--line);background:var(--surface);border-radius:6px;
+  font:inherit;font-size:13px;color:var(--ink-2);padding:2px 8px;cursor:pointer;line-height:1.3}
+.cal-jump-hd button:hover{background:var(--surface-2);border-color:var(--line-strong)}
+.cal-jump-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.cal-jump-grid button{border:1px solid transparent;background:none;border-radius:7px;font:inherit;
+  font-size:12.5px;color:var(--ink-2);padding:6px 0;cursor:pointer;position:relative}
+.cal-jump-grid button:hover{background:var(--surface-2)}
+.cal-jump-grid button.on{background:#EAF0FF;color:#1F4FCC;border-color:#C9D8FF;font-weight:500}
+.cal-jump-grid button.now{color:var(--blue,#3370FF);font-weight:500}
+.cal-jump-grid button.now::after{content:"";position:absolute;left:50%;bottom:2px;width:4px;height:4px;
+  margin-left:-2px;border-radius:50%;background:var(--blue,#3370FF)}
+.cal-jump-ft{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);display:flex;gap:6px}
+.cal-jump-ft button{flex:1;border:1px solid var(--line);background:var(--surface);border-radius:7px;
+  font:inherit;font-size:12.5px;color:var(--ink-2);padding:5px 0;cursor:pointer}
+.cal-jump-ft button:hover{background:var(--surface-2);border-color:var(--line-strong)}
 .cal-title span{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--faint);margin-left:8px}
 .cal-nav{display:flex;align-items:center;gap:6px}
 .cal-nav button{border:1px solid var(--line);background:var(--surface);border-radius:6px;
@@ -706,12 +734,24 @@
   <div class="cal-app" id="calApp" hidden>
     <div class="cal-main">
       <div class="cal-hd">
-        <div class="cal-title" id="calTitle"></div>
+        <button type="button" class="cal-title" id="calTitle" aria-expanded="false"
+                aria-controls="calJump" title="{{ 'Jump to any month' if ui_lang == 'en' else '跳到任意月份（也可按 m）' }}"></button>
         <div class="cal-nav">
           <button type="button" class="arw" id="calPrev" aria-label="{{ 'Previous month' if ui_lang == 'en' else '上个月' }}">‹</button>
           <button type="button" id="calToday">{{ 'Today' if ui_lang == 'en' else '今天' }}</button>
           <button type="button" class="arw" id="calNext" aria-label="{{ 'Next month' if ui_lang == 'en' else '下个月' }}">›</button>
           <button type="button" class="cal-src-btn" id="srcBtn">{{ 'To-do sources' if ui_lang == 'en' else '待办源' }}</button>
+        </div>
+      </div>
+      <div class="cal-jump" id="calJump" hidden role="dialog" aria-label="{{ 'Jump to month' if ui_lang == 'en' else '跳到月份' }}">
+        <div class="cal-jump-hd">
+          <button type="button" id="cjPrevY" aria-label="{{ 'Previous year' if ui_lang == 'en' else '上一年' }}">‹</button>
+          <span class="y" id="cjYear"></span>
+          <button type="button" id="cjNextY" aria-label="{{ 'Next year' if ui_lang == 'en' else '下一年' }}">›</button>
+        </div>
+        <div class="cal-jump-grid" id="cjMonths"></div>
+        <div class="cal-jump-ft">
+          <button type="button" id="cjThisMonth">{{ 'Back to this month' if ui_lang == 'en' else '回到本月' }}</button>
         </div>
       </div>
       <div class="cal-filters" id="calFilters"></div>
@@ -3171,7 +3211,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       return S.show[it.kind] && parseISO(it.date).getMonth() === S.ym.getMonth() &&
              parseISO(it.date).getFullYear() === S.ym.getFullYear();
     }).length;
-    titleEl.innerHTML = escQ(monthLabel) + '<span>' + escQ(T.count(inMonth)) + '</span>';
+    titleEl.innerHTML = escQ(monthLabel) + '<span>' + escQ(T.count(inMonth)) + '</span>' +
+                        '<span class="caret" aria-hidden="true">▾</span>';
     var today = iso(new Date()), html = '';
     for (var i = 0; i < r.cells; i++) {
       var d = new Date(r.startDate); d.setDate(r.startDate.getDate() + i);
@@ -3357,13 +3398,17 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     } catch (err) {}
   });
   document.getElementById('calPrev').onclick = function(){
-    S.ym = new Date(S.ym.getFullYear(), S.ym.getMonth() - 1, 1); S.loadedRange = ''; load();
+    goMonth(S.ym.getFullYear(), S.ym.getMonth() - 1);
   };
   document.getElementById('calNext').onclick = function(){
-    S.ym = new Date(S.ym.getFullYear(), S.ym.getMonth() + 1, 1); S.loadedRange = ''; load();
+    goMonth(S.ym.getFullYear(), S.ym.getMonth() + 1);
   };
   document.getElementById('calToday').onclick = function(){
-    S.sel = iso(new Date()); S.ym = startOfMonth(new Date()); S.loadedRange = ''; load();
+    S.sel = iso(new Date());
+    S.ym = startOfMonth(new Date());
+    S.loadedRange = '';
+    load();
+    openJump(false);
   };
   filtEl.addEventListener('click', function(e){
     var b = e.target.closest('.cal-f');
@@ -3559,6 +3604,66 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     else if (e.key === 'ArrowUp') { document.getElementById('calPrev').click(); }
     else if (e.key === 'ArrowDown') { document.getElementById('calNext').click(); }
     else if (e.key === 't' || e.key === 'T' || e.key === '今天') { document.getElementById('calToday').click(); }
+    else if (e.key === 'm' || e.key === 'M') { openJump(jumpEl.hidden); }
+  });
+
+  /* ---- 月份快跳：点标题（或按 m）出一年 12 个月，不必一个月一个月点 ---- */
+  var jumpEl = document.getElementById('calJump');
+  var cjYearEl = document.getElementById('cjYear');
+  var cjMonthsEl = document.getElementById('cjMonths');
+  var jumpYear = S.ym.getFullYear();
+
+  function paintJump(){
+    cjYearEl.textContent = EN ? String(jumpYear) : jumpYear + ' 年';
+    var now = new Date(), html = '';
+    for (var i = 0; i < 12; i++) {
+      var cls = '';
+      if (jumpYear === S.ym.getFullYear() && i === S.ym.getMonth()) cls += ' on';
+      if (jumpYear === now.getFullYear() && i === now.getMonth()) cls += ' now';
+      html += '<button type="button" data-m="' + i + '" class="' + cls.trim() + '">' +
+              escQ(EN ? T.months[i].slice(0, 3) : (i + 1) + ' 月') + '</button>';
+    }
+    cjMonthsEl.innerHTML = html;
+  }
+  function openJump(on){
+    if (on) { jumpYear = S.ym.getFullYear(); paintJump(); }
+    jumpEl.hidden = !on;
+    titleEl.setAttribute('aria-expanded', on ? 'true' : 'false');
+  }
+  function goMonth(y, m){
+    S.ym = new Date(y, m, 1);
+    // 右侧那栏是「某一天」的清单：翻到这个月就把选中日一起挪进来，
+    // 否则右边会停在上个月的某天，看着像空了一块。
+    var sel = S.sel ? parseISO(S.sel) : null;
+    if (!sel || sel.getFullYear() !== y || sel.getMonth() !== m) {
+      var n = new Date();
+      S.sel = (n.getFullYear() === y && n.getMonth() === m) ? iso(n) : iso(new Date(y, m, 1));
+    }
+    S.loadedRange = '';
+    paint();          // 先把标题/格子刷成目标月，等数据回来再补内容
+    load();
+    openJump(false);
+  }
+  titleEl.onclick = function(){ openJump(!!jumpEl.hidden); };
+  document.getElementById('cjPrevY').onclick = function(){ jumpYear--; paintJump(); };
+  document.getElementById('cjNextY').onclick = function(){ jumpYear++; paintJump(); };
+  document.getElementById('cjThisMonth').onclick = function(){
+    var n = new Date();
+    S.sel = iso(n);
+    goMonth(n.getFullYear(), n.getMonth());
+  };
+  cjMonthsEl.addEventListener('click', function(e){
+    var b = e.target.closest('button[data-m]');
+    if (!b) return;
+    goMonth(jumpYear, parseInt(b.dataset.m, 10));
+  });
+  document.addEventListener('click', function(e){
+    if (!jumpEl || jumpEl.hidden) return;
+    if (e.target.closest('#calJump') || e.target.closest('#calTitle')) return;
+    openJump(false);
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape' && jumpEl && !jumpEl.hidden) { openJump(false); e.stopPropagation(); }
   });
 
   // 深链接：#tab=cal / #tab=cal&date=2026-12-24 / &todo=td_xxx（会话里 @待办 跳过来）
