@@ -114,6 +114,11 @@
 .mem-foot{flex:0 0 auto;border-top:1px solid var(--line);padding:9px 14px;font-size:11.5px;
   color:var(--faint);line-height:1.6}
 .mem-foot a{color:var(--ink-2);text-decoration:none;border-bottom:1px dotted var(--line-strong)}
+/* 上次沉淀那行：记了几条、哪条被挡掉了。放在列表下面、底部说明上面，
+   看一眼就知道「我教它的事到底进没进去」，不用去翻日志。 */
+.mem-last{flex:0 0 auto;border-top:1px dashed var(--line);padding:8px 14px;font-size:11.5px;
+  color:var(--faint);line-height:1.6}
+.mem-last b{color:var(--ink-2);font-weight:500}
 .ch-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .ch-scroll{flex:1;min-height:0;overflow:auto;scroll-behavior:smooth}
 /* 左侧锚点：每条「我说的话」一根短横线，当前视口那条加长变深，点一下就跳过去 */
@@ -586,6 +591,7 @@
           <button class="x" id="memClose" type="button" title="{{ 'Close' if ui_lang == 'en' else '关闭' }}">×</button>
         </div>
         <div class="mem-body" id="memBody"></div>
+        <div class="mem-last" id="memLast" hidden></div>
         <div class="mem-foot">
           {{ 'Say “记住：…” to add one. Each new memory is also carried into every next answer.' if ui_lang == 'en'
              else '想加一条就说「记住：项目跑测试用 pytest -q」。每轮都会带上这些，不用重复讲。' }}
@@ -1631,6 +1637,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var memBody = document.getElementById('memBody');
   var memCount = document.getElementById('memCount');
   var memClose = document.getElementById('memClose');
+  var memLast = document.getElementById('memLast');
   var MEM_GROUPS = [
     { scope: 'me', zh: '关于你', en: 'About you' },
     { scope: 'project', zh: '这个项目', en: 'This project' },
@@ -1663,6 +1670,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       + '<span class="sp"></span>'
       + '<button type="button" data-do="pin">'
       + (it.pinned ? (EN ? 'unpin' : '取消钉住') : (EN ? 'pin' : '钉住')) + '</button>'
+      + '<button type="button" data-do="edit">' + (EN ? 'edit' : '改') + '</button>'
       + '<button type="button" data-do="del">' + (EN ? 'forget' : '忘掉') + '</button>'
       + '</div></div>';
   }
@@ -1686,7 +1694,51 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     });
     memBody.innerHTML = html;
   }
+  // 为什么这条没记：把后端的原因码翻成人话，别在界面上直接扔 already_known
+  var WHY = {
+    key_too_long: ['名字太长', 'key too long'],
+    key_vague: ['名字太笼统', 'key too vague'],
+    value_too_short: ['说得太少', 'value too short'],
+    value_transient: ['像是一次性的事', 'looks one-off'],
+    already_known: ['已经记过了', 'already known']
+  };
+  function whyText(code){
+    var w = WHY[code];
+    if (!w) return code || '';
+    return EN ? w[1] : w[0];
+  }
+  function paintLast(info){
+    if (!memLast) return;
+    var d = info || {};
+    if (!d.at) { memLast.hidden = true; memLast.textContent = ''; return; }
+    var bits = [];
+    var n = (d.items || []).length;
+    bits.push(EN ? 'last pass ' + (d.at || '').slice(5, 16).replace('T', ' ')
+                 : '上次沉淀 ' + (d.at || '').slice(5, 16).replace('T', ' '));
+    bits.push(EN ? 'saved ' + n : '记了 ' + n + ' 条');
+    if (n) {
+      bits.push((d.items || []).map(function(x){ return x.key; }).join('、'));
+    }
+    var drop = d.dropped || [];
+    if (drop.length) {
+      bits.push((EN ? 'skipped: ' : '没收：') + drop.slice(0, 3).map(function(x){
+        return x.key + '（' + whyText(x.why) + '）';
+      }).join('、'));
+    }
+    if (d.skipped) bits.push(d.skipped);
+    if (d.error) bits.push((EN ? 'failed: ' : '失败：') + d.error);
+    memLast.hidden = false;
+    memLast.textContent = bits.join(' · ');
+  }
+  function loadLast(){
+    if (!S.chat || !memLast) return;
+    fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/recall')
+      .then(function(r){ return r.json(); })
+      .then(function(d){ if (d && d.ok) paintLast(d.info); })
+      .catch(function(){});
+  }
   function loadMemory(){
+    loadLast();
     var q = S.project ? ('?project=' + encodeURIComponent(S.project)) : '';
     return fetch('/factory/api/memory' + q).then(function(r){ return r.json(); })
       .then(function(d){ if (d && d.ok) paintMemory(d.items); })
@@ -1729,6 +1781,17 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (doWhat === 'del') {
       memWrite({act: 'forget', key: key, scope: scope, project: S.project || ''})
         .then(function(d){ if (d && d.ok) loadMemory(); });
+      return;
+    }
+    // 改：记错一个字不用让 Agent 重记一遍，直接在抽屉里改。
+    if (doWhat === 'edit') {
+      var cur = valEl ? valEl.textContent : '';
+      var next = window.prompt(EN ? 'Edit this memory' : '改这条记忆（改完直接生效）', cur);
+      if (next == null) return;
+      next = next.trim();
+      if (!next || next === cur) return;
+      memWrite({scope: scope, key: key, value: next, pinned: pinned,
+                project: S.project || ''}).then(function(){ loadMemory(); });
       return;
     }
     // 钉住 = 原值再写一遍 + pinned：接口按 (scope, key) 覆盖，不会多出一条

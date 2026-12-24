@@ -874,8 +874,18 @@ def api_chat_close(cid: str):
         return _error(FactoryError("recall_failed", "这段没能抽成记忆",
                                    str(exc)[:200], 500))
     return jsonify(_tr_payload({"ok": bool(out.get("ok")), "items": out.get("items") or [],
+                                "dropped": out.get("dropped") or [],
                                 "skipped": out.get("skipped") or "",
                                 "error": out.get("error") or ""}))
+
+
+@bp.get("/api/chats/<cid>/recall")
+def api_chat_recall_info(cid: str):
+    """上次沉淀的结果：记了哪几条、哪条为什么没收（给记忆抽屉最后那行用）。"""
+    chats = _chats()
+    if not chats.get(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
+    return jsonify(_tr_payload({"ok": True, "info": chats.recall_info(cid)}))
 
 
 @bp.get("/api/chats/<cid>/sync")

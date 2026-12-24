@@ -48,15 +48,47 @@ MIN_MSGS = 4
 MIN_ASKED = 2
 MIN_CHARS = 120
 
-_RUNNING: set[str] = set()
-_LOCK = threading.Lock()
-
 
 def _ts(text: str) -> float:
     try:
         return time.mktime(time.strptime(str(text), "%Y-%m-%dT%H:%M:%S"))
     except Exception:  # noqa: BLE001
         return 0.0
+
+
+def _refs_of(meta) -> list[str]:
+    """这条消息 @ 过哪些外部对象（工单、目标、gitee issue…）。
+
+    消息正文里只有一个 @gitee:i:IL4HO7 这样的指针，光看正文抽不出「这个项目在做什么」。
+    引用快照存在 meta.refs.objects 里，把标题拿出来补进记录。
+    """
+    if isinstance(meta, str):
+        body = meta.strip()
+        if not body.startswith("{"):
+            return []
+        try:
+            meta = json.loads(body)
+        except Exception:  # noqa: BLE001
+            return []
+    if not isinstance(meta, dict):
+        return []
+    objs = ((meta.get("refs") or {}).get("objects") or [])
+    out = []
+    for o in objs:
+        if not isinstance(o, dict):
+            continue
+        label = str(o.get("label") or "").strip()
+        kind = str(o.get("kind") or "").strip()
+        key = str(o.get("key") or "").strip()
+        title = label or key
+        if not title:
+            continue
+        if kind and kind not in title:
+            title = f"{kind} {title}"
+        out.append(title[:60])
+        if len(out) >= 3:
+            break
+    return out
 
 
 def _transcript(msgs: list[dict]) -> str:
@@ -66,12 +98,26 @@ def _transcript(msgs: list[dict]) -> str:
         body = " ".join(str(m.get("content") or "").split())
         if not body:
             continue
+        refs = _refs_of(m.get("meta"))
+        if refs:
+            body += f"（这条 @ 了：{'、'.join(refs)}）"
         out.append(f"{who}：{body[:400]}")
     return "\n".join(out)
 
 
-def _prompt(transcript: str, has_project: bool) -> str:
+def _english() -> bool:
+    """界面语言是英文时，抽出来的记忆也用英文写——不然英文界面的抽屉里全是中文。"""
+    try:
+        from .. import i18n
+        return bool(i18n.is_en())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _prompt(transcript: str, has_project: bool, english: bool = False) -> str:
     scopes = "me" if not has_project else "me / project / team"
+    lang = ("\n界面语言是英文：key 和 value 一律用英文写，别写中文。\n"
+            if english else "")
     return f"""下面是一段会话记录（我=人，你=助手）。任务是：判断里面有没有**以后还会用到**的稳定事实。
 
 先记住默认答案是空的。大多数会话聊完就完了，什么都不该记——问一句话、改个文件、看个状态、
@@ -99,7 +145,7 @@ def _prompt(transcript: str, has_project: bool) -> str:
 
 scope：me=只跟这个人有关；project=跟这个项目有关；team=所有人共用（机器地址、公共约定）。
 这次可用的 scope：{scopes}。最多 {MAX_ITEMS} 条，通常 0–2 条。没有值得记的就输出 {{"items":[]}}。
-
+{lang}
 会话记录：
 {transcript}
 """
@@ -207,6 +253,24 @@ def extract(svc, store, cid: str, agent: str = "", pid: str = "",
             actor: str = "local", idle: float = IDLE_SEC,
             force: bool = False) -> dict:
     """抽一遍并写进记忆。force=True 时不看是否够安静（页面上手动点「结束」用）。"""
+    out = _extract(svc, store, cid, agent=agent, pid=pid, actor=actor,
+                   idle=idle, force=force)
+    # 结果落回会话：抽屉里能看到「上次沉淀记了几条、哪条为什么没记」，
+    # 不用为了查这个去翻后台日志。
+    try:
+        store.set_recall_info(cid, {"at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                    "items": out.get("items") or [],
+                                    "dropped": out.get("dropped") or [],
+                                    "skipped": out.get("skipped") or "",
+                                    "error": out.get("error") or ""})
+    except Exception:  # noqa: BLE001 - 记不下这个不该影响抽取本身
+        pass
+    return out
+
+
+def _extract(svc, store, cid: str, agent: str = "", pid: str = "",
+             actor: str = "local", idle: float = IDLE_SEC,
+             force: bool = False) -> dict:
     win = window(store, cid, idle=0 if force else idle)
     if not win:
         return {"ok": True, "skipped": "还没安静下来，或者没有新消息", "items": []}
@@ -227,7 +291,7 @@ def extract(svc, store, cid: str, agent: str = "", pid: str = "",
     scratch = Path(gettempdir()) / "autoloop-recall"
     scratch.mkdir(parents=True, exist_ok=True)
     task = scratch / f"prompt-{uuid.uuid4().hex[:8]}.txt"
-    task.write_text(_prompt(text, bool(pid)), encoding="utf-8")
+    task.write_text(_prompt(text, bool(pid), _english()), encoding="utf-8")
     shim = (f"读取 {task} 这个文件，按里面的要求从会话记录里抽事实，"
             "只输出 JSON，不要任何解释。")
     res = svc._agent(shim, str(scratch), f"recall-{int(time.time() * 1000)}",
@@ -264,11 +328,20 @@ def extract(svc, store, cid: str, agent: str = "", pid: str = "",
 
 def kick(svc, store, cid: str, agent: str = "", pid: str = "",
          actor: str = "local") -> bool:
-    """后台跑一次 extract。同一个会话同一时间只跑一份。"""
-    with _LOCK:
-        if cid in _RUNNING:
-            return False
-        _RUNNING.add(cid)
+    """后台跑一次 extract。同一段会话同一时间只跑一份。
+
+    锁落在库里（recall_claims）而不是进程里：多 worker 跑同一个库时，进程内的 set
+    谁也不知道谁，同一段会被抽两遍，记忆库里就多出一条措辞略异的重复条目。
+    """
+    win = window(store, cid)
+    if not win:
+        return False
+    try:
+        got = store.claim_recall(cid, win["end_id"])
+    except Exception:  # noqa: BLE001 - 抢锁失败就当作别人在抽
+        return False
+    if not got:
+        return False
 
     def run():
         try:
@@ -276,8 +349,10 @@ def kick(svc, store, cid: str, agent: str = "", pid: str = "",
         except Exception:  # noqa: BLE001
             pass
         finally:
-            with _LOCK:
-                _RUNNING.discard(cid)
+            try:
+                store.release_recall(cid, win["end_id"])
+            except Exception:  # noqa: BLE001
+                pass
 
     threading.Thread(target=run, name=f"recall-{cid}", daemon=True).start()
     return True

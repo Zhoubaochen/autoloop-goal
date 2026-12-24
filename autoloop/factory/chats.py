@@ -95,10 +95,20 @@ class ChatStore:
         # 安静 30 分钟后回头打开时会抽一遍，抽完把水位推到这里，避免重复抽。
         if "seg_end_id" not in ccols:
             self._conn.execute("ALTER TABLE chats ADD COLUMN seg_end_id INTEGER DEFAULT 0")
+        # recall_info：上次沉淀的结果（记了几条、哪条为什么没记）。抽屉里要能看见，
+        # 否则「为什么我教它的事它没记住」只能翻日志。
+        if "recall_info" not in ccols:
+            self._conn.execute("ALTER TABLE chats ADD COLUMN recall_info TEXT")
         # 补列之前的老会话是 NULL，页面拿到 None 会当成「绑了个叫 None 的项目」
         self._conn.execute("UPDATE chats SET project='' WHERE project IS NULL")
         self._conn.execute("UPDATE chats SET agent_session='' WHERE agent_session IS NULL")
         self._conn.execute("UPDATE chats SET session_agent='' WHERE session_agent IS NULL")
+        # recall_claims：谁正在给这段会话抽记忆。进程内的 set 管不了多 worker，
+        # 落到库上才能保证同一段只被一个线程抽；at 用来清理崩溃留下的死行。
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS recall_claims("
+            "chat_id TEXT NOT NULL, end_id INTEGER NOT NULL, at REAL NOT NULL,"
+            " PRIMARY KEY(chat_id, end_id))")
 
     # ---------- 会话 ----------
     def create(self, title: str = "", agent: str = "", actor: str = "local",
@@ -193,6 +203,50 @@ class ChatStore:
         with self._lock:
             self._conn.execute("UPDATE chats SET seg_end_id=? WHERE id=?",
                                (int(mid or 0), str(cid or "")))
+            self._conn.commit()
+
+    def set_recall_info(self, cid: str, info: dict) -> None:
+        """记下这次沉淀的结果，给抽屉里那行「上次沉淀」用。"""
+        import json as _j
+        with self._lock:
+            self._conn.execute("UPDATE chats SET recall_info=? WHERE id=?",
+                               (_j.dumps(info or {}, ensure_ascii=False)[:2000], str(cid or "")))
+            self._conn.commit()
+
+    def recall_info(self, cid: str) -> dict:
+        with self._lock:
+            row = self._conn.execute("SELECT recall_info FROM chats WHERE id=?",
+                                     (str(cid or ""),)).fetchone()
+        raw = (row["recall_info"] if row else "") or ""
+        if not raw:
+            return {}
+        import json as _j
+        try:
+            got = _j.loads(raw)
+        except Exception:  # noqa: BLE001
+            return {}
+        return got if isinstance(got, dict) else {}
+
+    def claim_recall(self, cid: str, end_id: int, ttl: float = 1800.0) -> bool:
+        """抢「这段会话我来抽」的锁。抢到返回 True，别人正在抽返回 False。
+
+        ttl 是为了兜底：进程被 kill 掉时行不会自己消失，超过 ttl 的行视为死锁清掉。
+        """
+        import time as _t
+        cid, end_id = str(cid or ""), int(end_id or 0)
+        with self._lock:
+            self._conn.execute("DELETE FROM recall_claims WHERE at < ?",
+                               (_t.time() - float(ttl),))
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO recall_claims(chat_id,end_id,at) VALUES(?,?,?)",
+                (cid, end_id, _t.time()))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def release_recall(self, cid: str, end_id: int) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM recall_claims WHERE chat_id=? AND end_id=?",
+                               (str(cid or ""), int(end_id or 0)))
             self._conn.commit()
 
     def delete(self, cid: str) -> bool:

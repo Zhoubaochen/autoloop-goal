@@ -330,9 +330,64 @@ def _fit_size(row: dict) -> int:
     return len(row["key"]) + len(row["value"]) + 6
 
 
-def context_lines(actor: str = "", pid: str = "", budget: int = 700) -> list[str]:
-    """给提示词的记忆块：钉住的先上，再按最近更新/最近用过的顺序，按字数预算截断。
+# 多久没碰过就提示「可能变了」。端口、路径、分支这类东西会变，
+# 记住一个三个月前的端口比不记更危险——模型会拿它当真。
+STALE_DAYS = 60
 
+# 做关键词切分时忽略的字：太短、太泛，切出来只会乱命中
+_NOISE = {"这个", "那个", "什么", "怎么", "可以", "我们", "你们", "一下", "帮我",
+          "现在", "然后", "还是", "是不", "不是", "有没", "没有", "的呢"}
+
+
+def _tokens(query: str) -> list[str]:
+    """把这句话切成几个能吃到的关键词：中文按 2–4 字滑窗，英文按词。"""
+    text = str(query or "")
+    if not text:
+        return []
+    words = [w for w in re.split(r"[^0-9A-Za-z_\u4e00-\u9fa5]+", text) if w]
+    out: list[str] = []
+    for w in words:
+        if re.fullmatch(r"[0-9A-Za-z_]+", w):
+            if len(w) >= 2:
+                out.append(w.lower())
+            continue
+        if len(w) <= 4:
+            out.append(w)
+            continue
+        # 长中文片段切 2 字窗口，「跑测试」这种能命中，「现在几点」这种会被 _NOISE 挡
+        for i in range(len(w) - 1):
+            piece = w[i:i + 2]
+            if piece not in _NOISE:
+                out.append(piece)
+    seen: list[str] = []
+    for t in out:
+        if t not in seen:
+            seen.append(t)
+    return seen[:24]
+
+
+def _hits(row: dict, tokens: list[str]) -> int:
+    if not tokens:
+        return 0
+    hay = (str(row.get("key") or "") + " " + str(row.get("value") or "")).lower()
+    return sum(1 for t in tokens if t in hay)
+
+
+def _stale_days(row: dict) -> int:
+    """这条多久没被碰过（天）。钉住的不算过期，那是人明确要留的。"""
+    if row.get("pinned"):
+        return 0
+    last = max(float(row.get("used") or 0), float(row.get("updated") or 0))
+    if not last:
+        return 0
+    return int((time.time() - last) / 86400)
+
+
+def context_lines(actor: str = "", pid: str = "", budget: int = 700,
+                  query: str = "") -> list[str]:
+    """给提示词的记忆块：钉住的先上，然后跟这句话相关的优先，再按最近用过排序。
+
+    为什么要看 query：以前只按时间排，问「这个项目怎么跑测试」时可能先把三条称呼塞进去。
     预算按字符算，不按条数——一条 300 字的项目规矩和一条 5 字的名字，不该同样占一格。
     """
     try:
@@ -341,7 +396,10 @@ def context_lines(actor: str = "", pid: str = "", budget: int = 700) -> list[str
         return []
     if not rows:
         return []
-    rows.sort(key=lambda r: (0 if r["pinned"] else 1, -(r["used"] or r["updated"])))
+    tokens = _tokens(query)
+    rows.sort(key=lambda r: (0 if r["pinned"] else 1,
+                             -_hits(r, tokens),
+                             -(r["used"] or r["updated"] or 0)))
     used_chars = 0
     picked: list[dict] = []
     dropped = 0
@@ -358,7 +416,9 @@ def context_lines(actor: str = "", pid: str = "", budget: int = 700) -> list[str
     lines = ["【长期记忆】（跨会话记住的事，不是这一句里说的）"]
     for r in picked:
         pin = "（钉住）" if r["pinned"] else ""
-        lines.append(f"- [{label.get(r['scope'], r['scope'])}] {r['key']}：{r['value']}{pin}")
+        days = _stale_days(r)
+        stale = f"（{days} 天前记的，可能变了，用之前先确认）" if days >= STALE_DAYS else ""
+        lines.append(f"- [{label.get(r['scope'], r['scope'])}] {r['key']}：{r['value']}{pin}{stale}")
     if dropped:
         lines.append(f"（另有 {dropped} 条没列出来，问「你还记得什么」或在记忆页里看）")
     touch([r["id"] for r in picked])

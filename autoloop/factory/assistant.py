@@ -1823,7 +1823,7 @@ def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = 
     # 长期记忆：跨会话记着的事。放在现场最前面，别被后面几十行工单挤掉。
     try:
         from . import memory as _mem
-        mem_lines = _mem.context_lines(actor=actor, pid=pid)
+        mem_lines = _mem.context_lines(actor=actor, pid=pid, query=text)
         if mem_lines:
             ctx = "\n".join(mem_lines) + "\n" + ctx
     except Exception:  # noqa: BLE001 - 记忆读不出来不该让这句话整体失败

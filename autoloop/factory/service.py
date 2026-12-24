@@ -1774,8 +1774,17 @@ class FactoryService:
                 token = ""
             if not ok:
                 raise _err("delete_failed", "项目目录没删掉", "可能是文件被占用，重试一次")
-        info("factory", "项目已删除", project=pid, tickets=len(tickets), trash=token, actor=actor)
-        return {"project": pid, "tickets": len(tickets), "trash": token}
+        # 项目没了，挂在这个项目上的记忆也该跟着走：留着就是一堆指向不存在项目的条目，
+        # 下次有人建同名项目时还会被翻出来误导人。
+        cleared = 0
+        try:
+            from . import memory as _mem
+            cleared = _mem.clear_scope("project", pid)
+        except Exception:  # noqa: BLE001 - 记忆清不掉不该让删项目失败
+            pass
+        info("factory", "项目已删除", project=pid, tickets=len(tickets), trash=token,
+             memory=cleared, actor=actor)
+        return {"project": pid, "tickets": len(tickets), "trash": token, "memory": cleared}
 
     def delete_ticket(self, pid: str, tid: str, actor: str = "local") -> dict:
         """删工单：json 和轮次记录一起删；在跑就先让人终止，别留孤儿进程。"""
