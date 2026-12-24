@@ -899,7 +899,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 say(said)
             say(_l("这件事我直接去做，可能要点时间…", "Doing it — this may take a while…"))
             res = _task_guarded(svc, raw, pid, ticket_id or "", actor, agent=agent,
-                                history=history, emit=emit, images=imgs)
+                                history=history, emit=emit, images=imgs, cid=scope)
             res["_via"] = "agent"
             return res
         if act in _RISKY_ACTS and plan.get("_tainted"):
@@ -1842,6 +1842,13 @@ def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = 
             ctx = "\n".join(file_lines) + "\n" + ctx
     except Exception:  # noqa: BLE001
         pass
+    # 交付物目录：要产出报告/表格/可视化单页，就写到这儿，人才在项目卡片的「交付物」里找得到。
+    if pid:
+        try:
+            from . import artifacts as _art
+            ctx = "\n".join(_art.prompt_lines(pid)) + "\n" + ctx
+        except Exception:  # noqa: BLE001
+            pass
     env: dict[str, str] = {}
     # 这句话里 @ 了外部系统的对象：把取到的标题/状态/链接/参数一并写进现场，
     # 免得 Agent 只看到一个 @gitee:i:IL4HO7 却不知道它是什么。
@@ -2009,7 +2016,7 @@ def run_task(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
 
 def _task_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str, actor: str,
                   agent: str = "", history: list[dict] | None = None, emit=None,
-                  images: list[str] | None = None) -> dict:
+                  images: list[str] | None = None, cid: str = "") -> dict:
     """同一句锁：真干活比「认动作」更贵，更不能连点几次同时起进程。"""
     actor_key = actor or "local"
     with _CHAT_GUARD:
@@ -2019,7 +2026,7 @@ def _task_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str, actor
         _CHAT_BUSY.add(actor_key)
     on_line = (lambda line: emit("log", {"line": line})) if emit else None
     try:
-        return run_task(svc, raw, pid, ticket_id, actor, agent=agent, cid=scope,
+        return run_task(svc, raw, pid, ticket_id, actor, agent=agent, cid=cid,
                         history=history, on_line=on_line, images=images)
     finally:
         with _CHAT_GUARD:

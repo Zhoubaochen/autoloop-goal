@@ -254,6 +254,35 @@
 .fx-form input,.fx-form textarea,.fx-form select{width:100%;min-width:0;box-sizing:border-box;background:var(--surface);border:1px solid var(--line-strong);border-radius:2px;padding:7px 9px;font:inherit;font-size:13px;color:var(--ink)}
 .fx-form textarea{min-height:72px;resize:vertical}
 .fx-empty{padding:26px 18px;font-size:13px;color:var(--muted)}
+/* 交付物：卡片上一个入口 + 右侧抽屉，工厂档一律直角 */
+.fx-pcard .fx-art{margin-top:12px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);
+  background:var(--surface);border-radius:2px;padding:4px 9px;font:inherit;font-size:12px;
+  color:var(--muted);cursor:pointer}
+.fx-pcard .fx-art:hover{color:var(--ink);border-color:var(--line-strong)}
+.fx-pcard .fx-art b{font-weight:600;color:var(--ink)}
+.art-mask{position:fixed;inset:0;background:rgba(15,18,22,.26);z-index:60;display:flex;justify-content:flex-end}
+.art-mask[hidden]{display:none}
+.art-panel{width:min(580px,94vw);height:100%;background:var(--surface);border-left:1px solid var(--line);
+  display:flex;flex-direction:column;box-shadow:-8px 0 24px rgba(15,18,22,.08)}
+.art-hd{display:flex;align-items:center;gap:10px;padding:16px 18px 14px;border-bottom:1px solid var(--line)}
+.art-hd h3{margin:0;font-size:15px;font-weight:600}
+.art-hd .x{margin-left:auto;border:0;background:transparent;font-size:18px;line-height:1;
+  color:var(--muted);cursor:pointer}
+.art-dir{padding:8px 18px;border-bottom:1px solid var(--line);font:11px/1.6 "Fragment Mono",monospace;
+  color:var(--faint);word-break:break-all}
+.art-list{flex:1;overflow:auto;padding:12px 14px}
+.art-item{border:1px solid var(--line);border-radius:2px;padding:10px 12px;margin-bottom:8px}
+.art-item:hover{border-color:var(--line-strong)}
+.art-item .t{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+.art-kind{flex:none;font-size:10.5px;font-weight:500;color:var(--muted);border:1px solid var(--line);
+  padding:0 5px;line-height:15px;border-radius:2px}
+.art-item .m{display:flex;gap:10px;margin-top:4px;font-size:11.5px;color:var(--faint)}
+.art-item .acts{display:flex;gap:8px;margin-top:8px}
+.art-item .acts a,.art-item .acts button{border:1px solid var(--line-strong);background:var(--surface);
+  border-radius:2px;padding:3px 9px;font:inherit;font-size:12px;color:var(--ink);cursor:pointer;
+  text-decoration:none}
+.art-item .acts a:hover,.art-item .acts button:hover{border-color:var(--ink-2)}
+.art-empty{padding:44px 16px;text-align:center;font-size:12.5px;line-height:1.9;color:var(--muted)}
 .fx-actor{display:flex;align-items:center;gap:6px;border:1px solid var(--line-strong);border-radius:2px;padding:3px 8px;background:var(--surface)}
 .fx-actor i{width:20px;height:20px;border-radius:2px;background:var(--blue);color:#fff;font-style:normal;font-size:11.5px;display:grid;place-items:center}
 .fx-actor select{border:0;background:transparent;font-size:13px;color:var(--ink);outline:none;padding:3px 0}
@@ -694,13 +723,71 @@ function renderProjects(){
     <div class="rp" title="${esc(p.repo||'')}">${esc(repoShort(p.repo))} · ${esc(p.baseBranch||'main')}</div>
     <div class="k"><div>${T('工单','Tickets')}<b>${(p.tickets||[]).length}</b></div>
     <div>${T('可合并','Ready')}<b>${(p.tickets||[]).filter(t=>t.status==='ready_to_merge').length}</b></div>
-    <div>${T('已合并','Merged')}<b>${(p.tickets||[]).filter(t=>t.status==='merged').length}</b></div></div></div>`).join('');
+    <div>${T('已合并','Merged')}<b>${(p.tickets||[]).filter(t=>t.status==='merged').length}</b></div></div>
+    <button class="fx-art" type="button" onclick="event.stopPropagation();openArtifacts('${esc(p.id)}','${esc(p.name||p.id)}')">
+      ${T('交付物','Deliverables')} <b data-artn="${esc(p.id)}">·</b></button></div>`).join('');
   /* 第一次加载还没有数据时先铺骨架，别显示「一个项目都没有」的假空态 */
   const skel=[0,1,2].map(()=>`<div class="fx-pcard"><div class="fx-skel" style="height:14px;width:46%"></div>
     <div class="fx-skel fx-skel-row" style="width:70%"></div>
     <div class="fx-skel fx-skel-row" style="width:88%"></div></div>`).join('');
   $('view').innerHTML=`<div class="fx-title"><div><h1>${T('软件工厂','Software factory')}</h1></div></div>
     <div class="fx-cards">${S.projects.length?cards:(S.loading.projects?skel:`<div class="fx-empty">${T('还没有项目，先建一个','No projects yet')}</div>`)}<div class="fx-pcard new" onclick="openProjForm()">+ ${T('新建项目','New project')}</div></div>`;
+  loadArtCounts();
+}
+/* 卡片上的交付物数量：各自拉一次，谁快谁先出来，不挡项目列表 */
+function loadArtCounts(){
+  (S.projects||[]).forEach(p=>{
+    api('/factory/api/projects/'+encodeURIComponent(p.id)+'/artifacts').then(d=>{
+      const el=document.querySelector('[data-artn="'+p.id+'"]');
+      if(el)el.textContent=String((d.items||[]).length);
+    }).catch(()=>{});
+  });
+}
+const ART_KIND={html:T('网页','page'),md:T('文档','doc'),sheet:T('表格','sheet'),pdf:'PDF',img:T('图片','image')};
+function openArtifacts(pid,name){
+  S.artPid=pid;
+  $('artTitle').textContent=(name||pid)+' · '+T('交付物','Deliverables');
+  $('artList').innerHTML='<div class="art-empty">'+T('读一下…','Loading…')+'</div>';
+  $('artMask').hidden=false;
+  loadArtifacts();
+}
+function closeArtifacts(){$('artMask').hidden=true;S.artPid='';}
+function loadArtifacts(){
+  const pid=S.artPid;if(!pid)return;
+  api('/factory/api/projects/'+encodeURIComponent(pid)+'/artifacts').then(d=>{
+    if(pid!==S.artPid)return;
+    $('artDir').textContent=d.dir||'';
+    const items=d.items||[];
+    if(!items.length){
+      $('artList').innerHTML='<div class="art-empty">'+T(
+        '这里还空着。<br>在会话里让它做一份报告、表格或可视化单页，就会落进这个目录。',
+        'Nothing here yet.<br>Ask in chat for a report, sheet or one-page visual — it lands in this folder.')+'</div>';
+      return;
+    }
+    $('artList').innerHTML=items.map(it=>{
+      const kind=ART_KIND[it.kind]||it.kind;
+      const dl='<a href="'+esc(it.url)+'" download="'+esc(it.name)+'">'+T('下载','Download')+'</a>';
+      const open=it.kind==='html'||it.kind==='img'
+        ?'<a href="'+esc(it.url)+'" target="_blank" rel="noopener">'+T('打开','Open')+'</a>'
+        :'<a href="'+esc(it.url)+'" target="_blank" rel="noopener">'+T('查看','View')+'</a>';
+      return '<div class="art-item"><div class="t"><span class="art-kind">'+esc(kind)+'</span>'
+        +esc(it.title||it.name)+'</div>'
+        +'<div class="m"><span>'+esc(it.name)+'</span><span>'+esc(it.mtime||'')+'</span></div>'
+        +'<div class="acts">'+open+dl
+        +'<button type="button" data-copy="'+esc(it.share)+'">'+T('复制分享链接','Copy link')+'</button>'
+        +'</div></div>';
+    }).join('');
+    Array.prototype.forEach.call($('artList').querySelectorAll('[data-copy]'),b=>{
+      b.onclick=()=>{
+        const u=location.origin+b.getAttribute('data-copy');
+        (navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(()=>{
+          b.textContent=T('已复制','Copied');setTimeout(()=>{b.textContent=T('复制分享链接','Copy link');},1600);
+        }).catch(()=>{window.prompt(T('复制这个链接','Copy this link'),u);});
+      };
+    });
+  }).catch(e=>{
+    $('artList').innerHTML='<div class="art-empty">'+esc(e.message||'读取失败')+'</div>';
+  });
 }
 
 /* ---------- 流水线看板 ---------- */
@@ -2894,6 +2981,14 @@ function boot(){
 }
 boot();
 </script>
+<div class="art-mask" id="artMask" hidden onclick="if(event.target===this)closeArtifacts()">
+  <aside class="art-panel" role="dialog" aria-label="交付物">
+    <div class="art-hd"><h3 id="artTitle">{{ 'Deliverables' if ui_lang == 'en' else '交付物' }}</h3>
+      <button class="x" type="button" onclick="closeArtifacts()" title="{{ 'Close' if ui_lang == 'en' else '关闭' }}">×</button></div>
+    <div class="art-dir" id="artDir"></div>
+    <div class="art-list" id="artList"></div>
+  </aside>
+</div>
 </body>
 </html>
 

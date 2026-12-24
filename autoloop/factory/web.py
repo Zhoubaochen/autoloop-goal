@@ -39,6 +39,9 @@ share_bp = Blueprint("share", __name__)
 _CHAT_CANCEL: dict[str, threading.Event] = {}
 _CHAT_LOCK = threading.Lock()
 
+# 回答不是一口气全推下去，而是一小块一小块发：看着像逐字生成，中途断了前面已经发出去的也还在
+_CHUNK = 24
+
 
 def _en() -> bool:
     return i18n.is_en()
@@ -429,6 +432,62 @@ def share_page(slug: str):
     resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
+@bp.get("/api/projects/<pid>/artifacts")
+def api_artifacts(pid: str):
+    """这个项目里 Agent 产出的交付文档（html / md / 表格 / 图片）。"""
+    from . import artifacts
+    return jsonify({"ok": True, "dir": str(artifacts.folder(pid)),
+                    "items": artifacts.listing(pid)})
+
+
+@bp.get("/api/projects/<pid>/artifacts/raw/<path:name>")
+def api_artifact_raw(pid: str, name: str):
+    """在项目里直接打开一份交付物。沙箱化：它读得到自己的样式脚本，调不动我们的接口。"""
+    from . import artifacts
+    path = artifacts.resolve(pid, name)
+    if not path:
+        return _error(FactoryError("artifact_missing", "没有这份交付物",
+                                   "可能被删了，或者名字里带了路径", 404))
+    try:
+        if path.stat().st_size > artifacts.MAX_BYTES:
+            return _error(FactoryError("artifact_too_big", "这份文件太大，不在这儿打开",
+                                       "直接从数据目录里拿吧", 413))
+    except OSError:
+        return _error(FactoryError("artifact_missing", "读不到这份交付物", "", 404))
+    resp = send_file(str(path), mimetype=artifacts.content_type(path),
+                     as_attachment=False, download_name=path.name, conditional=True)
+    resp.headers["Content-Security-Policy"] = "sandbox allow-scripts allow-popups"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+@share_bp.get("/s/a/<pid>/<name>")
+def share_artifact(pid: str, name: str):
+    """把一份交付物发给别人：带签名的链接，不用登录，签名不对就是 404。"""
+    from . import artifacts
+    if not artifacts.check(pid, name, request.args.get("t", "")):
+        return make_response("这个链接不对，或者已经失效了", 404)
+    path = artifacts.resolve(pid, name)
+    if not path:
+        return make_response("这份文件已经不在了", 404)
+    try:
+        if path.stat().st_size > artifacts.MAX_BYTES:
+            return make_response("这份文件太大，发不了链接", 413)
+        data = path.read_bytes()
+    except OSError:
+        return make_response("读不到这份文件", 404)
+    resp = make_response(data)
+    resp.headers["Content-Type"] = artifacts.content_type(path)
+    if artifacts.kind_of(path) not in ("html", "pdf", "img"):
+        resp.headers["Content-Disposition"] = f'attachment; filename="{path.name}"'
+    # 分享页同样沙箱：能自己渲染，但拿不到本站的身份和接口
+    resp.headers["Content-Security-Policy"] = "sandbox allow-scripts allow-popups"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
@@ -1205,19 +1264,22 @@ def api_assistant_stream():
         dur = round(time.time() - started, 2)
         saved = chats.append(cid, "bot", reply, saved_meta, dur=dur)
         # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
-        for i in range(0, len(reply), _CHUNK):
-            piece = reply[i:i + _CHUNK]
-            live.append(cid, piece)          # 进内存：页面回来时先把这段画出来
-            q.put({"type": "delta", "text": piece})
-            time.sleep(0.02)
-        q.put({"type": "done", "chat": cid, "meta": meta, "mid": saved.get("id"),
-               "dur": saved.get("dur"), "ts": saved.get("ts"),
-               "refs": snap,
-               "ticket": result.get("ticket") or "", "project": result.get("project") or "",
-               "actions": acts, "refresh": bool(result.get("refresh")),
-               "_via": result.get("_via") or "", "_confirm": bool(result.get("_confirm"))})
-        drop_turn()
-        q.put(None)
+        # 收尾一定要走 drop_turn：中途这里要是抛了，不 finally 就会永远停在「正在回答」
+        try:
+            for i in range(0, len(reply), _CHUNK):
+                piece = reply[i:i + _CHUNK]
+                live.append(cid, piece)          # 进内存：页面回来时先把这段画出来
+                q.put({"type": "delta", "text": piece})
+                time.sleep(0.02)
+            q.put({"type": "done", "chat": cid, "meta": meta, "mid": saved.get("id"),
+                   "dur": saved.get("dur"), "ts": saved.get("ts"),
+                   "refs": snap,
+                   "ticket": result.get("ticket") or "", "project": result.get("project") or "",
+                   "actions": acts, "refresh": bool(result.get("refresh")),
+                   "_via": result.get("_via") or "", "_confirm": bool(result.get("_confirm"))})
+        finally:
+            drop_turn()
+            q.put(None)
 
     # 先登记「这一段正在跑」：页面切走再回来，靠这条把后台这一轮接上
     live.start(cid, turn=turn, by=by_name, ip=_ip(), agent=agent)
