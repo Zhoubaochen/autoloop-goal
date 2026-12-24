@@ -443,6 +443,28 @@ def api_artifacts(pid: str):
                     "items": artifacts.listing(pid)})
 
 
+@bp.post("/api/projects/<pid>/artifacts/share")
+def api_artifact_share(pid: str):
+    """收回 / 恢复一份交付物的分享链接。
+
+    收回之后旧链接立刻失效（签名里带「第几版」，收回时版本 +1），恢复拿到的是新链接。
+    """
+    from . import artifacts
+    payload = request.get_json(silent=True) or {}
+    name = artifacts.safe_name(payload.get("name") or "")
+    if not name:
+        return _error(FactoryError("artifact_missing", "要收回哪一份得说清楚", "", 400))
+    path = artifacts.resolve(pid, name)
+    if not path:
+        return _error(FactoryError("artifact_missing", "没有这份交付物",
+                                   "可能已经被删了", 404))
+    on = bool(payload.get("on", False))
+    artifacts.set_share(pid, name, on)
+    item = artifacts.describe(pid, path)
+    return jsonify({"ok": True, "shared": bool(item.get("shared")),
+                    "share": item.get("share") or "", "item": item})
+
+
 @bp.get("/api/projects/<pid>/artifacts/raw/<path:name>")
 def api_artifact_raw(pid: str, name: str):
     """在项目里直接打开一份交付物。沙箱化：它读得到自己的样式脚本，调不动我们的接口。"""
@@ -468,6 +490,9 @@ def api_artifact_raw(pid: str, name: str):
 def share_artifact(pid: str, name: str):
     """把一份交付物发给别人：带签名的链接，不用登录，签名不对就是 404。"""
     from . import artifacts
+    if not artifacts.share_state(pid, name)["on"]:
+        # 收回过的链接单独给一句话：不然人以为是链接贴错了
+        return make_response("这份分享已经被收回了", 404)
     if not artifacts.check(pid, name, request.args.get("t", "")):
         return make_response("这个链接不对，或者已经失效了", 404)
     path = artifacts.resolve(pid, name)

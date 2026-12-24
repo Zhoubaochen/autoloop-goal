@@ -75,6 +75,29 @@ class ArtifactsUnitTest(unittest.TestCase):
         self.assertIn(str(self.art.folder("p1")), text)
         self.assertIn("Slack", text)
 
+    def test_revoke_kills_the_old_link(self):
+        old = self.art.token("p1", "洞察.html")
+        self.assertTrue(self.art.check("p1", "洞察.html", old))
+        self.art.set_share("p1", "洞察.html", False)
+        # 收回之后：老链接立刻不认，列表里也不再给链接
+        self.assertFalse(self.art.check("p1", "洞察.html", old))
+        item = {i["name"]: i for i in self.art.listing("p1")}["洞察.html"]
+        self.assertFalse(item["shared"])
+        self.assertEqual(item["share"], "")
+
+    def test_restore_gives_a_different_link(self):
+        old = self.art.token("p1", "洞察.html")
+        self.art.set_share("p1", "洞察.html", False)
+        self.art.set_share("p1", "洞察.html", True)
+        new = self.art.token("p1", "洞察.html")
+        # 恢复出来的必须是新链接：手里留着老链接的人也进不来
+        self.assertNotEqual(old, new)
+        self.assertFalse(self.art.check("p1", "洞察.html", old))
+        self.assertTrue(self.art.check("p1", "洞察.html", new))
+        item = {i["name"]: i for i in self.art.listing("p1")}["洞察.html"]
+        self.assertTrue(item["shared"])
+        self.assertTrue(item["share"].startswith("/s/a/p1/"))
+
 
 class ArtifactsRouteTest(unittest.TestCase):
     def setUp(self):
@@ -146,6 +169,31 @@ class ArtifactsRouteTest(unittest.TestCase):
         self.assertIn("ok", ok.get_data(as_text=True))
         bad = self.client.get("/s/a/p1/洞察.html?t=nope")
         self.assertEqual(bad.status_code, 404)
+
+    def test_share_route_404_after_revoke_and_back_after_restore(self):
+        tok = self.art.token("p1", "洞察.html")
+        self.assertEqual(self.client.get(f"/s/a/p1/洞察.html?t={tok}").status_code, 200)
+        # 界面上点「取消分享」
+        r = self.client.post("/factory/api/projects/p1/artifacts/share",
+                             json={"name": "洞察.html", "on": False})
+        self.assertTrue(r.get_json()["ok"])
+        self.assertFalse(r.get_json()["shared"])
+        gone = self.client.get(f"/s/a/p1/洞察.html?t={tok}")
+        self.assertEqual(gone.status_code, 404)
+        self.assertIn("收回", gone.get_data(as_text=True))
+        # 再点「恢复分享」：还是能看，但链接换了
+        r2 = self.client.post("/factory/api/projects/p1/artifacts/share",
+                              json={"name": "洞察.html", "on": True})
+        self.assertTrue(r2.get_json()["shared"])
+        fresh = r2.get_json()["share"]
+        self.assertIn("?t=", fresh)
+        self.assertEqual(self.client.get(fresh).status_code, 200)
+        self.assertEqual(self.client.get(f"/s/a/p1/洞察.html?t={tok}").status_code, 404)
+
+    def test_share_route_rejects_missing_file(self):
+        r = self.client.post("/factory/api/projects/p1/artifacts/share",
+                             json={"name": "不存在.md", "on": False})
+        self.assertEqual(r.status_code, 404)
 
 
 if __name__ == "__main__":

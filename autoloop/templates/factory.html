@@ -282,6 +282,8 @@
   border-radius:2px;padding:3px 9px;font:inherit;font-size:12px;color:var(--ink);cursor:pointer;
   text-decoration:none}
 .art-item .acts a:hover,.art-item .acts button:hover{border-color:var(--ink-2)}
+.art-item .acts button:disabled{opacity:.5;cursor:default}
+.art-item .art-off{align-self:center;font-size:11.5px;color:var(--faint)}
 .art-empty{padding:44px 16px;text-align:center;font-size:12.5px;line-height:1.9;color:var(--muted)}
 .fx-actor{display:flex;align-items:center;gap:6px;border:1px solid var(--line-strong);border-radius:2px;padding:3px 8px;background:var(--surface)}
 .fx-actor i{width:20px;height:20px;border-radius:2px;background:var(--blue);color:#fff;font-style:normal;font-size:11.5px;display:grid;place-items:center}
@@ -770,11 +772,16 @@ function loadArtifacts(){
       const open=it.kind==='html'||it.kind==='img'
         ?'<a href="'+esc(it.url)+'" target="_blank" rel="noopener">'+T('打开','Open')+'</a>'
         :'<a href="'+esc(it.url)+'" target="_blank" rel="noopener">'+T('查看','View')+'</a>';
-      return '<div class="art-item"><div class="t"><span class="art-kind">'+esc(kind)+'</span>'
+      const shared=it.shared!==false;
+      const shareBtn=shared
+        ?'<button type="button" data-copy="'+esc(it.share)+'">'+T('复制分享链接','Copy link')+'</button>'
+         +'<button type="button" data-share="0">'+T('取消分享','Stop sharing')+'</button>'
+        :'<span class="art-off">'+T('分享已取消','Sharing off')+'</span>'
+         +'<button type="button" data-share="1">'+T('恢复分享','Share again')+'</button>';
+      return '<div class="art-item" data-name="'+esc(it.name)+'"><div class="t"><span class="art-kind">'+esc(kind)+'</span>'
         +esc(it.title||it.name)+'</div>'
         +'<div class="m"><span>'+esc(it.name)+'</span><span>'+esc(it.mtime||'')+'</span></div>'
-        +'<div class="acts">'+open+dl
-        +'<button type="button" data-copy="'+esc(it.share)+'">'+T('复制分享链接','Copy link')+'</button>'
+        +'<div class="acts">'+open+dl+shareBtn
         +'</div></div>';
     }).join('');
     Array.prototype.forEach.call($('artList').querySelectorAll('[data-copy]'),b=>{
@@ -783,6 +790,20 @@ function loadArtifacts(){
         (navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(()=>{
           b.textContent=T('已复制','Copied');setTimeout(()=>{b.textContent=T('复制分享链接','Copy link');},1600);
         }).catch(()=>{window.prompt(T('复制这个链接','Copy this link'),u);});
+      };
+    });
+    Array.prototype.forEach.call($('artList').querySelectorAll('[data-share]'),b=>{
+      b.onclick=()=>{
+        const card=b.closest('.art-item');
+        const name=card.getAttribute('data-name');
+        const on=b.getAttribute('data-share')==='1';
+        if(!on&&!window.confirm(T('取消之后，已经发出去的链接会立刻失效。确定取消分享「'+name+'」？',
+                                   'The link you already sent will stop working. Stop sharing "'+name+'"?')))return;
+        b.disabled=true;
+        api('/factory/api/projects/'+encodeURIComponent(pid)+'/artifacts/share',
+            {method:'POST',body:JSON.stringify({name:name,on:on})})
+          .then(()=>{loadArtifacts();})
+          .catch(e=>{b.disabled=false;toast(e.message||T('没改成','Failed'));});
       };
     });
   }).catch(e=>{

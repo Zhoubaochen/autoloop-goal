@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import mimetypes
 import os
 import re
@@ -116,14 +117,72 @@ def _salt() -> bytes:
     return data
 
 
+# 分享状态：谁收回了自己的链接，不能只靠签名——签名是确定性的，签出去的链接永远有效。
+# 所以每个文件带一个「第几版」：收回时版本 +1，旧链接立刻对不上；再发就是新链接。
+_SHARES = ".shares.json"
+
+
+def _shares_file() -> Path:
+    return home_dir() / "artifacts" / _SHARES
+
+
+def _load_shares() -> dict:
+    try:
+        raw = _shares_file().read_text(encoding="utf-8")
+        data = json.loads(raw or "{}")
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_shares(data: dict) -> None:
+    p = _shares_file()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def share_state(pid: str, name: str) -> dict:
+    """这份文件现在还能不能对外分享，以及它是第几版链接。"""
+    rec = (_load_shares().get(safe_pid(pid)) or {}).get(safe_name(name)) or {}
+    if not isinstance(rec, dict):
+        rec = {}
+    return {"on": bool(rec.get("on", True)), "epoch": int(rec.get("epoch") or 0)}
+
+
+def set_share(pid: str, name: str, on: bool) -> dict:
+    """收回 / 恢复分享。收回时把版本往前推一格：已经发出去的旧链接一律作废。"""
+    pid_key, leaf = safe_pid(pid), safe_name(name)
+    if not leaf:
+        return {"on": False, "epoch": 0}
+    data = _load_shares()
+    per = data.get(pid_key)
+    per = per if isinstance(per, dict) else {}
+    cur = share_state(pid, leaf)
+    epoch = cur["epoch"]
+    if not on and cur["on"]:
+        epoch += 1          # 收回那一刻换版：老链接失效，恢复后拿到的也是新链接
+    per[leaf] = {"on": bool(on), "epoch": epoch}
+    data[pid_key] = per
+    _save_shares(data)
+    return {"on": bool(on), "epoch": epoch}
+
+
 def token(pid: str, name: str) -> str:
-    """确定性签名：同一个文件同一个链接，不用建表，也不用清理。"""
-    msg = f"{safe_pid(pid)}/{safe_name(name)}".encode("utf-8")
+    """确定性签名：同一个文件、同一版链接就是同一个串，不用建表，也不用清理。"""
+    epoch = share_state(pid, name)["epoch"]
+    msg = f"{safe_pid(pid)}/{safe_name(name)}#{epoch}".encode("utf-8")
     return hmac.new(_salt(), msg, hashlib.sha256).hexdigest()[:24]
 
 
 def check(pid: str, name: str, given: str) -> bool:
-    return bool(given) and hmac.compare_digest(token(pid, name), str(given))
+    if not given or not share_state(pid, name)["on"]:
+        return False
+    return hmac.compare_digest(token(pid, name), str(given))
 
 
 def share_path(pid: str, name: str) -> str:
@@ -137,6 +196,7 @@ def describe(pid: str, path: Path) -> dict:
         st = path.stat()
     except OSError:
         return {}
+    shared = share_state(pid, path.name)["on"]
     return {
         "name": path.name,
         "kind": kind,
@@ -145,7 +205,9 @@ def describe(pid: str, path: Path) -> dict:
         "title": title_of(path, kind),
         "huge": st.st_size > MAX_BYTES,
         "url": f"/factory/api/projects/{safe_pid(pid)}/artifacts/raw/{path.name}",
-        "share": share_path(pid, path.name),
+        "shared": shared,
+        # 收回之后就不给链接了：界面上也就没有「复制」可点
+        "share": share_path(pid, path.name) if shared else "",
     }
 
 
