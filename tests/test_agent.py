@@ -77,6 +77,10 @@ class TestAgentEndToEnd(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
+        # 这里的用例在断言「提示词原样进到进程」，所以必须指到一个空 home：
+        # 否则真人给自己挂的全局记忆 md 会追加在提示词后面，argv 就不止三行。
+        self._old_home = os.environ.get("AGENT_AUTOLOOP_HOME")
+        os.environ["AGENT_AUTOLOOP_HOME"] = str(self.dir)
         self.fake = self.dir / "fake_icode"
         self.fake.write_text(FAKE_ICODE, encoding="utf-8")
         self.fake.chmod(self.fake.stat().st_mode | stat.S_IEXEC)
@@ -84,6 +88,10 @@ class TestAgentEndToEnd(unittest.TestCase):
         self.work.mkdir()
 
     def tearDown(self):
+        if self._old_home is None:
+            os.environ.pop("AGENT_AUTOLOOP_HOME", None)
+        else:
+            os.environ["AGENT_AUTOLOOP_HOME"] = self._old_home
         self.tmp.cleanup()
 
     def test_agent_and_cwd_reach_the_process(self):

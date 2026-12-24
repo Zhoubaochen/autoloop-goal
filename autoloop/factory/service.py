@@ -1570,7 +1570,7 @@ class FactoryService:
 
     def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "",
                timeout: int = 0, on_line=None, extra_env: dict | None = None,
-               session_id: str = "") -> dict:
+               session_id: str = "", with_memory: bool = True) -> dict:
         cancel = getattr(_TL, "cancel", None)
         # 工单说明/验收条件里 @ 的外部对象、点的 skill：这一轮开跑前展开一次，
         # 后续每个阶段的 Agent 调用都带着同一份现场（同一轮里对象不该漂）。
@@ -1593,7 +1593,7 @@ class FactoryService:
                             cancel=cancel, extra_env=extra_env,
                             capture_session=True, session_id=session_id or "",
                             allow_repair=False,
-                            on_line=on_line)
+                            on_line=on_line, with_memory=with_memory)
         return {
             "ok": bool(getattr(receipt, "ok", False)),
             "output": str(getattr(receipt, "output", "") or ""),

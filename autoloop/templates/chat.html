@@ -103,6 +103,9 @@
 .mem-item .k{font-size:12.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:6px}
 .mem-item .k .pin{font-size:11px;color:var(--blue);background:var(--blue-soft);
   border-radius:999px;padding:0 6px;line-height:16px}
+/* 归属档位：分组标题已经有了，这里给每条再挂一个，方便一眼区分，也方便单条辨认 */
+.mem-item .k .sc{font-size:10.5px;font-weight:500;color:var(--faint);background:var(--surface-2);
+  border:1px solid var(--line);border-radius:999px;padding:0 6px;line-height:15px;flex:none}
 .mem-item .v{font-size:12.5px;color:var(--ink-2);margin-top:3px;line-height:1.5;
   white-space:pre-wrap;word-break:break-word}
 .mem-item .ft{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:11px;color:var(--faint)}
@@ -111,6 +114,20 @@
 .mem-item .ft button:hover{color:var(--ink)}
 .mem-item .ft .sp{margin-left:auto}
 .mem-empty{padding:26px 10px;text-align:center;color:var(--faint);font-size:12.5px;line-height:1.7}
+/* 挂 md：会话级额外挂的文件。放在列表上面，一眼看见这段带着哪几份规矩进来 */
+.mem-files{padding:9px 14px;border-bottom:1px solid var(--line);font-size:11.5px;
+  color:var(--faint);line-height:1.9}
+.mem-files .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mem-files .chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;
+  padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:var(--bg-2,#fafafa);
+  color:var(--ink-2);font-size:11.5px}
+.mem-files .chip b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
+.mem-files .chip i{font-style:normal;cursor:pointer;color:var(--faint)}
+.mem-files .chip i:hover{color:#c0392b}
+.mem-files .chip.g{background:transparent;border-style:dashed}
+.mem-files button{font-size:11.5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);
+  background:#fff;color:var(--ink-2);cursor:pointer}
+.mem-files button:hover{border-color:var(--line-strong)}
 .mem-foot{flex:0 0 auto;border-top:1px solid var(--line);padding:9px 14px;font-size:11.5px;
   color:var(--faint);line-height:1.6}
 .mem-foot a{color:var(--ink-2);text-decoration:none;border-bottom:1px dotted var(--line-strong)}
@@ -590,6 +607,7 @@
           <span class="t">{{ 'What this machine remembers' if ui_lang == 'en' else '这台机器记住的事' }}</span>
           <button class="x" id="memClose" type="button" title="{{ 'Close' if ui_lang == 'en' else '关闭' }}">×</button>
         </div>
+        <div class="mem-files" id="memFiles"></div>
         <div class="mem-body" id="memBody"></div>
         <div class="mem-last" id="memLast" hidden></div>
         <div class="mem-foot">
@@ -1638,6 +1656,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var memCount = document.getElementById('memCount');
   var memClose = document.getElementById('memClose');
   var memLast = document.getElementById('memLast');
+  var memFiles = document.getElementById('memFiles');
   var MEM_GROUPS = [
     { scope: 'me', zh: '关于你', en: 'About you' },
     { scope: 'project', zh: '这个项目', en: 'This project' },
@@ -1657,11 +1676,19 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
     });
   }
+  function memScopeTag(scope){
+    var map = {me: [EN ? 'me' : '个人', EN ? 'only you' : '只有你自己看得到'],
+               project: [EN ? 'project' : '项目', EN ? 'this project only' : '这个项目的活都会带'],
+               team: [EN ? 'team' : '团队', EN ? 'everyone' : '全站所有人']};
+    var pair = map[scope] || [scope || '?', ''];
+    return '<span class="sc" title="' + memEsc(pair[1]) + '">' + memEsc(pair[0]) + '</span>';
+  }
   function memItem(it){
     return '<div class="mem-item" data-key="' + memEsc(it.key) + '"'
       + ' data-scope="' + memEsc(it.scope) + '"'
       + ' data-pinned="' + (it.pinned ? '1' : '0') + '">'
       + '<div class="k">' + memEsc(it.key)
+      + memScopeTag(it.scope)
       + (it.pinned ? '<span class="pin">' + (EN ? 'pinned' : '钉住') + '</span>' : '')
       + '</div>'
       + '<div class="v">' + memEsc(it.value) + '</div>'
@@ -1737,7 +1764,57 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       .then(function(d){ if (d && d.ok) paintLast(d.info); })
       .catch(function(){});
   }
+  // 这段会话挂的 md：全局那几份只读展示（要改去系统参数），会话自己的能加能摘。
+  function paintFiles(d){
+    if (!memFiles) return;
+    var chat = (d && d.paths) || [];
+    var g = ((d && d.global) || []);
+    var html = '<div class="row"><span>' + (EN ? 'Memory files' : '记忆文件') + '</span>';
+    g.forEach(function(f){
+      html += '<span class="chip g" title="' + memEsc(f.full) + '">'
+        + '<b>' + memEsc(f.path.split(/[\\/]/).pop()) + '</b>'
+        + (f.readable ? '' : (EN ? '<i>unreadable</i>' : '<i>读不到</i>')) + '</span>';
+    });
+    chat.forEach(function(f){
+      html += '<span class="chip" title="' + memEsc(f.full) + '">'
+        + '<b>' + memEsc(f.path.split(/[\\/]/).pop()) + '</b>'
+        + (f.readable ? '' : (EN ? '<i>unreadable</i>' : '<i>读不到</i>'))
+        + '<i data-drop="' + memEsc(f.path) + '" title="' + (EN ? 'remove' : '摘掉') + '">×</i></span>';
+    });
+    html += '<button type="button" id="memFileAdd">' + (EN ? '+ add md' : '＋ 挂 md') + '</button></div>';
+    memFiles.innerHTML = html;
+    var add = document.getElementById('memFileAdd');
+    if (add) add.onclick = function(){
+      if (!S.chat) return;
+      var p = window.prompt(EN ? 'Path of a .md to mount for this chat (relative to data dir is fine)'
+                               : '挂哪个 md 给这段会话用（相对路径按数据目录算）', '');
+      if (p == null || !p.trim()) return;
+      memFileWrite('add', p.trim());
+    };
+    Array.prototype.forEach.call(memFiles.querySelectorAll('[data-drop]'), function(x){
+      x.onclick = function(){ memFileWrite('remove', x.getAttribute('data-drop')); };
+    });
+  }
+  function memFileWrite(act, path){
+    if (!S.chat) return;
+    var body = {};
+    body[act === 'remove' ? 'remove' : 'add'] = path;
+    fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/memory-files', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)})
+      .then(function(r){ return r.json(); })
+      .then(function(d){ if (d && d.ok) paintFiles(d); })
+      .catch(function(){});
+  }
+  function loadFiles(){
+    if (!S.chat || !memFiles) return;
+    fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/memory-files')
+      .then(function(r){ return r.json(); })
+      .then(function(d){ if (d && d.ok) paintFiles(d); })
+      .catch(function(){});
+  }
   function loadMemory(){
+    loadFiles();
     loadLast();
     var q = S.project ? ('?project=' + encodeURIComponent(S.project)) : '';
     return fetch('/factory/api/memory' + q).then(function(r){ return r.json(); })

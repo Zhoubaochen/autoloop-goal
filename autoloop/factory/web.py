@@ -1335,6 +1335,68 @@ def api_memory():
     return jsonify({"ok": True, "items": rows, "count": len(rows)})
 
 
+@bp.get("/api/memory/files")
+def api_memory_files():
+    """全局记忆文件：这台机器常驻挂的那几份 md，附带「读到没有、多大」。"""
+    from . import memory as mem
+    paths = mem.global_files()
+    return jsonify({"ok": True, "paths": paths, "items": mem.describe_files(paths)})
+
+
+@bp.post("/api/memory/files")
+def api_memory_files_write():
+    """保存全局记忆文件清单。传 paths（数组）或 text（每行一个路径）。"""
+    from . import memory as mem
+    body = request.get_json(silent=True) or {}
+    raw = body.get("paths")
+    if raw is None:
+        raw = str(body.get("text") or "").splitlines()
+    if isinstance(raw, str):
+        raw = raw.splitlines()
+    if not isinstance(raw, list):
+        return jsonify({"ok": False, "code": "bad_paths",
+                        "message": "paths 要是数组，或者 text 里每行一个路径"}), 400
+    paths = mem.set_global_files(raw)
+    return jsonify({"ok": True, "paths": paths, "items": mem.describe_files(paths)})
+
+
+@bp.get("/api/chats/<cid>/memory-files")
+def api_chat_memory_files(cid: str):
+    """这段会话额外挂的 md（叠加在全局之上，只影响这段）。"""
+    from . import memory as mem
+    chats = _chats()
+    if not chats.exists(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
+    paths = mem.chat_files(cid)
+    return jsonify({"ok": True, "paths": paths, "items": mem.describe_files(paths),
+                    "global": mem.describe_files(mem.global_files())})
+
+
+@bp.post("/api/chats/<cid>/memory-files")
+def api_chat_memory_files_write(cid: str):
+    """给这段会话挂 / 摘 md。传 paths（全量覆盖）或 add / remove（单个）。"""
+    from . import memory as mem
+    chats = _chats()
+    if not chats.exists(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
+    body = request.get_json(silent=True) or {}
+    cur = mem.chat_files(cid)
+    if "paths" in body:
+        raw = body.get("paths")
+        if isinstance(raw, str):
+            raw = raw.splitlines()
+        paths = [str(x) for x in (raw or []) if str(x).strip()]
+    else:
+        add = str(body.get("add") or "").strip()
+        drop = str(body.get("remove") or "").strip()
+        paths = [p for p in cur if p != drop] if drop else list(cur)
+        if add and add not in paths:
+            paths.append(add)
+    paths = mem.set_chat_files(cid, paths)
+    return jsonify({"ok": True, "paths": paths, "items": mem.describe_files(paths),
+                    "global": mem.describe_files(mem.global_files())})
+
+
 @bp.get("/api/memory.md")
 def api_memory_md():
     """记忆的可读版：按「关于你 / 这个项目 / 团队」分组。"""

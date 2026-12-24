@@ -776,18 +776,38 @@ def _split_session_output(output: str, adapter: str = "") -> tuple[str, str]:
     return text, ""
 
 
+def _with_global_memory(prompt: str) -> str:
+    """把系统参数里挂的全局记忆 md 拼到提示词尾部。
+
+    会话、自动化任务、工单、目标全都从 run_agent 出去，挂在这一处就都带上了，
+    不用每处调用方各拼一遍。读不到 / 没挂就原样返回，绝不因为记忆拖挂任务。
+    会话那边自己拼过（要算上本会话独有的 md），传 with_memory=False 免得重复。
+    """
+    try:
+        from .factory import memory as _memory
+        lines = _memory.files_lines("")
+    except Exception:
+        return prompt
+    if not lines:
+        return prompt
+    block = "\n".join(lines)
+    return f"{prompt}\n\n{block}" if prompt else block
+
+
 def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
               extra_env: dict | None = None, timeout: int = DEFAULT_AGENT_TIMEOUT,
               job_id: str = "", allow_repair: bool = True,
               agent_type: str = "",
               cancel: threading.Event | None = None,
               session_id: str = "", capture_session: bool = False,
-              on_process=None, on_line=None) -> Receipt:
+              on_process=None, on_line=None,
+              with_memory: bool = True) -> Receipt:
     """运行一次命令行 Agent，返回回执。
 
     结构化结果有三条路：回执文件（最稳）→ 协议块 → 格式修复轮。
     session_id/capture_session 只对 iCode 生效：前者恢复已有会话，后者用 --json
     回读本轮实际 session_id（第一次对话没有 session_id 时由 Agent 自己创建）。
+    with_memory=False 用于提示词里已经自己拼过记忆的调用方（会话）。
     """
     use = str((agent_cfg or {}).get("use") or "command").lower()
     adapter = adapter_registry.normalise((agent_cfg or {}).get("adapter") or use)
@@ -800,6 +820,8 @@ def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
     note = "" if agent_cfg.get("plainPrompt") else _venv.prompt_note()
     if note and note not in (prompt or ""):
         prompt = (note + "\n\n" + prompt) if prompt else note
+    if with_memory:
+        prompt = _with_global_memory(prompt)
     # 最后一道闸：不管哪个调用方拼的提示词，超过「上下文大小 × 压缩阈值」就先收一收，
     # 否则多轮交互（尤其带一堆历史/产物）会把窗口顶爆，Agent 直接报超长或答非所问。
     from . import context_budget

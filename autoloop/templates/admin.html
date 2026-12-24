@@ -250,6 +250,14 @@ td code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#475569
         <input id="negativeOptions" type="text" placeholder="例如：先不做, 下次再说">
         <small>逗号分隔；留空只用内置词表。</small>
       </div>
+      <div class="cfg-item" style="grid-column:span 2">
+        <label for="memFiles">全局记忆文件</label>
+        <textarea id="memFiles" rows="3" style="width:100%;box-sizing:border-box;font-family:inherit"
+          placeholder="每行一个路径，例如 notes/team.md 或 D:\docs\conventions.md"></textarea>
+        <small>挂几个 md / txt 当「全局记忆」，每次对话都带进上下文，跟记忆条一起用。相对路径按数据目录算；
+          单份最多读 4000 字，合计 12000 字。<span id="memFilesInfo" class="muted"></span></small>
+        <div style="margin-top:6px"><button class="btn" id="memFilesSave" type="button">保存记忆文件</button></div>
+      </div>
     </div>
     <div class="admin-actions" style="margin-top:12px">
       <button class="btn primary" id="cfgSave">保存系统参数</button>
@@ -560,6 +568,7 @@ async function loadConfig() {
     setVal('logLevel', d.logLevel || 'info');
     setVal('negativeOptions', (d.negativeOptions || []).join(', '));
     setVal('skillDir', d.skillDir || '');
+    loadMemFiles();
     if ($('skillDirInfo')) {
       const info = d.skillDirInfo || {};
       $('skillDirInfo').textContent = !info.set ? ''
@@ -572,6 +581,44 @@ async function loadConfig() {
   } catch (e) {
     if ($('cfgHint')) $('cfgHint').textContent = '读取失败：' + e.message;
   }
+}
+
+/* 全局记忆文件：单独一个接口，不走 /api/config ——它存在记忆库里，跟那堆
+   运行时参数不是一类东西。 */
+function memFilesInfo(items) {
+  const box = $('memFilesInfo');
+  if (!box) return;
+  const list = items || [];
+  if (!list.length) { box.textContent = ' 现在没挂文件。'; return; }
+  const bad = list.filter(x => !x.exists || !x.readable);
+  const ok = list.length - bad.length;
+  box.textContent = ' 现在 ' + ok + ' 份能读'
+    + (bad.length ? '，' + bad.length + ' 份读不到：'
+        + bad.map(x => x.path + (x.exists ? '（后缀不支持）' : '（文件不存在）')).join('、') : '')
+    + '。';
+}
+
+async function loadMemFiles() {
+  if (!$('memFiles')) return;
+  try {
+    const d = await api('/factory/api/memory/files');
+    $('memFiles').value = (d.paths || []).join('\n');
+    memFilesInfo(d.items || []);
+  } catch (e) { if ($('memFilesInfo')) $('memFilesInfo').textContent = ' 读取失败：' + e.message; }
+}
+
+if ($('memFilesSave')) {
+  $('memFilesSave').onclick = async () => {
+    const text = ($('memFiles').value || '').split('\n').map(s => s.trim()).filter(Boolean);
+    if ($('memFilesInfo')) $('memFilesInfo').textContent = ' 保存中…';
+    try {
+      const d = await api('/factory/api/memory/files', {method:'POST',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify({paths: text})});
+      $('memFiles').value = (d.paths || []).join('\n');
+      memFilesInfo(d.items || []);
+      $('memFilesInfo').textContent = '已保存。' + ($('memFilesInfo').textContent || '');
+    } catch (e) { if ($('memFilesInfo')) $('memFilesInfo').textContent = ' 保存失败：' + e.message; }
+  };
 }
 
 $('cfgSave').onclick = async () => {
