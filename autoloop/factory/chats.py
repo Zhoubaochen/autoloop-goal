@@ -91,6 +91,10 @@ class ChatStore:
             self._conn.execute("ALTER TABLE chats ADD COLUMN agent_session TEXT")
         if "session_agent" not in ccols:
             self._conn.execute("ALTER TABLE chats ADD COLUMN session_agent TEXT")
+        # seg_end_id：这段会话里「已经沉淀成长期记忆」到哪条消息。
+        # 安静 30 分钟后回头打开时会抽一遍，抽完把水位推到这里，避免重复抽。
+        if "seg_end_id" not in ccols:
+            self._conn.execute("ALTER TABLE chats ADD COLUMN seg_end_id INTEGER DEFAULT 0")
         # 补列之前的老会话是 NULL，页面拿到 None 会当成「绑了个叫 None 的项目」
         self._conn.execute("UPDATE chats SET project='' WHERE project IS NULL")
         self._conn.execute("UPDATE chats SET agent_session='' WHERE agent_session IS NULL")
@@ -176,6 +180,20 @@ class ChatStore:
                 (str(session or ""), str(agent or ""), str(cid or "")))
             self._conn.commit()
         return bool(cur.rowcount)
+
+    def seg_end_id(self, cid: str) -> int:
+        """这段会话沉淀到哪条消息了。老库没有这列时返回 0（＝全都没沉淀过）。"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT seg_end_id FROM chats WHERE id=?", (str(cid or ""),)).fetchone()
+        return int((row["seg_end_id"] if row else 0) or 0)
+
+    def mark_seg_end(self, cid: str, mid: int) -> None:
+        """把水位推到这条消息：之后再来新的才算「下一段」。"""
+        with self._lock:
+            self._conn.execute("UPDATE chats SET seg_end_id=? WHERE id=?",
+                               (int(mid or 0), str(cid or "")))
+            self._conn.commit()
 
     def delete(self, cid: str) -> bool:
         with self._lock:

@@ -26,6 +26,7 @@ from . import live
 from . import todos as todo_store
 from . import todo_sources as todo_src
 from .chats import ChatStore
+from . import recall
 from .service import FactoryError, FactoryService, _TL
 from ..connectors import ConnectorError
 from ..identity import IdentityStore
@@ -848,8 +849,33 @@ def api_chat_get(cid: str):
     chat = chats.get(cid)
     if not chat:
         return _error(FactoryError("chat_unknown", "没有这段会话", "可能是换了机器或已被删掉", 404))
+    # 上次走开超过半小时，这一段就算结束了：打开时顺手在后台把其中的稳定事实
+    # 沉淀成长期记忆（抽完把水位推到最新一条，不会重复抽）。
+    try:
+        recall.kick_if_idle(_svc(), chats, cid)
+    except Exception:  # noqa: BLE001
+        pass
     return jsonify(_tr_payload({"ok": True, "chat": chat, "messages": chats.messages(cid),
                                 "live": live.get(cid), "me": _who()}))
+
+
+@bp.post("/api/chats/<cid>/close")
+def api_chat_close(cid: str):
+    """手动「结束这一段」：不等 30 分钟，立刻抽一遍。"""
+    chats = _chats()
+    chat = chats.get(cid)
+    if not chat:
+        return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
+    try:
+        out = recall.extract(_svc(), chats, cid, agent=str(chat.get("agent") or ""),
+                             pid=str(chat.get("project") or ""),
+                             actor=str(chat.get("actor") or "local"), force=True)
+    except Exception as exc:  # noqa: BLE001
+        return _error(FactoryError("recall_failed", "这段没能抽成记忆",
+                                   str(exc)[:200], 500))
+    return jsonify(_tr_payload({"ok": bool(out.get("ok")), "items": out.get("items") or [],
+                                "skipped": out.get("skipped") or "",
+                                "error": out.get("error") or ""}))
 
 
 @bp.get("/api/chats/<cid>/sync")
