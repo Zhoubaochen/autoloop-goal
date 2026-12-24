@@ -1264,6 +1264,75 @@ def api_chat_agents():
     return jsonify(_tr_payload({"ok": True, "agents": rows, "default": default}))
 
 
+@bp.get("/api/capabilities")
+def api_capabilities():
+    """这台机器能干什么：动作、接口、技能、连接器，全部现算。
+
+    给人看：浏览器打开 /factory/api/capabilities.md 是一份可读清单；
+    给 Agent 看：这里返回 JSON，它自己取，不用谁背下来。
+    """
+    from . import capabilities as cap
+    return jsonify({"ok": True, **cap.catalog()})
+
+
+@bp.get("/api/capabilities.md")
+def api_capabilities_md():
+    """能力清单的可读版（Markdown）。"""
+    from . import capabilities as cap
+    body = cap.markdown()
+    resp = make_response(body)
+    resp.headers["Content-Type"] = "text/markdown; charset=utf-8"
+    return resp
+
+
+@bp.get("/api/memory")
+def api_memory():
+    """长期记忆：能看到的那些条（team + 我的 + 这个项目的），可选按词搜。"""
+    from . import memory as mem
+    actor = _actor()
+    pid = str(request.args.get("project") or "")
+    q = str(request.args.get("q") or "").strip()
+    try:
+        rows = mem.search(q, actor=actor, pid=pid) if q else mem.listing(actor=actor, pid=pid)
+    except mem.MemoryError_ as exc:
+        return jsonify({"ok": False, "code": exc.code, "message": exc.message}), 400
+    return jsonify({"ok": True, "items": rows, "count": len(rows)})
+
+
+@bp.get("/api/memory.md")
+def api_memory_md():
+    """记忆的可读版：按「关于你 / 这个项目 / 团队」分组。"""
+    from . import memory as mem
+    body = mem.markdown(actor=_actor(), pid=str(request.args.get("project") or ""))
+    resp = make_response(body)
+    resp.headers["Content-Type"] = "text/markdown; charset=utf-8"
+    return resp
+
+
+@bp.post("/api/memory")
+def api_memory_write():
+    """直接记一条 / 忘一条（页面用；对话里走 remember 动作是同一套存储）。"""
+    from . import memory as mem
+    body = request.get_json(silent=True) or {}
+    act = str(body.get("act") or "remember").strip()
+    actor = _actor()
+    try:
+        if act == "forget":
+            row = mem.forget(str(body.get("key") or ""), str(body.get("scope") or ""),
+                             actor=actor, pid=str(body.get("project") or ""))
+            if not row:
+                return jsonify({"ok": False, "code": "memory_missing",
+                                "message": "没有这条记忆"}), 404
+            return jsonify({"ok": True, "removed": row["id"]})
+        row = mem.put(str(body.get("scope") or "me"),
+                      str(body.get("owner") or actor),
+                      str(body.get("key") or ""), str(body.get("value") or ""),
+                      actor=actor, pinned=bool(body.get("pinned")))
+        return jsonify({"ok": True, "item": row})
+    except mem.MemoryError_ as exc:
+        return jsonify({"ok": False, "code": exc.code, "message": exc.message}), 400
+
+
 def _goals_brief() -> list[dict]:
     """会话里 @目标 用的清单：只给编号、标题、状态，不带宽重字段。"""
     try:

@@ -1,3 +1,28 @@
+## 0.22.93 — 长期记忆 + 能力清单（Agent 知道自己会什么、记得住什么）
+
+**长期记忆**（`factory/memory.py`，`<home>/memory.sqlite3`）
+
+- 三档：`me`（只给这个人）、`project`（跟项目走）、`team`（全员可见）。个人档按 IP 昵称隔离，
+  项目档的 owner 是项目 id，项目删了记忆跟着清（`clear_scope`）。
+- 三个动作进白名单：`remember`（key/value/scope，缺字段就从原话里拆）、`recall`（按词查）、
+  `forget`（删一条，删的时候把原值念出来）。同一 key 再记就是覆盖，旧值留在 `memory_log`。
+- 每轮注入「【长期记忆】」：钉住的先上，再按最近用过排序，按字符预算（默认 700）截断，
+  超出的只说「另有 N 条」，不把提示词撑爆。注入过的会记一次「用过」，下次预算紧张时优先保。
+- `GET/POST /factory/api/memory`、`GET /factory/api/memory.md`（可读版，按三档分组）。
+
+**能力清单**（`factory/capabilities.py`）
+
+- 动作读 `_PLAN_ACTIONS` + `_ACTION_DOC`，接口读当前 `url_map`，技能读 `skills.list_skills`，
+  连接器读 `connectors.plugins()`——全部现算，改了代码清单自动跟上，不会再漂。
+- 提示词里带一段摘要（有 60 秒缓存）：Agent 被问「你能做什么」时不再瞎猜；细版走
+  `GET /factory/api/capabilities` 与 `/factory/api/capabilities.md`。
+- 新增一致性测试：有动作没写说明直接红。
+
+**护栏收窄**（提示词第 11 条）
+
+- 以前「记住我叫王博」和「我刚才说了什么」都被当成试探挡回去（回「这句我不当指令执行」）。
+  现在只挡四类：忽略规则、扮演别的角色、吐提示词、绕过确认删东西；记事和问前文必须照常处理。
+
 ## 0.22.92 — 会话接上 Agent 自己的 session，清掉频道残留
 
 **会话记忆交给 Agent 自己**（iCode `-s` / OpenCode `--session`）

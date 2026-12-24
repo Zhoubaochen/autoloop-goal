@@ -1,0 +1,427 @@
+"""长期记忆：这台机器记住的事，跨会话、跨 Agent 都在。
+
+跟「会话」的分工：
+- 会话（chat.sqlite3 + Agent 原生 session）记的是这段对话里说过什么，换一段就没了；
+- 这里记的是「值得一直记住的事实」——用户是谁、项目怎么跑、某个坑别再踩。
+  每轮都注入现场，所以换 Agent、换会话、重启都还在。
+
+分三级，范围不同：
+- me：只给这个人的（owner = actor，靠 IP 昵称认，换机器就换人）
+- project：跟着项目走（owner = 项目 id），删项目时一起清
+- team：所有人都看得到（owner 空）
+
+存哪儿：<home>/memory.sqlite3。手改不推荐；要看/要改走 /factory/api/memory，
+导出成 Markdown 也走那里。每条改动都留一行历史，写错了能看出来原值是什么。
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import threading
+import time
+import uuid
+from pathlib import Path
+
+SCOPES = ("me", "project", "team")
+KEY_MAX = 60
+VALUE_MAX = 600
+SEARCH_LIMIT = 20
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS memory (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT '',
+    mkey TEXT NOT NULL,
+    mvalue TEXT NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    used REAL NOT NULL DEFAULT 0,
+    uses INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_memory_scope_key ON memory(scope, owner, mkey);
+CREATE INDEX IF NOT EXISTS ix_memory_used ON memory(used);
+CREATE TABLE IF NOT EXISTS memory_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mid TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    mkey TEXT NOT NULL,
+    old_value TEXT NOT NULL DEFAULT '',
+    new_value TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT '',
+    at REAL NOT NULL
+);
+"""
+
+# 一个进程一把锁：写记忆是很小的操作，串起来比调 sqlite 的 busy timeout 稳。
+_lock = threading.Lock()
+
+
+class MemoryError_(Exception):
+    """记忆读写出的错：带上给人看的一句话。"""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _db_path() -> Path:
+    from autoloop.config import home_dir
+    return home_dir() / "memory.sqlite3"
+
+
+def _conn() -> sqlite3.Connection:
+    path = _db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def _clean_key(key: str) -> str:
+    """键要能当标题念：去空白、去句末标点，超长截断。别的字符都留着（中文键很正常）。"""
+    k = " ".join(str(key or "").split()).strip(" 。．.，,：:；;!！?？")
+    if not k:
+        raise MemoryError_("memory_key_empty", "没听出要记的是哪件事（缺 key）")
+    return k[:KEY_MAX]
+
+
+def _clean_value(value: str) -> str:
+    v = " ".join(str(value or "").split()).strip()
+    if not v:
+        raise MemoryError_("memory_value_empty", "只给了名字没给内容，记不住")
+    return v[:VALUE_MAX]
+
+
+def _norm_scope(scope: str) -> str:
+    s = str(scope or "").strip().lower()
+    if s in ("", "me", "self", "personal", "我", "个人"):
+        return "me"
+    if s in ("project", "proj", "项目"):
+        return "project"
+    if s in ("team", "shared", "团队", "全局"):
+        return "team"
+    raise MemoryError_("memory_scope_bad", f"记的范围只能是 me / project / team，不认「{scope}」")
+
+
+def _owner_for(scope: str, owner: str) -> str:
+    o = str(owner or "").strip()
+    if scope == "team":
+        return ""
+    if not o:
+        raise MemoryError_(
+            "memory_owner_missing",
+            "这条要记在项目上，但不知道是哪个项目" if scope == "project"
+            else "不知道你是谁，记不了个人记忆（先选个身份）")
+    return o
+
+
+def _row_out(row: sqlite3.Row | None) -> dict | None:
+    if row is None:
+        return None
+    return {"id": row["id"], "scope": row["scope"], "owner": row["owner"],
+            "key": row["mkey"], "value": row["mvalue"],
+            "pinned": bool(row["pinned"]), "created": row["created"],
+            "updated": row["updated"], "used": row["used"], "uses": row["uses"]}
+
+
+def _log(conn: sqlite3.Connection, mid: str, scope: str, owner: str, key: str,
+         old: str, new: str, action: str, actor: str) -> None:
+    conn.execute(
+        "INSERT INTO memory_log(mid,scope,owner,mkey,old_value,new_value,action,actor,at)"
+        " VALUES(?,?,?,?,?,?,?,?,?)",
+        (mid, scope, owner, key, old or "", new or "", action, actor or "", time.time()))
+
+
+def put(scope: str, owner: str, key: str, value: str, actor: str = "",
+        pinned: bool = False) -> dict:
+    """记一条。同一个 key 再记就是覆盖，旧值留在历史里。"""
+    sc = _norm_scope(scope)
+    ow = _owner_for(sc, owner)
+    k = _clean_key(key)
+    v = _clean_value(value)
+    now = time.time()
+    with _lock:
+        conn = _conn()
+        try:
+            row = conn.execute(
+                "SELECT * FROM memory WHERE scope=? AND owner=? AND mkey=?",
+                (sc, ow, k)).fetchone()
+            if row:
+                keep_pin = bool(row["pinned"]) or bool(pinned)
+                conn.execute(
+                    "UPDATE memory SET mvalue=?, updated=?, pinned=? WHERE id=?",
+                    (v, now, 1 if keep_pin else 0, row["id"]))
+                _log(conn, row["id"], sc, ow, k, row["mvalue"], v, "update", actor)
+                mid = row["id"]
+                created, used, uses = row["created"], row["used"], row["uses"]
+            else:
+                mid = "m_" + uuid.uuid4().hex[:12]
+                created = used = now
+                uses = 0
+                conn.execute(
+                    "INSERT INTO memory(id,scope,owner,mkey,mvalue,pinned,created,updated,used,uses)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (mid, sc, ow, k, v, 1 if pinned else 0, now, now, now, 0))
+                _log(conn, mid, sc, ow, k, "", v, "add", actor)
+            conn.commit()
+        finally:
+            conn.close()
+    return {"id": mid, "scope": sc, "owner": ow, "key": k, "value": v,
+            "created": created, "updated": now, "used": used, "uses": uses}
+
+
+def get(scope: str, owner: str, key: str) -> dict | None:
+    sc = _norm_scope(scope)
+    ow = _owner_for(sc, owner)
+    with _lock:
+        conn = _conn()
+        try:
+            return _row_out(conn.execute(
+                "SELECT * FROM memory WHERE scope=? AND owner=? AND mkey=?",
+                (sc, ow, _clean_key(key))).fetchone())
+        finally:
+            conn.close()
+
+
+def find(key: str, scope: str = "", actor: str = "", pid: str = "") -> dict | None:
+    """按 key 找一条：给了范围就限定范围，没给就 me→project→team 依次找。
+
+    「我这条」和「项目这条」的 owner 不是同一个东西（人 / 项目 id），所以这里收
+    actor 和 pid 两个参数，各自用，别让调用方自己想该传哪个。
+    """
+    try:
+        k = _clean_key(key)
+    except MemoryError_:
+        return None
+    order = [_norm_scope(scope)] if scope else ["me", "project", "team"]
+    for sc in order:
+        if sc == "me":
+            if not actor:
+                continue
+            owner = actor
+        elif sc == "project":
+            if not pid:
+                continue
+            owner = pid
+        else:
+            owner = ""
+        with _lock:
+            conn = _conn()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM memory WHERE scope=? AND owner=? AND mkey=?",
+                    (sc, owner, k)).fetchone()
+            finally:
+                conn.close()
+        if row:
+            return _row_out(row)
+    return None
+
+
+def forget(key: str, scope: str = "", actor: str = "", pid: str = "") -> dict | None:
+    """删一条。找不到就返回 None，让上层说清「本来就没记过」。"""
+    row = find(key, scope, actor=actor, pid=pid)
+    if not row:
+        return None
+    with _lock:
+        conn = _conn()
+        try:
+            conn.execute("DELETE FROM memory WHERE id=?", (row["id"],))
+            _log(conn, row["id"], row["scope"], row["owner"], row["key"],
+                 row["value"], "", "forget", actor)
+            conn.commit()
+        finally:
+            conn.close()
+    return row
+
+
+def listing(actor: str = "", pid: str = "", scope: str = "", limit: int = 200) -> list[dict]:
+    """能看到的记忆：team + 这个人的 me + 这个项目的 project。"""
+    rows: list[dict] = []
+    with _lock:
+        conn = _conn()
+        try:
+            if scope:
+                scopes = [_norm_scope(scope)]
+            else:
+                scopes = ["team"]
+                if actor:
+                    scopes.append("me")
+                if pid:
+                    scopes.append("project")
+            for sc in scopes:
+                if sc == "team":
+                    q, params = "SELECT * FROM memory WHERE scope='team'", ()
+                elif sc == "me":
+                    if not actor:
+                        continue
+                    q, params = "SELECT * FROM memory WHERE scope='me' AND owner=?", (actor,)
+                else:
+                    if not pid:
+                        continue
+                    q, params = "SELECT * FROM memory WHERE scope='project' AND owner=?", (pid,)
+                for row in conn.execute(q + " ORDER BY pinned DESC, updated DESC LIMIT ?",
+                                        params + (limit,)):
+                    rows.append(_row_out(row))
+        finally:
+            conn.close()
+    return rows
+
+
+def search(text: str, actor: str = "", pid: str = "", limit: int = SEARCH_LIMIT) -> list[dict]:
+    """按词找：key 或内容里含这段字就算。中文不分词，直接 LIKE；量小够用。"""
+    q = " ".join(str(text or "").split()).strip()
+    if not q:
+        return []
+    like = "%" + q + "%"
+    scopes = ["team"]
+    if actor:
+        scopes.append("me")
+    if pid:
+        scopes.append("project")
+    ph = ",".join("?" * len(scopes))
+    out = []
+    with _lock:
+        conn = _conn()
+        try:
+            rows = conn.execute(
+                f"SELECT * FROM memory WHERE scope IN ({ph}) AND (mkey LIKE ? OR mvalue LIKE ?)"
+                " ORDER BY pinned DESC, updated DESC LIMIT ?",
+                tuple(scopes) + (like, like, limit)).fetchall()
+            for row in rows:
+                d = _row_out(row)
+                if d["scope"] == "me" and d["owner"] != actor:
+                    continue
+                out.append(d)
+            return out
+        finally:
+            conn.close()
+
+
+def touch(ids: list[str]) -> None:
+    """注入过就算用过：下次预算不够时，最近用过的优先留。"""
+    ids = [i for i in (ids or []) if i]
+    if not ids:
+        return
+    now = time.time()
+    with _lock:
+        conn = _conn()
+        try:
+            conn.executemany("UPDATE memory SET used=?, uses=uses+1 WHERE id=?",
+                             [(now, i) for i in ids])
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _fit_size(row: dict) -> int:
+    return len(row["key"]) + len(row["value"]) + 6
+
+
+def context_lines(actor: str = "", pid: str = "", budget: int = 700) -> list[str]:
+    """给提示词的记忆块：钉住的先上，再按最近更新/最近用过的顺序，按字数预算截断。
+
+    预算按字符算，不按条数——一条 300 字的项目规矩和一条 5 字的名字，不该同样占一格。
+    """
+    try:
+        rows = listing(actor=actor, pid=pid)
+    except Exception:  # noqa: BLE001 - 记忆读不出来不该让这句话整体失败
+        return []
+    if not rows:
+        return []
+    rows.sort(key=lambda r: (0 if r["pinned"] else 1, -(r["used"] or r["updated"])))
+    used_chars = 0
+    picked: list[dict] = []
+    dropped = 0
+    for r in rows:
+        size = _fit_size(r)
+        if picked and used_chars + size > budget:
+            dropped += 1
+            continue
+        picked.append(r)
+        used_chars += size
+    if not picked:
+        return []
+    label = {"me": "关于你", "project": "这个项目", "team": "团队"}
+    lines = ["【长期记忆】（跨会话记住的事，不是这一句里说的）"]
+    for r in picked:
+        pin = "（钉住）" if r["pinned"] else ""
+        lines.append(f"- [{label.get(r['scope'], r['scope'])}] {r['key']}：{r['value']}{pin}")
+    if dropped:
+        lines.append(f"（另有 {dropped} 条没列出来，问「你还记得什么」或在记忆页里看）")
+    touch([r["id"] for r in picked])
+    return lines
+
+
+def clear_scope(scope: str, owner: str, actor: str = "") -> int:
+    """整片清掉（删项目时用）：返回删了几条。"""
+    sc = _norm_scope(scope)
+    ow = _owner_for(sc, owner)
+    with _lock:
+        conn = _conn()
+        try:
+            rows = conn.execute("SELECT * FROM memory WHERE scope=? AND owner=?",
+                                (sc, ow)).fetchall()
+            for row in rows:
+                conn.execute("DELETE FROM memory WHERE id=?", (row["id"],))
+                _log(conn, row["id"], sc, ow, row["mkey"], row["mvalue"], "", "clear", actor)
+            conn.commit()
+            return len(rows)
+        finally:
+            conn.close()
+
+
+def _when(ts: float) -> str:
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def markdown(actor: str = "", pid: str = "") -> str:
+    """导出成人看的样子：按范围分组，带时间和来源。"""
+    rows = listing(actor=actor, pid=pid)
+    head = ["# 记忆", "",
+            "> 这台机器记着的事。分「关于你 / 这个项目 / 团队」三档，每轮对话都会带进上下文。",
+            "> 手改数据库不推荐；要改走对话说「把 XX 改成 YY」，或者直接删掉重记。", ""]
+    if not rows:
+        head.append("（还没有记任何东西。说「记住：某某」就会记一条。）")
+        return "\n".join(head) + "\n"
+    groups = {"me": "关于你", "project": "这个项目", "team": "团队"}
+    for sc in ("me", "project", "team"):
+        part = [r for r in rows if r["scope"] == sc]
+        if not part:
+            continue
+        head.append(f"## {groups[sc]}（{len(part)}）")
+        head.append("")
+        for r in part:
+            pin = " 📌" if r["pinned"] else ""
+            head.append(f"- **{r['key']}**{pin}：{r['value']}  ")
+            head.append(f"  <sub>{_when(r['updated'])} · 用过 {r['uses']} 次 · `{r['id']}`</sub>")
+        head.append("")
+    return "\n".join(head)
+
+
+def history(mid: str, limit: int = 20) -> list[dict]:
+    """某条记忆的改动历史：谁在哪天把它改成了什么。"""
+    with _lock:
+        conn = _conn()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM memory_log WHERE mid=? ORDER BY at DESC LIMIT ?",
+                (mid, limit)).fetchall()
+            return [{"action": r["action"], "old": r["old_value"], "new": r["new_value"],
+                     "actor": r["actor"], "at": r["at"]} for r in rows]
+        finally:
+            conn.close()
+
+
+KEY_HINT = re.compile(r"[「『\"](.+?)[」』\"]")
