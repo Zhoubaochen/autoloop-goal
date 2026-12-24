@@ -103,11 +103,28 @@ class Retriever:
         # 没有才退回 fixtures 里的 md 替身——离线开发和评测不该依赖网络。
         base = os.environ.get("AUTOLOOP_KB_CONFLUENCE_BASE", "").strip()
         if base:
+            # 圈范围：AUTOLOOP_KB_CONFLUENCE_SPACES 逗号分隔，不填就只看 SPACE 那一个。
+            # 上万页的站点上全量同步没必要：索引是按"这个团队会问的问题"建的，
+            # 不是把公司 wiki 搬一份。
+            raw = os.environ.get("AUTOLOOP_KB_CONFLUENCE_SPACES", "").strip()
+            spaces = [s.strip() for s in raw.split(",") if s.strip()]
+            try:
+                body_cap = int(os.environ.get("AUTOLOOP_KB_INDEX_BODY_CAP", "800") or 800)
+            except ValueError:
+                body_cap = 800
             self.sources["wiki"] = ConfluenceSource(
                 base,
                 token=os.environ.get("AUTOLOOP_KB_CONFLUENCE_TOKEN", "").strip(),
                 space=os.environ.get("AUTOLOOP_KB_CONFLUENCE_SPACE", "").strip(),
+                spaces=spaces,
+                body_cap=body_cap,
             )
+        # 单轮同步的页数上限（保险丝）：真源上万一 _links.next 指回自己，
+        # 没这道闸就会一直翻页把同步线程钉死。
+        try:
+            self.max_pages = int(os.environ.get("AUTOLOOP_KB_MAX_PAGES", "0") or 0)
+        except ValueError:
+            self.max_pages = 0
         self.warm()
         if watch:
             self.start_watcher()
@@ -255,7 +272,8 @@ class Retriever:
             for key, src in self._syncable().items():
                 since = "" if force else self.index.get_meta("sync:" + key)
                 try:
-                    docs = src.iter_pages(since=since, page_size=page_size)
+                    docs = src.iter_pages(since=since, page_size=page_size,
+                                          max_pages=self.max_pages)
                 except Exception as exc:  # noqa: BLE001 - 单个源挂了不该拖垮整轮
                     out[key] = {"error": str(exc)[:140]}
                     continue

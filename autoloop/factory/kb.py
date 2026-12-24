@@ -287,10 +287,14 @@ class Knowledge:
         try:
             res = self._search(q, limit=3, pid=pid)
         except RuntimeError:
-            return {"ok": False, "top": 0.0, "n": 0}
+            return {"ok": False, "top": 0.0, "n": 0, "worth": False}
         hits = res.get("hits") or []
         top = max([float(h.score or 0) for h in hits] or [0.0])
-        return {"ok": True, "top": round(top, 3), "n": len(hits)}
+        # 「值得当答案」的门槛：要么两条以上都还行，要么一条强命中。
+        # 达不到就别自己出答案——空手回答等于把「知识库没这条」说成「这问题没答案」，
+        # 而这句本该交给 Agent（它能去翻仓库，也能直说不知道）。
+        worth = (len(hits) >= 2 and top >= 0.6) or top >= 0.9
+        return {"ok": True, "top": round(top, 3), "n": len(hits), "worth": bool(worth)}
 
     def doc(self, doc_id: str, q: str = "") -> dict:
         """点开一张卡片看全文：本地条目直接读索引里的正文，外部源走各源 fetch。"""

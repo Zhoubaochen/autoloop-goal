@@ -423,14 +423,24 @@ class ConfluenceSource(KnowledgeSource):
     name = "wiki"
     weight = 1.0
 
-    def __init__(self, base: str, token: str = "", space: str = "", timeout: float = 5.0):
+    def __init__(self, base: str, token: str = "", space: str = "", timeout: float = 5.0,
+                 spaces: Optional[List[str]] = None, body_cap: int = 800):
         self.base = (base or "").rstrip("/")
         for suffix in ("/rest/api", "/wiki/rest/api", "/rest"):
             if self.base.endswith(suffix):
                 self.base = self.base[: -len(suffix)]
                 break
         self.token = token or ""
-        self.space = space or ""
+        # 圈范围：只同步指定的空间。整站几万页时全量同步既慢又占盘，
+        # 而且大部分空间跟这个团队的问题无关（HR/行政/历史归档）。
+        keys = [s.strip() for s in (spaces or []) if (s or "").strip()]
+        if not keys and (space or "").strip():
+            keys = [space.strip()]
+        self.spaces = keys
+        self.space = keys[0] if len(keys) == 1 else ""
+        # 进索引的正文只留前 N 字：索引是给「找得到」用的，不是给「读完」用的。
+        # 真要读原文走 fetch()（看全文），那边不受这个限制。
+        self.body_cap = int(body_cap or 0)
         self.timeout = timeout
         self.last_error = ""
         self._meta: Dict[str, dict] = {}   # id -> {title,url,ts}，给「看全文」补标题用
@@ -459,8 +469,11 @@ class ConfluenceSource(KnowledgeSource):
     # ---------- 语义 ----------
     def _cql(self, q: str, since: str = "") -> str:
         parts = ["type = page"]
-        if self.space:
-            parts.append('space = "%s"' % self.space.replace('"', ""))
+        if len(self.spaces) == 1:
+            parts.append('space = "%s"' % self.spaces[0].replace('"', ""))
+        elif self.spaces:
+            parts.append("space in (%s)" % ", ".join(
+                '"%s"' % s.replace('"', "") for s in self.spaces))
         safe = (q or "").replace('"', " ").strip()
         if safe:
             parts.append('text ~ "%s"' % safe)
@@ -532,8 +545,11 @@ class ConfluenceSource(KnowledgeSource):
                 h = self._hit(p, self.base)
                 text = h.meta.pop("text", "")
                 self._meta[str(p.get("id") or "")] = {"title": h.title, "url": h.url, "ts": h.ts}
+                body = text or h.snippet
+                if self.body_cap:
+                    body = body[: self.body_cap]
                 out.append({"id": h.id, "kind": "wiki", "title": h.title,
-                            "body": text or h.snippet, "ts": h.ts,
+                            "body": body, "ts": h.ts,
                             "url": h.url, "pid": (p.get("space") or {}).get("key") or "",
                             "trusted": "user_pinned"})
             pages += 1
@@ -582,12 +598,14 @@ class ConfluenceSource(KnowledgeSource):
         return self._meta.get(pid) or {}
 
     def health(self) -> dict:
+        scope = {"spaces": list(self.spaces), "body_cap": self.body_cap}
         try:
             data = self._get("/rest/api/space", {"limit": "1"})
             return {"ok": True, "name": self.name, "base": self.base,
-                    "spaces": data.get("size", len(data.get("results") or []))}
+                    "spaces": data.get("size", len(data.get("results") or [])),
+                    "scope": scope}
         except ConfluenceError as exc:
             return {"ok": False, "name": self.name, "base": self.base,
-                    "error": str(exc)[:200]}
+                    "scope": scope, "error": str(exc)[:200]}
 
 

@@ -94,6 +94,25 @@ class KbApi(unittest.TestCase):
         self.assertIn("started", body)
         self.assertIn("index", body)
 
+    def test_probe_decides_whether_to_hand_over(self):
+        """probe 是「这句话交给谁」的判据：有依据才自己答，没依据交 Agent。
+
+        这里只锁接口契约：缺 q 报 400；正常问句回 ok/n/top/worth；
+        索引里压根没有的东西必须 worth=false——否则会话页会拿一张不相关的卡
+        当成答案，比「交给 Agent」更糟。
+        """
+        r = self.client.post("/factory/api/kb/probe", json={"q": ""})
+        self.assertEqual(r.status_code, 400)
+
+        r = self.client.post("/factory/api/kb/probe", json={"q": "发布检查单"})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True)[:300])
+        body = r.get_json()
+        for k in ("ok", "n", "top", "worth"):
+            self.assertIn(k, body)
+
+        r = self.client.post("/factory/api/kb/probe", json={"q": "火星基地选址预算怎么排"})
+        self.assertFalse(r.get_json()["worth"], "库里没有的东西不能自称有依据")
+
 
 if __name__ == "__main__":
     unittest.main()

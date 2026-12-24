@@ -914,8 +914,40 @@ def _chats() -> ChatStore:
 
 @bp.get("/api/chats")
 def api_chats():
+    """会话列表：默认只给活跃的最近 50 段。
+
+    q=关键词 时标题和正文一起搜，归档的也算（搜历史时不该被归档挡住）；
+    project=xxx 只看绑在这个项目上的；archived=1 只看归档的、archived=0 只看活跃的。
+    counts 一直带回来：侧栏「已归档 · N」不用再发一次请求。
+    """
     chats = _chats()
-    return jsonify(_tr_payload({"ok": True, "chats": chats.list(actor=_actor())}))
+    q = str(request.args.get("q") or "").strip()
+    project = request.args.get("project")
+    if project is not None:
+        project = str(project)
+    raw_arc = str(request.args.get("archived") or "").strip().lower()
+    if raw_arc in ("", "all"):
+        # 搜索时两边都要看；不搜索时默认只看活跃的，归档的靠 archived=1 单独取
+        archived = None if q else False
+    else:
+        archived = raw_arc not in ("0", "false", "no")
+    rows = chats.list(actor=_actor(), q=q, project=project, archived=archived,
+                      limit=80 if q else 50)
+    return jsonify(_tr_payload({"ok": True, "chats": rows, "q": q,
+                                "counts": chats.counts(actor=_actor())}))
+
+
+@bp.post("/api/chats/<cid>/archive")
+def api_chat_archive(cid: str):
+    """归档＝从活动列表收起来，还能搜到、点开看。on=false 是移回列表。"""
+    payload = request.get_json(silent=True) or {}
+    chats = _chats()
+    if not chats.exists(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能已被删掉", 404))
+    on = bool(payload.get("on", True))
+    chats.set_archived(cid, on)
+    return jsonify(_tr_payload({"ok": True, "archived": on, "chat": chats.get(cid),
+                                "counts": chats.counts(actor=_actor())}))
 
 
 @bp.post("/api/chats")
@@ -2213,6 +2245,20 @@ def api_kb_sync():
     started = rt.sync_async(force=force)
     return jsonify(_tr_payload({"ok": True, "started": started, "force": force,
                                 "index": kb.stats()}))
+
+
+@bp.post("/api/kb/probe")
+def api_kb_probe():
+    """只问「有没有依据」，不出卡片、不落消息。
+
+    会话页拿它决定这句话交给谁：知识库有把握就直接出卡；没把握就整句交给 Agent。
+    检索是「加一份依据」，不是「能不能回答」的开关。
+    """
+    payload = request.get_json(silent=True) or {}
+    q = str(payload.get("q") or "").strip()
+    if not q:
+        return _error(FactoryError("bad_request", "缺少 q", "带上要查的问题", 400))
+    return jsonify(_tr_payload(_kb().probe(q, str(payload.get("project") or ""))))
 
 
 @bp.post("/api/kb/ask")

@@ -743,6 +743,21 @@ zip 认「哪个目录里有 connector.py」（套一层 `xxx-main/` 也行，�
 - 解析时只去掉开头包住 JSON 的 ``` 围栏，reply 里的代码块原样保留（`_plan_from`），
   用例在 `tests/test_chat_prompt.py`。
 
+## 3.8.1 会话列表：搜得到，也收得起来
+
+会话多了以后「翻列表」不是找回方式，「搜」才是。存储是 `home/chat.sqlite3`（`factory/chats.py`）。
+
+- `GET /factory/api/chats`：默认只给**活跃**的最近 50 段，并带回 `counts{active,archived}`。
+  `?q=关键词` 在**标题和消息正文**里一起搜，命中正文的条目带 `hit:"content"`（标题命中是 `"title"`）；
+  `?archived=1` 只看归档、`?archived=0` 只看活跃；`?project=<id>` 按项目筛。
+- `POST /factory/api/chats/<id>/archive`，body `{"on": true|false}`：归档 / 移回列表。
+  归档**只动 `archived_at` 一个字段**：消息一条不删、`updated` 不刷新，所以搜索照样能搜到、
+  点开照样能看，列表排序也不会因为「归档」这个动作被搅乱。
+- 口径：归档不是删除，是「从当下的注意力里挪走」。只加隐藏字段、不配搜索的归档方案是纯损失——
+  真要做的判决标准是「你靠翻列表找历史，还是靠搜」；我们已经在靠搜了。
+- 搜的时候 `%` `_` 按字面匹配（LIKE 已转义），否则搜「50%」会把整库捞出来。
+- 用例：`tests/test_chat_search_archive.py`（7 条，含「归档后仍可搜」和「归档不动 updated」）。
+
 ## 3.9 上下文预算（别把窗口顶爆）
 
 系统参数里有两项：**Agent 上下文大小**（`agentContextWindow`，token）和 **压缩阈值**
@@ -924,8 +939,17 @@ ID 或标题）、`mapping`（`title` 必填、`date` 必填，`time` / `note` /
 ```powershell
 $env:AUTOLOOP_KB_CONFLUENCE_BASE = "https://wiki.example.com/confluence"   # 或本地 mock：http://127.0.0.1:8099/wiki
 $env:AUTOLOOP_KB_CONFLUENCE_TOKEN = "<Bearer token>"
-$env:AUTOLOOP_KB_CONFLUENCE_SPACE = "ENG"        # 可选，只搜一个空间
+$env:AUTOLOOP_KB_CONFLUENCE_SPACES = "ENG,OPS"   # 圈范围：只同步这些空间（逗号分隔）
+$env:AUTOLOOP_KB_CONFLUENCE_SPACE = "ENG"        # 老的单空间写法，等价于 SPACES=ENG
+$env:AUTOLOOP_KB_INDEX_BODY_CAP = "800"          # 进索引的正文截断，默认 800 字
+$env:AUTOLOOP_KB_MAX_PAGES = "0"                 # 单轮翻页上限（0=不设），防 _links.next 死循环
 ```
+
+**为什么要圈范围、要截断正文**（实测数）：每页 600 字 ≈ 6.8KB 索引；每页 4000 字 ≈ 36KB、
+写入 67ms/页。1 万页 4KB 正文就是 350MB + 十来分钟建库，同步还得全量拉一遍。
+所以：范围写进 CQL 下推给服务端（不是拉回来再过滤），正文只进前 800 字，
+「看全文」走 `fetch()` 读原文，不受截断影响。`health` 里会报出实际 `scope`（spaces / body_cap），
+别让"以为只同步了一个空间、其实全站"这种事发生过第二次。
 
 不配 `BASE` 就退回 `knowledge/fixtures/wiki/` 的 md 替身——离线开发和跑评测不该依赖网络。
 
@@ -969,6 +993,17 @@ python scripts/confluence_mock.py --port 8099 --token devtoken   # /__health 免
 
 千级基准（本地 mock，1200 页，同一台机器）：首轮全量同步 8.8–11 秒，增量 1.0–3.2 秒，
 索引 1200 条，查询 p50 48ms / p95 96ms。
+
+**检索是「多一份依据」，不是「能不能回答」的开关**
+
+`POST /api/kb/probe`（`{q}`）只回 `{ok, n, top, worth}`，不出卡、不落消息。
+会话页在知识模式下先 probe：`worth=true` 才走 `kb/ask` 出卡；否则整句交给 Agent，
+并在那条回答上标「知识库里没有直接依据 · 由 Agent 回答（未引用文档）」。
+判据是 `(n>=2 且 top>=0.6) 或 top>=0.9`。
+
+为什么这么切：以前 0 命中会渲染一句「没找到相关的内容」，用户看到的是"这系统不会答"，
+而实际上 Agent 还能翻仓库、也能直说不知道。没有依据 ≠ 没有答案，这两个别混。
+代价是那部分问题多一次 Agent 回合（token + 秒级），所以只在 probe 不过时触发。
 
 **评测要用两套题**
 

@@ -33,6 +33,24 @@
 .ch-item:hover .ch-del{opacity:1}
 .ch-del:hover{background:#FDEEEE;color:#C0322B}
 .ch-rail-empty{font-size:12.5px;color:var(--muted);padding:12px 10px;line-height:1.8}
+/* 搜会话：标题和正文一起搜，所以命中正文的要标出来 */
+.ch-find{width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--line);
+  border-radius:8px;background:var(--surface-2);color:var(--ink);font:inherit;
+  font-size:12.5px;outline:none}
+.ch-find:focus{border-color:var(--blue);background:var(--surface)}
+.ch-find::placeholder{color:var(--faint)}
+.ch-arc{flex:0 0 auto;width:20px;height:20px;display:flex;align-items:center;justify-content:center;
+  border-radius:4px;color:var(--faint);opacity:0}
+.ch-arc svg{width:13px;height:13px}
+.ch-item:hover .ch-arc{opacity:1}
+.ch-arc:hover{background:var(--surface);color:var(--ink)}
+.ch-item.arc .t{color:var(--muted)}
+.ch-arc-hd{cursor:pointer;user-select:none;display:flex;align-items:center;gap:5px}
+.ch-arc-hd:hover{color:var(--ink-2)}
+.ch-arc-hd .ar{font-size:9px}
+.ch-hit{flex:none;font-size:10px;color:var(--blue)}
+.ch-tag{flex:none;font-size:10px;color:var(--faint);border:1px solid var(--line);
+  border-radius:999px;padding:0 5px;line-height:15px}
 
 /* ---- 右：对话 ---- */
 .ch-room{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface)}
@@ -677,6 +695,8 @@
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
           <span>{{ 'New chat' if ui_lang == 'en' else '新建对话' }}</span>
         </button>
+        <input class="ch-find" id="chFind" type="search" autocomplete="off"
+          placeholder="{{ 'Search chats and messages' if ui_lang == 'en' else '搜会话和正文' }}">
       </div>
       <div class="ch-list" id="chList"></div>
     </aside>
@@ -868,7 +888,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var agentPick = null;
   try { agentPick = localStorage.getItem('autoloop.chatAgent'); } catch (e) {}
   var S = {chat: null, busy: false, list: [], chats: [], turn: '', stopping: false, pin: false,
-           project: '', quote: null};
+           project: '', quote: null,
+           q: '', counts: {active: 0, archived: 0}, archOpen: false, arcRows: []};
 
   function agentValue(){
     if (agentPick !== null) return agentPick;
@@ -1656,9 +1677,66 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (k === 'yesterday') return EN ? 'Yesterday' : '昨天';
     return EN ? 'Earlier' : '更早';
   }
+  // 一条会话：标题 + （搜索时）命中提示 + 归档/移回 + 删除
+  var ARC_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
+    + 'stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5h11v8h-11z"/>'
+    + '<path d="M2 3h12v2.5H2z"/><path d="M6 8.7h4"/></svg>';
+  var UNARC_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
+    + 'stroke-linecap="round" stroke-linejoin="round"><path d="M8 12V4"/><path d="M4.8 7.2L8 4l3.2 3.2"/></svg>';
+  function itemEl(c, opts){
+    opts = opts || {};
+    var it = document.createElement('div');
+    it.className = 'ch-item' + (c.id === S.chat ? ' on' : '') + (opts.arc ? ' arc' : '');
+    it.title = when(c.updated) + ' · ' + (c.count || 0) + (EN ? ' messages' : ' 条')
+      + (opts.hit === 'content' ? (EN ? ' · matched in messages' : ' · 正文里有这句') : '');
+    var mid = '';
+    if (opts.tag && opts.arc) mid += '<span class="ch-tag">' + (EN ? 'Archived' : '已归档') + '</span>';
+    if (opts.hit === 'content') mid += '<span class="ch-hit">' + (EN ? 'in text' : '正文') + '</span>';
+    it.innerHTML = '<span class="t">' + esc(c.title || (EN ? 'Untitled' : '未命名')) + '</span>' + mid
+      + '<span class="ch-arc" title="' + (opts.arc ? (EN ? 'Move back to list' : '移回列表')
+                                                     : (EN ? 'Archive' : '归档')) + '">'
+      + (opts.arc ? UNARC_ICON : ARC_ICON) + '</span>'
+      + '<span class="ch-del" title="' + (EN ? 'Delete' : '删除') + '">×</span>';
+    it.onclick = function(ev){
+      var t = ev.target;
+      if (t.closest && t.closest('.ch-arc')) { setArchived(c.id, !opts.arc); return; }
+      if (t.classList && t.classList.contains('ch-del')) { delChat(c.id); return; }
+      openChat(c.id);
+    };
+    return it;
+  }
+  function setArchived(id, on){
+    fetch('/factory/api/chats/' + encodeURIComponent(id) + '/archive', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({on: !!on})
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (!d || !d.ok) return;
+      S.counts = d.counts || S.counts;
+      // 当前打开的这段被归档：页面不动，只把左侧挪位置，别让人以为会话丢了
+      return loadList().then(function(){
+        if (S.archOpen) return loadArchived();
+      });
+    }).catch(function(){});
+  }
   function renderList(){
     listBox.innerHTML = '';
-    if (!S.list.length) {
+    // 搜索态：标题命中 + 正文命中一起给，不分天分组（结果本来就不多）
+    if (S.q) {
+      if (!S.list.length) {
+        listBox.innerHTML = '<div class="ch-rail-empty">'
+          + (EN ? 'Nothing matched. Try another word.' : '没搜到。换个词试试。') + '</div>';
+        return;
+      }
+      var sg = document.createElement('div');
+      sg.className = 'ch-group';
+      sg.textContent = (EN ? 'Matches · ' : '搜到 · ') + S.list.length;
+      listBox.appendChild(sg);
+      S.list.forEach(function(c){
+        listBox.appendChild(itemEl(c, {arc: !!c.archived_at, hit: c.hit, tag: true}));
+      });
+      return;
+    }
+    if (!S.list.length && !(S.counts || {}).archived) {
       listBox.innerHTML = '<div class="ch-rail-empty">' +
         (EN ? 'No saved chats yet. Your first sentence starts one.' : '还没有记录，说第一句话就会存成一段对话。') + '</div>';
       return;
@@ -1673,23 +1751,41 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         g.textContent = groupLabel(key);
         listBox.appendChild(g);
       }
-      var it = document.createElement('div');
-      it.className = 'ch-item' + (c.id === S.chat ? ' on' : '');
-      it.title = when(c.updated) + ' · ' + (c.count || 0) + (EN ? ' messages' : ' 条');
-      it.innerHTML = '<span class="t">' + esc(c.title || (EN ? 'Untitled' : '未命名')) + '</span>' +
-                     '<span class="ch-del" title="' + (EN ? 'Delete' : '删除') + '">×</span>';
-      it.onclick = function(ev){
-        if (ev.target.classList.contains('ch-del')) { delChat(c.id); return; }
-        openChat(c.id);
-      };
-      listBox.appendChild(it);
+      listBox.appendChild(itemEl(c, {}));
     });
+    // 归档不是删除：收起来，点一下还能展开，搜也搜得到
+    var nArc = (S.counts || {}).archived || 0;
+    if (nArc) {
+      var hd = document.createElement('div');
+      hd.className = 'ch-group ch-arc-hd';
+      hd.innerHTML = '<span class="ar">' + (S.archOpen ? '▾' : '▸') + '</span>'
+        + (EN ? 'Archived' : '已归档') + ' · ' + nArc;
+      hd.onclick = function(){
+        S.archOpen = !S.archOpen;
+        if (S.archOpen && !S.arcRows.length) { loadArchived(); } else { renderList(); }
+      };
+      listBox.appendChild(hd);
+      if (S.archOpen) {
+        S.arcRows.forEach(function(c){ listBox.appendChild(itemEl(c, {arc: true})); });
+      }
+    }
   }
   function loadList(){
-    return fetch('/factory/api/chats').then(function(r){ return r.json(); }).then(function(d){
+    var q = S.q || '';
+    var url = '/factory/api/chats' + (q ? ('?q=' + encodeURIComponent(q)) : '');
+    return fetch(url).then(function(r){ return r.json(); }).then(function(d){
       S.list = d.chats || [];
+      S.counts = d.counts || S.counts;
       renderList();
       return S.list;
+    }).catch(function(){});
+  }
+  function loadArchived(){
+    return fetch('/factory/api/chats?archived=1').then(function(r){ return r.json(); }).then(function(d){
+      S.arcRows = d.chats || [];
+      S.counts = d.counts || S.counts;
+      renderList();
+      return S.arcRows;
     }).catch(function(){});
   }
   function delChat(id){
@@ -2241,6 +2337,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     S.chat = null;
     S.lastId = 0;
     S.project = '';
+    // 搜着的时候点「新建」：搜索框跟着清掉，否则新会话建了也在筛掉的结果里看不见
+    if (S.q) { S.q = ''; if (findEl) findEl.value = ''; loadList(); }
     stopLive();
     try { localStorage.removeItem('autoloop.chat'); } catch (e) {}
     renderEmpty();
@@ -2250,6 +2348,28 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     input.focus();
   }
   newBtn.onclick = newChat;
+
+  // ---------- 搜会话：标题和正文一起搜 ----------
+  // 200 多段会话靠翻列表找不回来，靠搜。输入停下 200ms 才发请求，避免每敲一个字打一次库。
+  var findEl = document.getElementById('chFind');
+  var findTimer = null;
+  function findNow(){
+    var v = (findEl.value || '').trim();
+    if (v === S.q) return;
+    S.q = v;
+    if (!v) S.arcRows = [];
+    loadList();
+  }
+  if (findEl) {
+    findEl.addEventListener('input', function(){
+      if (findTimer) clearTimeout(findTimer);
+      findTimer = setTimeout(findNow, 200);
+    });
+    findEl.addEventListener('keydown', function(ev){
+      if (ev.key === 'Enter') { if (findTimer) clearTimeout(findTimer); findNow(); }
+      if (ev.key === 'Escape') { findEl.value = ''; S.q = ''; loadList(); }
+    });
+  }
 
   // ---------- 改标题 ----------
   var titleBtn = document.getElementById('titleEdit');
@@ -3170,7 +3290,29 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
 
   // 问一句：本地落两条消息（我问的 / 检索结果），返回的卡片就地画出来
+  // 知识模式：检索只是「多一份依据」，不是「能不能回答」的开关。
+  // 所以先探一下有没有把握：有就直接出卡，没有就整句交给 Agent，
+  // 不能拿一句「没找到」把会话卡死——Agent 还能翻仓库，也能直说不知道。
   function runKB(text, opts){
+    opts = opts || {};
+    var q = String(text || '').trim();
+    if (!q || S.busy) return;
+    fetch('/factory/api/kb/probe', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({q: q, project: S.project || ''})
+    }).then(function(r){ return r.json(); }).then(function(p){
+      if (p && p.ok && p.worth) { runKBCards(q, opts); return; }
+      runTurn(text, {echo: true,
+        note: (EN ? 'No direct source in the knowledge base — answered by the Agent, no document cited.'
+                  : '知识库里没有直接依据 · 由 Agent 回答（未引用文档）')});
+    }).catch(function(){
+      // 探测这一步自己挂了，就当没有依据，交给 Agent，别让人对着转圈
+      runTurn(text, {echo: true});
+    });
+  }
+
+  function runKBCards(text, opts){
     opts = opts || {};
     var q = String(text || '').trim();
     if (!q || S.busy) return;
@@ -3256,6 +3398,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }
     S.pin = false;                    // 刚发了话，视线要跟着新消息走
     setBusy(true);    var node = botNode();
+    // 知识库没给依据、由 Agent 兜底时，把这件事写在消息里：
+    // 读的人要能一眼看出「这段话不是从文档里引来的」
+    if (opts.note) {
+      var nt = document.createElement('div');
+      nt.className = 'meta kb-note';
+      nt.textContent = opts.note;
+      node.insertBefore(nt, node.querySelector('.acts'));
+    }
     var stageEl = node.querySelector('.stage');
     var stageTxt = node.querySelector('.txt');
     var stageLog = node.querySelector('.log');

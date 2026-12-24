@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS chats (
   created TEXT,
   updated TEXT,
   agent_session TEXT,
-  session_agent TEXT
+  session_agent TEXT,
+  archived_at TEXT
 );
 CREATE TABLE IF NOT EXISTS messages (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -99,6 +100,11 @@ class ChatStore:
         # 否则「为什么我教它的事它没记住」只能翻日志。
         if "recall_info" not in ccols:
             self._conn.execute("ALTER TABLE chats ADD COLUMN recall_info TEXT")
+        # archived_at：这段会话「完事了」。空＝还活跃，有值＝收起来的时间。
+        # 只是从活动列表里挪走，消息一条不删：搜索照样能搜到、点进去照样能看。
+        if "archived_at" not in ccols:
+            self._conn.execute("ALTER TABLE chats ADD COLUMN archived_at TEXT")
+
         # 补列之前的老会话是 NULL，页面拿到 None 会当成「绑了个叫 None 的项目」
         self._conn.execute("UPDATE chats SET project='' WHERE project IS NULL")
         self._conn.execute("UPDATE chats SET agent_session='' WHERE agent_session IS NULL")
@@ -131,18 +137,72 @@ class ChatStore:
             row = self._conn.execute("SELECT 1 FROM chats WHERE id=?", (str(cid or ""),)).fetchone()
         return bool(row)
 
-    def list(self, actor: str = "", limit: int = 50) -> list[dict]:
-        sql = ("SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id) AS count "
-               "FROM chats c")
-        args: tuple = ()
+    def list(self, actor: str = "", limit: int = 50, q: str = "",
+             project=None, archived=None) -> list[dict]:
+        """列会话：默认最近 N 段，可按关键词、项目、归档状态筛。
+
+        archived：None＝两边都要（搜索时就是这么用），False＝只要活跃的，True＝只要归档的。
+        q 会在标题和消息正文里找。命中正文的会话从标题上看不出来，所以带一个 hit
+        告诉页面「这条是因为正文里有这句话才被搜出来的」，否则人会以为搜错了。
+        """
+        where: list[str] = []
+        args: list = []
         if actor:
-            sql += " WHERE c.actor=?"
-            args = (actor,)
+            where.append("c.actor=?")
+            args.append(actor)
+        if archived is True:
+            where.append("COALESCE(c.archived_at,'')<>''")
+        elif archived is False:
+            where.append("COALESCE(c.archived_at,'')=''")
+        if project is not None:
+            where.append("COALESCE(c.project,'')=?")
+            args.append(str(project or ""))
+        kw = " ".join(str(q or "").split())
+        like = ""
+        if kw:
+            # LIKE 里的 % 和 _ 是通配符：人搜「50%」时不转义会把整库都搜出来
+            like = "%" + (kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")) + "%"
+            where.append(
+                "(c.title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages m "
+                "WHERE m.chat_id=c.id AND m.content LIKE ? ESCAPE '\\'))")
+            args.extend([like, like])
+        sel = "SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id) AS count"
+        if like:
+            sel += ", CASE WHEN c.title LIKE ? ESCAPE '\\' THEN 'title' ELSE 'content' END AS hit"
+        sql = sel + " FROM chats c"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
         # 时间戳只到秒：同一秒里建的两段会话靠 rowid 兜底，不然顺序随缘
         sql += " ORDER BY c.updated DESC, c.rowid DESC LIMIT ?"
+        params = ([like] if like else []) + args + [int(limit)]
         with self._lock:
-            rows = self._conn.execute(sql, args + (int(limit),)).fetchall()
+            rows = self._conn.execute(sql, tuple(params)).fetchall()
         return [dict(r) for r in rows]
+
+    def counts(self, actor: str = "") -> dict:
+        """活跃 / 已归档各多少段：侧栏那个「已归档 · N」和空列表提示都要用。"""
+        where = " WHERE actor=?" if actor else ""
+        args: tuple = (actor,) if actor else ()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT CASE WHEN COALESCE(archived_at,'')='' THEN 'active' ELSE 'archived' END AS k,"
+                " COUNT(*) AS n FROM chats" + where + " GROUP BY k", args).fetchall()
+        out = {"active": 0, "archived": 0}
+        for r in rows:
+            out[str(r["k"])] = int(r["n"] or 0)
+        return out
+
+    def set_archived(self, cid: str, on: bool = True) -> bool:
+        """归档 / 移回列表。只改这一个字段，消息一条不删，updated 也不动。
+
+        不动 updated 是有意的：按活跃时间排序是列表的语义，归档不是「有新动静」。
+        """
+        ts = _now() if on else ""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE chats SET archived_at=? WHERE id=?", (ts, str(cid or "")))
+            self._conn.commit()
+        return bool(cur.rowcount)
 
     def get(self, cid: str) -> dict | None:
         with self._lock:

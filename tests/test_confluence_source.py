@@ -116,3 +116,42 @@ def test_describe_gives_title_and_url(server):
 def test_cql_rejects_unknown_clause():
     with pytest.raises(confluence_mock.CqlError):
         confluence_mock.parse_cql('type = page and creator = "x"')
+
+
+def test_spaces_scope_limits_cql_and_pages(server):
+    """按空间圈范围：只同步白名单里的空间，没配就是整站（谨慎用）。
+
+    上万页的站点上全量拉一遍既慢又占盘，而且大部分空间跟这个团队的问题无关；
+    范围必须写在 CQL 里下推给服务端，不能拉回来再在本地过滤（那样流量照付）。
+    """
+    one = ConfluenceSource(server, token=TOKEN, spaces=["PROD"])
+    assert 'space = "PROD"' in one._cql("")
+    docs = one.iter_pages(page_size=50)
+    assert docs and all(d["pid"] == "PROD" for d in docs), "越界页不该被拉进来"
+
+    two = ConfluenceSource(server, token=TOKEN, spaces=["PROD", "ENG"])
+    cql = two._cql("")
+    assert 'space in ("PROD", "ENG")' in cql
+    spaces = {d["pid"] for d in two.iter_pages(page_size=50)}
+    assert spaces == {"PROD", "ENG"}, "白名单里的空间都要拉到"
+
+    # 兼容老配置：只给 space 一个值时等价于 spaces=[space]
+    legacy = ConfluenceSource(server, token=TOKEN, space="ENG")
+    assert legacy.spaces == ["ENG"] and 'space = "ENG"' in legacy._cql("")
+
+
+def test_index_body_is_capped_full_text_on_demand(server):
+    """进索引的正文要有上限，读原文靠 fetch。
+
+    索引里 4KB 正文不是白给的：实测 1000 页 4KB 正文要 35 MB 索引、写入 67ms/页，
+    1 万页就是 350 MB 加十来分钟。找得到不靠全文，读全文走「看全文」。
+    """
+    src = ConfluenceSource(server, token=TOKEN, space="PROD", body_cap=40)
+    docs = src.iter_pages(page_size=50)
+    assert docs and all(len(d["body"]) <= 40 for d in docs)
+    full = src.fetch(docs[0]["id"].split(":", 1)[1])
+    assert len(full) > 40, "索引截断不能影响看全文"
+
+    whole = ConfluenceSource(server, token=TOKEN, space="PROD", body_cap=0)
+    assert any(len(d["body"]) > 40 for d in whole.iter_pages(page_size=50))
+
