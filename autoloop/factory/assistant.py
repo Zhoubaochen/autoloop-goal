@@ -1148,7 +1148,7 @@ def _memory_exec(act: str, args: dict, raw: str, pid: str, actor: str) -> dict:
                                        "先在会话页右上角选一个项目，或者改成「记住我自己的事」")
                 owner = pid
             row = mem.put(sc, owner, key, value, actor=actor,
-                          pinned=bool(args.get("pin")))
+                          pinned=True if args.get("pin") else None)
             where = {"me": "只给你自己", "project": "跟这个项目一起", "team": "团队里都看得到"}
             return {"reply": _l(
                 f"记住了：{row['key']} → {row['value']}\n（写在「{where.get(row['scope'], row['scope'])}」这一档，以后每轮都会带上。）",

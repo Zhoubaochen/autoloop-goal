@@ -71,6 +71,49 @@
 .me-pop button{border:1px solid var(--blue);background:var(--blue);color:#fff;border-radius:8px;
   padding:6px 14px;font:inherit;font-size:13px;cursor:pointer}
 .me-pop button.ghost{border-color:var(--line-strong);background:var(--surface);color:var(--ink-2)}
+/* 记忆抽屉：右上角点开，右侧滑出一栏，看这台机器到底记住了什么 */
+.hd-right{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.mem-btn{display:flex;align-items:center;gap:6px;border:1px solid var(--line-strong);
+  background:var(--surface);color:var(--ink-2);border-radius:999px;padding:4px 11px 4px 9px;
+  font:inherit;font-size:12px;cursor:pointer;transition:background .1s,border-color .1s}
+.mem-btn:hover{background:var(--surface-2)}
+.mem-btn.on{background:var(--blue-soft);border-color:var(--blue);color:var(--ink)}
+.mem-btn .n{font-variant-numeric:tabular-nums;color:var(--faint)}
+.mem-btn.on .n{color:var(--ink-2)}
+.ch-room{position:relative}
+/* 从标题栏下沿开始滑，别把「记忆」按钮自己盖住——不然没法再点一次收起 */
+.mem-drawer{position:absolute;top:61px;right:0;bottom:0;width:min(360px,86%);z-index:40;
+  display:flex;flex-direction:column;background:var(--surface);
+  border-left:1px solid var(--line);box-shadow:-18px 0 38px rgba(17,17,17,.07);
+  transform:translateX(100%);transition:transform .18s cubic-bezier(.2,.7,.3,1)}
+.mem-drawer.open{transform:none}
+.mem-drawer-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:12px 14px;border-bottom:1px solid var(--line);flex:0 0 auto}
+.mem-drawer-hd .t{font-size:13.5px;font-weight:600;color:var(--ink)}
+.mem-drawer-hd .x{border:0;background:transparent;color:var(--faint);font-size:16px;line-height:1;
+  cursor:pointer;padding:2px 6px;border-radius:6px}
+.mem-drawer-hd .x:hover{background:var(--surface-2);color:var(--ink)}
+.mem-body{flex:1;min-height:0;overflow:auto;padding:10px 12px 18px}
+.mem-grp{margin-bottom:14px}
+.mem-grp h4{margin:0 0 6px;font-size:11.5px;font-weight:600;letter-spacing:.02em;
+  color:var(--faint);text-transform:none}
+.mem-item{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:6px;
+  background:var(--surface);transition:border-color .1s,background .1s}
+.mem-item:hover{border-color:var(--line-strong);background:var(--surface-2)}
+.mem-item .k{font-size:12.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:6px}
+.mem-item .k .pin{font-size:11px;color:var(--blue);background:var(--blue-soft);
+  border-radius:999px;padding:0 6px;line-height:16px}
+.mem-item .v{font-size:12.5px;color:var(--ink-2);margin-top:3px;line-height:1.5;
+  white-space:pre-wrap;word-break:break-word}
+.mem-item .ft{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:11px;color:var(--faint)}
+.mem-item .ft button{border:0;background:transparent;color:var(--faint);font:inherit;font-size:11px;
+  cursor:pointer;padding:0}
+.mem-item .ft button:hover{color:var(--ink)}
+.mem-item .ft .sp{margin-left:auto}
+.mem-empty{padding:26px 10px;text-align:center;color:var(--faint);font-size:12.5px;line-height:1.7}
+.mem-foot{flex:0 0 auto;border-top:1px solid var(--line);padding:9px 14px;font-size:11.5px;
+  color:var(--faint);line-height:1.6}
+.mem-foot a{color:var(--ink-2);text-decoration:none;border-bottom:1px dotted var(--line-strong)}
 .ch-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .ch-scroll{flex:1;min-height:0;overflow:auto;scroll-behavior:smooth}
 /* 左侧锚点：每条「我说的话」一根短横线，当前视口那条加长变深，点一下就跳过去 */
@@ -521,11 +564,34 @@
           </div>
           <div class="sub" id="roomSub">{{ 'One sentence, one action. Everything you say here is saved.' if ui_lang == 'en' else '一句话一次操作，说过的都存着。' }}</div>
         </div>
+        <div class="hd-right">
+        <button class="mem-btn" id="memBtn" type="button"
+          title="{{ 'What this machine remembers' if ui_lang == 'en' else '这台机器记住的事，跨会话都在' }}">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"
+            stroke-width="1.4" stroke-linecap="round"><path d="M4 2.8h8v10.4H4z"/><path d="M6 5.6h4M6 8h4M6 10.4h2.2"/></svg>
+          <span>{{ 'Memory' if ui_lang == 'en' else '记忆' }}</span>
+          <span class="n" id="memCount">0</span>
+        </button>
         <button class="me-btn" id="meBtn" type="button"
           title="{{ 'How others in this chat see you' if ui_lang == 'en' else '同一段会话里别人看到你的名字' }}">
           <span class="dot"></span><span id="meName">{{ 'Me' if ui_lang == 'en' else '我是…' }}</span>
         </button>
+        </div>
       </header>
+
+      <aside class="mem-drawer" id="memDrawer" hidden
+        aria-label="{{ 'Memory' if ui_lang == 'en' else '记忆' }}">
+        <div class="mem-drawer-hd">
+          <span class="t">{{ 'What this machine remembers' if ui_lang == 'en' else '这台机器记住的事' }}</span>
+          <button class="x" id="memClose" type="button" title="{{ 'Close' if ui_lang == 'en' else '关闭' }}">×</button>
+        </div>
+        <div class="mem-body" id="memBody"></div>
+        <div class="mem-foot">
+          {{ 'Say “记住：…” to add one. Each new memory is also carried into every next answer.' if ui_lang == 'en'
+             else '想加一条就说「记住：项目跑测试用 pytest -q」。每轮都会带上这些，不用重复讲。' }}
+          · <a id="memExport" href="/factory/api/memory.md" target="_blank" rel="noopener">{{ 'Markdown' if ui_lang == 'en' else '导出' }}</a>
+        </div>
+      </aside>
 
       <div class="ch-scroll-wrap">
         <div class="ch-marks" id="rail"></div>
@@ -1556,6 +1622,125 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var rmMeBtnInit = document.getElementById('rmMeBtn');
   if (rmMeBtnInit) rmMeBtnInit.onclick = editMe;
   loadMe();
+
+  // ---------- 记忆：这台机器跨会话记住的事 ----------
+  // 点右上角「记忆」滑出右侧一栏；钉住的排前面，能删、能钉。
+  // 没有记忆的时候也要能看见这块儿——不然人会以为「它怎么什么都不记得」。
+  var memBtn = document.getElementById('memBtn');
+  var memDrawer = document.getElementById('memDrawer');
+  var memBody = document.getElementById('memBody');
+  var memCount = document.getElementById('memCount');
+  var memClose = document.getElementById('memClose');
+  var MEM_GROUPS = [
+    { scope: 'me', zh: '关于你', en: 'About you' },
+    { scope: 'project', zh: '这个项目', en: 'This project' },
+    { scope: 'team', zh: '团队', en: 'Team' }
+  ];
+  function memWhen(ts){
+    if (!ts) return '';
+    try {
+      var d = new Date(ts * 1000);
+      var p = function(x){ return (x < 10 ? '0' : '') + x; };
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+        + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    } catch (e) { return ''; }
+  }
+  function memEsc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+    });
+  }
+  function memItem(it){
+    return '<div class="mem-item" data-key="' + memEsc(it.key) + '"'
+      + ' data-scope="' + memEsc(it.scope) + '"'
+      + ' data-pinned="' + (it.pinned ? '1' : '0') + '">'
+      + '<div class="k">' + memEsc(it.key)
+      + (it.pinned ? '<span class="pin">' + (EN ? 'pinned' : '钉住') + '</span>' : '')
+      + '</div>'
+      + '<div class="v">' + memEsc(it.value) + '</div>'
+      + '<div class="ft"><span>' + memWhen(it.updated) + '</span>'
+      + '<span>' + (EN ? 'used ' : '用过 ') + (it.uses || 0) + (EN ? '' : ' 次') + '</span>'
+      + '<span class="sp"></span>'
+      + '<button type="button" data-do="pin">'
+      + (it.pinned ? (EN ? 'unpin' : '取消钉住') : (EN ? 'pin' : '钉住')) + '</button>'
+      + '<button type="button" data-do="del">' + (EN ? 'forget' : '忘掉') + '</button>'
+      + '</div></div>';
+  }
+  function paintMemory(items){
+    if (!memBody) return;
+    var list = items || [];
+    if (memCount) memCount.textContent = String(list.length);
+    if (!list.length) {
+      memBody.innerHTML = '<div class="mem-empty">'
+        + (EN ? 'Nothing remembered yet.<br>Say “记住：…” and it stays here for every later chat.'
+              : '还没记住任何事。<br>说「记住：项目跑测试用 pytest -q」，以后每段会话都带着它。')
+        + '</div>';
+      return;
+    }
+    var html = '';
+    MEM_GROUPS.forEach(function(g){
+      var part = list.filter(function(x){ return x.scope === g.scope; });
+      if (!part.length) return;
+      html += '<div class="mem-grp"><h4>' + (EN ? g.en : g.zh) + '（' + part.length + '）</h4>'
+        + part.map(memItem).join('') + '</div>';
+    });
+    memBody.innerHTML = html;
+  }
+  function loadMemory(){
+    var q = S.project ? ('?project=' + encodeURIComponent(S.project)) : '';
+    return fetch('/factory/api/memory' + q).then(function(r){ return r.json(); })
+      .then(function(d){ if (d && d.ok) paintMemory(d.items); })
+      .catch(function(){});
+  }
+  function memWrite(body){
+    return fetch('/factory/api/memory', {method: 'POST',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+      .then(function(r){ return r.json(); }).catch(function(){ return null; });
+  }
+  function openMem(open){
+    if (!memDrawer) return;
+    if (open) {
+      memDrawer.hidden = false;
+      // 下一帧再加 class，否则浏览器把 hidden 和动画一起跳过，抽屉是凭空出现的
+      requestAnimationFrame(function(){ memDrawer.classList.add('open'); });
+      if (memBtn) memBtn.classList.add('on');
+      loadMemory();
+    } else {
+      memDrawer.classList.remove('open');
+      if (memBtn) memBtn.classList.remove('on');
+      setTimeout(function(){ if (!memDrawer.classList.contains('open')) memDrawer.hidden = true; }, 200);
+    }
+  }
+  if (memBtn) memBtn.onclick = function(){
+    if (!memDrawer) return;
+    openMem(memDrawer.hidden || !memDrawer.classList.contains('open'));
+  };
+  if (memClose) memClose.onclick = function(){ openMem(false); };
+  if (memBody) memBody.onclick = function(e){
+    var btn = e.target.closest ? e.target.closest('button[data-do]') : null;
+    if (!btn) return;
+    var item = btn.closest('.mem-item');
+    if (!item) return;
+    var key = item.getAttribute('data-key');
+    var scope = item.getAttribute('data-scope');
+    var pinned = item.getAttribute('data-pinned') === '1';
+    var valEl = item.querySelector('.v');
+    var doWhat = btn.getAttribute('data-do');
+    if (doWhat === 'del') {
+      memWrite({act: 'forget', key: key, scope: scope, project: S.project || ''})
+        .then(function(d){ if (d && d.ok) loadMemory(); });
+      return;
+    }
+    // 钉住 = 原值再写一遍 + pinned：接口按 (scope, key) 覆盖，不会多出一条
+    if (!valEl) return;
+    memWrite({scope: scope, key: key, value: valEl.textContent,
+              pinned: !pinned, project: S.project || ''})
+      .then(function(){ loadMemory(); });
+  };
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape' && memDrawer && memDrawer.classList.contains('open')) openMem(false);
+  });
+  loadMemory();
 
   // ---------- 工作目录：这段会话的 Agent 在哪个项目目录里干活 ----------
   // 默认「工作区」（数据目录下的 workspace）；选了工厂项目就用那个项目的仓库目录。

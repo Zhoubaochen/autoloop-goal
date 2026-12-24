@@ -1324,10 +1324,20 @@ def api_memory_write():
                 return jsonify({"ok": False, "code": "memory_missing",
                                 "message": "没有这条记忆"}), 404
             return jsonify({"ok": True, "removed": row["id"]})
-        row = mem.put(str(body.get("scope") or "me"),
-                      str(body.get("owner") or actor),
-                      str(body.get("key") or ""), str(body.get("value") or ""),
-                      actor=actor, pinned=bool(body.get("pinned")))
+        # 谁拥有这条：me 是人，project 是项目 id，team 不用 owner。
+        # 不能一律用 actor——那样项目记忆会记到人名下，换个人打开就看不见。
+        sc = str(body.get("scope") or "me").strip().lower()
+        if sc in ("project", "proj", "项目"):
+            owner = str(body.get("project") or body.get("owner") or "")
+        elif sc in ("team", "shared", "团队", "全局"):
+            owner = ""
+        else:
+            owner = str(body.get("owner") or actor)
+        # pinned 三态：不传就保持原样，传 true/false 才是明确要钉住或取消钉住
+        pv = body.get("pinned")
+        pinned = None if pv is None else bool(pv)
+        row = mem.put(sc, owner, str(body.get("key") or ""), str(body.get("value") or ""),
+                      actor=actor, pinned=pinned)
         return jsonify({"ok": True, "item": row})
     except mem.MemoryError_ as exc:
         return jsonify({"ok": False, "code": exc.code, "message": exc.message}), 400

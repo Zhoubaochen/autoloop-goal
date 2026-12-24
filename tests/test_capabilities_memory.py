@@ -179,6 +179,19 @@ class MemoryStoreTest(_HomeCase):
         self.assertIn("关于你", text)
         self.assertIn("团队", text)
 
+    def test_pin_is_tri_state(self):
+        """钉住能钉也能取消：覆盖写时不传 pinned 要保住，传 False 要真取消。"""
+        who = "王博"
+        memory.put("me", who, "称呼", "老王", pinned=True)
+        self.assertTrue(memory.get("me", who, "称呼")["pinned"])
+        # Agent 重记同一个事实（没提钉不钉）不该顺手取消钉住
+        memory.put("me", who, "称呼", "老王（改口叫王工）")
+        self.assertTrue(memory.get("me", who, "称呼")["pinned"])
+        # 页面上按「取消钉住」必须真的掉
+        memory.put("me", who, "称呼", "老王（改口叫王工）", pinned=False)
+        self.assertFalse(memory.get("me", who, "称呼")["pinned"])
+        self.assertEqual(len(memory.listing(actor=who)), 1)
+
 
 class MemoryActionTest(_HomeCase):
     """走对话动作那条线：模型给什么字段，就按什么记。

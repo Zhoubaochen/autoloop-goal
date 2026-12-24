@@ -141,8 +141,12 @@ def _log(conn: sqlite3.Connection, mid: str, scope: str, owner: str, key: str,
 
 
 def put(scope: str, owner: str, key: str, value: str, actor: str = "",
-        pinned: bool = False) -> dict:
-    """记一条。同一个 key 再记就是覆盖，旧值留在历史里。"""
+        pinned: bool | None = None) -> dict:
+    """记一条。同一个 key 再记就是覆盖，旧值留在历史里。
+
+    pinned 是三态：None 保持原样（Agent 重记同一个事实时不该顺手把钉住的取消），
+    True/False 是明确要求钉住或取消钉住（页面上的按钮走这条）。
+    """
     sc = _norm_scope(scope)
     ow = _owner_for(sc, owner)
     k = _clean_key(key)
@@ -155,7 +159,7 @@ def put(scope: str, owner: str, key: str, value: str, actor: str = "",
                 "SELECT * FROM memory WHERE scope=? AND owner=? AND mkey=?",
                 (sc, ow, k)).fetchone()
             if row:
-                keep_pin = bool(row["pinned"]) or bool(pinned)
+                keep_pin = bool(row["pinned"]) if pinned is None else bool(pinned)
                 conn.execute(
                     "UPDATE memory SET mvalue=?, updated=?, pinned=? WHERE id=?",
                     (v, now, 1 if keep_pin else 0, row["id"]))
