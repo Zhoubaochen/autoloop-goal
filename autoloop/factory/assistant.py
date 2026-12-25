@@ -1897,6 +1897,15 @@ def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = 
         env = _conn.env_for(text)
     except Exception:  # noqa: BLE001 - 连接器读不到不该让整句话失败
         pass
+    # 这句话 @ 了某个看板（@项目:<pid>:v:<看板>）：把它的定义摊开。
+    # 只给名字的话，「改成折线」「换个分组」到底改哪张、原来怎么配的，Agent 只能猜。
+    try:
+        from . import views as _views
+        view_lines = _views.ref_lines(text)
+        if view_lines:
+            ctx = ctx + "\n【这条消息 @ 到的看板】\n" + "\n".join(view_lines)
+    except Exception:  # noqa: BLE001 - 看板定义读不出来不该让这句话失败
+        pass
     # 这句话里 / 了某个 skill：把这个 skill 的 SKILL.md 正文写进现场，
     # 不然 Agent 只看到 /名字，不知道里面要求什么。
     try:

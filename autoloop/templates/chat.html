@@ -3360,7 +3360,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     {kind:'project', zh:'项目', en:'Projects'},
     {kind:'todo', zh:'待办', en:'To-dos'}
   ];
-  var MENT = {data:null, tickets:{}, rows:[], idx:0, start:0, open:false, proj:'',
+  var MENT = {data:null, tickets:{}, views:{}, rows:[], idx:0, start:0, open:false, proj:'',
               objects:{}, hints:{}, hint:'', timer:0,
               ta:null, menu:null};      // 当前在哪个输入框上补全（小输入框 / 大屏）
   var mentBigEl = document.getElementById('mentionBig');
@@ -3436,8 +3436,26 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function loadTickets(pid){    if (MENT.tickets[pid]) return Promise.resolve(MENT.tickets[pid]);
     return fetch('/factory/api/chat-mentions?project=' + encodeURIComponent(pid))
       .then(function(r){ return r.json(); })
-      .then(function(d){ MENT.tickets[pid] = (d && d.tickets) || []; return MENT.tickets[pid]; })
-      .catch(function(){ MENT.tickets[pid] = []; return []; });
+      .then(function(d){
+        MENT.tickets[pid] = (d && d.tickets) || [];
+        MENT.views[pid] = (d && d.views) || [];   // 同一份响应里带回来的看板，别再多打一次
+        return MENT.tickets[pid];
+      })
+      .catch(function(){ MENT.tickets[pid] = []; MENT.views[pid] = []; return []; });
+  }
+  // 看板引用插进输入框的写法：@项目:<pid>:v:<名字或id>。
+  // 名字里有空格或冒号会把 token 切断（后面的字被吃进 key），所以这种情况改插 id；
+  // 解析端 find() 先按 id 再按名字，两种都认。
+  function viewTok(pid, v){
+    var s = String(v.label || '');
+    var key = (/[\s:]/.test(s) || !s) ? v.id : s;
+    return '@' + TOK.project + ':' + pid + ':v:' + key;
+  }
+  function viewRows(pid){
+    return (MENT.views[pid] || []).map(function(v){
+      return {label: v.label, k: EN ? 'view' : '看板',
+              desc: v.desc || v.id, text: viewTok(pid, v)};
+    });
   }
   function tokenAt(ta){
     ta = ta || input;
@@ -3454,6 +3472,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     m = before.match(/@([A-Za-z0-9_-]+):([^\s@:]{1,64}):([^\s@]*)$/);
     if (m && connOf(m[1])) return {mode:'citem', conn:m[1], kind:m[2], q:m[3], start:pos - m[0].length};
     var tks = [TOK.project, EN ? 'projects' : '', TOK.ticket, EN ? 'tickets' : ''].filter(Boolean);
+    // 看板：@项目:<pid>:v:<看板名或id>。必须排在工单那条前面，否则 "v:提交节奏"
+    // 会被当成工单号的后半段。会话里 @ 一张看板是为了让 Agent 直接改它的定义。
+    m = before.match(new RegExp('@(?:' + tks.join('|') + '):([^\\s:]+):v:([^\\s，。、；！？,]*)' + '$'));
+    if (m) return {mode:'view', project:m[1], q:m[2], start:pos - m[0].length};
     m = before.match(new RegExp('@(?:' + tks.join('|') + '):([^\\s:]+):([^\\s]*)$'));
     if (m && TOK2KIND[m[0].split(':')[0].slice(1)] === 'project')
       return {mode:'ticket', project:m[1], q:m[2], start:pos - m[0].length};
@@ -3519,10 +3541,22 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!t) { closeMent(); return; }
     MENT.start = t.start;
     if (t.mode === 'skill') { loadSkills().then(function(d){ showSkills(d, t.q); }); return; }
+    if (t.mode === 'view') {
+      // 已经打了 v:，只在看板里筛
+      loadTickets(t.project).then(function(){
+        showMent(viewRows(t.project), t.q,
+                 {proj:t.project,
+                  hint: EN ? 'This project has no boards yet' : '这个项目还没有看板'});
+      });
+      return;
+    }
     if (t.mode === 'ticket') {
       loadTickets(t.project).then(function(rows){
         var all = [{label: t.project, desc: EN ? 'reference only' : '只引用项目',
                     text: '@' + TOK.project + ':' + t.project + ' '}];
+        // 选项目之后先列看板，再列工单：想改某张图的人打到这里就该看见它，
+        // 而不是先被十几条工单埋掉
+        all = all.concat(viewRows(t.project));
         rows.forEach(function(r){
           all.push({label: r.label, desc: r.desc || r.id, text: '@' + TOK.ticket + ':' + r.id});
         });

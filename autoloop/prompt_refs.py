@@ -4,11 +4,13 @@
 只把它们当普通字符串：工厂工单的说明/验收条件、规则任务的提示词、目标的说明，
 `@gitee:i:IL4HO7` 和 `/autoloop` 原样进了提示词，Agent 只能猜。
 
-这里把同一套展开抽出来给三条链路共用，并且只做两类引用：
+这里把同一套展开抽出来给三条链路共用，做三类引用：
 
 - `@连接器实例:种类:对象id`：给 id、标题、直达链接，外加「改动该走哪个 skill、
   凭据在哪个环境变量」——正文和大纲一律不塞，那属于「需要时才取」的东西，
   塞进来既撑爆窗口，也容易把一份过时快照当成事实；
+- `@项目:<pid>:v:<看板>`：给这张看板的 id 和当前定义（数据源、图型、算法、
+  分组），并说明改它要带上 id；只给名字的话「改成折线」改哪张全靠猜；
 - `/skill`：给 skill 目录和 SKILL.md 正文，因为用户点名的就是「照这套规矩干」。
 
 展开时刻是**发提示词之前**，不是落库时：周期规则今天跑和下周跑，@ 到的
@@ -58,6 +60,14 @@ def collect(text: str, skill_dir: str | None = None) -> tuple[str, dict[str, str
         from . import connectors as _conn
         lines.extend(_conn.context_lines(raw))
     except Exception:  # noqa: BLE001 - 连接器全挂了也只是少一段说明
+        pass
+    try:
+        from .factory import views as _views
+        got = _views.ref_lines(raw)
+        if got:
+            lines.extend(["", "这条提示词 @ 到了这些看板（改它们就按下面的 id 传字段）："])
+            lines.extend(got)
+    except Exception:  # noqa: BLE001
         pass
     try:
         from . import skills as _sk

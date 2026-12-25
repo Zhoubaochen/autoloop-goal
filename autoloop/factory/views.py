@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -86,43 +87,55 @@ def _clip(value, limit: int) -> str:
 
 
 def _norm(view: dict, existing: dict | None = None) -> dict:
-    """把外部来的定义收拾成固定字段集。认不出来的东西一律报错，不静默丢掉。"""
+    """把外部来的定义收拾成固定字段集。认不出来的东西一律报错，不静默丢掉。
+
+    `existing` 有值时是「改一张已有的看板」：**没传的键沿用原值，传了就用新值**
+    （传空串表示清空该字段）。这样改一个图型只要 `{"id": ..., "chart": "line"}`，
+    不用把整份定义再抄一遍——抄一半漏掉 matter，就会报「没说要读哪张表」。
+    """
     if not isinstance(view, dict):
         raise ViewError("看板定义应该是一个对象")
 
-    name = _clip(view.get("name"), NAME_MAX)
+    def pick(key, default=""):
+        if key in view:
+            return view.get(key)
+        if existing is not None:
+            return existing.get(key, default)
+        return default
+
+    name = _clip(pick("name"), NAME_MAX)
     if not name:
         raise ViewError("看板得有个名字", "比如「git 提交节奏」")
 
-    source = str(view.get("source") or "matter").strip().lower()
+    source = str(pick("source") or "matter").strip().lower()
     if source != "matter":
         raise ViewError(f"现在只支持 matter 这一个数据源，收到的是「{source}」",
                         "台账类数据都走 source=matter + matter=<事项名>")
 
-    matter = _clip(view.get("matter"), 40)
+    matter = _clip(pick("matter"), 40)
     if not matter:
         raise ViewError("没说要读哪张表", "先 matter_list 看有哪些事项，把名字填进 matter")
 
-    chart = str(view.get("chart") or "bar").strip().lower()
+    chart = str(pick("chart") or "bar").strip().lower()
     if chart not in CHART_KINDS:
         raise ViewError(f"没有「{chart}」这种图", "只能选：" + " / ".join(CHART_KINDS))
 
-    agg = str(view.get("agg") or "count").strip().lower()
+    agg = str(pick("agg") or "count").strip().lower()
     if agg not in AGGS:
         raise ViewError(f"没有「{agg}」这种算法", "只能选：" + " / ".join(AGGS))
 
-    period = str(view.get("period") or "month").strip().lower()
+    period = str(pick("period") or "month").strip().lower()
     if period not in PERIODS:
         raise ViewError(f"没有「{period}」这种周期", "只能选：" + " / ".join(PERIODS))
 
-    field = _clip(view.get("field"), 40)
-    truthy = _clip(view.get("truthy"), 40)
+    field = _clip(pick("field"), 40)
+    truthy = _clip(pick("truthy"), 40)
     if agg in ("sum", "avg", "ratio") and not field:
         raise ViewError(f"{agg} 得说明算哪一列", "把列名填进 field，比如「耗时(分钟)」")
     if agg == "ratio" and not truthy:
         raise ViewError("ratio 得说明什么算「命中」", "比如 truthy=是，就统计这一列等于「是」的比例")
 
-    group_by = _clip(view.get("group_by"), 40)
+    group_by = _clip(pick("group_by"), 40)
     # 按某列分组时没有时间轴，折线没有任何意义，直接拦住而不是画成一条奇怪的线。
     if group_by and chart == "line":
         raise ViewError("按列分组的图不能画折线", "分组看构成用 pie，看对比用 bar")
@@ -132,7 +145,7 @@ def _norm(view: dict, existing: dict | None = None) -> dict:
     out = {
         "id": base.get("id") or ("v_" + secrets.token_hex(4)),
         "name": name,
-        "project": _clip(view.get("project", base.get("project", "")), 60),
+        "project": _clip(pick("project"), 60),
         "source": source,
         "matter": matter,
         "chart": chart,
@@ -140,9 +153,9 @@ def _norm(view: dict, existing: dict | None = None) -> dict:
         "period": period,
         "field": field,
         "truthy": truthy,
-        "date_field": _clip(view.get("date_field", ""), 40),
+        "date_field": _clip(pick("date_field"), 40),
         "group_by": group_by,
-        "order": int(view.get("order", base.get("order", 0)) or 0),
+        "order": int(pick("order", 0) or 0),
         "created": base.get("created") or now,
         "updated": now,
     }
@@ -169,6 +182,69 @@ def get(home=None, vid: str = "") -> dict:
         if str(item.get("id") or "") == str(vid or ""):
             return item
     raise ViewError(f"没有 id 为「{vid}」的看板", "刷新一下列表，可能已经被删掉了")
+
+
+def find(project: str = "", key: str = "", home=None) -> dict | None:
+    """在某个项目的看板里按 id 或名字找一张。找不到返回 None，不抛错。
+
+    引用里存的是 id（名字可能带空格，插进输入框会断）或者名字（人自己手打的），
+    两种都认：先按 id 精确，再按名字，同名的取排序靠前那张。
+    """
+    key = str(key or "").strip()
+    if not key:
+        return None
+    items = list_views(home, project=str(project or ""))
+    for item in items:
+        if str(item.get("id") or "") == key:
+            return item
+    for item in items:
+        if str(item.get("name") or "") == key:
+            return item
+    return None
+
+
+# 会话里 @ 一张看板的写法：@项目:<pid>:v:<id 或名字>。
+# 名字里可能有空格，所以只截到空白/常见标点为止——手打「@项目:autoloop-ui:v:提交节奏，改一下」
+# 时不能把逗号也吃进名字里。
+_VIEW_REF = re.compile(r"@(?:项目|projects):([^\s:@]+):v:([^\s@，。、；！？,;]+)")
+
+
+def ref_lines(text: str, home=None) -> list[str]:
+    """把这句话里 @ 到的看板展开成「这是哪张、现在什么定义、要改该怎么改」。
+
+    会话里 @ 一张看板，光给个名字 Agent 没法动手：改哪张、现在算什么、按什么分组
+    全靠猜。这里把定原样摊开，改的时候传 id 就够了。
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+    for pid, key in _VIEW_REF.findall(str(text or "")):
+        name = str(key or "").strip()
+        if not name:
+            continue
+        try:
+            view = find(project=pid, key=name, home=home)
+        except Exception:  # noqa: BLE001 - views.json 坏了也不该让这句话失败
+            view = None
+        if not view:
+            continue
+        vid = str(view.get("id") or "")
+        if vid in seen:
+            continue
+        seen.add(vid)
+        bits = [f"数据源 matter=「{view.get('matter') or ''}」",
+                f"图 chart={view.get('chart') or 'bar'}",
+                f"算法 agg={view.get('agg') or 'count'}"]
+        if view.get("period"):
+            bits.append(f"周期 period={view.get('period')}")
+        if view.get("field"):
+            bits.append(f"字段 field=「{view.get('field')}」")
+        if view.get("group_by"):
+            bits.append(f"按「{view.get('group_by')}」分组")
+        out.append(f"- 看板「{view.get('name') or vid}」（id={vid}，项目 {pid}）："
+                   + "、".join(bits)
+                   + f"。要改这张就 view_save 带上 id={vid}，只传要改的字段（没传的沿用原值）；"
+                   f"删掉用 view_delete id={vid}。")
+    return out
 
 
 def upsert(home=None, view: dict | None = None) -> dict:

@@ -1999,7 +1999,23 @@ def api_chat_mentions():
                             "label": str(t.get("title") or tid),
                             "status": str(t.get("status") or ""),
                             "desc": tid})
-        return jsonify(_tr_payload({"ok": True, "tickets": tickets}))
+        # 同一个项目下的看板：选中项目后除了工单，还能 @ 一张看板，
+        # 让 Agent 直接改它的定义（改图型、换分组），不用人自己写 JSON。
+        views = []
+        try:
+            from . import views as _v
+            for v in _v.list_views(project=pid):
+                vid = str(v.get("id") or "")
+                if not vid:
+                    continue
+                views.append({"id": vid,
+                              "label": str(v.get("name") or vid),
+                              "matter": str(v.get("matter") or ""),
+                              "chart": str(v.get("chart") or ""),
+                              "desc": "%s · %s" % (v.get("matter") or "", v.get("chart") or "")})
+        except Exception:  # noqa: BLE001 - views.json 读不出来不该把项目引用一起弄挂
+            views = []
+        return jsonify(_tr_payload({"ok": True, "tickets": tickets, "views": views}))
 
     projects = []
     for p in svc.store.list_projects() or []:
@@ -2067,9 +2083,14 @@ def _internal_ref_object(ref: str):
     key = ":".join(parts[1:]).strip(":")
     if not key:
         return None
-    pid, tid = key, ""
+    pid, tid, vkey = key, "", ""
     if kind == "project" and ":" in key:
-        pid, tid = key.split(":", 1)
+        pid, rest = key.split(":", 1)
+        # @项目:<pid>:v:<看板> 是「这个项目里的某张看板」，别当成工单号
+        if rest.startswith("v:"):
+            vkey = rest[2:]
+        else:
+            tid = rest
     elif kind == "ticket":
         # @工单:issue_X 只给单号，项目得自己找；写成 @工单:<pid>:<tid> 才带项目
         if ":" in key:
@@ -2089,6 +2110,15 @@ def _internal_ref_object(ref: str):
                 if tid:
                     label = label + " / " + tid
                     url = url + "/t/" + tid
+                elif vkey:
+                    # 看板：指向项目页的看板屏，标题补上看板名
+                    try:
+                        from . import views as _v
+                        hit = _v.find(project=pid, key=vkey)
+                    except Exception:  # noqa: BLE001
+                        hit = None
+                    label = label + " / " + str((hit or {}).get("name") or vkey)
+                    url = url + "/b"
             else:
                 url = "/factory/"
         elif kind == "ticket":
