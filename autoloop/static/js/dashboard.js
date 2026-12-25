@@ -1861,6 +1861,28 @@ function defaultRuleName(){
     + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
 }
 
+// ---- 跑完通知到会话：规则上存一个会话 id，内核发通知时顺手写进那条会话 ----
+var NOTIFY_CHATS = null;
+async function loadNotifyChats(wanted){
+  const sel = document.getElementById('f_notifyChat');
+  if(!sel) return;
+  if(!NOTIFY_CHATS){
+    try{
+      const d = await api('/factory/api/chats');
+      NOTIFY_CHATS = (d && d.chats) || [];
+    }catch(e){ NOTIFY_CHATS = []; }
+  }
+  const rows = NOTIFY_CHATS.slice();
+  // 配过的会话可能已经删了：把它单独列出来，别让保存悄悄把配置抹成「不通知」
+  if(wanted && !rows.some(function(c){ return c.id === wanted; })){
+    rows.unshift({id: wanted, title: '（已失效的会话 ' + wanted + '）'});
+  }
+  sel.innerHTML = '<option value="">不通知，只在这里看</option>' + rows.map(function(c){
+    return '<option value="' + esc(c.id) + '">' + esc(c.title || c.id) + '</option>';
+  }).join('');
+  sel.value = wanted || '';
+}
+
 function openForm(rule){
   editingName = rule ? rule.name : null;
   document.getElementById('formTitle').textContent = rule ? '编辑自动化任务：'+rule.name : '新建自动化任务';
@@ -1905,6 +1927,7 @@ function openForm(rule){
   scheduleCronDensity();  // 已有 cron 时，直接看这个时段挤不挤
   if(rule && ROLE === 'admin') loadSugEntry(rule.name);
   loadAttachments();      // 附件按磁盘实况列，编辑表单直接看到工作目录里有什么
+  loadNotifyChats((rule && (rule.notifyChat || rule.notify_chat)) || '');
 }
 
 function clearCronSuggest(){

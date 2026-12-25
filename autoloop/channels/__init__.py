@@ -65,6 +65,14 @@ class Notifier:
             watch.publish_notice(notice)
         except Exception:
             exc("channel", "拍板事件流推送失败", kind=(notice or {}).get("kind", "?"))
+        # 规则上配了「通知到会话」的，把这条也写进那条会话：
+        # 任务是后台跑的，错过一条桌面通知就等于没人知道；会话里的人和 Agent 都要看得见。
+        try:
+            from ..factory import automation_chat
+            automation_chat.on_notice(notice)
+        except Exception:
+            exc("channel", "写进会话失败（通知没进会话）",
+                kind=(notice or {}).get("kind", "?"))
 
     def _get(self, name: str):
         if name not in self._channels:

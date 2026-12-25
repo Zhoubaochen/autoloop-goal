@@ -483,6 +483,13 @@ def _validate_rule(body: dict) -> dict:
     # 执行证据硬门禁：只有显式打开才写，老规则不被塞默认字段
     if bool(body.get("requireEvidence", False)):
         rule["requireEvidence"] = True
+    # 跑完/待拍板时把话带到哪条会话：空就不写，别给老规则塞字段
+    notify_chat = str(body.get("notifyChat") or body.get("notify_chat") or "").strip()
+    if notify_chat:
+        rule["notifyChat"] = notify_chat
+        notify_on = str(body.get("notifyOn") or body.get("notify_on") or "").strip()
+        if notify_on:
+            rule["notifyOn"] = notify_on
     # 停用（置为无效）状态：不写就当启用；编辑时页面没带这个字段由调用方保留旧值
     rule["enabled"] = bool(body.get("enabled", True))
     return rule
@@ -3014,6 +3021,11 @@ def create_app(source) -> Flask:
         # 附件目录是页面上传时定下的，编辑表单不提交它；不能因为改个提示词就让附件失联
         if "attachDir" not in body and old.get("attachDir"):
             rule["attachDir"] = str(old["attachDir"])
+        # 通知会话同理：脚本/旧表单不带这两个字段时，保留原来配好的
+        if "notifyChat" not in body and "notify_chat" not in body and old.get("notifyChat"):
+            rule["notifyChat"] = str(old["notifyChat"])
+            if old.get("notifyOn"):
+                rule["notifyOn"] = str(old["notifyOn"])
         data["rules"][idx] = rule
         _write_rules_file(rules_path, data)
         reload_kernel()

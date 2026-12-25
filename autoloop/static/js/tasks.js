@@ -448,7 +448,8 @@ async function saveRule(){
     retry: parseInt(document.getElementById('f_retry').value||'0',10),
     retryDelay: parseInt(document.getElementById('f_retryDelay').value||'60',10),
     failLimit: parseInt(document.getElementById('f_failLimit').value||'0',10),
-    requireEvidence: document.getElementById('f_requireEvidence').checked
+    requireEvidence: document.getElementById('f_requireEvidence').checked,
+    notifyChat: (document.getElementById('f_notifyChat') || {}).value || ''
   };
   try{
     if(editingName){

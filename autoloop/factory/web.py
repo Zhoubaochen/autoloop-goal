@@ -465,6 +465,48 @@ def api_artifact_share(pid: str):
                     "share": item.get("share") or "", "item": item})
 
 
+@bp.post("/api/projects/<pid>/artifacts/save")
+def api_artifact_save(pid: str):
+    """在产物面板里直接改一份文本类交付物。
+
+    为什么要有这个口子：面板是「看」的地方，看完发现一处要改，还得跑回磁盘/找 Agent 重写，
+    看和改就断了。这里只允许改已经存在的文本文件（md / 表格 / html），
+    返回改之前的全文，前端拿它做「撤销」——撤销就是把旧内容再写回去，不留影子副本。
+    """
+    from . import artifacts
+    payload = request.get_json(silent=True) or {}
+    name = payload.get("name") or ""
+    path = artifacts.resolve(pid, name)
+    if not path:
+        return _error(FactoryError("artifact_missing", "没有这份交付物",
+                                   "可能被删了，或者名字里带了路径", 404))
+    if artifacts.kind_of(path) not in ("md", "sheet", "html"):
+        return _error(FactoryError("artifact_not_editable", "这类文件不支持在页面上改",
+                                   "图片、PDF 请改源文件", 400))
+    text = payload.get("text")
+    if not isinstance(text, str):
+        return _error(FactoryError("artifact_bad_text", "改的内容要是文本", "", 400))
+    raw = text.encode("utf-8")
+    if len(raw) > artifacts.MAX_BYTES:
+        return _error(FactoryError("artifact_too_big", "改完太大了，页面上存不了",
+                                   f"上限 {artifacts.MAX_BYTES // 1024 // 1024}MB", 400))
+    try:
+        prev = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return _error(FactoryError("artifact_missing", "读不到原文件", "", 404))
+    tmp = path.with_name(path.name + ".part")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)         # 原子替换：写一半断了也不会把交付物弄坏
+    except OSError as e:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return _error(FactoryError("artifact_write_failed", "保存失败", str(e), 500))
+    return jsonify({"ok": True, "name": path.name, "size": len(raw), "prev": prev})
+
+
 @bp.get("/api/projects/<pid>/artifacts/raw/<path:name>")
 def api_artifact_raw(pid: str, name: str):
     """在项目里直接打开一份交付物。沙箱化：它读得到自己的样式脚本，调不动我们的接口。"""

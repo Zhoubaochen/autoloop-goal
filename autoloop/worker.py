@@ -218,6 +218,16 @@ class Worker:
                  new_jobs=summary.get("new_jobs", 0), took=f"{took:.1f}s")
 
         if self.notifier:
+            # 失败也是一件「别人要知道」的事：以前只写日志，配了通知会话的人看不到。
+            # 只写进会话，不额外弹桌面通知——失败已经很吵，桌面留给「等你拍板」。
+            if job.status == "failed":
+                try:
+                    from .factory import automation_chat
+                    automation_chat.on_notice({"kind": "fail", "rule": job.rule,
+                                               "job": job.id,
+                                               "text": str(job.error or "任务失败")[:600]})
+                except Exception as e:
+                    warn("worker", "失败通知写入会话失败", kind="fail", error=str(e))
             for n in summary.get("notices", []):
                 try:
                     self.notifier.send(n)

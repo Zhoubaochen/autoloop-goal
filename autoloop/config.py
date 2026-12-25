@@ -291,6 +291,10 @@ class Rule:
     fail_limit: int = 0      # 连续失败几次自动置为无效并通知（0 = 不自动停用）
     require_evidence: bool = False  # 完成结果必须带可核对证据，否则判失败重试
     attach_dir: str = ""     # 附件目录（页面上传时定下，随规则存；空 = 按 cwd 推导）
+    # 跑完把话带进哪条会话（团队共用会话时，别人也能看到「有事要拍板 / 已经有结果」）
+    notify_chat: str = ""
+    # 哪几种节点往会话里写：ask 待拍板 / done 跑完 / fail 失败；空串 = 全都不写
+    notify_on: str = "ask,done,fail"
 
     def prompt_text(self, etype: str, obj: str, data=None) -> str:
         """事件占位符：{type} 事件类型、{object} 对象、{changed} 变更种类。
@@ -353,6 +357,24 @@ def _rule_interval(raw) -> int:
         return 0
 
 
+NOTIFY_ON_KINDS = ("ask", "done", "fail")
+
+
+def _rule_notify_on(raw) -> str:
+    """哪几种节点往会话里写：ask 待拍板 / done 跑完 / fail 失败。
+
+    没配就是三种都写（默认「有事就进会话」）；明确写 none/off/0 表示一条都不写。
+    认不出来的词直接丢掉，不因为写错一个词就静默变成全不写。
+    """
+    text = str(raw or "").strip().lower()
+    if not text:
+        return ",".join(NOTIFY_ON_KINDS)
+    if text in ("none", "off", "0", "false", "no"):
+        return ""
+    picked = [k for k in NOTIFY_ON_KINDS if k in text]
+    return ",".join(picked)
+
+
 def _rule_agent_type(name: str, raw) -> str:
     """规则里的 iCode 角色：允许空；写了就必须是四种之一，写错直接报错别偷偷降级。"""
     v = str(raw or "").strip()
@@ -410,6 +432,8 @@ def load_rules(path: Path) -> list[Rule]:
             fail_limit=max(0, min(FAIL_LIMIT_MAX, int(rr.get("failLimit") or 0))),
             require_evidence=bool(rr.get("requireEvidence")
                                   or rr.get("require_evidence") or False),
+            notify_chat=str(rr.get("notifyChat") or rr.get("notify_chat") or "").strip(),
+            notify_on=_rule_notify_on(rr.get("notifyOn") or rr.get("notify_on")),
         ))
     return rules
 
