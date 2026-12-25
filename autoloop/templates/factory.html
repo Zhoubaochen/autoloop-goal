@@ -11,6 +11,16 @@
 <style>
 .f-shell{max-width:none;margin:0;padding:0}
 .fx-card{background:var(--surface);border:1px solid var(--line);border-radius:2px}
+/* 项目表单原本挂在页面流末尾，点「编辑」后得往下滚才看得见，看着像没反应。
+   改成居中浮层：点开就在眼前，页面上滚在哪都不影响。 */
+.fx-mask{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(15,18,24,.26);z-index:90}
+#projForm{position:fixed;z-index:91;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(780px,94vw);max-height:88vh;overflow:auto;
+  box-shadow:0 20px 56px rgba(15,18,24,.20)}
+/* 浮层右上角关闭：表单很长，保存/取消在最底下，不给个显眼的出口会像卡住 */
+.fx-x{border:0;background:none;font-size:19px;line-height:1;color:var(--muted);cursor:pointer;
+  padding:2px 4px;border-radius:2px}
+.fx-x:hover{color:var(--ink);background:var(--surface-2,#F2F3F5)}
 .fx-ch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px 10px}
 .fx-ch h2{font-size:15.5px;margin:0;font-weight:500;line-height:1.4}
 .fx-cb{padding:14px 18px 16px}
@@ -39,6 +49,16 @@
 .fx-pills{display:flex;gap:6px;margin-bottom:12px}
 .fx-pill{font-size:12.5px;padding:5px 11px;border:1px solid var(--line-strong);border-radius:2px;background:var(--surface);cursor:pointer;color:var(--ink);white-space:nowrap}
 .fx-pill.on{background:var(--blue-soft);border-color:#C7D8FF;color:var(--blue-deep)}
+/* 项目页第二行导航：工单 / 看板。下划线式，选中靠蓝线+深色文字区分，
+   和下面的筛选 pills 拉开层级（pills 是框，tab 是线）。 */
+.fx-tabs{display:flex;gap:0;margin:0 0 14px;border-bottom:1px solid var(--line)}
+.fx-tab{display:inline-flex;align-items:center;gap:6px;padding:8px 15px 9px;font-size:13.5px;
+  color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;user-select:none}
+.fx-tab:hover{color:var(--ink)}
+.fx-tab.on{color:var(--blue-deep);border-bottom-color:var(--blue);font-weight:500}
+.fx-tab b{font-size:11.5px;font-weight:500;padding:1px 6px;border-radius:2px;
+  background:var(--surface);border:1px solid var(--line);color:var(--muted);line-height:1.5}
+.fx-tab.on b{background:var(--blue-soft);border-color:#C7D8FF;color:var(--blue-deep)}
 .fx-table{width:100%;border-collapse:collapse}
 .fx-table th{text-align:left;font-size:11.5px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);font-family:"Fragment Mono",monospace;padding:0 10px 8px;border-bottom:1px solid var(--line-strong);white-space:nowrap}
 .fx-table td{padding:13px 10px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
@@ -422,8 +442,9 @@
   <div id="view"></div>
   <div id="sheet"></div>
 
-  <div class="fx-card" id="projForm" hidden style="margin-top:14px;padding-bottom:16px">
-    <div class="fx-ch"><h2 id="projFormTitle">新建项目</h2></div>
+  <div class="fx-mask" id="projMask" hidden></div>
+  <div class="fx-card" id="projForm" hidden style="padding-bottom:16px">
+    <div class="fx-ch"><h2 id="projFormTitle">新建项目</h2><button class="fx-x" type="button" onclick="closeProjForm()" aria-label="关闭">×</button></div>
     <div class="fx-cb">
       <div class="fx-form">
         <label>项目 id</label><input id="pId" placeholder="autoloop-goal">
@@ -520,6 +541,9 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   /* 通知 / 撤销 / 焦点归还：都不进 URL，纯前端状态 */
   seen:{},badge:0,undo:null,sheetReturn:null,outOpen:false,outRound:0,outRounds:[],outName:'',
   ws:[], tree:null, treeAt:0, pick:'', codeMode:'diff', codeText:'', codeNote:'',
+  /* 项目页分两屏：工单（要处理的事）和看板（盯着看的数）。分开是因为工单页太长，
+     看板被压在最底下等于没人看。tab 进 URL，分享给同事能直接落在看板。 */
+  tab:'tickets', boardsN:null,
   loading:{projects:true,tickets:false,issues:false}};
 const LABEL={queued:'未开工',waiting:'排队中',implementing:'进行中',ci_running:'测试中',reviewing:'代码复核中',cancelled:'已终止',
   awaiting_gate:'待人工复核',
@@ -922,6 +946,7 @@ function renderDash(){
   const wait=Number(m.queued==null?ts.filter(t=>t.status==='waiting').length:m.queued);
   const rows=filtered();
   const flow=S.layout!=='list';
+  const boards=S.tab==='boards';
   $('view').innerHTML=`<div class="fx-title">
     <div><a class="fx-back" href="#/" onclick="backToProjects();return false;">← ${T('项目列表','All projects')}</a>
       <h1>${esc(p.name||p.id||'')}</h1>
@@ -938,6 +963,8 @@ function renderDash(){
       <button class="btn danger" type="button" onclick="delProject('${esc(p.id)}')">${T('删除项目','Delete')}</button>
       <button class="btn primary" type="button" onclick="openTicketForm()">${T('新建工单','New ticket')}</button>
     </div></div>
+  ${projTabsHtml(ts)}
+  <div id="projTickets"${boards?' style="display:none"':''}>
   ${syncRowsHtml()}
   <div class="fx-kpis">${flow?`
     <div class="fx-kpi"><label>${T('在跑 / 上限','Running / cap')}</label><div class="v" style="color:#3370FF">${run}${cap?`<span style="font-size:15px;font-weight:500;color:var(--muted)"> / ${cap}</span>`:''}</div></div>
@@ -979,10 +1006,28 @@ function renderDash(){
         :(t.status==='awaiting_gate'?`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('去复核','Review')}</button>`
         :`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('查看','Open')}</button>`)}</td></tr>`).join('')}
   </table>`:`<div class="fx-empty">${emptyForFilter()}</div>`}</div>`}
-  <div id="projBoards" style="margin-top:14px"></div>`;
+  </div>
+  <div id="projBoards"${boards?'':' style="display:none"'}></div>`;
   /* 看板每次打开现取数，所以这里不留缓存：重绘就重拉，代价是几张小请求。
-     数据每次都从台账算，不存快照——台账变了看板立刻跟着变。 */
-  if(window.AyViews&&$('projBoards'))window.AyViews.mount($('projBoards'),{project:S.pid});
+     数据每次都从台账算，不存快照——台账变了看板立刻跟着变。
+     只在看板屏挂载：隐藏的容器里画图，SVG 量不到宽度，出来的图会挤成一条。 */
+  if(boards&&window.AyViews&&$('projBoards'))window.AyViews.mount($('projBoards'),{project:S.pid});
+}
+/* 项目页顶部的两个入口：工单是「要处理的事」，看板是「盯着看的数」。
+   放在标题正下方当第二行导航，不再把看板压到工单流水线底下。 */
+function projTabsHtml(ts){
+  const on=S.tab==='boards';
+  return `<div class="fx-tabs">
+    <span class="fx-tab ${on?'':'on'}" onclick="setProjTab('tickets')">${T('工单','Tickets')}<b>${(ts||[]).length}</b></span>
+    <span class="fx-tab ${on?'on':''}" onclick="setProjTab('boards')">${T('看板','Dashboards')}<b id="tabBoardsN"${S.boardsN==null?' style="display:none"':''}>${S.boardsN==null?'':S.boardsN}</b></span>
+  </div>`;
+}
+function setProjTab(t){
+  const v=(t==='boards')?'boards':'tickets';
+  if(S.tab===v)return;
+  S.tab=v;
+  syncHash();render();
+  if(v==='boards')loadBoardsCount();
 }
 function emptyForFilter(){
   if(S.filter==='review')return T('没有待你复核的工单','Nothing to review');
@@ -2499,12 +2544,30 @@ function saveTicketEdit(){
 /* ---------- 动作 ---------- */
 function openProject(pid,then){
   S.pid=pid;S.chatPid=pid;S.tid='';S.detail=null;S.filter='all';S.view='dash';
+  /* 换项目就回工单页：上一个是看板，不代表这个也想看板 */
+  S.tab='tickets';S.boardsN=null;
   api('/factory/api/projects/'+encodeURIComponent(pid)).then(d=>{
     S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;S.loading.projects=false;
     syncHash();render();
     trackStatus(S.tickets);
+    loadBoardsCount();
     if(typeof then==='function')then();
   }).catch(e=>sayErr(e));}
+/* 看板张数只用来在 tab 上显示个数字，失败就不显示，不打断页面。
+   拿到后只改那一个角标，不整页重绘——为一个小数字重建两张图太亏。 */
+function loadBoardsCount(){
+  if(!S.pid)return;
+  /* 用裸 fetch：这个接口回的是 {views:[...]}，没有 api() 期望的 ok 字段，
+     走 api() 会被当成失败抛掉。拿不到就不显示数字，不打扰用户。 */
+  fetch('/factory/api/views?project='+encodeURIComponent(S.pid),{headers:{'X-Factory-Actor':S.actor}})
+    .then(r=>r.json()).then(d=>{
+      const n=((d&&d.views)||[]).length;
+      if(n===S.boardsN)return;
+      S.boardsN=n;
+      const b=$('tabBoardsN');
+      if(b){b.textContent=n;b.style.display=n?'':'none';}
+    }).catch(()=>{});
+}
 function loadProject(){
   if(!S.pid)return Promise.resolve();
   return api('/factory/api/projects/'+encodeURIComponent(S.pid)).then(d=>{
@@ -2516,6 +2579,10 @@ function loadProject(){
     const sig=dashSig();
     if(S.view==='dash'&&sig===S._sig)return;
     S._sig=sig;
+    /* 看板屏里没有工单，工单变了也不该重绘：重绘会把正在看的两张图整个重建一次，
+       图会白闪，滚动位置也丢。看板自己有 60 秒刷新，工单数据留在 S.tickets 里，
+       切回工单屏时立刻能看到最新。 */
+    if(S.view==='dash'&&S.tab==='boards')return;
     if(S.view!=='ticket')go(S.view);else render();
   }).catch(e=>sayErr(e));
 }
@@ -2646,14 +2713,19 @@ function refreshProjectsQuiet(){
   }).catch(()=>{});
 }
 let toastTimer;function toast(m){clearTimeout(toastTimer);const el=document.createElement('div');
-  el.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:28px;background:#1F2329;color:#fff;font-size:13px;padding:9px 14px;border-radius:2px;z-index:50';
+  el.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:28px;background:#1F2329;color:#fff;font-size:13px;padding:9px 14px;border-radius:2px;z-index:200';
   el.textContent=m;document.body.appendChild(el);toastTimer=setTimeout(()=>el.remove(),1800);}
 
 /* ---------- 表单 ---------- */
 function openProjForm(){
   const p=S.project;
   paintProjForm();
-  $('projForm').hidden=false;
+  /* 遮罩挪到 body 直接子级：留在内容区里会受祖先样式影响，盖不住左侧导航 */
+  const mask=$('projMask');
+  if(mask.parentElement!==document.body)document.body.appendChild(mask);
+  mask.hidden=false;
+  const box=$('projForm');
+  box.hidden=false;box.scrollTop=0;
   $('projFormTitle').textContent=p?T('编辑项目','Edit project'):T('新建项目','New project');
   if(p){$('pId').value=p.id;$('pId').disabled=true;$('pName').value=p.name||'';$('pRepo').value=p.repo||'';
     $('pBase').value=p.baseBranch||'';$('pAgent').value=p.agent||'';
@@ -2675,7 +2747,7 @@ function openProjForm(){
   loadIssueConnectors();
   renderWsBox();
 }
-function closeProjForm(){$('projForm').hidden=true;}
+function closeProjForm(){$('projForm').hidden=true;$('projMask').hidden=true;}
 /* 项目里配的工单源：新项目读 issueSources，老项目从单源三个字段拼出来，界面上永远是列表 */
 function projectSrcRows(p){
   const rows=(p.issueSources||[]).map(x=>({source:x.source,repo:x.repo||'',token:x.token||'',label:x.label||''}));
@@ -2833,7 +2905,8 @@ function createTicket(btn){
    以前 view/pid/tid 只在内存里，刷新回到项目列表，也没法把某个工单发给别人看。 */
 function hashFor(){
   if(S.view==='ticket'&&S.pid&&S.tid)return '#/p/'+encodeURIComponent(S.pid)+'/t/'+encodeURIComponent(S.tid);
-  if(S.pid)return '#/p/'+encodeURIComponent(S.pid);
+  /* 看板单独一段地址：贴给别人就是「这个项目的看板」，不是从头那条工单流水线 */
+  if(S.pid)return '#/p/'+encodeURIComponent(S.pid)+(S.tab==='boards'?'/b':'');
   return '#/';
 }
 function syncHash(){
@@ -2847,6 +2920,9 @@ function routeFromHash(){
   const h=decodeURIComponent(location.hash||'');
   let m=h.match(/^#\/p\/([^/]+)\/t\/([^/]+)/);
   if(m){openProject(m[1],()=>openTicket(m[2]));return;}
+  /* /b 要在 /p/<pid> 之前匹配，否则会被当成普通项目页 */
+  m=h.match(/^#\/p\/([^/]+)\/b/);
+  if(m){openProject(m[1],()=>{S.tab='boards';render();loadBoardsCount();});return;}
   m=h.match(/^#\/p\/([^/]+)/);
   if(m){openProject(m[1]);return;}
   S.view='projects';S.pid='';S.tid='';S.detail=null;render();
@@ -2944,6 +3020,8 @@ function inField(el){
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){
     if(S.sheet){e.preventDefault();closeTopSheet();return;}
+    /* 项目表单是浮层，Esc 关掉更顺手；里面填的东西不保存（和弹层一致） */
+    if(!$('projForm').hidden){e.preventDefault();closeProjForm();return;}
   }
   if(e.key==='Tab'&&S.sheet){trapTab(e);return;}
   const mod=e.metaKey||e.ctrlKey;
