@@ -160,6 +160,23 @@ def test_restore_refuses_path_traversal(home, tmp_path):
 # ---------------------------------------------------------------- 近期新增的数据别漏
 
 
+def test_backup_includes_matter_ledger(home):
+    """事项台账是用户一条条口述攒的事实，丢了没法重算：登记表和表本身都要进包。"""
+    (home / "matters.json").write_text(
+        '{"matters":[{"matter":"告警","sheet":"x"}]}', encoding="utf-8")
+    sheets = home / "事项表格"
+    (sheets / ".backup").mkdir(parents=True)
+    (sheets / "运维台账.xlsx").write_bytes(b"PK\x03\x04fake-xlsx")
+    (sheets / ".backup" / "运维台账-20261225-101500.xlsx").write_bytes(b"PK\x03\x04old")
+
+    z = backup.create(home)
+    with zipfile.ZipFile(z) as zf:
+        names = zf.namelist()
+    assert "matters.json" in names, "登记表没进包，恢复后一类事都对不上表"
+    assert "事项表格/运维台账.xlsx" in names
+    assert "事项表格/.backup/运维台账-20261225-101500.xlsx" in names, "删列前的副本也要留"
+
+
 def _make_chat_db(home: Path, rows=(1,), keep_open=False):
     conn = sqlite3.connect(str(home / "chat.sqlite3"))
     conn.execute("PRAGMA journal_mode=WAL")

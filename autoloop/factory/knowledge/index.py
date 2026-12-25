@@ -175,11 +175,12 @@ class LocalIndex:
 
     # ---------- 读 ----------
     def search(self, q: str, limit: int = 8, kinds: Optional[List[str]] = None,
-               pid: str = "", since: str = "", min_cover: float = 0.5) -> List[Hit]:
+               pid: str = "", since: str = "", min_cover: float = 0.5,
+               exclude_kinds: Optional[List[str]] = None) -> List[Hit]:
         ph = phrase(q)
         if not ph:
             return []
-        rows = self._match(ph, limit * 4, kinds, pid, since)
+        rows = self._match(ph, limit * 4, kinds, pid, since, exclude_kinds)
         # 短语命中的候选永远要再并一次「按词 OR」：只靠整串短语会把话说得不一样的
         # 正确文档整批挡在外面。实测问「epoch 作废是立即生效的吗」时，只有两条
         # 会话消息刚好一字不差，wiki 正文写的是「…立即生效的」，短语一条都不中，
@@ -187,7 +188,7 @@ class LocalIndex:
         loose = or_terms(q)
         if loose and loose != ph:
             seen = {r["did"] for r in rows}
-            for r in self._match(loose, limit * 4, kinds, pid, since):
+            for r in self._match(loose, limit * 4, kinds, pid, since, exclude_kinds):
                 if r["did"] not in seen:
                     rows.append(r)
                     seen.add(r["did"])
@@ -210,7 +211,7 @@ class LocalIndex:
         out.sort(key=lambda h: h.score, reverse=True)
         return out[:limit]
 
-    def _match(self, expr: str, limit: int, kinds, pid, since):
+    def _match(self, expr: str, limit: int, kinds, pid, since, exclude_kinds=None):
         sql = ["select f.did, f.kind, f.pid, f.ts, d.title, d.body, d.source,"
                " d.trusted, d.url, bm25(doc_fts) as score",
                "from doc_fts f join doc d on d.id = f.did",
@@ -219,6 +220,9 @@ class LocalIndex:
         if kinds:
             sql.append("and f.kind in (%s)" % ",".join("?" * len(kinds)))
             args += list(kinds)
+        if exclude_kinds:
+            sql.append("and f.kind not in (%s)" % ",".join("?" * len(exclude_kinds)))
+            args += list(exclude_kinds)
         if pid:
             sql.append("and (f.pid = ? or f.pid = '')")
             args.append(pid)

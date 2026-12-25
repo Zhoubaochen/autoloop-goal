@@ -336,10 +336,15 @@ class Retriever:
                 timings[key] = round((time.perf_counter() - s) * 1000, 1)
 
         kinds = None
+        # 会话默认不参与检索：人问一句，捞回来的常是自己以前说过的话（用词一样，
+        # 分数常到 0.9+），把表格/文档整批挤出榜单——这就是「净召回没用的会话」。
+        # 只有「刚才那个」「上面说的」这类上下文追问才看会话，其余一律排除。
+        excl: Optional[List[str]] = ["chat"]
         if name == "status":
             kinds = ["todo", "rule", "fact", "artifact"]
         elif name == "context":
             kinds = ["chat", "memory"]
+            excl = None
 
         if name == "status":
             use = [k for k in ("excel",) if k in self.sources]
@@ -351,7 +356,8 @@ class Retriever:
             use = list(self.sources)
 
         groups: List[List[Hit]] = []
-        local = timed("local", lambda: self.index.search(rq, limit=limit, kinds=kinds, pid=pid, since=since))
+        local = timed("local", lambda: self.index.search(rq, limit=limit, kinds=kinds, pid=pid, since=since,
+                                                         exclude_kinds=excl))
         groups.append(local)
 
         # 够用就停：本地已有足够多"强相关"命中，就不再扇出外部源。
@@ -389,7 +395,8 @@ class Retriever:
         if len(fused) < 2:
             timings["loose"] = 1.0
             loose: List[List[Hit]] = [timed("local_loose", lambda: self.index.search(
-                rq, limit=limit, kinds=kinds, pid=pid, since=since, min_cover=0.34))]
+                rq, limit=limit, kinds=kinds, pid=pid, since=since, min_cover=0.34,
+                exclude_kinds=excl))]
             for key in (getattr(self, "_last_live", []) or []):
                 try:
                     loose.append(self.sources[key].search(rq, limit=limit, since=since, min_cover=0.34))

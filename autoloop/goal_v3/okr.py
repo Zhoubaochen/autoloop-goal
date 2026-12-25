@@ -104,6 +104,62 @@ def _trend_text(points: list[dict], unit: str) -> str:
 
 
 
+def _distance(value: float, target: tuple) -> float | None:
+    """到目标的距离（正数=还没到线，负数=已经越过线）。"""
+    if not target[0]:
+        return None
+    return (value - target[1]) if target[0] in ("<=", "<") else (target[1] - value)
+
+
+def _direction(points: list[dict], target: tuple, unit: str) -> dict | None:
+    """最近两期相对目标的方向：closer / farther / flat。
+
+    只比「最近两个不同时间的点」，同一个月里 run 与台账两条读数不算两期。
+    差值不到目标的 2% 就当持平——台账是一笔笔记的，前后两期差一条不该说成「趋势」。
+    """
+    if not target[0]:
+        return None
+    picked: list[dict] = []
+    for p in reversed(points):
+        at = str(p.get("at") or "")
+        if picked and str(picked[0].get("at") or "") == at:
+            continue
+        picked.append(p)
+        if len(picked) == 2:
+            break
+    if len(picked) < 2:
+        return None
+    last, prev = picked[0], picked[1]
+    d_prev, d_now = _distance(prev["value"], target), _distance(last["value"], target)
+    if d_prev is None or d_now is None:
+        return None
+    threshold = max(abs(target[1]) * 0.02, 0.01)
+    moved = d_prev - d_now  # >0 表示距离缩小
+    past = "并已越过目标" if d_now <= 0 else f"还差 {_fmt(d_now, unit)}"
+    if abs(moved) < threshold:
+        return {
+            "dir": "flat", "from": prev["value"], "to": last["value"],
+            "text": f"与上一期基本持平（{_fmt(prev['value'], unit)} → {_fmt(last['value'], unit)}）",
+            "text_en": (f"Flat since last period "
+                        f"({_fmt(prev['value'], unit)} → {_fmt(last['value'], unit)})"),
+        }
+    if moved > 0:
+        return {
+            "dir": "closer", "from": prev["value"], "to": last["value"],
+            "text": f"离目标更近了（{_fmt(prev['value'], unit)} → {_fmt(last['value'], unit)}，{past}）",
+            "text_en": (f"Closer to target "
+                        f"({_fmt(prev['value'], unit)} → {_fmt(last['value'], unit)}, "
+                        f"{'already past it' if d_now <= 0 else 'gap ' + _fmt(d_now, unit)})"),
+        }
+    return {
+        "dir": "farther", "from": prev["value"], "to": last["value"],
+        "text": f"离目标更远了（{_fmt(prev['value'], unit)} → {_fmt(last['value'], unit)}，{past}）",
+        "text_en": (f"Farther from target "
+                    f"({_fmt(prev['value'], unit)} → {_fmt(last['value'], unit)}, "
+                    f"{'already past it' if d_now <= 0 else 'gap ' + _fmt(d_now, unit)})"),
+    }
+
+
 def _gap_text(current: float | None, target: tuple, unit: str) -> str:
     """距目标：还差多少才到线，达成就写「已达成」。"""
     if current is None or not target[0]:
@@ -215,9 +271,76 @@ def collect(store, goal: dict) -> dict[str, dict]:
     return series
 
 
-def build(store, goal: dict, now_iso: str) -> dict:
+def _source_text(source) -> str:
+    """KR 的数值打哪来，一行说清：事项名 + 周期 + 算法。"""
+    if not isinstance(source, dict) or str(source.get("kind") or "") != "matter":
+        return ""
+    period = {"month": "月度", "week": "周度", "day": "按日"}.get(
+        str(source.get("period") or "month"), str(source.get("period") or ""))
+    agg = {"count": "计数", "ratio": "占比", "sum": "求和", "avg": "均值"}.get(
+        str(source.get("agg") or "count"), str(source.get("agg") or "计数"))
+    bits = [f"事项「{source.get('matter') or ''}」", period + agg]
+    if str(source.get("agg")) == "ratio" and source.get("field"):
+        bits.append(f"按「{source['field']}」判")
+    return " · ".join(bits)
+
+
+def _period_at(key: str) -> str:
+    """周期 key → 一个 ISO 日期，好和 run 的点放在同一条时间轴上。"""
+    key = str(key or "")
+    try:
+        if "-W" in key:
+            year, week = key.split("-W")
+            return datetime.fromisocalendar(int(year), int(week), 1).strftime("%Y-%m-%d")
+        if len(key) == 7:
+            return key + "-01"
+        return key
+    except (ValueError, TypeError):
+        return key
+
+
+def collect_matter(goal: dict, home=None) -> dict[str, dict]:
+    """按 check.source 从事项台账算点位。台账是「多出来的一个来源」，不替代 run 里的读数。"""
+    out: dict[str, dict] = {}
+    for check in goal.get("checks") or []:
+        src = check.get("source") or {}
+        if str(src.get("kind") or "") != "matter":
+            continue
+        cid = str(check.get("id") or "")
+        if not cid:
+            continue
+        try:
+            from ..factory import matters as _m
+            got = _m.aggregate(home=home, matter=str(src.get("matter") or ""),
+                               agg=str(src.get("agg") or "count"),
+                               period=str(src.get("period") or "month"),
+                               field=str(src.get("field") or ""),
+                               truthy=src.get("true"))
+        except Exception as exc:                    # noqa: BLE001 - 表坏了不能连累整页
+            out[cid] = {"points": [], "error": str(exc), "source": src}
+            continue
+        target = _parse_target(check.get("target") or "")
+        points = []
+        for p in got.get("points") or []:
+            if p.get("value") is None:
+                continue
+            value = float(p["value"])
+            status = ""
+            if target[0]:
+                status = "pass" if OP_CMP[target[0]](value, target[1]) else "fail"
+            points.append({
+                "at": _period_at(p["key"]), "value": value,
+                "observed": f"{p['value']} · {p['key']} {src.get('matter') or ''}".strip(),
+                "status": status, "src": "matter", "rows": p.get("rows"),
+            })
+        out[cid] = {"points": points, "meta": got, "source": src}
+    return out
+
+
+def build(store, goal: dict, now_iso: str, home=None) -> dict:
     checks = goal.get("checks") or []
     series = collect(store, goal)
+    ledgers = collect_matter(goal, home)
     krs: list[dict] = []
     evidence: list[dict] = []
 
@@ -225,6 +348,10 @@ def build(store, goal: dict, now_iso: str) -> dict:
         cid = str(check.get("id") or "")
         entry = series.get(cid) or {"points": []}
         points = [p for p in entry["points"] if p["value"] is not None]
+        ledger = ledgers.get(cid)
+        if ledger and ledger["points"]:
+            # run 的点在前、台账的点在后：同一个月两边都有时，台账（表里的真实记录）覆盖
+            points = sorted(points + ledger["points"], key=lambda x: str(x.get("at") or ""))
         unit = str(check.get("unit") or "")
         target = _parse_target(check.get("target") or "")
         base = {
@@ -235,6 +362,9 @@ def build(store, goal: dict, now_iso: str) -> dict:
             "guardrail": check.get("guardrail") or "",
             "target_raw": check.get("target") or "",
             "unit": unit,
+            "source": check.get("source") or None,
+            "source_text": _source_text(check.get("source")),
+            "ledger_error": (ledger or {}).get("error") or "",
         }
         if check.get("type") == "metric":
             if points:
@@ -259,6 +389,8 @@ def build(store, goal: dict, now_iso: str) -> dict:
                     "streak": streak,
                     "last_at": points[-1]["at"],
                     "trace": _trend_text(points, unit),
+                    "points": [{"at": p.get("at"), "value": p.get("value"),
+                                "src": p.get("src") or "run"} for p in points],
                     "months": OrderedDict(),
                     "follow": None,
                 })
@@ -269,6 +401,7 @@ def build(store, goal: dict, now_iso: str) -> dict:
                 row["progress"] = _progress(first, last, target, passed)
                 row["eta"], row["eta_hint"] = _eta(points, target, points[-1]["at"])
                 row["status_text"] = _status_text(row["status"], streak)
+                row["trend"] = _direction(points, target, unit)
                 krs.append(row)
             else:
                 row = dict(base)
@@ -280,10 +413,13 @@ def build(store, goal: dict, now_iso: str) -> dict:
                         if target[0] else (check.get("target") or "—")
                     ),
                     "status": "nodata", "streak": 0, "last_at": "",
-                    "trace": "—", "months": OrderedDict(), "follow": None,
+                    "trace": "—", "points": [], "months": OrderedDict(), "follow": None,
+                    "trend": None,
                     "gap_text": "—", "gap_state": "none",
                     "progress": None, "eta": "—", "eta_hint": "",
-                    "status_text": "待接入采集",
+                    "status_text": (
+                        (f"台账里还没有「{check['source'].get('matter')}」的记录"
+                         if (check.get("source") or {}).get("kind") == "matter" else "待接入采集")),
                 })
                 krs.append(row)
         else:
@@ -327,12 +463,30 @@ def build(store, goal: dict, now_iso: str) -> dict:
                 "action_en": "Collect once this week, or the monthly checkpoint stays empty",
             }
         elif row["status"] == "fail":
-            row["follow"] = {
-                "level": "info", "reason": "与目标仍有差距",
-                "action": "按月度检查点推进，不用现在就动目标",
-                "reason_en": "Still short of the target",
-                "action_en": "Keep the monthly cadence; no need to touch the target yet",
-            }
+            trend = row.get("trend") or {}
+            if trend.get("dir") == "closer":
+                row["follow"] = {
+                    "level": "info",
+                    "reason": trend["text"],
+                    "action": "保持现在这个做法，月度检查点照常推进",
+                    "reason_en": trend["text_en"],
+                    "action_en": "Keep doing what you are doing; stay on the monthly cadence",
+                }
+            elif trend.get("dir") == "farther":
+                row["follow"] = {
+                    "level": "warn",
+                    "reason": trend["text"],
+                    "action": "先看这两期差在哪：是哪类记录变了，还是采集漏了",
+                    "reason_en": trend["text_en"],
+                    "action_en": "Compare the two periods: did the records change, or did collection miss some",
+                }
+            else:
+                row["follow"] = {
+                    "level": "info", "reason": "与目标仍有差距",
+                    "action": "按月度检查点推进，不用现在就动目标",
+                    "reason_en": "Still short of the target",
+                    "action_en": "Keep the monthly cadence; no need to touch the target yet",
+                }
 
     for item in evidence:
         if item["status"] != "pass":

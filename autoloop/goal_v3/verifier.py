@@ -26,7 +26,7 @@ def _normalise_checks(checks: Iterable[dict]) -> list[dict]:
         cmd = str(item.get("cmd") or "").strip()
         target = str(item.get("target") or "").strip()
         description = str(item.get("description") or "").strip()
-        if not cmd:
+        if not cmd and kind != "metric":
             raise ValueError(f"{cid}: 检查命令不能为空")
         if not target:
             raise ValueError(f"{cid}: 通过条件不能为空")
@@ -234,6 +234,15 @@ def main() -> int:
                 "command": check["cmd"], "duration_ms": 0,
             })
             continue
+        if not check["cmd"]:
+            # 没有命令的指标：数据来自事项台账（check.source），由 okr.build 按周期聚合。
+            # 这里不判通过也不判失败，只留一条「该项不走命令验收」，避免把台账型 KR 判成没达成。
+            results.append({
+                "id": cid, "type": check["type"], "status": "skipped",
+                "observed": "数据来自事项台账，不跑命令",
+                "command": "", "duration_ms": 0, "pending_source": True,
+            })
+            continue
         if check["type"] == "file" and _is_path_spec(check["cmd"]):
             paths = _split_file_paths(check["cmd"])
             if len(paths) == 1:
@@ -276,13 +285,19 @@ def main() -> int:
             "duration_ms": took, "stdout": _tail(stdout), "stderr": _tail(stderr),
         })
     verdict = "met" if results and all(r["status"] == "pass" for r in results) else "not_met"
+    pending = [r["id"] for r in results if r.get("pending_source")]
+    if pending:
+        reason = (f"{', '.join(pending)} 的数据来自事项台账，没跑命令验收；"
+                  "达成与否看 KPI 当前值，不看这份结论。")
+    else:
+        reason = "检查全部通过。" if verdict == "met" else "至少一项检查未通过。"
     evidence = {
         "checks": results,
         # 留个执行者指纹：查「no module named」时先看这条命令到底跑在哪个 python 上
         "python": sys.executable,
         "virtual_env": os.environ.get("VIRTUAL_ENV", ""),
         "verdict": verdict,
-        "reason": "检查全部通过。" if verdict == "met" else "至少一项检查未通过。",
+        "reason": reason,
     }
     _write_full_log(results, raws)
     OUT.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")

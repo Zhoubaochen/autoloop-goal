@@ -113,12 +113,27 @@ def _norm(text: str) -> str:
 # @ 引用里带着对象自己的名字（表名、文件名、issue 标题），这些名字会撞关键词：
 # 「@xls:s:周会待办.xlsx::待办 这张表里有谁」里的「待办」会让人以为在问记待办。
 # 所以关键词识别统一看「去掉引用之后的人话」，引用只交给 Agent 和动作执行去读。
+# 剥引用用 connectors 里那一份正则（跟解析引用是同一套规则），这里不再自己维护一份——
+# 自己维护的 `@[^\s@:]+:[^\s@]+` 遇到带空格的文件名只剥掉半截（`@xls:s:2026`），
+# 剩下的「周会待办.xlsx::待办」就混进了关键词识别。
 _AT_REF = re.compile(r"@[^\s@:]{1,40}:[^\s@]+")
 
 
 def _plain(text: str) -> str:
     """去掉 @ 引用后的人话，用来认动作；整句只有引用时返回空串（交给 Agent 判断）。"""
-    return _norm(_AT_REF.sub(" ", str(text or "")))
+    s = str(text or "")
+    try:
+        from .. import connectors as _conn
+        s = _conn.strip_refs(s)   # 先按引用语法精确剥（带空格的文件名也能整段剥掉）
+    except Exception:  # noqa: BLE001 - 拿不到连接器就只走下面的粗规则
+        pass
+    return _norm(_AT_REF.sub(" ", s))   # 再兜一层两段式引用（@待办:td_ab12cd）
+
+
+def has_ref(text: str) -> bool:
+    """这句话里带不带 @ 引用（带引用就别再拿关键词猜意图、也别再检索会话当资料）。"""
+    s = str(text or "")
+    return bool(s) and _plain(s) != _norm(s)
 
 
 # ---------------- 提示词注入防护 ----------------
@@ -729,7 +744,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
            use_agent: bool = False, ticket_id: str = "", agent: str = "",
            history: list[dict] | None = None, emit=None, scope: str = "",
            refresh: bool = False, images: list[str] | None = None,
-           session_id: str = "") -> dict:
+           session_id: str = "", context: str = "") -> dict:
     """执行一句话，返回 {reply, actions, ticket, refresh}。
 
     默认走 Agent：把这句话连同「页面上有什么、工单现在什么状态」一起交给配置的
@@ -739,6 +754,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
     history 是这段对话的前几轮（会话页才传）；emit(kind, data) 用来把进度推给页面，
     kind 有 stage（一句话进度）、log（Agent 原始输出行）、action（执行了哪一步）。
     session_id 是这段会话要续的 Agent 原生会话：入口设一次，中途的补问都跟着走。
+    context 是检索到的资料片段：只垫给 Agent 看，绝不参与「这句话想干什么」的判断。
     """
     from . import session_state
     # 每一句话都从这里开始：把上一句留在同一线程里的会话状态清掉，只带上入口给的。
@@ -765,6 +781,10 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                                "比如：" + _EXAMPLES[0])
     # 认动作用「去掉引用的人话」：表名/文件名/标题里的词不该被当成指令
     plain = _plain(raw)
+    # 检索到的资料片段只垫给 Agent 看，不参与「这句话想干什么」：
+    # 片段是从会话/文档里抠的，天然带「待办」「删掉」这类词，一旦混进意图识别，
+    # 问「这张表里有什么」就会被当成「我要记待办」，秒回一句和问题无关的话。
+    prompt = (str(context).strip() + "\n\n——\n" + raw) if str(context or "").strip() else raw
 
     # 越权句式：不进 Agent、不执行任何动作。这类话只有两种来源——人在试，或者注入文本被贴进来，
     # 两种都不该让它在工厂里生效。
@@ -836,7 +856,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
         say(_l(f"交给 {agent or '默认 Agent'} 理解这句话…",
                f"Handing this to {agent or 'the default agent'}…"))
         try:
-            plan = _ask_guarded(svc, raw, pid, ticket_id, actor, agent=agent,
+            plan = _ask_guarded(svc, prompt, pid, ticket_id, actor, agent=agent,
                                 history=history, emit=emit, refresh=refresh,
                                 images=imgs, cid=scope)
         except FactoryError as exc:
@@ -861,7 +881,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
         if act and act not in _PLAN_ACTIONS:
             # Agent 自造动作名：给它一次纠正机会，再不行就按「没听懂」处理，绝不瞎执行
             try:
-                plan = _ask_guarded(svc, raw, pid, ticket_id, actor,
+                plan = _ask_guarded(svc, prompt, pid, ticket_id, actor,
                                     correction=f"动作「{act}」不存在，action 只能是："
                                                + "、".join(sorted(_PLAN_ACTIONS)),
                                     agent=agent, history=history, emit=emit,
@@ -898,7 +918,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
             if said:
                 say(said)
             say(_l("这件事我直接去做，可能要点时间…", "Doing it — this may take a while…"))
-            res = _task_guarded(svc, raw, pid, ticket_id or "", actor, agent=agent,
+            res = _task_guarded(svc, prompt, pid, ticket_id or "", actor, agent=agent,
                                 history=history, emit=emit, images=imgs, cid=scope)
             res["_via"] = "agent"
             return res

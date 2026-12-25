@@ -374,6 +374,19 @@ def api_test_check():
     return jsonify({"ok": True, "result": result})
 
 
+@bp.post("/api/goals/<goal_id>/checks/<check_id>/data-source")
+def api_check_data_source(goal_id: str, check_id: str):
+    """给指标选数据源（事项台账），或解除。台账与目标是引用关系，改这里不碰表。"""
+    body = request.get_json(silent=True) or {}
+    try:
+        payload = _svc().set_check_source(goal_id, check_id, body)
+    except KeyError as exc:
+        return jsonify({"ok": False, "error": str(exc) or "目标不存在"}), 404
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify(payload)
+
+
 @bp.get("/api/goals/<goal_id>/checks/<check_id>/source")
 def api_check_source(goal_id: str, check_id: str):
     """检查点的命令/脚本内容：只读。页面没有任何写入入口，改内容走 Agent。"""

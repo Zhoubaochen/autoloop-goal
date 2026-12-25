@@ -987,6 +987,62 @@ class GoalV3Service:
                 return goal, check
         raise KeyError(f"检查点 {cid or '（空）'} 不存在")
 
+    def set_check_source(self, goal_id: str, check_id: str, body: dict | None = None) -> dict:
+        """给一个指标检查点选数据源，或者解除。
+
+        只支持「事项台账」这一种：目标只是台账的消费者，台账不知道自己被谁引用，
+        所以删目标、换季度都不用回头改表。`kind` 传空表示解除引用。
+        """
+        from ..factory import matters as _m
+        body = body or {}
+        with self._lock:
+            goal = self.store.load(goal_id)
+            if goal is None:
+                raise KeyError("目标不存在")
+            cid = str(check_id or "").strip()
+            check = next((c for c in goal.get("checks") or []
+                          if str(c.get("id") or "").strip() == cid), None)
+            if check is None:
+                raise KeyError(f"检查点 {cid or '（空）'} 不存在")
+            kind = str(body.get("kind") or "").strip()
+            if not kind:
+                check.pop("source", None)
+                goal["updated_at"] = clock.now_iso()
+                self.store.save_goal(goal)
+                info("goal_v3", "解除数据源", goal=goal_id, check=cid)
+                return self.store.payload(goal)
+            if kind != "matter":
+                raise ValueError(f"不认识的数据源类型：{kind}；目前只支持事项台账")
+            name = str(body.get("matter") or "").strip()
+            if not name:
+                raise ValueError("要选一个事项表，否则算不出值")
+            known = [str(x.get("matter") or "") for x in _m.list_matters()]
+            if name not in known:
+                raise ValueError(
+                    f"没登记过事项「{name}」；现有的是：{'、'.join(known) or '（还没有）'}。"
+                    "先在会话里说一句「记一条到…」，让 Agent 把表建出来")
+            agg = str(body.get("agg") or "count").strip().lower()
+            if agg not in ("count", "ratio", "sum", "avg"):
+                raise ValueError(f"不支持的算法：{agg}；只能 count / ratio / sum / avg")
+            period = str(body.get("period") or "month").strip().lower()
+            if period not in ("month", "week", "day"):
+                raise ValueError(f"不支持的周期：{period}；只能 month / week / day")
+            field = str(body.get("field") or "").strip()
+            if agg in ("ratio", "sum", "avg") and not field:
+                raise ValueError("占比 / 求和 / 均值要说清按哪一列算")
+            source: dict = {"kind": "matter", "matter": name, "agg": agg, "period": period}
+            if field:
+                source["field"] = field
+            truthy = [str(x) for x in (body.get("truthy") or []) if str(x).strip()]
+            if truthy:
+                source["true"] = truthy
+            check["source"] = source
+            goal["updated_at"] = clock.now_iso()
+            self.store.save_goal(goal)
+            info("goal_v3", "设置数据源", goal=goal_id, check=cid, matter=name,
+                 agg=agg, period=period)
+            return self.store.payload(goal)
+
     def check_source(self, goal_id: str, check_id: str) -> dict:
         """返回一条检查点命令的可读内容；页面只读，改内容交给 Agent。"""
         goal, check = self._check_of(goal_id, check_id)

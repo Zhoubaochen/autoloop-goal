@@ -226,7 +226,9 @@ class GoalStore:
                 raise ValueError(f"{cid}: 不支持的检查类型 {kind}")
             cmd = str(item.get("cmd") or "").strip()
             target = str(item.get("target") or "").strip()
-            if not cmd:
+            # metric 允许没有命令：这类指标的数据来自事项台账（check.source），
+            # 由 okr.build 按周期聚合，不走命令验收。command / file 仍然必须给命令。
+            if not cmd and kind != "metric":
                 raise ValueError(f"{cid}: 检查命令不能为空")
             if not target:
                 raise ValueError(f"{cid}: 通过条件不能为空")

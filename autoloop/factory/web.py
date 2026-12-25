@@ -1199,19 +1199,18 @@ def api_assistant_stream():
     quote = _quote_meta(payload.get("quote"), chats, cid)
     # 引用了哪句就把它摆在这句话前面：只把「你说的是哪句」交给 Agent，落库的仍是原话
     ask = text if not quote else (f"（引用{quote['by'] or '上一条'}：{quote['text']}）\n{text}")
-    # 每条消息都先检索一次，资料垫在问题前面交给 Agent——不再靠「猜这是不是问句」分流。
-    # 只有一种情况不垫：这句话本身命中了工厂的动作白名单（要动手干活，垫资料只会干扰）。
-    # 方向是安全的——白名单误判最多让这一轮少了点资料，不会让动作丢。
+    # 每条消息都先检索一次，资料单独交给 handle 垫给 Agent——不拼进这句话里。
+    # 拼进 text 的后果是：资料片段里的「待办」「删掉」会被意图识别当成用户说的话，
+    # 于是「这张表里有谁」被当成「我要记待办」，秒回一句跟问题无关的帮助文案。
+    # 三种情况不检索：这句话命中了工厂动作白名单（要干活）、带着 @ 对象引用（对象就是来源）、只贴了图。
     kb_ctx = {"block": "", "cards": []}
     if len(text) >= 4 and not shots:
         try:
-            from .assistant import detect as _detect
-            if not _detect(text):
+            from .assistant import detect as _detect, has_ref as _has_ref
+            if not _detect(text) and not _has_ref(text):
                 kb_ctx = _kb().context(text, pid=proj)
         except Exception:  # noqa: BLE001 - 检索挂了不该让这句话发不出去
             kb_ctx = {"block": "", "cards": []}
-    if kb_ctx.get("block"):
-        ask = str(kb_ctx["block"]) + "\n\n——\n" + ask
     usermid = 0
     if (text or shots) and echo:
         # 只贴了图没写字也要留一条：否则历史里看不见这句，会话标题也永远是「新会话」
@@ -1274,7 +1273,8 @@ def api_assistant_stream():
                                 agent=agent, history=history, emit=emit, scope=cid,
                                 refresh=bool(payload.get("refresh")),
                                 images=[s["path"] for s in shots],
-                                session_id=sess["id"])
+                                session_id=sess["id"],
+                                context=str(kb_ctx.get("block") or ""))
                 sid = session_state.captured() or sess["id"]
                 if sid and sid != sess["id"]:
                     chats.set_session(cid, sid, agent or sess["agent"])
@@ -2298,6 +2298,86 @@ def api_kb_doc():
     if not got.get("ok"):
         return jsonify(_tr_payload({"ok": False, "error": got.get("error") or "取不到"})), 404
     return jsonify(_tr_payload({"ok": True, **got}))
+
+
+@bp.get("/api/matter/list")
+def api_matter_list():
+    """已登记的事项台账：一类事一张表。页面拿它填「换成哪张表」，Agent 走 MCP 同名工具。"""
+    from . import matters as _m
+    items = _m.list_matters(with_rows=bool(request.args.get("rows")))
+    return jsonify(_tr_payload({"ok": True, "store": str(_m.store_path()), "matters": items}))
+
+
+@bp.post("/api/matter/append")
+def api_matter_append():
+    """会话里的表单点「确认写入」：直接落表，不再绕 Agent 一轮。
+
+    写和 Agent 的 MCP 工具走的是同一个 `matters.append`，两条路必须一致——
+    页面上改完的值就是最终值，不让它的理解再改一遍。
+    """
+    from . import matters as _m
+    payload = request.get_json(silent=True) or {}
+    matter = str(payload.get("matter") or "").strip()
+    values = payload.get("values") or {}
+    if not matter:
+        return _error(FactoryError("matter_empty", "没说要记到哪类事项", "先选一个事项", 400))
+    if not isinstance(values, dict) or not any(str(v).strip() for v in values.values()):
+        return _error(FactoryError("matter_values", "表单是空的", "至少填一个字段", 400))
+    try:
+        got = _m.append(matter=matter, values=values, when=str(payload.get("when") or ""))
+    except _m.MatterError as exc:
+        return _error(FactoryError("matter_append_failed", str(exc),
+                                   getattr(exc, "hint", ""), 400))
+    return jsonify(_tr_payload(got))
+
+
+@bp.post("/api/matter/delete")
+def api_matter_delete():
+    """撤销刚写的那一行。"""
+    from . import matters as _m
+    payload = request.get_json(silent=True) or {}
+    try:
+        got = _m.delete_row(matter=str(payload.get("matter") or ""),
+                            row=int(payload.get("row") or 0),
+                            expect=str(payload.get("key") or ""))
+    except _m.MatterError as exc:
+        return _error(FactoryError("matter_delete_failed", str(exc),
+                                   getattr(exc, "hint", ""), 400))
+    return jsonify(_tr_payload(got))
+
+
+@bp.post("/api/matter/schema")
+def api_matter_schema():
+    """改这张表的表头：加字段 / 改名 / 改类型 / 停用 / 真删列。
+
+    表单卡右上角的「+ 字段」和 Excel 里手工改完表头后的「从表读回」都走这里。
+    """
+    from . import matters as _m
+    payload = request.get_json(silent=True) or {}
+    try:
+        got = _m.set_fields(matter=str(payload.get("matter") or ""),
+                            fields=payload.get("fields") or [],
+                            drop=payload.get("drop") or [])
+    except _m.MatterError as exc:
+        return _error(FactoryError("matter_schema_failed", str(exc),
+                                   getattr(exc, "hint", ""), 400))
+    return jsonify(_tr_payload(got))
+
+
+@bp.get("/api/matter/aggregate")
+def api_matter_aggregate():
+    """按周期把一张表压成指标序列：KR 取数、洞察出图都读这里。"""
+    from . import matters as _m
+    try:
+        got = _m.aggregate(matter=str(request.args.get("matter") or ""),
+                           agg=str(request.args.get("agg") or "count"),
+                           period=str(request.args.get("period") or "month"),
+                           field=str(request.args.get("field") or ""),
+                           date_field=str(request.args.get("date_field") or ""))
+    except _m.MatterError as exc:
+        return _error(FactoryError("matter_aggregate_failed", str(exc),
+                                   getattr(exc, "hint", ""), 400))
+    return jsonify(_tr_payload(got))
 
 
 def _kb_runner(agent: str = "", on_line=None):

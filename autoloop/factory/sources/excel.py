@@ -32,7 +32,8 @@ SUPPORTED = {".csv", ".xlsx", ".xlsm"}
 
 ALIASES = {
     "number": ("number", "id", "no", "编号", "序号"),
-    "title": ("title", "name", "标题", "名称", "标题/需求"),
+    # 排期表/需求表里"这件事是什么"常写成模块、事项、任务、功能，不能只认标题
+    "title": ("title", "name", "标题", "名称", "标题/需求", "模块", "事项", "任务", "功能", "需求"),
     "body": ("body", "desc", "description", "content", "描述", "正文", "内容", "详情"),
     "state": ("state", "status", "状态"),
     "updated_at": ("updated_at", "updated", "更新时间", "更新日期", "修改时间"),

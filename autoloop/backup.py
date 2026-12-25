@@ -8,6 +8,9 @@
 范围里包含「用户丢了会心疼」的全部东西：目标/工单/聊天记录（`autoloop.db` 和
 `chat.sqlite3` 两个库都走快照）、规则、技能、模板、工厂数据，以及近期新增的
 `connectors/`（连接器实例配置与口令）和 `connector-plugins/`（自己写的连接器代码）。
+事项台账也算这一类：`matters.json`（登记表）和 `事项表格/`（一个分册一个工作簿，
+多 sheet 各记一类事，含删列前自动留的 `.backup/` 副本）都进包——台账是用户一条条
+口述攒下来的事实，丢了没法重算。
 注意 `config.json` 里 `connectorDirs` 指到 home 之外的目录时，那些代码不在包里，
 需要自己另外备份。
 
@@ -45,9 +48,10 @@ EXCLUDE_DIRS = {"backups", "__pycache__", ".git", ".venv", "node_modules", "_tmp
 # connectors（连接器实例配置 + 口令）和 connector-plugins（自己写的连接器代码）
 # ——以前漏了，恢复完连接器全空、插件还退回内置那套。
 DEFAULT_DIRS = ("goal_v3", "state", "logs", "plugins", "skills", "templates",
-                "factory", "connectors", "connector-plugins", "rule-files")
+                "factory", "connectors", "connector-plugins", "rule-files",
+                "事项表格")                       # 事项台账的表：一段话记成的一条事实全在这
 DEFAULT_FILES = ("config.json", "rules.json", "autoloop.db", "chat.sqlite3",
-                 "tokens.json", "hub.log", "hub.err.log")
+                 "tokens.json", "hub.log", "hub.err.log", "matters.json")
 # 这些都是 SQLite 的运行态副产物，进包会让恢复端把旧日志套到新库上
 DB_SUFFIX = (".db", ".sqlite3")
 DB_SIDE_SUFFIX = ("-wal", "-shm", "-journal")

@@ -1440,7 +1440,21 @@ def resolve_refs(refs: list[str], refresh: bool = False) -> dict:
 
 # 种类（kind）原来限定成一到四个小写字母。Excel 目录这类连接器允许把文件名写在
 # 种类的位置（`@xls:周报.xlsx:日报`），所以放到「不含空白、冒号、@ 的一段」。
-_REF_RE = re.compile(r"@([A-Za-z0-9_-]{1,32}):([^\s@:]{1,64}):([^\s@]+)")
+# key 里可以是带空格的文件名（`@xls:s:2026 周会待办.xlsx::待办`）：文件名里的空格
+# 会把 `[^\s@]+` 截断，只剩 `@xls:s:2026`，引用从此认不出来、也剥不干净。
+# 所以先试「带扩展名 + ::表名」这一支（文件名的空格允许存在），不中再退回老规则。
+_FILE_EXT = (r"(?:xlsx|xlsm|xls|csv|md|txt|json|ya?ml|py|js|ts|html?)")
+_REF_RE = re.compile(
+    r"@([A-Za-z0-9_-]{1,32}):([^\s@:]{1,64}):("
+    r"(?:[^\s@:]+ )+[^\s@:]*\." + _FILE_EXT + r"::[^\s@。，、；！？,;:!?]+"
+    r"|[^\s@]+"
+    r")"
+)
+
+
+def strip_refs(text: str) -> str:
+    """把句子里的 @引用 整段抠掉，留空格。带空格的文件名也一起抠干净。"""
+    return _REF_RE.sub(" ", str(text or "")).replace("  ", " ")
 
 
 def find_refs(text: str) -> list[str]:

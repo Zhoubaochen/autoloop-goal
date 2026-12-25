@@ -1,0 +1,338 @@
+"""把本地表格连接器包成最小 MCP server（stdio）。
+
+只做一件事：证明「连接器不必自造成私有协议，套一层 MCP 就能被 agent 直接调」。
+逻辑一行没重写——直接 import 复用了 `autoloop.factory.sources.excel.ExcelSource`，
+凭证/路径校验/列名别名/状态归一全走原来那套，这里只负责收发 JSON-RPC。
+
+协议：MCP 2024-11-05，stdio，一行一个 JSON。
+支持的方法：initialize / notifications/initialized / tools/list / tools/call / ping。
+
+用法（opencode 注册）：
+    opencode mcp add excel --global -- <python> <本文件>
+"""
+from __future__ import annotations
+
+import json
+import sys
+import traceback
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+PROTOCOL = "2024-11-05"
+SERVER_INFO = {"name": "autoloop-excel", "version": "0.1.0"}
+
+TOOLS = [
+    {
+        "name": "excel_list_issues",
+        "description": (
+            "列本地 Excel/CSV 表格里的工单行（列名认中英文：编号/标题/正文/状态/负责人）。"
+            "适合回答「这张表里有哪些单」「还没做的有几条」。返回编号、标题、状态、负责人等。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "表格绝对路径（.xlsx/.xlsm/.csv）"},
+                "state": {
+                    "type": "string",
+                    "enum": ["open", "closed", "all"],
+                    "description": "只看未完成/已完成/全部，默认 open",
+                },
+                "page": {"type": "integer", "description": "第几页，从 1 开始，默认 1"},
+                "per_page": {"type": "integer", "description": "每页条数，默认 20，最多 200"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "excel_get_issue",
+        "description": "按编号取本地表格里的某一行工单，返回正文等完整字段。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "表格绝对路径（.xlsx/.xlsm/.csv）"},
+                "number": {"type": "string", "description": "工单编号（表格里的编号列，或行号）"},
+            },
+            "required": ["path", "number"],
+        },
+    },
+    {
+        "name": "matter_list",
+        "description": (
+            "列出已登记的事项台账（一类事一张表）：事项名、别名、表路径、字段定义、现有行数。"
+            "要从用户原话里记一条事项时，**先调这个**，按别名优先匹配已有事项；"
+            "匹配不上再问用户要不要新建一类。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "match": {"type": "string", "description": "可选：原话片段，按别名匹配并标出命中哪一条"},
+                "with_rows": {"type": "boolean", "description": "是否顺便数一下每张表现有多少条，默认 false"},
+            },
+        },
+    },
+    {
+        "name": "matter_register",
+        "description": (
+            "登记一个新事项（一类事一张表）。传了 fields 就按它建表；"
+            "只传已存在的 sheet 路径会自动读表头当字段。已登记过就更新别名/字段（不会清空已有数据）。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "matter": {"type": "string", "description": "事项名，如「告警」「上线」"},
+                "fields": {
+                    "type": "array",
+                    "description": "字段定义；type 只能取 text/number/enum/datetime/person",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "type": {"type": "string", "enum": ["text", "number", "enum", "datetime", "person"]},
+                            "required": {"type": "boolean"},
+                            "enum": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": ["name"],
+                    },
+                },
+                "aliases": {"type": "array", "items": {"type": "string"},
+                            "description": "别名，如 上线 的同义说法：发布、发版、上线"},
+                "sheet": {"type": "string", "description": "已有表格的绝对路径；不传就默认放到 <数据目录>/事项表格/<事项>.xlsx"},
+                "sheet_name": {"type": "string", "description": "工作表名，默认等于事项名"},
+            },
+            "required": ["matter"],
+        },
+    },
+    {
+        "name": "matter_append",
+        "description": (
+            "把一条已结构化的事项记录追加到它自己的表里。必填字段缺了会报错（不要编）；"
+            "schema 里没有的键会进「额外字段」；内容完全相同的重复提交不会写第二行。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "matter": {"type": "string", "description": "事项名（或别名）"},
+                "values": {"type": "object", "description": "字段名 → 值，字段名要和字段定义完全一致"},
+                "when": {"type": "string", "description": "记录时间，默认当前时间"},
+            },
+            "required": ["matter", "values"],
+        },
+    },
+    {
+        "name": "matter_rows",
+        "description": "读某个事项最近几条记录，用于回显「写进去的是什么」或做统计前的核对。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "matter": {"type": "string", "description": "事项名（或别名）"},
+                "limit": {"type": "integer", "description": "取最近几条，默认 20"},
+            },
+            "required": ["matter"],
+        },
+    },
+    {
+        "name": "matter_aggregate",
+        "description": "把某个事项表按周/月压成指标序列，用于 KR 取数或看趋势。ratio 的分母只算该字段有值的行。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "matter": {"type": "string", "description": "事项名（或别名）"},
+                "agg": {"type": "string", "enum": ["count", "ratio", "sum", "avg"],
+                        "description": "count 计数 / ratio 占比(%) / sum 求和 / avg 均值，默认 count"},
+                "period": {"type": "string", "enum": ["month", "week", "day"], "description": "按什么周期分组，默认 month"},
+                "field": {"type": "string", "description": "ratio/sum/avg 用哪一列"},
+                "date_field": {"type": "string", "description": "按哪一列分周期，默认取日期列"},
+                "truthy": {"type": "array", "items": {"type": "string"},
+                            "description": "ratio 时算作「是」的取值，默认 是/有效/true/1/y/yes"},
+            },
+            "required": ["matter"],
+        },
+    },
+    {
+        "name": "matter_set_fields",
+        "description": "改某个事项表的表头：加字段会在「额外字段」前插列，改名会影响历史列归属，删字段默认只停用；要真删列把字段名放进 drop（会先备份）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "matter": {"type": "string", "description": "事项名（或别名）"},
+                "fields": {"type": "array", "items": {"type": "object"},
+                            "description": "完整字段表 [{name,type,required?,enum?}]，没列出的字段按停用处理"},
+                "drop": {"type": "array", "items": {"type": "string"},
+                          "description": "要真删掉的字段名（先从表里删列再删登记）"},
+            },
+            "required": ["matter", "fields"],
+        },
+    },
+]
+
+
+def _source():
+    from autoloop.factory.sources.excel import ExcelSource
+    return ExcelSource()
+
+
+def _brief(item: dict) -> dict:
+    """给模型看的精简字段：正文太长会吃上下文，列表里不带。"""
+    return {
+        "number": item.get("number"),
+        "title": item.get("title"),
+        "state": item.get("state"),
+        "state_text": item.get("state_text"),
+        "assignee": item.get("assignee"),
+        "updated_at": item.get("updated_at"),
+        "labels": item.get("labels"),
+        "url": item.get("url"),
+    }
+
+
+def call(name: str, args: dict) -> str:
+    if name.startswith("matter_"):
+        return _call_matter(name, args)
+    src = _source()
+    path = str(args.get("path") or "").strip()
+    ctx = src.resolve(repo_path="", explicit=path)
+    if name == "excel_list_issues":
+        want = str(args.get("state") or "open").strip().lower()
+        state = "" if want == "all" else want
+        page = int(args.get("page") or 1)
+        per_page = int(args.get("per_page") or 20)
+        items, total = src.list_issues(ctx, state=state, page=page, per_page=per_page)
+        return json.dumps({
+            "file": ctx.get("repo_path"),
+            "total": total,
+            "page": page,
+            "count": len(items),
+            "items": [_brief(x) for x in items],
+        }, ensure_ascii=False, indent=2)
+    if name == "excel_get_issue":
+        item = src.get_issue(ctx, str(args.get("number") or ""))
+        return json.dumps(item, ensure_ascii=False, indent=2)
+    raise ValueError(f"没有这个工具：{name}")
+
+
+def _call_matter(name: str, args: dict) -> str:
+    """事项台账：一类事一张表，登记表在数据目录的 matters.json。"""
+    from autoloop.factory import matters
+
+    def out(obj) -> str:
+        return json.dumps(obj, ensure_ascii=False, indent=2)
+
+    if name == "matter_list":
+        items = matters.list_matters(with_rows=bool(args.get("with_rows")))
+        probe = str(args.get("match") or "")
+        hit = matters.match(text=probe) if probe else None
+        return out({
+            "store": str(matters.store_path()),
+            "matched": (hit or {}).get("matter"),
+            "matters": [{
+                "matter": x.get("matter"),
+                "aliases": x.get("aliases"),
+                "sheet": x.get("sheet"),
+                "sheet_name": x.get("sheet_name"),
+                "fields": x.get("fields"),
+                **({"rows": x["rows"]} if "rows" in x else {}),
+            } for x in items],
+        })
+    if name == "matter_register":
+        item = matters.register(
+            matter=str(args.get("matter") or ""),
+            fields=args.get("fields"),
+            aliases=args.get("aliases"),
+            sheet=str(args.get("sheet") or ""),
+            sheet_name=str(args.get("sheet_name") or ""),
+        )
+        return out({"ok": True, "matter": item, "message": f"已登记「{item['matter']}」，表在 {item['sheet']}"})
+    if name == "matter_append":
+        return out(matters.append(
+            matter=str(args.get("matter") or ""),
+            values=args.get("values") or {},
+            when=str(args.get("when") or ""),
+        ))
+    if name == "matter_rows":
+        return out(matters.rows(matter=str(args.get("matter") or ""),
+                                limit=int(args.get("limit") or 20)))
+    if name == "matter_aggregate":
+        return out(matters.aggregate(
+            matter=str(args.get("matter") or ""),
+            agg=str(args.get("agg") or "count"),
+            period=str(args.get("period") or "month"),
+            field=str(args.get("field") or ""),
+            date_field=str(args.get("date_field") or ""),
+            truthy=args.get("truthy"),
+        ))
+    if name == "matter_set_fields":
+        return out(matters.set_fields(
+            matter=str(args.get("matter") or ""),
+            fields=args.get("fields") or [],
+            drop=args.get("drop") or [],
+        ))
+    raise ValueError(f"没有这个工具：{name}")
+
+
+def reply(obj: dict) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def handle(msg: dict) -> dict | None:
+    mid = msg.get("id")
+    method = str(msg.get("method") or "")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        return {"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": PROTOCOL,
+            "capabilities": {"tools": {}},
+            "serverInfo": SERVER_INFO,
+        }}
+    if method in ("notifications/initialized", "notifications/cancelled"):
+        return None
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": mid, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
+    if method == "tools/call":
+        name = str(params.get("name") or "")
+        args = params.get("arguments") or {}
+        try:
+            text = call(name, args)
+            return {"jsonrpc": "2.0", "id": mid,
+                    "result": {"content": [{"type": "text", "text": text}], "isError": False}}
+        except Exception as exc:  # noqa: BLE001 - 工具失败要把原因原样交回去，别让 agent 猜
+            detail = f"{type(exc).__name__}: {exc}"
+            hint = getattr(exc, "hint", "")
+            if hint:
+                detail += f"\n建议：{hint}"
+            return {"jsonrpc": "2.0", "id": mid,
+                    "result": {"content": [{"type": "text", "text": detail}], "isError": True}}
+    return {"jsonrpc": "2.0", "id": mid,
+            "error": {"code": -32601, "message": f"不认识的方法：{method}"}}
+
+
+def main() -> None:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdin.reconfigure(encoding="utf-8")
+    except Exception:  # noqa: BLE001 - 老 python 没有 reconfigure 就按默认编码走
+        pass
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        try:
+            out = handle(msg)
+        except Exception:  # noqa: BLE001 - 兜底：服务不能因为一条坏消息就退出
+            sys.stderr.write(traceback.format_exc())
+            continue
+        if out is not None:
+            reply(out)
+
+
+if __name__ == "__main__":
+    main()

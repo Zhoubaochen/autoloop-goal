@@ -1,5 +1,5 @@
 ---
-name: autoloop-goal
+name: autoloop
 description: 当用户要建/改一个「目标（Goal）」——写清成败标准、配检查点（命令/指标/文件）、看执行轮次和验收结论——或要增删改查自动化的定时任务时使用。直接调用本机 autoloop hub 的 /v3/api/goals 与 /api/rules，把目标定义和检查点真正建好并读回验证；本地无 Agent 时用 mock-agent 轮询应答。也负责取外部对象与本项目库的正文（autoloop.cli connector list / connector get，Gitee issue 与 SQLite 表结构、样例行都在内），要读真实内容就取一次，别凭标题猜。用户在会话里打 / 点名 skill 时，正文已拼进现场，照它做。
 ---
 
@@ -904,10 +904,31 @@ ID 或标题）、`mapping`（`title` 必填、`date` 必填，`time` / `note` /
 | 接口 | 干什么 |
 | --- | --- |
 | `GET /factory/api/kb/health` | 各源是否可用 + 索引条数（`sources.index.docs`）、是否落后（`stale`）、监听线程在不在（`watching`） |
-| `POST /factory/api/kb/ask` | `{q, project}`：落两条消息（提问 + 结果），返回卡片，前端就地渲染 |
+| `POST /factory/api/kb/ask` | `{q, project}`：只出卡片、落两条消息（提问 + 结果）。**会话页已不再调用**（答案改由 Agent 给），留给脚本/集成按 id 取卡片 |
 | `GET /factory/api/kb/doc?id=&q=` | 点开一张卡看全文，`q` 用来返回要高亮的词（`terms`） |
-| `POST /factory/api/kb/sum` | SSE，把命中的几条交给 Agent 归纳（这一步才花 token） |
+| `POST /factory/api/kb/sum` | SSE，把命中的几条交给 Agent 归纳（这一步才花 token）。会话页的入口已移除，接口保留 |
 | `POST /factory/api/kb/reindex` | 手动重建一次，返回各源条数。排查用，正常不需要点 |
+
+**表格取数走 MCP，不进检索索引**
+
+`kb` 索引里只有会话 / 事实 / 待办 / 规则 / 记忆 / 交付物 / wiki 这些文档类，**表格不进索引**
+（行级内容进 FTS 会把榜单冲烂，而且每改一次表就得重建）。问表格时由 agent 自己调 MCP 工具：
+
+| 动作 | 工具 | 参数 |
+| --- | --- | --- |
+| 列行 | `excel_list_issues` | `path`（表格绝对路径）、`state`（open/closed/all）、`page`、`per_page` |
+| 取单条 | `excel_get_issue` | `path`、`number` |
+
+server 就是 `tools/mcp/excel_server.py`（纯标准库 stdio JSON-RPC，内部复用 `ExcelSource`，
+列名别名/状态归一跟连接器完全一致）。注册在 agent 自己的配置里，不在会话层：
+
+```bash
+opencode mcp add excel --global -- <python> <包目录>/tools/mcp/excel_server.py
+# iCode 则是改 %APPDATA%\chrys\agents\<Agent>.yaml 的 tools.mcp（改前备份）
+```
+
+路径从哪来：用户 `@` 引用的对象是确定性的，路径随提示词一起进去；没引用就让 agent 问一句。
+`opencode.json` 的项目级配置**只在 git 仓里生效**，所以这里一律写全局（`~/.config/opencode/opencode.jsonc`）。
 
 **索引为什么要管生命周期**
 
@@ -997,13 +1018,25 @@ python scripts/confluence_mock.py --port 8099 --token devtoken   # /__health 免
 **检索是「多一份依据」，不是「能不能回答」的开关**
 
 `POST /api/kb/probe`（`{q}`）只回 `{ok, n, top, worth}`，不出卡、不落消息。
-会话页在知识模式下先 probe：`worth=true` 才走 `kb/ask` 出卡；否则整句交给 Agent，
-并在那条回答上标「知识库里没有直接依据 · 由 Agent 回答（未引用文档）」。
-判据是 `(n>=2 且 top>=0.6) 或 top>=0.9`。
+会话页在知识模式下先 probe，**但答案永远由 Agent 给**：命中几条不是答案，
+「找到 1 条（会话）。最相关的是…点卡片看全文」这种把检索叙述当回答，用户问
+「如果只做一个你选哪个先」会被直接顶回去。所以 `runKB` 恒走 `runTurn`，
+probe 只决定回答下面那行注脚：
+`worth=true` → 「由 Agent 作答 · 依据在下面的参考来源里」；否则 → 「知识库里没有直接依据 · 由 Agent 回答（未引用文档）」。
+判据是 `(n>=2 且 top>=0.6) 或 top>=0.9`。检索结果以 `context=` 形参进提示词，
+**不拼进用户原话**（拼进去会让资料块里的「待办」「什么」之类词污染意图识别）。
+
+`runKBCards`（出卡即答案）与 `kbSumBar`（让 Agent 串一下）已随这次改版删除；
+`/api/kb/ask`、`/api/kb/sum` 接口仍保留，供脚本/测试直接调用。
+
+**会话不进「参考来源」**
+
+`kb.context()` 过滤 `meta.kind == "chat"` 的命中。人问一句，把自己以前说过的话引回来
+（用词一样所以分数常到 0.9+）既不是证据也没有信息量，只会让卡片栏变成「会话 · 会话 · 会话」。
+历史由对话本身承担。过滤后 `_search(limit*3)` 补偿条数。
 
 为什么这么切：以前 0 命中会渲染一句「没找到相关的内容」，用户看到的是"这系统不会答"，
 而实际上 Agent 还能翻仓库、也能直说不知道。没有依据 ≠ 没有答案，这两个别混。
-代价是那部分问题多一次 Agent 回合（token + 秒级），所以只在 probe 不过时触发。
 
 **评测要用两套题**
 

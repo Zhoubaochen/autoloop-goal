@@ -443,6 +443,48 @@
   color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto}
 /* 全文里把问到的词标出来：不标的话人得自己在一整页里找那句 */
 .kb-doc mark{background:rgba(250,204,21,.35);color:inherit;border-radius:2px;padding:0 1px}
+
+/* ---- 事项表单卡：Agent 抽出结构化字段后先让人改一遍，点确认才落表 ---- */
+.mf{margin-top:10px;max-width:660px;border:1px solid var(--line);border-radius:10px;
+  background:var(--surface);overflow:hidden}
+.mf-hd{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line);
+  background:var(--surface-2);font-size:12.5px;color:var(--muted)}
+.mf-hd b{color:var(--ink);font-size:13px;font-weight:600}
+.mf-hd .mf-to{font-size:11.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mf-hd .mf-x{margin-left:auto;border:0;background:none;color:var(--faint);cursor:pointer;font-size:12px}
+.mf-hd .mf-x.mf-add{margin-left:auto;color:var(--accent,#3370FF)}
+.mf-hd .mf-x.mf-add + .mf-x{margin-left:2px}
+.mf-addf{display:flex;align-items:center;gap:8px;padding:0 12px 10px;flex-wrap:wrap}
+.mf-addf input,.mf-addf select{font:inherit;font-size:12.5px;padding:4px 8px;border:1px solid var(--line-strong);
+  border-radius:6px;background:var(--surface);color:var(--ink);outline:none}
+.mf-addf input{width:130px}
+.mf-addf .pri{font-size:12px;padding:4px 10px;border-radius:6px;border:0;background:var(--accent,#3370FF);
+  color:#fff;cursor:pointer}
+.mf-addf .pri[disabled]{opacity:.6;cursor:default}
+.mf-body{padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.mf-r{display:grid;grid-template-columns:104px 1fr;align-items:center;gap:10px;font-size:13px}
+.mf-r>span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mf-r>span i{color:#E5484D;font-style:normal;margin-left:2px}
+.mf-r input,.mf-r select,.mf-r textarea{font:inherit;font-size:13px;padding:5px 9px;
+  border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);
+  color:var(--ink);outline:none;width:100%;box-sizing:border-box}
+.mf-r textarea{min-height:54px;resize:vertical;line-height:1.6}
+.mf-r.miss input,.mf-r.miss select,.mf-r.miss textarea{border-color:#E5484D;background:rgba(229,72,77,.04)}
+.mf-note{padding:0 12px 9px;font-size:11.5px;color:var(--faint);line-height:1.65}
+.mf-ft{display:flex;align-items:center;gap:10px;padding:0 12px 11px}
+.mf-ft button{border:1px solid var(--line-strong);background:var(--surface);border-radius:7px;
+  padding:5px 14px;font:inherit;font-size:12.5px;color:var(--ink-2);cursor:pointer}
+.mf-ft button.pri{background:var(--ink);border-color:var(--ink);color:var(--surface)}
+.mf-ft button[disabled]{opacity:.55;cursor:default}
+.mf-msg{font-size:11.5px;color:var(--faint)}
+.mf-msg.err{color:#E5484D}
+.mf-msg.ok{color:#1a7f37}
+.mf-done{padding:10px 12px;font-size:12.5px;color:var(--muted);display:flex;align-items:center;
+  gap:8px;flex-wrap:wrap}
+.mf-done b{color:var(--ink);font-weight:600}
+.mf-done button{border:1px solid var(--line-strong);background:none;border-radius:6px;
+  padding:2px 9px;font:inherit;font-size:11.5px;color:var(--muted);cursor:pointer}
+.mf-done button:hover{color:var(--ink)}
 /* 归纳按钮：结果由后端落成一条新消息，这里只管触发和进度 */
 .kb-sum-bar{margin-top:8px;display:flex;align-items:center;gap:8px;max-width:660px}
 .kb-sum-bar button{border:1px solid var(--line-strong);background:none;border-radius:999px;
@@ -1079,6 +1121,237 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
   // 给自动化验收留个口子（渲染链路的一致性就这么验，别另写一份正则）
   window.__mdRender = mdRender;
+  // ---- 事项表单：Agent 抽出「事项 + 字段值」后输出 ```matter-form 代码块，
+  // 这里把它换成真的表单。人改完点确认才落表——Agent 不直接写，写错一句就多一行脏数据。
+  function mfBaseName(p){
+    return String(p || '').split(/[\\/]/).pop() || '';
+  }
+  function mfMount(root){
+    var pres = root.querySelectorAll ? root.querySelectorAll('pre[data-lang="matter-form"]') : [];
+    Array.prototype.forEach.call(pres, function(pre){
+      if (pre.getAttribute('data-mounted') === '1') return;
+      var code = pre.querySelector('code');
+      var data = null;
+      try { data = JSON.parse(code ? code.textContent : ''); } catch (e) { data = null; }
+      // 流式还没写完 / JSON 不完整：先留着原文，下一帧再试
+      if (!data || !data.matter) return;
+      pre.setAttribute('data-mounted', '1');
+      var card = mfCard(data, pre);
+      if (card && pre.parentNode) pre.parentNode.replaceChild(card, pre);
+    });
+  }
+  function mfCard(data, pre){
+    var fields = (data.fields || []).slice();
+    if (!fields.length) {
+      fields = Object.keys(data.values || {}).map(function(k){ return {name: k, type: 'text'}; });
+    }
+    if (!fields.length) return null;
+    var missing = data.missing || [];
+    var el = document.createElement('div');
+    el.className = 'mf';
+    el.setAttribute('data-matter', data.matter);
+
+    var hd = document.createElement('div');
+    hd.className = 'mf-hd';
+    var b = document.createElement('b');
+    b.textContent = data.matter;
+    var to = document.createElement('span');
+    to.className = 'mf-to';
+    to.textContent = (data.sheet ? mfBaseName(data.sheet) : (EN ? 'auto table' : '自动建表'));
+    to.title = data.sheet || '';
+    var x = document.createElement('button');
+    x.type = 'button'; x.className = 'mf-x';
+    x.textContent = EN ? 'Collapse' : '收起';
+    var add = document.createElement('button');
+    add.type = 'button'; add.className = 'mf-x mf-add';
+    add.textContent = EN ? '+ Field' : '+ 字段';
+    add.title = EN ? 'Add a column to this table (history kept)' : '给这张表加一列，历史记录不动';
+    add.onclick = function(){ mfAddField(el, data); };
+    hd.appendChild(b); hd.appendChild(to); hd.appendChild(add); hd.appendChild(x);
+    el.appendChild(hd);
+
+    var body = document.createElement('div');
+    body.className = 'mf-body';
+    var inputs = {};
+    fields.forEach(function(f){
+      var row = document.createElement('label');
+      row.className = 'mf-r' + (missing.indexOf(f.name) >= 0 ? ' miss' : '');
+      var lab = document.createElement('span');
+      lab.textContent = f.name;
+      if (f.required) { var i = document.createElement('i'); i.textContent = '*'; lab.appendChild(i); }
+      row.appendChild(lab);
+      var val = (data.values || {})[f.name];
+      val = val == null ? '' : String(val);
+      var ctl;
+      if (f.type === 'enum' && (f.enum || []).length) {
+        ctl = document.createElement('select');
+        var blank = document.createElement('option');
+        blank.value = ''; blank.textContent = '—';
+        ctl.appendChild(blank);
+        f.enum.forEach(function(v){
+          var o = document.createElement('option');
+          o.value = String(v); o.textContent = String(v);
+          ctl.appendChild(o);
+        });
+        ctl.value = val;
+      } else if (f.type === 'number') {
+        ctl = document.createElement('input');
+        ctl.type = 'number'; ctl.step = 'any'; ctl.value = val;
+      } else if (val.length > 36) {
+        ctl = document.createElement('textarea');
+        ctl.value = val;
+      } else {
+        ctl = document.createElement('input');
+        ctl.type = 'text'; ctl.value = val;
+        if (f.type === 'datetime') ctl.placeholder = '2026-12-25 10:12';
+      }
+      ctl.setAttribute('data-field', f.name);
+      inputs[f.name] = ctl;
+      row.appendChild(ctl);
+      body.appendChild(row);
+    });
+    el.appendChild(body);
+
+    if (data.note || missing.length) {
+      var note = document.createElement('div');
+      note.className = 'mf-note';
+      var parts = [];
+      if (missing.length) parts.push((EN ? 'Not in text: ' : '原话没提，需要你补：') + missing.join('、'));
+      if (data.note) parts.push(String(data.note));
+      note.textContent = parts.join('　');
+      el.appendChild(note);
+    }
+
+    var ft = document.createElement('div');
+    ft.className = 'mf-ft';
+    var ok = document.createElement('button');
+    ok.type = 'button'; ok.className = 'pri';
+    ok.textContent = EN ? 'Save to table' : '确认写入';
+    var msg = document.createElement('span');
+    msg.className = 'mf-msg';
+    ft.appendChild(ok); ft.appendChild(msg);
+    el.appendChild(ft);
+
+    function collapse(){
+      var done = document.createElement('div');
+      done.className = 'mf-done';
+      var tip = document.createElement('span');
+      tip.textContent = (EN ? 'Saved to ' : '已写入「') + data.matter
+        + (EN ? ' · ' : '」表 · ') + (mfBaseName(data.sheet) || (EN ? 'table' : '表格'));
+      var back = document.createElement('button');
+      back.type = 'button';
+      back.textContent = EN ? 'Reopen' : '再改';
+      back.onclick = function(){ if (done.parentNode) done.parentNode.replaceChild(mfRebuild(done, data), done); };
+      done.appendChild(tip); done.appendChild(back);
+      if (el.parentNode) el.parentNode.replaceChild(done, el);
+    }
+    x.onclick = function(){
+      var collapsed = el.getAttribute('data-closed') === '1';
+      el.setAttribute('data-closed', collapsed ? '0' : '1');
+      body.hidden = !collapsed;
+      ft.hidden = !collapsed;
+      x.textContent = collapsed ? (EN ? 'Collapse' : '收起') : (EN ? 'Expand' : '展开');
+    };
+
+    function collect(){
+      var out = {};
+      Object.keys(inputs).forEach(function(k){
+        var v = String(inputs[k].value == null ? '' : inputs[k].value).trim();
+        if (v) out[k] = v;
+      });
+      return out;
+    }
+    ok.onclick = function(){
+      var values = collect();
+      if (!Object.keys(values).length) {
+        msg.className = 'mf-msg err'; msg.textContent = EN ? 'Nothing to save' : '一个字段都没填';
+        return;
+      }
+      ok.disabled = true;
+      msg.className = 'mf-msg'; msg.textContent = EN ? 'Saving…' : '写入中…';
+      fetch('/factory/api/matter/append', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({matter: data.matter, values: values})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        ok.disabled = false;
+        if (d && d.ok) {
+          data.values = values;
+          collapse();
+          return;
+        }
+        msg.className = 'mf-msg err';
+        msg.textContent = ((d && (d.error || d.message)) || (EN ? 'Failed' : '写入失败'))
+          + ((d && d.hint) ? '（' + d.hint + '）' : '');
+      }).catch(function(){
+        ok.disabled = false;
+        msg.className = 'mf-msg err';
+        msg.textContent = EN ? 'Network error' : '网络不通，没写进去';
+      });
+    };
+    el._mfReset = function(){ if (el.parentNode) el.parentNode.replaceChild(mfRebuild(el, data), el); };
+    return el;
+  }
+  // 「+ 字段」：给这张表加一列。加完就地重建卡片，新列立刻能填；历史行留空不动
+  function mfAddField(el, data){
+    if (el.querySelector('.mf-addf')) {
+      var old = el.querySelector('.mf-addf'); old.parentNode.removeChild(old); return;
+    }
+    var box = document.createElement('div');
+    box.className = 'mf-addf';
+    var name = document.createElement('input');
+    name.type = 'text';
+    name.placeholder = EN ? 'Column name, e.g. Host' : '列名，如「主机」';
+    var type = document.createElement('select');
+    [['text', '文本'], ['number', '数字'], ['enum', '选项'], ['datetime', '日期'], ['person', '人员']]
+      .forEach(function(p){
+        var o = document.createElement('option');
+        o.value = p[0]; o.textContent = EN ? p[0] : p[1];
+        type.appendChild(o);
+      });
+    var go = document.createElement('button');
+    go.type = 'button'; go.className = 'pri'; go.textContent = EN ? 'Add' : '加到表';
+    var msg = document.createElement('span');
+    msg.className = 'mf-msg';
+    go.onclick = function(){
+      var fname = String(name.value || '').trim();
+      if (!fname) { msg.className = 'mf-msg err'; msg.textContent = EN ? 'Name required' : '先写列名'; return; }
+      var base = (data.fields && data.fields.length ? data.fields
+        : Object.keys(data.values || {}).map(function(k){ return {name: k, type: 'text'}; })).slice();
+      if (base.some(function(f){ return f.name === fname; })) {
+        msg.className = 'mf-msg err'; msg.textContent = EN ? 'Column exists' : '这一列已经有了';
+        return;
+      }
+      base.push({name: fname, type: type.value});
+      go.disabled = true; msg.className = 'mf-msg'; msg.textContent = EN ? 'Adding…' : '加列中…';
+      fetch('/factory/api/matter/schema', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({matter: data.matter, fields: base})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        go.disabled = false;
+        if (d && d.ok) {
+          data.fields = (d.fields || []).filter(function(f){ return f.enabled !== false; });
+          var fresh = mfRebuild(el, data);
+          if (el.parentNode) el.parentNode.replaceChild(fresh, el);
+          return;
+        }
+        msg.className = 'mf-msg err';
+        msg.textContent = ((d && (d.error || d.message)) || (EN ? 'Failed' : '没加成'))
+          + ((d && d.hint) ? '（' + d.hint + '）' : '');
+      }).catch(function(){
+        go.disabled = false; msg.className = 'mf-msg err';
+        msg.textContent = EN ? 'Network error' : '网络不通';
+      });
+    };
+    box.appendChild(name); box.appendChild(type); box.appendChild(go); box.appendChild(msg);
+    el.appendChild(box);
+  }
+  // 「再改」用：拿同一份数据重建一张卡（原卡已经被折叠块替掉了）
+  function mfRebuild(el, data){
+    var fresh = mfCard(data, document.createElement('div'));
+    return fresh || el;
+  }
   // 渲染一条回答；原文留在 dataset.raw，切「源码」时直接吐原样
   function paintBody(el, raw){
     var body = el.querySelector('.body');
@@ -1089,6 +1362,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     el.dataset.view = 'md';
     body.classList.add('md');
     body.innerHTML = el._mdHtml;
+    mfMount(body);
   }
   function toggleRaw(el, btn){
     var body = el.querySelector('.body');
@@ -1097,6 +1371,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (el.dataset.view === 'raw') {
       body.innerHTML = el._mdHtml != null ? el._mdHtml : mdRender(raw);
       body.classList.add('md');
+      mfMount(body);
       el.dataset.view = 'md';
       if (btn) { btn.classList.remove('on'); }
     } else {
@@ -3183,116 +3458,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     down();
   }
 
-  // 归纳：检索是确定的、归纳是模型写的，所以分开给。
-  // 不打成默认自动跑，是因为一次归纳要等 Agent 十几秒——问「写在哪儿」的人不该被拖住。
-  function kbSumBar(node, q){
-    var bar = document.createElement('div');
-    bar.className = 'kb-sum-bar';
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = EN ? 'Let the agent summarize' : '让 Agent 串一下';
-    var tip = document.createElement('span');
-    tip.className = 'kb-sum-tip';
-    tip.textContent = EN ? 'takes ~10s, cites [1][2]' : '约 10 秒，结论带 [1][2] 出处';
-    bar.appendChild(btn);
-    bar.appendChild(tip);
-    node.appendChild(bar);
-    down();
-
-    btn.onclick = function(){
-      bar.remove();
-      // 归纳结果自己建一条消息边流边写；写完就把 id 记下，轮询不会再插一条一样的
-      var out = botNode();
-      var stageEl = out.querySelector('.stage');
-      var stageTxt = out.querySelector('.txt');
-      var bd = out.querySelector('.body');
-      stageTxt.textContent = EN ? 'Agent is reading the hits…' : 'Agent 正在读这几条…';
-      var t0 = Date.now();
-      var acc = '';
-      var tick = setInterval(function(){
-        if (acc) return;
-        stageTxt.textContent = (EN ? 'Agent is reading the hits… '
-                                   : 'Agent 正在读这几条… ') + Math.round((Date.now() - t0) / 1000) + 's';
-      }, 1000);
-
-      function onEvt(d){
-        if (!d || !d.type) return;
-        if (d.type === 'log') {
-          // Agent 的原话行：让人看见它真在动，不是转圈
-          if (!acc) stageTxt.textContent = (EN ? 'Agent: ' : 'Agent：') + String(d.line || '').slice(0, 70);
-          return;
-        }
-        if (d.type === 'delta') {
-          stageEl.classList.add('hide');
-          acc += d.text || '';
-          bd.textContent = acc;
-          out.dataset.raw = acc;
-          down(false);
-          return;
-        }
-        if (d.type === 'error') {
-          clearInterval(tick);
-          stageEl.classList.add('hide');
-          out.className = 'm bot bad';
-          bd.textContent = (EN ? 'Summarize failed: ' : '归纳失败了：') + (d.message || '');
-          down();
-          return;
-        }
-        if (d.type === 'done') {
-          clearInterval(tick);
-          stageEl.classList.add('hide');
-          if (d.chat) S.chat = d.chat;
-          if (d.mid) { out.dataset.id = String(d.mid); S.lastId = Math.max(S.lastId || 0, d.mid); }
-          var mEl = document.createElement('div');
-          mEl.className = 'meta';
-          mEl.textContent = (EN ? 'Agent summary · ' : 'Agent 归纳 · ')
-            + (EN ? 'based on ' + (d.n || 0) + ' hits · ' : '依据 ' + (d.n || 0) + ' 条 · ')
-            + ((d.ms || 0) / 1000).toFixed(1) + 's';
-          out.appendChild(mEl);
-          appendStamp(out, {ts: d.ts || ''});
-          attachActs(out, {id: d.mid || '', content: acc});
-          down();
-        }
-      }
-
-      fetch('/factory/api/kb/sum', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({q: q, chat: S.chat || '', project: S.project || '',
-                              agent: (agentPick || '')})
-      }).then(function(res){
-        if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
-        var rd = res.body.getReader(), dec = new TextDecoder(), buf = '';
-        function pump(){
-          return rd.read().then(function(x){
-            if (x.done) return;
-            buf += dec.decode(x.value, {stream: true});
-            var i;
-            while ((i = buf.indexOf('\n\n')) >= 0) {
-              var raw = buf.slice(0, i);
-              buf = buf.slice(i + 2);
-              var mm = /^data:\s*(.*)$/m.exec(raw);
-              if (!mm) continue;
-              try { onEvt(JSON.parse(mm[1])); } catch (e) {}
-            }
-            return pump();
-          });
-        }
-        return pump();
-      }).catch(function(err){
-        clearInterval(tick);
-        stageEl.classList.add('hide');
-        out.className = 'm bot bad';
-        bd.textContent = (EN ? 'Summarize failed: ' : '归纳失败了：') + (err && err.message || err);
-        down();
-      });
-    };
-  }
-
-  // 问一句：本地落两条消息（我问的 / 检索结果），返回的卡片就地画出来
-  // 知识模式：检索只是「多一份依据」，不是「能不能回答」的开关。
-  // 所以先探一下有没有把握：有就直接出卡，没有就整句交给 Agent，
-  // 不能拿一句「没找到」把会话卡死——Agent 还能翻仓库，也能直说不知道。
+  // 知识模式：检索只是「多一份依据」，答案永远由 Agent 给。
+  // 命中几条也不能拿「找到 N 条 · 点卡片看全文」当回答——那不是答案，
+  // 人问「你选哪个先」这类问题只会被这句顶回去。卡片挂在回答下面当来源。
+  // 探测只决定这句要不要标「引用了知识库」。
   function runKB(text, opts){
     opts = opts || {};
     var q = String(text || '').trim();
@@ -3302,72 +3471,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({q: q, project: S.project || ''})
     }).then(function(r){ return r.json(); }).then(function(p){
-      if (p && p.ok && p.worth) { runKBCards(q, opts); return; }
+      var hit = !!(p && p.ok && p.worth);
       runTurn(text, {echo: true,
-        note: (EN ? 'No direct source in the knowledge base — answered by the Agent, no document cited.'
-                  : '知识库里没有直接依据 · 由 Agent 回答（未引用文档）')});
+        note: hit ? (EN ? 'Answered by the Agent with knowledge-base sources cited below.'
+                    : '由 Agent 作答 · 依据在下面的参考来源里')
+                  : (EN ? 'No direct source in the knowledge base — answered by the Agent, no document cited.'
+                        : '知识库里没有直接依据 · 由 Agent 回答（未引用文档）')});
     }).catch(function(){
       // 探测这一步自己挂了，就当没有依据，交给 Agent，别让人对着转圈
       runTurn(text, {echo: true});
-    });
-  }
-
-  function runKBCards(text, opts){
-    opts = opts || {};
-    var q = String(text || '').trim();
-    if (!q || S.busy) return;
-    var empty = thread.querySelector('.ch-empty');
-    if (empty) thread.innerHTML = '';
-    var nw = new Date();
-    var ts = nw.getFullYear() + '-' + pad2(nw.getMonth() + 1) + '-' + pad2(nw.getDate())
-           + 'T' + pad2(nw.getHours()) + ':' + pad2(nw.getMinutes()) + ':' + pad2(nw.getSeconds());
-    push('me', q, '', false, {id: '', ts: ts, by: (S.me && S.me.label) || ''});
-    S.pin = false;
-    setBusy(true);
-    var node = botNode();
-    var stageEl = node.querySelector('.stage');
-    var stageTxt = node.querySelector('.txt');
-    var bodyEl = node.querySelector('.body');
-    stageTxt.textContent = opts.auto
-      ? (EN ? 'Looks like a question — searching the knowledge base first…'
-            : '这句像是在问，先查知识库（不走 Agent）…')
-      : (EN ? 'Searching local + table + wiki + code…' : '在本地、表格、Wiki、代码里找…');
-    var started = Date.now();
-    fetch('/factory/api/kb/ask', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({q: q, chat: S.chat || '', project: S.project || ''})
-    }).then(function(res){
-      return res.json().then(function(d){
-        if (!res.ok || !d || d.ok === false) {
-          throw new Error((d && (d.message || d.error)) || ('HTTP ' + res.status));
-        }
-        return d;
-      });
-    }).then(function(d){
-      stageEl.classList.add('hide');
-      if (d.chat && d.chat !== S.chat) { S.chat = d.chat; }
-      paintBody(node, d.reply || '');
-      node.dataset.raw = d.reply || '';
-      drawKbCards(node, {cards: d.cards || [], q: q});
-      if ((d.cards || []).length >= 2) kbSumBar(node, q);
-      if (d.line) {
-        var mEl = document.createElement('div');
-        mEl.className = 'meta';
-        mEl.textContent = d.line + (opts.auto ? (EN ? ' · auto-routed' : ' · 自动路由') : '');
-        node.appendChild(mEl);
-      }
-      appendStamp(node, {ts: d.ts || ''});
-      attachActs(node, {id: d.mid || '', content: d.reply || ''});
-      down();
-      setBusy(false);
-    }).catch(function(err){
-      stageEl.classList.add('hide');
-      node.className = 'm bot bad';
-      node.querySelector('.body').textContent = (EN ? 'Search failed: ' : '检索失败了：') + (err && err.message || err);
-      appendStamp(node, {dur: (Date.now() - started) / 1000});
-      down();
-      setBusy(false);
     });
   }
 

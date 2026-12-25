@@ -260,11 +260,14 @@ class Knowledge:
     def context(self, q: str, pid: str = "", limit: int = 0) -> dict:
         limit = limit or self.CTX_LIMIT
         try:
-            res = self._search(q, limit=limit, pid=pid)
+            res = self._search(q, limit=limit * 3, pid=pid)
         except RuntimeError:
             return {"block": "", "cards": []}
+        # 会话不进「参考来源」：人问一句，引回来的却是自己以前说的话（分数还很高，
+        # 因为用词一样），既不是证据也没有信息量。历史由对话本身承担，检索只找资料。
         hits = [h for h in (res.get("hits") or [])
-                if float(getattr(h, "score", 0) or 0) >= self.CTX_MIN][:limit]
+                if float(getattr(h, "score", 0) or 0) >= self.CTX_MIN
+                and str(h.meta.get("kind") or "") != "chat"][:limit]
         if not hits:
             return {"block": "", "cards": []}
         parts = ["【本机检索到的资料】以下是按用户这句话从项目数据 / 表格 / Wiki / 代码库里检索到的片段。"

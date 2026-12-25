@@ -278,6 +278,22 @@
 .okr-pill.fail{background:#fdecea;color:#b42318}
 .okr-pill.nodata{background:#f1f3f6;color:#64748b}
 .v3-okr-table .one{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,Menlo,monospace}
+.v3-okr-table .okr-src{font-size:10.5px;color:#64748b;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v3-okr-table .okr-src.bad{color:#b42318}
+.okr-srcbtn{margin-top:4px;padding:0 6px;height:20px;font-size:11px;line-height:18px;color:#3370FF;background:#fff;border:1px solid #d6e0ff;border-radius:4px;cursor:pointer}
+.okr-srcbtn:hover{background:#f2f6ff}
+.v3-okr-table .okr-trend{font-size:10.5px;margin-top:2px;white-space:nowrap;cursor:help}
+.v3-okr-table .okr-trend.closer{color:#12805c}
+.v3-okr-table .okr-trend.farther{color:#b42318}
+.v3-okr-table .okr-trend.flat{color:#94a3b8}
+.v3-mask{position:fixed;inset:0;background:rgba(15,23,42,.32);display:flex;align-items:center;justify-content:center;z-index:900}
+.v3-dlg{width:420px;max-width:92vw;background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 12px 32px rgba(15,23,42,.18)}
+.v3-dlg h4{margin:0 0 12px;font-size:14px;font-weight:600;color:#0f172a}
+.v3-dlg-row{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.v3-dlg-row label{width:64px;flex:none;font-size:12px;color:#64748b}
+.v3-dlg-row select{flex:1;height:30px;border:1px solid #d8dee9;border-radius:6px;padding:0 8px;font-size:12.5px;color:#0f172a;background:#fff}
+.v3-dlg-tip{margin:6px 0 14px;font-size:11.5px;line-height:1.6;color:#94a3b8}
+.v3-dlg-foot{display:flex;justify-content:flex-end;gap:8px}
 .v3-okr-table td{overflow:hidden}
 .okr-quiet{font-size:11px;color:#94a3b8}
 .v3-okr-pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10.5px;line-height:18px;white-space:nowrap}
@@ -1301,6 +1317,12 @@ function okrGapText(r){
   if(r.gap_state==='met'||(r.gap_state==null&&r.gap_text==='已达成')) return okrT('已达成','Met');
   return r.gap_text||'—';
 }
+function okrTrendShort(t){
+  if(!t)return '';
+  if(t.dir==='closer')return okrT('↑ 离目标更近','↑ closer');
+  if(t.dir==='farther')return okrT('↓ 离目标更远','↓ farther');
+  return okrT('→ 与上期持平','→ flat');
+}
 function okrTraceText(r){
   let t=r.trace||'';
   if(!okrIsEn())return t;
@@ -1361,6 +1383,80 @@ async function loadOkr(){
     const b=$('#okrBody'); if(b)b.innerHTML='<div class="v3-okr-empty">'+esc(e.message)+'</div>';
   }finally{okrBusy=false;}
 }
+
+/* ---- 数据源：目标只是台账的消费者，这里只写引用，不碰表 ---- */
+let okrSrcCache={cid:'',items:[]};
+async function okrSourceOpen(cid){
+  const g=state.goal&&state.goal.goal; if(!g)return;
+  const kr=(okrModel.krs||[]).filter(function(x){return x.id===cid;})[0]||{};
+  const cur=kr.source||{};
+  let items=[];
+  try{ items=(await api('/factory/api/matter/list')).matters||[]; }
+  catch(e){ toast(e.message,true); return; }
+  if(!items.length){
+    toast(okrT('还没有任何事项表：先在会话里说一句「记一条…」，把这一类事的表建出来','No ledger yet — ask the agent to create one in chat first'),true);
+    return;
+  }
+  okrSrcCache={cid:cid,items:items};
+  const sel=cur.matter||items[0].matter;
+  const box=document.createElement('div');
+  box.className='v3-mask'; box.id='okrSrcMask';
+  box.innerHTML='<div class="v3-dlg">'
+    +'<h4>'+esc(okrT('这条 KR 的数值从哪来','Where this KR reads its value'))+'</h4>'
+    +'<div class="v3-dlg-row"><label>'+esc(okrT('事项表','Ledger'))+'</label><select id="okrSrcMatter">'
+    +items.map(function(x){return '<option value="'+esc(x.matter)+'"'+(x.matter===sel?' selected':'')+'>'+esc(x.matter)+'</option>';}).join('')
+    +'</select></div>'
+    +'<div class="v3-dlg-row"><label>'+esc(okrT('算法','Aggregate'))+'</label><select id="okrSrcAgg">'
+    +[['count','计数'],['ratio','占比 %'],['sum','求和'],['avg','均值']].map(function(p){
+        return '<option value="'+p[0]+'"'+(p[0]===(cur.agg||'count')?' selected':'')+'>'+esc(okrT(p[1],p[0]))+'</option>';}).join('')
+    +'</select></div>'
+    +'<div class="v3-dlg-row"><label>'+esc(okrT('周期','Period'))+'</label><select id="okrSrcPeriod">'
+    +[['month','按月'],['week','按周'],['day','按日']].map(function(p){
+        return '<option value="'+p[0]+'"'+(p[0]===(cur.period||'month')?' selected':'')+'>'+esc(okrT(p[1],p[0]))+'</option>';}).join('')
+    +'</select></div>'
+    +'<div class="v3-dlg-row" id="okrSrcFieldRow"><label>'+esc(okrT('用哪一列','Which column'))+'</label><select id="okrSrcField"></select></div>'
+    +'<p class="v3-dlg-tip">'+esc(okrT('台账里的记录会按周期汇总成这条 KR 的值；原来的验收读数仍然保留，两者合并看趋势。','Records roll up per period into this KR; existing run readings stay. '))+'</p>'
+    +'<div class="v3-dlg-foot"><button class="btn" type="button" onclick="okrSourceClose()">'+esc(okrT('取消','Cancel'))+'</button>'
+    +'<button class="btn" type="button" onclick="okrSourceClear()">'+esc(okrT('解除引用','Detach'))+'</button>'
+    +'<button class="btn primary" type="button" onclick="okrSourceSave()">'+esc(okrT('保存','Save'))+'</button></div>'
+    +'</div>';
+  document.body.appendChild(box);
+  $('#okrSrcMatter').onchange=function(){okrSourceFields();};
+  $('#okrSrcAgg').onchange=function(){okrSourceFields();};
+  okrSourceFields(cur.field||'');
+}
+function okrSourceFields(pick){
+  const items=okrSrcCache.items||[];
+  const name=$('#okrSrcMatter')?$('#okrSrcMatter').value:'';
+  const item=items.filter(function(x){return x.matter===name;})[0]||{};
+  const fields=(item.fields||[]).filter(function(f){return f.enabled!==false;});
+  const sel=$('#okrSrcField'); if(!sel)return;
+  sel.innerHTML=fields.map(function(f){
+    return '<option value="'+esc(f.name)+'"'+(f.name===pick?' selected':'')+'>'+esc(f.name)+'</option>';}).join('');
+  const agg=$('#okrSrcAgg').value;
+  const row=$('#okrSrcFieldRow');
+  if(row)row.style.display=(agg==='count')?'none':'';
+}
+function okrSourceClose(){
+  const box=$('#okrSrcMask'); if(box)box.remove();
+}
+async function okrSourceRows(body){
+  const g=state.goal&&state.goal.goal; if(!g)return;
+  try{
+    await api('/v3/api/goals/'+encodeURIComponent(g.id)+'/checks/'+encodeURIComponent(okrSrcCache.cid)+'/data-source',
+      {method:'POST',body:JSON.stringify(body)});
+    okrSourceClose();
+    toast(okrT('已保存，重新计算中…','Saved, recomputing…'));
+    loadOkr();
+  }catch(e){ toast(e.message,true); }
+}
+function okrSourceSave(){
+  const agg=$('#okrSrcAgg').value;
+  const body={kind:'matter',matter:$('#okrSrcMatter').value,agg:agg,period:$('#okrSrcPeriod').value};
+  if(agg!=='count') body.field=$('#okrSrcField').value;
+  okrSourceRows(body);
+}
+function okrSourceClear(){ okrSourceRows({kind:''}); }
 function renderOkr(){
   const m=okrModel, b=$('#okrBody'); if(!m||!b)return;
   const s=m.summary;
@@ -1369,13 +1465,17 @@ function renderOkr(){
       :'<div class="okr-pg"><b>'+r.progress+'%</b><i><s style="width:'+r.progress+'%"></s></i></div>';
     const eta=r.eta||'—';
     return '<tr>'
-      +'<td class="kr"><b>'+esc(r.title)+'</b><span>'+esc(r.id)+'</span></td>'
+      +'<td class="kr"><b>'+esc(r.title)+'</b><span>'+esc(r.id)+'</span>'
+        +(r.type==='metric'?'<button class="okr-srcbtn" type="button" data-cid="'+esc(r.id)+'">'+esc(okrT('数据源','Data source'))+'</button>':'')
+        +'</td>'
       +'<td>'+esc(r.base_text)+'</td>'
       +'<td>'+esc(r.target_text)+'</td>'
       +'<td class="rule"><span class="one" title="'+esc(r.rule||'')+'">'+esc(r.rule||'—')+'</span></td>'
       +'<td class="rule"><span class="one" title="'+esc(r.guardrail||'')+'">'+esc(r.guardrail||'—')+'</span></td>'
-      +'<td><b>'+esc(r.current_text)+'</b>'+(r.trace&&r.trace!=='—'?'<div class="rule">'+esc(okrTraceText(r))+'</div>':'')+'</td>'
-      +'<td>'+esc(okrGapText(r))+'</td>'
+      +'<td><b>'+esc(r.current_text)+'</b>'+(r.trace&&r.trace!=='—'?'<div class="rule">'+esc(okrTraceText(r))+'</div>':'')
+      +(r.source_text?'<div class="okr-src" title="'+esc(okrT('数值按这个事项表统计得出','Computed from this ledger'))+'">'+esc(okrT('数据源：','From ')+r.source_text)+'</div>':'')
+      +(r.ledger_error?'<div class="okr-src bad" title="'+esc(r.ledger_error)+'">'+esc(okrT('台账读不到，值退回验收记录','Ledger unreadable, falling back to runs'))+'</div>':'')+'</td>'
+      +'<td>'+esc(okrGapText(r))+(r.trend?'<div class="okr-trend '+esc(r.trend.dir)+'" title="'+esc(okrT(r.trend.text,r.trend.text_en))+'">'+esc(okrTrendShort(r.trend))+'</div>':'')+'</td>'
       +'<td>'+pg+'</td>'
       +'<td>'+esc(eta)+(r.eta_hint?'<div class="rule" title="'+esc(r.eta_hint)+'">'+esc(okrT('按当前速度外推','at current pace'))+'</div>':'')+'</td>'
       +'<td>'+okrStatusCell(r)+'</td>'
@@ -1429,7 +1529,7 @@ function renderOkr(){
 
   const sub=$('#okrSub');
   if(sub)sub.textContent=(m.period?m.period+' · ':'')+(m.deadline?okrT('截止 ','Due ')+m.deadline+' · ':'')
-    +okrT('数据来自验收记录，生成于 ','from verification runs, ')+String(m.generated_at).slice(0,16).replace('T',' ');
+    +okrT('数据来自验收记录与事项台账，生成于 ','from verification runs and the matter ledger, ')+String(m.generated_at).slice(0,16).replace('T',' ');
 
   b.innerHTML=
     '<div class="v3-okr-sec"><h4>O｜'+esc(okrT('目标','Objective'))+'</h4><p class="v3-okr-obj">'+esc(m.objective||'—')+'</p>'
@@ -1445,6 +1545,13 @@ function renderOkr(){
     +months
     +'<div class="v3-okr-sec"><h4>'+esc(okrT('要跟进的指标','What needs follow-up'))+'</h4>'+follow+'</div>'
     +ev;
+
+  // 表格是 innerHTML 重建的，按钮走委托而不是内联 onclick：
+  // 这段脚本不是全局作用域，内联 onclick 里的函数名在页面里根本找不到（点了没反应）。
+  b.onclick=function(ev){
+    const btn=ev.target.closest&&ev.target.closest('.okr-srcbtn');
+    if(btn&&btn.dataset.cid)okrSourceOpen(btn.dataset.cid);
+  };
 
   $('#okrDlMd').disabled=$('#okrDlCsv').disabled=false;
   const foot=$('#okrFoot');
