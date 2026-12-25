@@ -186,7 +186,10 @@ def _read_rules_file(path: Path) -> dict:
         raise ValueError("rules.json 应为 JSON 对象")
     rules = raw.get("rules", [])
     if isinstance(rules, dict):  # 兼容 {name: rule}
-        rules = [{"name": n, **v} for n, v in rules.items()]
+        rules = [{"name": n, **(v if isinstance(v, dict) else {})}
+                 for n, v in rules.items()]
+    elif not isinstance(rules, list):  # {"rules": null} 等坏数据按空表处理，别让规则页 500
+        rules = []
     raw["rules"] = rules
     return raw
 
@@ -2618,7 +2621,9 @@ def create_app(source) -> Flask:
         kernel = getattr(source, "kernel", None)
         summaries = kernel.rating_summary() if kernel else {}
         for r in data.get("rules", []):
-            if isinstance(r, dict) and not _rule_visible_to(r, _role()):
+            if not isinstance(r, dict):
+                continue          # 坏条目不参与渲染，避免列表页崩溃
+            if not _rule_visible_to(r, _role()):
                 continue          # 私有规则对临时口令不存在，连名字都不返回
             r = _decorate_rule(r, kernel, summaries, now)
             if _role() != "admin":

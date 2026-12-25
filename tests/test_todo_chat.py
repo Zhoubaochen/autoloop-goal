@@ -152,6 +152,71 @@ def test_question_about_todo_is_not_a_todo(svc, text):
     assert "记个待办" in res["reply"]
 
 
+# 检索资料里天然带着「待办」「删掉」这些词。资料一旦参与意图识别，
+# 「这张表里都有谁」就会被当成「我要记待办」，秒回一句跟问题无关的帮助文案。
+KB_BLOCK = ("【本机检索到的资料】\n"
+            "[1] 某会话（会话）\n"
+            "@xls:s:2026%20周会待办.xlsx::待办 这张表里都有谁、各自负责什么？\n"
+            "[2] 另一段（会话）\n记个待办：明天下午三点交周报")
+
+
+@pytest.mark.parametrize("text", [
+    "@xls:s:2026%20周会待办.xlsx::待办 有啥内容",
+    "@xls:s:2026 周会待办.xlsx::待办 有啥内容",   # 文件名里的空格没被编码：引用也要剥干净
+    "@xls:s:2026%20周会待办.xlsx::待办 这张表里都有谁、各自负责什么？",
+    "@xls:s:2026 周会待办.xlsx::待办 这张表里都有谁、各自负责什么？",
+])
+def test_kb_block_does_not_drive_intent(svc, text):
+    """资料块里的「待办」不能把问表格的句子变成记待办的帮助文案。"""
+    with pytest.raises(FactoryError) as exc:
+        A.handle(svc, text, context=KB_BLOCK)
+    assert exc.value.code == "not_understood"
+    assert todo_store.list_todos() == []
+
+
+@pytest.mark.parametrize("text,plain", [
+    ("@xls:s:2026 周会待办.xlsx::待办 有啥内容", "有啥内容"),
+    ("@xls:s:2026%20周会待办.xlsx::待办 有啥内容", "有啥内容"),
+    ("@gitee:i:IL4I3Y 这条工单说了啥", "这条工单说了啥"),
+    ("@xls:周报.xlsx:日报 有多少行", "有多少行"),
+])
+def test_ref_with_space_is_stripped_whole(text, plain):
+    """带空格的文件名不能只剥前半截，否则残留的「待办」会去撞关键词。"""
+    assert A._plain(text) == plain
+    assert A.has_ref(text) is True
+
+
+def test_ref_strip_does_not_eat_the_sentence():
+    """剥引用不能把没带 @ 的正常说法一起吃掉。"""
+    assert A._plain("记个待办：明天下午三点交周报") == "记个待办：明天下午三点交周报"
+    assert A.has_ref("记个待办：明天下午三点交周报") is False
+    assert A.has_ref("有啥内容") is False
+
+
+def test_kb_block_still_reaches_the_agent(svc, monkeypatch):
+    """资料不给意图识别用，但要原样垫给 Agent 看。"""
+    seen: dict = {}
+
+    def fake(_svc, prompt, *a, **k):
+        seen["prompt"] = prompt
+        return {"action": "none", "reply": "表里就两个人：张三、王五。"}
+
+    monkeypatch.setattr(A, "_ask_guarded", fake)
+    res = A.handle(svc, "@xls:s:2026%20周会待办.xlsx::待办 有啥内容",
+                   use_agent=True, agent="opencode", context=KB_BLOCK)
+    assert seen["prompt"].startswith("【本机检索到的资料】")
+    assert "@xls:s:2026%20周会待办.xlsx::待办 有啥内容" in seen["prompt"]
+    assert res["reply"] == "表里就两个人：张三、王五。"
+
+
+def test_has_ref_spots_object_reference():
+    """带 @ 对象引用的句子不再检索会话当资料：对象本身就是答案来源。"""
+    assert A.has_ref("@xls:s:a.xlsx::sheet 有啥内容")
+    assert A.has_ref("@gitee:i:IL4I3Y 这条工单说了啥")
+    assert not A.has_ref("有啥内容")
+    assert not A.has_ref("记个待办：明天下午三点交周报")
+
+
 def test_chat_done_repeat_only_this_time(svc):
     """会话里勾掉一条重复待办，只该勾掉这一次，系列还在。"""
     A.handle(svc, "记个待办：每天上午九点站会")

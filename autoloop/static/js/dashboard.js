@@ -62,7 +62,7 @@ function dashStatusBars(c){
 }
 
 function dashRulesTable(rules){
-  if(!rules || !rules.length)
+  if(!Array.isArray(rules) || !rules.length)
     return '<div class="muted" style="font-size:12px">还没有执行记录</div>';
   const rows = rules.slice(0, 8).map(function(r){
     const fin = (r.done || 0) + (r.failed || 0) + (r.cancelled || 0);
@@ -713,30 +713,34 @@ function ruleFilterChanged(){
   RULE_FILTER_TIMER = setTimeout(loadRules, 180);
 }
 function ruleMatchesFilter(r){
+  if(!r || typeof r !== 'object') return false;
   const trig = (document.getElementById('ruleTrigFilter') || {}).value || '';
   const q = ((document.getElementById('ruleNameFilter') || {}).value || '').trim().toLowerCase();
   if(q && String(r.name || '').toLowerCase().indexOf(q) < 0) return false;
   if(!trig) return true;
-  const w = r.when || {};
+  const w = (r.when && typeof r.when === 'object') ? r.when : {};
   if(trig === 'cron') return !!w.cron;
   if(trig === 'manual') return !!w.manual;
-  return (w.sources || []).indexOf(trig) >= 0;
+  return (Array.isArray(w.sources) ? w.sources : []).indexOf(trig) >= 0;
 }
 async function loadRules(){
   try{
+    // 接口返回 null / {} / {rules:null} / 非数组时，规则列表按空表处理，不能整页崩掉
     const d = await api('/api/rules');
+    const rules = Array.isArray(d && d.rules)
+      ? d.rules.filter(r=>r && typeof r === 'object') : [];
     ruleCache = {};
-    d.rules.forEach(r=>{ ruleCache[r.name] = r; });
-    RULE_ORDER = d.rules.map(r=>r.name);
+    rules.forEach(r=>{ ruleCache[r.name] = r; });
+    RULE_ORDER = rules.map(r=>r.name);
     const countEl = document.getElementById('ruleFilterCount');
-    if(!d.rules.length){
+    if(!rules.length){
       if(countEl) countEl.textContent = '';
       document.getElementById('rulesBox').innerHTML =
         '<div class="empty">还没有自动化任务，点右上角「+ 新建自动化任务」添加。</div>'; return;
     }
-    const filtered = d.rules.filter(ruleMatchesFilter);
-    if(countEl) countEl.textContent = filtered.length === d.rules.length
-      ? '共 ' + d.rules.length + ' 条' : '显示 ' + filtered.length + ' / ' + d.rules.length + ' 条';
+    const filtered = rules.filter(ruleMatchesFilter);
+    if(countEl) countEl.textContent = filtered.length === rules.length
+      ? '共 ' + rules.length + ' 条' : '显示 ' + filtered.length + ' / ' + rules.length + ' 条';
     if(!filtered.length){
       document.getElementById('rulesBox').innerHTML =
         '<div class="empty">没有匹配的规则，清空筛选看看。</div>'; return;
@@ -809,7 +813,9 @@ async function loadRules(){
 
 async function loadRulesCache(){
   try{ const d = await api('/api/rules'); ruleCache = {};
-    d.rules.forEach(r=>{ ruleCache[r.name] = r; }); }catch(e){}
+    const rules = Array.isArray(d && d.rules)
+      ? d.rules.filter(r=>r && typeof r === 'object') : [];
+    rules.forEach(r=>{ ruleCache[r.name] = r; }); }catch(e){}
 }
 
 /* ---------- 规则列表：拖拽排序 + 置顶 ----------

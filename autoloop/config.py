@@ -376,11 +376,13 @@ def load_rules(path: Path) -> list[Rule]:
             raise ValueError(f"第 {i + 1} 条规则不是对象")
         name = str(rr.get("name") or f"rule_{i + 1}")
         when = rr.get("when", {}) or {}
+        if not isinstance(when, dict):
+            raise ValueError(f"规则 {name}: when 应为对象")
         w = When(
             cron=when.get("cron"),
-            sources=[str(s) for s in when.get("sources", [])],
-            types=[str(t) for t in when.get("types", [])],
-            objects=[str(o) for o in when.get("objects", [])],
+            sources=[str(s) for s in (when.get("sources") or [])],
+            types=[str(t) for t in (when.get("types") or [])],
+            objects=[str(o) for o in (when.get("objects") or [])],
             manual=bool(when.get("manual", False)),
             dirs=normalize_rule_dirs(when.get("dirs")),
             interval=_rule_interval(when.get("interval")),

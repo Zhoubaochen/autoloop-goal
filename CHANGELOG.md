@@ -1,3 +1,20 @@
+## 0.22.117 — 坏数据不崩页 + 资料块不抢意图
+
+一句话：规则文件里出现 null 时规则页不再白屏；会话检索到的资料也不会把「这张表里有谁」变成「记个待办」。
+
+- 规则页空值容错：`rules.json` 写成 `{"rules": null}`、某条规则不是对象、`when` 不是对象、`sources/types/objects` 为 `null` 时，
+  列表页原来直接抛 `Cannot read properties of null (reading 'map')` 整页崩掉。现在前后端都按空表/坏条目跳过处理，
+  规则照常能看能改。
+- 前后端都兜住：`webapp` 读文件时把非数组的 `rules` 当空表，渲染时跳过非对象条目；`dashboard.js` 的 `loadRules`/
+  `loadRulesCache`/`ruleMatchesFilter` 只认数组和对象。
+- `api()` 拿到 `null` 响应体时不再去读 `.error`（`core.js`）。
+- 会话：检索到的资料块不参与意图识别。资料里天然带「待办」「删掉」这类词，一旦混进判断，
+  「`@xls:s:2026 周会待办.xlsx::待办` 这张表里都有谁」就会被当成「我要记待办」，秒回一句无关的帮助文案。
+  资料只垫给 Agent 看，判断只看用户自己写的那句话。
+- `@` 引用里文件名带空格时整段剥掉（`@xls:s:2026 周会待办.xlsx::待办`），不会只剥前半截、把残留的「待办」留下来撞关键词。
+- 新增 `scripts/mock_mech.py`：用 iCode 自己的加载器跑一遍 profile → skills → memory → MCP，零 token 验证
+  「agent 到底会不会加载、加载成什么样」，不用花 token 试真模型。
+
 ## 0.22.116 — 会话里 @ 一张看板，直接让它改
 
 一句话：`@项目:autoloop-ui:v:提交节奏 改成折线` 就能改，不用自己去翻看板 id 和当前配置。

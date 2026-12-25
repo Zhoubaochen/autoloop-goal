@@ -516,7 +516,8 @@ async function api(url, opt){
     const r = await fetch(url, opt);
     let data = {};
     try{ data = await r.json(); }catch(e){}
-    if(!r.ok){ throw new Error(data.error || ('HTTP '+r.status)); }
+    if(data === null || data === undefined) data = {};
+    if(!r.ok){ throw new Error((data && data.error) || ('HTTP '+r.status)); }
     return data;
   }finally{
     if(agentLabel) agentBusyEnd();
