@@ -96,6 +96,12 @@
   outline:none;resize:vertical}
 .fix-pop textarea:focus{border-color:var(--blue)}
 .fix-pop .kchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+/* 智能提示：输入框下面一行，说“这条跟记忆里的某条是一回事” */
+.fix-pop .ksug{display:flex;align-items:center;gap:3px;flex-wrap:wrap;font-size:11.5px;
+  color:var(--ink-2);margin-top:6px}
+.fix-pop .ksug[hidden]{display:none}
+.fix-pop .ksug button{border:0;background:none;color:var(--blue);font:inherit;font-size:11.5px;
+  cursor:pointer;padding:0 2px;border-bottom:1px dashed currentColor}
 .fix-pop .kchips button{border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2);
   border-radius:999px;padding:2px 9px;font:inherit;font-size:11.5px;cursor:pointer;
   max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2384,6 +2390,52 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     });
     return out.slice(0, 10);
   }
+  // 这条回答对应的那句提问：往上找最近一条用户消息。同一个问题两次纠正时，
+  // 这里推出来的 key 自然撞上，直接覆盖上一条，不用人回忆上次怎么叫的。
+  function askBefore(el){
+    var p = el && el.previousElementSibling, guard = 0;
+    while (p && guard++ < 40) {
+      if (p.getAttribute && p.getAttribute('data-role') === 'me') {
+        return (bodyText(p) || '').trim();
+      }
+      p = p.previousElementSibling;
+    }
+    return '';
+  }
+  // 把一句提问压成短标签：@引用 不进 key（换个引用就是另一件事了），
+  // 引号书名号这些装饰去掉，太长截断——key 的作用是"对上"，不是复述
+  function cleanKey(t){
+    return String(t || '')
+      .replace(/@\S+/g, ' ')
+      .replace(/[「」『』“”"'《》【】]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 20);
+  }
+  // 两个短标签有多像：一条含另一条就算高度重合，否则看字面重合率。
+  // 中文不切词，按字符集合算已经够把"工时统计口径"和"工时口径"认成一件事。
+  function keySim(a, b){
+    a = String(a || ''); b = String(b || '');
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    if (a.indexOf(b) >= 0 || b.indexOf(a) >= 0) return 0.85;
+    var long = a.length >= b.length ? a : b;
+    var short = a.length >= b.length ? b : a;
+    var hit = 0, i;
+    for (i = 0; i < short.length; i++) if (long.indexOf(short.charAt(i)) >= 0) hit++;
+    return hit / long.length;
+  }
+  // 记忆里跟这条最像的那个 key；够像（>=0.6）才认，不然宁可新建
+  function nearKey(t){
+    var best = '', score = 0;
+    (S.memItems || []).forEach(function(it){
+      var k = String((it && it.key) || '');
+      if (!k || k === t) return;
+      var s = keySim(t, k);
+      if (s > score) { score = s; best = k; }
+    });
+    return score >= 0.6 ? best : '';
+  }
   function editFix(el){
     if (document.querySelector('.fix-pop')) return;
     var teamOnly = !S.project;
@@ -2398,6 +2450,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       + '<label>' + (EN ? 'What is this about' : '这是哪件事（下次对上这条）') + '</label>'
       + '<input class="k" maxlength="60" placeholder="'
       + (EN ? 'e.g. how work hours are counted' : '比如：工时统计口径') + '">'
+      + '<div class="ksug" hidden></div>'
       + '<div class="kchips"></div>'
       + '<label>' + (EN ? 'The right way' : '正确该怎么算 / 怎么做') + '</label>'
       + '<textarea class="v" maxlength="600" placeholder="'
@@ -2436,16 +2489,77 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     });
     paintScope();
     var chips = pop.querySelector('.kchips');
-    memKeys().forEach(function(k){
+    var touched = false;   // 人自己动过 key 就不再替他改
+    function paintChips(){
+      chips.innerHTML = '';
+      memKeys().forEach(function(k){
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = k;
+        b.title = EN ? 'Reuse this one and overwrite its text' : '改这条（同一个 key 覆盖，旧值留在历史里）';
+        b.onclick = function(){ kEl.value = k; touched = true; paintSug(); vEl.focus(); };
+        chips.appendChild(b);
+      });
+      chips.style.display = chips.children.length ? '' : 'none';
+    }
+    // 智能提示行：输入时实时说“跟记忆里哪条是一回事”，点一下就改成那条
+    var sug = pop.querySelector('.ksug');
+    function paintSug(){
+      var v = (kEl.value || '').trim();
+      sug.hidden = true;
+      sug.innerHTML = '';
+      if (!v) return;
+      var exact = '';
+      (S.memItems || []).forEach(function(it){
+        if (!exact && String((it && it.key) || '') === v) exact = v;
+      });
+      if (exact) {
+        sug.hidden = false;
+        sug.appendChild(document.createTextNode(EN
+          ? 'Overwrites the existing “' + v + '” — old text stays in history'
+          : '会覆盖已有的「' + v + '」，旧值留在历史里'));
+        return;
+      }
+      var near = nearKey(v);
+      if (!near) return;
+      sug.hidden = false;
+      sug.appendChild(document.createTextNode(EN ? 'Looks like an existing one: ' : '记忆里已有相近的一条：'));
       var b = document.createElement('button');
       b.type = 'button';
-      b.textContent = k;
-      b.title = EN ? 'Reuse this one and overwrite its text' : '改这条（同一个 key 覆盖，旧值留在历史里）';
-      b.onclick = function(){ kEl.value = k; vEl.focus(); };
-      chips.appendChild(b);
+      b.textContent = near;
+      b.onclick = function(){ kEl.value = near; paintSug(); vEl.focus(); };
+      sug.appendChild(b);
+      sug.appendChild(document.createTextNode(EN ? ' — reuse it instead' : '，点它改成这条就不重复记'));
+    }
+    kEl.addEventListener('input', function(){ touched = true; paintSug(); });
+    // 预填 key：先看这句提问推出来的标签跟记忆里哪条像，像就用那条（覆盖），
+    // 不像才用标签本身。人打开浮层时这一栏已经有值，改不改都在一句话里。
+    function guessKey(){
+      var g = cleanKey(askBefore(el));
+      return (g && nearKey(g)) || g;
+    }
+    // 页面刚起来时缓存里可能只有"关于你/团队"那几条（那时还不知道这段会话挂了哪个项目），
+    // 所以浮层打开时现拉一次，再拿项目的条目重算候选和提示
+    function reloadMem(){
+      var q = S.project ? ('?project=' + encodeURIComponent(S.project)) : '';
+      return fetch('/factory/api/memory' + q).then(function(r){ return r.json(); })
+        .then(function(d){ if (d && d.ok) S.memItems = d.items || []; })
+        .catch(function(){});
+    }
+    kEl.value = guessKey();
+    paintChips();
+    paintSug();
+    reloadMem().then(function(){
+      paintChips();
+      if (!touched) {
+        var g = guessKey();
+        if (g && g !== (kEl.value || '')) kEl.value = g;
+      }
+      paintSug();
     });
-    if (!chips.children.length) chips.style.display = 'none';
-    kEl.focus();
+    // key 已经猜好了就把光标直接放到"正确该怎么算"，人一进来就能写；
+    // 猜不出来才让人自己填这一栏
+    if (kEl.value) { vEl.focus(); } else { kEl.focus(); }
     function close(){ if (pop.parentNode) pop.parentNode.removeChild(pop); }
     var okBtn = pop.querySelector('[data-x="1"]');
     function save(){
