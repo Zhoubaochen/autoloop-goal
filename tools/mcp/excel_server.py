@@ -110,6 +110,8 @@ TOOLS = [
         "description": (
             "把一条已结构化的事项记录追加到它自己的表里。必填字段缺了会报错（不要编）；"
             "schema 里没有的键会进「额外字段」；内容完全相同的重复提交不会写第二行。"
+            "选项类字段（类型、细类这类）的值必须来自字段已定义的选项，自造会被拒；"
+            "先把事实照原样写进去，判断留给派生列。"
         ),
         "inputSchema": {
             "type": "object",
@@ -117,6 +119,28 @@ TOOLS = [
                 "matter": {"type": "string", "description": "事项名（或别名）"},
                 "values": {"type": "object", "description": "字段名 → 值，字段名要和字段定义完全一致"},
                 "when": {"type": "string", "description": "记录时间，默认当前时间"},
+                "options": {"type": "object",
+                            "description": "可选：字段名 → 这个字段此刻应该有哪些选项。只在该字段选项需要变时带，"
+                                           "会先写回表头再按新选项校验"},
+            },
+            "required": ["matter", "values"],
+        },
+    },
+    {
+        "name": "matter_update",
+        "description": (
+            "按行号或幂等键改某条记录。默认只许改**派生列**（agent 判出来的类型、细类、是否返工这类），"
+            "重判重写是正常操作；事实列是人从原话抄的，改它要显式 allow_fact=true。"
+            "选项类字段同样只能填已定义的选项。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "matter": {"type": "string", "description": "事项名（或别名）"},
+                "row": {"type": "integer", "description": "Excel 行号（matter_rows 返回的 row），从 2 开始"},
+                "key": {"type": "string", "description": "或者按幂等键定位"},
+                "values": {"type": "object", "description": "字段名 → 新值"},
+                "allow_fact": {"type": "boolean", "description": "确实要改事实列时才传 true"},
             },
             "required": ["matter", "values"],
         },
@@ -145,6 +169,8 @@ TOOLS = [
                 "period": {"type": "string", "enum": ["month", "week", "day"], "description": "按什么周期分组，默认 month"},
                 "field": {"type": "string", "description": "ratio/sum/avg 用哪一列"},
                 "date_field": {"type": "string", "description": "按哪一列分周期，默认取日期列"},
+                "group_by": {"type": "string",
+                             "description": "按哪一列分组（比如「类型」「细类」），给了就返回各组的条数/值，用于看构成"},
                 "truthy": {"type": "array", "items": {"type": "string"},
                             "description": "ratio 时算作「是」的取值，默认 是/有效/true/1/y/yes"},
             },
@@ -250,6 +276,15 @@ def _call_matter(name: str, args: dict) -> str:
             matter=str(args.get("matter") or ""),
             values=args.get("values") or {},
             when=str(args.get("when") or ""),
+            options=args.get("options") if isinstance(args.get("options"), dict) else None,
+        ))
+    if name == "matter_update":
+        return out(matters.update_row(
+            matter=str(args.get("matter") or ""),
+            row=int(args.get("row") or 0),
+            key=str(args.get("key") or ""),
+            values=args.get("values") or {},
+            allow_fact=bool(args.get("allow_fact")),
         ))
     if name == "matter_rows":
         return out(matters.rows(matter=str(args.get("matter") or ""),
@@ -261,6 +296,7 @@ def _call_matter(name: str, args: dict) -> str:
             period=str(args.get("period") or "month"),
             field=str(args.get("field") or ""),
             date_field=str(args.get("date_field") or ""),
+            group_by=str(args.get("group_by") or ""),
             truthy=args.get("truthy"),
         ))
     if name == "matter_set_fields":

@@ -2324,7 +2324,8 @@ def api_matter_append():
     if not isinstance(values, dict) or not any(str(v).strip() for v in values.values()):
         return _error(FactoryError("matter_values", "表单是空的", "至少填一个字段", 400))
     try:
-        got = _m.append(matter=matter, values=values, when=str(payload.get("when") or ""))
+        got = _m.append(matter=matter, values=values, when=str(payload.get("when") or ""),
+                        options=payload.get("options") if isinstance(payload.get("options"), dict) else None)
     except _m.MatterError as exc:
         return _error(FactoryError("matter_append_failed", str(exc),
                                    getattr(exc, "hint", ""), 400))
@@ -2373,7 +2374,9 @@ def api_matter_aggregate():
                            agg=str(request.args.get("agg") or "count"),
                            period=str(request.args.get("period") or "month"),
                            field=str(request.args.get("field") or ""),
-                           date_field=str(request.args.get("date_field") or ""))
+                           truthy=(str(request.args.get("truthy") or "").strip() or None),
+                           date_field=str(request.args.get("date_field") or ""),
+                           group_by=str(request.args.get("group_by") or ""))
     except _m.MatterError as exc:
         return _error(FactoryError("matter_aggregate_failed", str(exc),
                                    getattr(exc, "hint", ""), 400))

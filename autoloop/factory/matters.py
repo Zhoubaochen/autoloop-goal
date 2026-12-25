@@ -20,10 +20,13 @@
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import shutil
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -45,9 +48,78 @@ BOOK_KEYWORDS = (
     ("交付台账", ("上线", "发布", "交付", "需求", "版本", "变更")),
 )
 _LOCK = threading.RLock()          # 同一工作簿里多 sheet，写要串行，否则整文件保存会互相盖掉
+# 进程内锁管不住跨进程：页面（hub）和每段会话的 MCP server 是两个进程，会同时写同一本表。
+# 这里再加一把 OS 级排他锁，锁文件放在 `.lock/` 下，不跟数据混在一起。
+LOCK_DIR = ".lock"
+LOCK_TIMEOUT = 30.0
 
 # 字段类型就这几种：够出图，也不会让模型自由发挥
 TYPES = ("text", "number", "enum", "datetime", "person")
+
+
+def _book_lock_path(path: Path) -> Path:
+    return path.parent / LOCK_DIR / (path.stem + ".lock")
+
+
+def _acquire(fh, path: Path) -> None:
+    """拿排他锁；等不到就报人话，而不是让两个进程互相写坏文件。"""
+    deadline = time.monotonic() + LOCK_TIMEOUT
+    if os.name == "nt":
+        import msvcrt
+        fh.seek(0, os.SEEK_END)
+        if fh.tell() == 0:
+            fh.write(b"\0")
+            fh.flush()
+        while True:
+            fh.seek(0)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise MatterError(
+                        f"表格一直被另一个进程占着，等不到写的机会：{path.name}",
+                        "是不是同时在页面和对话里写同一张表？等几秒再试一次")
+                time.sleep(0.03)
+    else:
+        import fcntl
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise MatterError(
+                        f"表格一直被另一个进程占着，等不到写的机会：{path.name}",
+                        "是不是同时在页面和对话里写同一张表？等几秒再试一次")
+                time.sleep(0.03)
+
+
+def _release(fh) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+@contextlib.contextmanager
+def _book_lock(path: Path):
+    """跨进程排他锁：同一本工作簿同一时刻只让一个进程读改写。"""
+    lock_path = _book_lock_path(path)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(lock_path, "a+b")
+    try:
+        _acquire(fh, path)
+        yield
+    finally:
+        _release(fh)
+        fh.close()
 
 
 class MatterError(Exception):
@@ -140,6 +212,10 @@ def _norm_fields(fields) -> list[dict]:
             field["enum"] = [str(v) for v in values if str(v).strip()]
         if raw.get("required"):
             field["required"] = True
+        # 派生列：这一列不是「人复述事实」，而是「agent 看完事实给的判断」（类型、主题、是否返工）。
+        # 派生列不进幂等键，所以可以随时重判重写，不会让同一条事实变成两条。
+        if raw.get("derived"):
+            field["derived"] = True
         out.append(field)
     return out
 
@@ -329,45 +405,41 @@ def _style_header(ws) -> None:
     ws.freeze_panes = "A2"
 
 
-def _ensure_sheet(item: dict) -> Path:
-    """工作簿/工作表不在就按字段建出来；在就核对表头。
+def _open_book(item: dict):
+    """在锁里打开可写工作簿：文件/sheet/表头缺什么补什么，**只 load 一次**。
 
-    一个工作簿装多个事项，所以「文件在、这个 sheet 不在」是常态：
-    这时只补一张新 sheet，不动别的 sheet。
+    返回 (wb, path, dirty)：dirty 表示结构被补过，调用方保存时会一并落盘。
     """
     path = Path(str(item.get("sheet") or ""))
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = [f["name"] for f in item.get("fields") or []]
     header = [COL_SEQ] + fields + [COL_EXTRA, COL_AT, COL_KEY]
+    want = (str(item.get("sheet_name") or item.get("matter") or "Sheet1")[:31]) or "Sheet1"
     from openpyxl import Workbook, load_workbook
     if not path.is_file():
         wb = Workbook()
         ws = wb.active
-        ws.title = (str(item.get("sheet_name") or item.get("matter") or "Sheet1")[:31]) or "Sheet1"
+        ws.title = want
         ws.append(header)
         _style_header(ws)
         _widths(ws, header)
-        wb.save(path)
-        return path
+        return wb, path, True
     wb = load_workbook(path)
-    want = str(item.get("sheet_name") or item.get("matter") or "")[:31]
-    if want and want not in wb.sheetnames:
+    dirty = False
+    if want not in wb.sheetnames:
         ws = wb.create_sheet(want)
         ws.append(header)
         _style_header(ws)
         _widths(ws, header)
-        wb.save(path)
-        wb.close()
-        return path
-    ws = _ws_of(wb, item, create=True)
+        dirty = True
+    ws = wb[want]
     have = _header(ws)
     if not have or all(not h for h in have):
         ws.append(header)                   # 只在表头为空时补，绝不覆盖别人写的表头
         _style_header(ws)
         _widths(ws, header)
-        wb.save(path)
-        wb.close()
-        return path
+        dirty = True
+        have = _header(ws)
     missing = [h for h in fields if h not in have]
     if missing:
         wb.close()
@@ -375,7 +447,23 @@ def _ensure_sheet(item: dict) -> Path:
             f"表格表头和事项字段对不上，缺这些列：{'、'.join(missing)}",
             f"表头现在是：{'、'.join(h for h in have if h)}；要么把列补上，要么用 "
             f"matter_register 重新对齐字段（不会自己插列，避免写错位置）")
-    wb.close()
+    return wb, path, dirty
+
+
+def _ensure_sheet(item: dict) -> Path:
+    """工作簿/工作表不在就按字段建出来；在就核对表头。
+
+    一个工作簿装多个事项，所以「文件在、这个 sheet 不在」是常态：
+    这时只补一张新 sheet，不动别的 sheet。
+    """
+    path = Path(str(item.get("sheet") or ""))
+    with _book_lock(path):
+        wb, path, dirty = _open_book(item)
+        try:
+            if dirty:
+                _save_book(wb, path)
+        finally:
+            wb.close()
     return path
 
 
@@ -409,6 +497,36 @@ def rows(home=None, matter: str = "", limit: int = 50) -> dict:
 
 # ---------------------------------------------------------------- 写一行
 
+def _squash(text: str) -> str:
+    """比较选项时用的归一：去空白、去常见标点、忽略大小写和全半角差异。"""
+    out = []
+    for ch in str(text or "").strip().lower():
+        if ch.isspace() or ch in "-_/、,，.。:：;；()（）[]【】":
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def _match_option(value, options: list[str]) -> str | None:
+    """把 agent/人给的值对到用户定的选项上；对不上就返回 None（调用方报错，不自己造新选项）。
+
+    只做「明显是同一个人」的归一：忽略空格/标点/大小写；再退一步认包含关系，
+    且必须唯一命中——「修复类」能落到「修复」，「下线」不会被塞进「上线」。
+    """
+    text = "" if value is None else str(value).strip()
+    if not text:
+        return None
+    for option in options:
+        if text == option:
+            return option
+    squashed = _squash(text)
+    for option in options:
+        if squashed and squashed == _squash(option):
+            return option
+    near = [o for o in options if squashed and (_squash(o) in squashed or squashed in _squash(o))]
+    return near[0] if len(near) == 1 else None
+
+
 def _coerce(field: dict, value):
     kind = field.get("type") or "text"
     text = "" if value is None else str(value).strip()
@@ -423,24 +541,44 @@ def _coerce(field: dict, value):
 
 
 def _idem(item: dict, values: dict) -> str:
-    # 按字段名排序拼，不按 fields 顺序：调一次字段顺序不该让老记录变成「新记录」
-    names = sorted(f["name"] for f in item.get("fields") or [] if f.get("name") not in (None, ""))
+    # 按字段名排序拼，不按 fields 顺序：调一次字段顺序不该让老记录变成「新记录」。
+    # 派生列（derived）不参与：那是 agent 的判断，改判断不该产生「新的事实记录」。
+    names = sorted(f["name"] for f in item.get("fields") or []
+                   if f.get("name") not in (None, "") and not f.get("derived"))
     payload = json.dumps([[n, values.get(n, "")] for n in names], ensure_ascii=False)
     return hashlib.sha1((item["matter"] + "|" + payload).encode("utf-8")).hexdigest()[:16]
 
 
 def append(home=None, matter: str = "", values: dict | None = None,
-           when: str = "", allow_duplicate: bool = False) -> dict:
+           when: str = "", allow_duplicate: bool = False,
+           options: dict | None = None) -> dict:
     """把一条记录追加到该事项的表中。
 
     - 必填字段缺了直接报错，并说清缺哪个；
     - schema 里没有的键进「额外字段」，不丢；
-    - 幂等键相同的行已存在就返回 duplicate，重复提交不会写第二行。
+    - 幂等键相同的行已存在就返回 duplicate，重复提交不会写第二行；
+    - `options` 给的是「这个字段的选项现在应该是什么」，用户当场改过就带上，
+      先写回表头再按新选项校验（选项类字段只能从给定范围里选）。
     """
     item = _find(load(home), matter)
     if item is None:
         raise MatterError(f"没登记过事项「{matter}」",
                           "先 matter_list 看已有事项；确实是新的一类，让用户确认后用 matter_register 登记")
+    if options:
+        # 表单卡里用户当场加/删过选项：先把它写回表头，再按新选项校验这次的值
+        live = [dict(f) for f in item.get("fields") or [] if f.get("enabled", True)]
+        touched = []
+        for field in live:
+            if field.get("type") != "enum" or field["name"] not in options:
+                continue
+            want = [str(x).strip() for x in (options.get(field["name"]) or []) if str(x).strip()]
+            seen = list(dict.fromkeys(want))
+            if seen and seen != [str(x) for x in (field.get("enum") or [])]:
+                field["enum"] = seen
+                touched.append(field["name"])
+        if touched:
+            set_fields(home=home, matter=matter, fields=live)
+            item = _find(load(home), matter)
     fields = item.get("fields") or []
     given = {str(k).strip(): v for k, v in (values or {}).items()}
     clean, unknown, warn = {}, {}, []
@@ -454,17 +592,23 @@ def append(home=None, matter: str = "", values: dict | None = None,
                     "从原话里补这一项再写；原话确实没有就先问用户，别编")
             clean[name] = ""
             continue
-        clean[name] = _coerce(field, given.pop(name))
-        if field.get("enum") and clean[name] and clean[name] not in field["enum"]:
-            warn.append(f"{name}={clean[name]} 不在枚举 {field['enum']} 里，已按原值写入")
+        value = _coerce(field, given.pop(name))
+        options = [str(o) for o in (field.get("enum") or [])]
+        if options and value not in (None, ""):
+            hit = _match_option(value, options)
+            if hit is None:
+                raise MatterError(
+                    f"「{name}」只能从这几个里选：{'、'.join(options)}；收到的是「{value}」",
+                    "挑最接近的一个填；实在都不合适就先留空或问用户，别自己造新选项")
+            value = hit
+        clean[name] = value
     for key, value in given.items():
         if str(value or "").strip():
             unknown[key] = value
     key = _idem(item, clean)
-    with _LOCK:
-        path = _ensure_sheet(item)
-        from openpyxl import load_workbook
-        wb = load_workbook(path)
+    path = Path(str(item.get("sheet") or ""))
+    with _LOCK, _book_lock(path):
+        wb, path, _dirty = _open_book(item)
         try:
             ws = _ws_of(wb, item)
             header = _header(ws)
@@ -511,10 +655,9 @@ def delete_row(home=None, matter: str = "", row: int = 0, expect: str = "") -> d
     item = _find(load(home), matter)
     if item is None:
         raise MatterError(f"没登记过事项「{matter}」", "先 matter_list")
-    with _LOCK:
-        path = _ensure_sheet(item)
-        from openpyxl import load_workbook
-        wb = load_workbook(path)
+    path = Path(str(item.get("sheet") or ""))
+    with _LOCK, _book_lock(path):
+        wb, path, _dirty = _open_book(item)
         try:
             ws = _ws_of(wb, item)
             row = int(row or 0)
@@ -537,6 +680,87 @@ def delete_row(home=None, matter: str = "", row: int = 0, expect: str = "") -> d
 
 
 # ---------------------------------------------------------------- 改表头
+
+def update_row(home=None, matter: str = "", row: int = 0, key: str = "",
+               values: dict | None = None, allow_fact: bool = False) -> dict:
+    """按行改几个字段（按 Excel 行号，或按幂等键定位）。
+
+    默认只让改**派生列**——那是 agent 看完事实给的判断（类型、主题、是否返工），
+    重判重写是正常操作，派生列不进幂等键，所以改了也不会凭空多出一条记录。
+    事实列是人从原话里抄下来的，改它等于篡改来源，得显式 `allow_fact=True`。
+    """
+    item = _find(load(home), matter)
+    if item is None:
+        raise MatterError(f"没登记过事项「{matter}」", "先 matter_list 看看现在有哪几类")
+    given = {str(k).strip(): v for k, v in (values or {}).items()}
+    if not given:
+        raise MatterError("没说要改什么", "values 里写要改的字段和新值")
+    known = {f["name"]: f for f in item.get("fields") or []}
+    unknown = [n for n in given if n not in known]
+    if unknown:
+        raise MatterError(f"表里没有这些列：{'、'.join(unknown)}",
+                          f"现有字段：{'、'.join(known)}")
+    facts = [n for n in given if not known[n].get("derived")]
+    if facts and not allow_fact:
+        raise MatterError(
+            f"{'、'.join(facts)} 是事实列，不能随手改",
+            "派生列（agent 判的类型、主题这类）直接改；确实是当年抄错了，传 allow_fact=true")
+    path = Path(str(item.get("sheet") or ""))
+    with _LOCK, _book_lock(path):
+        wb, path, _dirty = _open_book(item)
+        try:
+            ws = _ws_of(wb, item)
+            header = _header(ws)
+            target = 0
+            if str(key or "").strip():
+                key_col = _col(header, COL_KEY)
+                for r in range(2, (ws.max_row or 1) + 1):
+                    got = ws.cell(row=r, column=key_col).value if key_col else None
+                    if str(got or "") == str(key).strip():
+                        target = r
+                        break
+                if not target:
+                    raise MatterError(f"没找到幂等键是 {key} 的那一行",
+                                      "先 matter_rows 看一眼，键可能已经变了")
+            else:
+                target = int(row or 0)
+                if target < 2 or target > (ws.max_row or 1):
+                    raise MatterError(f"行号超出范围：{target}",
+                                      "数据从第 2 行开始，按 matter_rows 返回的 row 改")
+            changed = []
+            for name, value in given.items():
+                col = _col(header, name)
+                if not col:
+                    continue
+                field = known[name]
+                options = [str(o) for o in (field.get("enum") or [])]
+                new = _coerce(field, value)
+                if options and new not in (None, ""):
+                    hit = _match_option(new, options)
+                    if hit is None:
+                        raise MatterError(
+                            f"「{name}」只能从这几个里选：{'、'.join(options)}；收到的是「{new}」",
+                            "重判时也只能用这些选项；确实需要新选项，先改表头把选项加上")
+                    new = hit
+                old = ws.cell(row=target, column=col).value
+                if str(old or "") != str(new or ""):
+                    ws.cell(row=target, column=col, value=new)
+                    changed.append(name)
+            if changed:
+                _save_book(wb, path)
+            row_values = {}
+            for name in known:
+                col = _col(header, name)
+                if col:
+                    got = ws.cell(row=target, column=col).value
+                    row_values[name] = "" if got is None else got
+        finally:
+            wb.close()
+    return {"ok": True, "matter": item["matter"], "sheet": str(path), "row": target,
+            "changed": changed, "values": row_values,
+            "message": (f"改了第 {target} 行的 {'、'.join(changed)}" if changed
+                        else f"第 {target} 行这些字段本来就是这些值，没动")}
+
 
 def set_fields(home=None, matter: str = "", fields=None, drop=None) -> dict:
     """改这张表的字段（= 改表头）。
@@ -581,41 +805,68 @@ def set_fields(home=None, matter: str = "", fields=None, drop=None) -> dict:
         else:
             disabled.append(name)
             merged.append({**prev, "enabled": False})
-    with _LOCK:
-        path = Path(str(item.get("sheet") or ""))
+    path = Path(str(item.get("sheet") or ""))
+    with _LOCK, _book_lock(path):
         if added or dropped:
-            _rewrite_header(item, added, dropped)
+            _rewrite_header(item, added, dropped)      # 已在本进程的锁里，它自己不再加锁
         data = load(home)
         item2 = _find(data, matter)
         item2["fields"] = merged
         item2["updated"] = _now()
         save(data, home)
-        _ensure_sheet(item2)
+        wb, _path, dirty = _open_book(item2)
+        try:
+            # 收窄选项时提醒历史值：数据一行不动，只是这些值以后看着「不在范围内」
+            stale = {}
+            try:
+                ws = _ws_of(wb, item2)
+                header = _header(ws)
+                for field in merged:
+                    options = [str(o) for o in (field.get("enum") or [])]
+                    col = _col(header, field["name"])
+                    if not options or not col:
+                        continue
+                    odd = {}
+                    for r in range(2, (ws.max_row or 1) + 1):
+                        got = ws.cell(row=r, column=col).value
+                        text = "" if got is None else str(got).strip()
+                        if text and text not in options:
+                            odd[text] = odd.get(text, 0) + 1
+                    if odd:
+                        stale[field["name"]] = odd
+            except MatterError:
+                stale = {}
+            if dirty:
+                _save_book(wb, _path)
+        finally:
+            wb.close()
     return {"ok": True, "matter": item2["matter"], "sheet": str(path),
             "sheet_name": item2.get("sheet_name"),
             "fields": merged,
             "added": [f["name"] for f in added], "dropped": dropped,
             "disabled": disabled, "changed": changed,
+            "stale_values": stale,
             "message": "；".join(x for x in (
                 f"加了 {len(added)} 列" if added else "",
                 f"删了 {len(dropped)} 列（已备份）" if dropped else "",
                 f"停用 {len(disabled)} 列" if disabled else "",
-                f"改了 {len(changed)} 列的类型/选项" if changed else "") if x) or "字段没变化"}
+                f"改了 {len(changed)} 列的类型/选项" if changed else "",
+                "、".join(f"{k} 有 {sum(v.values())} 行旧值不在新选项里"
+                          for k, v in stale.items()) if stale else "") if x) or "字段没变化"}
 
 
 def _rewrite_header(item: dict, added: list[dict], dropped: list[str]) -> None:
-    """真的动表头：加列插在「额外字段」前，删列先整本备份。"""
+    """真的动表头：加列插在「额外字段」前，删列先整本备份。
+
+    只在 `set_fields` 的锁里被调用，自己不再加锁（OS 文件锁不可重入）。
+    """
     path = Path(str(item.get("sheet") or ""))
-    if not path.is_file():
-        _ensure_sheet(item)
-        path = Path(str(item.get("sheet") or ""))
     if path.is_file():
         bak = path.parent / ".backup"
         bak.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         shutil.copyfile(path, bak / f"{path.stem}-{stamp}{path.suffix}")
-    from openpyxl import load_workbook
-    wb = load_workbook(path)
+    wb, path, _dirty = _open_book(item)
     try:
         ws = _ws_of(wb, item, create=True)
         header = _header(ws)
@@ -684,7 +935,8 @@ def _truthy(value, truthy) -> bool:
 
 
 def aggregate(home=None, matter: str = "", agg: str = "count", period: str = "month",
-              field: str = "", truthy=None, date_field: str = "") -> dict:
+              field: str = "", truthy=None, date_field: str = "",
+              group_by: str = "") -> dict:
     """按周期把这张表压成指标序列，给 KR 用。
 
     - count：每期条数（这期间没有记录就是 0，是真实值）；
@@ -698,6 +950,7 @@ def aggregate(home=None, matter: str = "", agg: str = "count", period: str = "mo
         raise MatterError(f"没登记过事项「{matter}」", "先 matter_list 看已有事项")
     agg = str(agg or "count").strip().lower()
     period = str(period or "month").strip().lower()
+    group_by = str(group_by or "").strip()
     rows = _read_sheet(item)
     header = list(rows[0].keys()) if rows else [h for h in _header(_sheet_of(item)[1]) if h]
     if not date_field:
@@ -709,14 +962,20 @@ def aggregate(home=None, matter: str = "", agg: str = "count", period: str = "mo
     if date_field and header and date_field not in header:
         raise MatterError(f"表里没有「{date_field}」这一列，没法按期统计",
                           f"现在有：{'、'.join(header)}；改一下日期列或把列加回来")
+    if group_by and header and group_by not in header:
+        raise MatterError(f"表里没有「{group_by}」这一列，没法按它分组",
+                          f"现在有：{'、'.join(header)}；分组只认表里真有的列")
     buckets: dict[str, dict] = {}
     skipped, bad_value = 0, 0
     for row in rows:
-        when = _as_date(row.get(date_field)) if date_field else None
-        if when is None:
-            skipped += 1
-            continue
-        key = _period_key(when, period)
+        if group_by:
+            key = str(row.get(group_by) or "").strip() or "(空)"
+        else:
+            when = _as_date(row.get(date_field)) if date_field else None
+            if when is None:
+                skipped += 1
+                continue
+            key = _period_key(when, period)
         b = buckets.setdefault(key, {"key": key, "rows": 0, "hit": 0, "seen": 0, "nums": []})
         b["rows"] += 1
         if agg == "ratio":
@@ -730,38 +989,65 @@ def aggregate(home=None, matter: str = "", agg: str = "count", period: str = "mo
                 b["nums"].append(float(str(row.get(field) or "").replace(",", "")))
             except (TypeError, ValueError):
                 bad_value += 1
-    points = []
-    for key in sorted(buckets):
-        b = buckets[key]
+    def value_of(b: dict):
         if agg == "count":
-            value = b["rows"]
-        elif agg == "ratio":
-            value = round(b["hit"] * 100.0 / b["seen"], 1) if b["seen"] else None
-        elif agg == "sum":
-            value = round(sum(b["nums"]), 2) if b["nums"] else None
-        else:
-            value = round(sum(b["nums"]) / len(b["nums"]), 2) if b["nums"] else None
-        points.append({"key": key, "value": value, "rows": b["rows"], "seen": b["seen"]})
+            return b["rows"]
+        if agg == "ratio":
+            return round(b["hit"] * 100.0 / b["seen"], 1) if b["seen"] else None
+        if agg == "sum":
+            return round(sum(b["nums"]), 2) if b["nums"] else None
+        return round(sum(b["nums"]) / len(b["nums"]), 2) if b["nums"] else None
+
+    if group_by:
+        # 构成看的是「谁占大头」，按条数从多到少排，不按字典序
+        ordered = sorted(buckets.values(), key=lambda b: (-b["rows"], str(b["key"])))
+    else:
+        ordered = [buckets[k] for k in sorted(buckets)]
+    points = [{"key": b["key"], "value": value_of(b), "rows": b["rows"], "seen": b["seen"]}
+              for b in ordered]
     note = []
-    if date_field and not date_field == COL_DATE:
+    if group_by:
+        note.append(f"按「{group_by}」分组")
+    elif date_field and not date_field == COL_DATE:
         note.append(f"按「{date_field}」分{period}")
+    if agg == "ratio" and field and truthy not in (None, ""):
+        seen_values = {str(row.get(field) or "").strip() for row in rows if row.get(field) not in (None, "")}
+        if seen_values and str(truthy) not in seen_values:
+            note.append(f"「{field}」里没有「{truthy}」这个值，比例会一直是 0——"
+                        f"现在实际有：{'、'.join(sorted(seen_values)[:6])}")
     if skipped:
         note.append(f"{skipped} 行没有可用日期，没算进去")
     if bad_value:
         note.append(f"{bad_value} 行「{field}」不是数字，跳过")
-    return {"ok": True, "matter": item["matter"], "agg": agg, "period": period,
-            "date_field": date_field, "field": field,
-            "points": points, "total_rows": len(rows), "skipped": skipped,
-            "note": "；".join(note)}
+    out = {"ok": True, "matter": item["matter"], "agg": agg, "period": period,
+           "date_field": date_field, "field": field, "group_by": group_by,
+           "points": points, "total_rows": len(rows), "skipped": skipped,
+           "note": "；".join(note)}
+    if group_by:
+        out["buckets"] = points        # 同一份数据，换个名字更贴近「分组」的语义
+    return out
 
 
 def _save_book(wb, path: Path) -> None:
-    """整本保存。文件被 Excel/WPS 打开时是 PermissionError，必须说人话，别让它变成 500。"""
+    """整本保存：先写同目录的临时文件再原子替换。
+
+    直接往目标文件写，写到一半被打断（崩了、被杀、并发读到半个 zip）就是一张坏表；
+    换成「写 tmp → os.replace」之后，读者看到的要么是旧的完整表，要么是新的完整表。
+    文件被 Excel/WPS 打开时会 PermissionError，必须说人话，别让它变成 500。
+    """
+    tmp = path.with_name(path.name + ".saving")
     try:
-        wb.save(str(path))
+        wb.save(str(tmp))
+        os.replace(str(tmp), str(path))
     except PermissionError as exc:
         raise MatterError(
             f"表格正被其他程序占用，写不进去：{path.name}",
             "先关掉 Excel / WPS 里打开的这个文件，再点一次") from exc
     except OSError as exc:
         raise MatterError(f"表格保存失败：{exc}", f"检查文件是否只读、磁盘是否满：{path}") from exc
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass

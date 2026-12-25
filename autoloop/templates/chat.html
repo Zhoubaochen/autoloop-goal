@@ -470,6 +470,20 @@
   color:var(--ink);outline:none;width:100%;box-sizing:border-box}
 .mf-r textarea{min-height:54px;resize:vertical;line-height:1.6}
 .mf-r.miss input,.mf-r.miss select,.mf-r.miss textarea{border-color:#E5484D;background:rgba(229,72,77,.04)}
+.mf-r .mf-ed{grid-column:2;justify-self:start;border:0;background:none;padding:0;margin-top:-4px;
+  font:inherit;font-size:11.5px;color:var(--accent,#3370FF);cursor:pointer}
+.mf-opts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+  padding:8px;border:1px dashed var(--line-strong);border-radius:8px;background:var(--surface-2)}
+.mf-opts .of{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line-strong);
+  border-radius:999px;padding:2px 4px 2px 9px;font-size:12.5px;background:var(--surface);color:var(--ink)}
+.mf-opts .of.on{border-color:var(--accent,#3370FF);color:var(--accent,#3370FF)}
+.mf-opts .of button{border:0;background:none;color:var(--faint);cursor:pointer;font-size:13px;
+  line-height:1;padding:0 4px}
+.mf-opts .of button:hover{color:#E5484D}
+.mf-opts input{width:104px;font:inherit;font-size:12.5px;padding:3px 8px;border:1px solid var(--line-strong);
+  border-radius:6px;background:var(--surface);color:var(--ink);outline:none}
+.mf-opts .oi{border:0;background:none;color:var(--accent,#3370FF);cursor:pointer;font-size:12.5px;padding:0 4px}
+.mf-opts .oh{flex:1 1 100%;font-size:11px;color:var(--faint);line-height:1.5}
 .mf-note{padding:0 12px 9px;font-size:11.5px;color:var(--faint);line-height:1.65}
 .mf-ft{display:flex;align-items:center;gap:10px;padding:0 12px 11px}
 .mf-ft button{border:1px solid var(--line-strong);background:var(--surface);border-radius:7px;
@@ -1121,6 +1135,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
   // 给自动化验收留个口子（渲染链路的一致性就这么验，别另写一份正则）
   window.__mdRender = mdRender;
+  window.__mfMount = function(root){ mfMount(root); };   // 同理：表单卡的渲染也照验一遍
   // ---- 事项表单：Agent 抽出「事项 + 字段值」后输出 ```matter-form 代码块，
   // 这里把它换成真的表单。人改完点确认才落表——Agent 不直接写，写错一句就多一行脏数据。
   function mfBaseName(p){
@@ -1140,6 +1155,85 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       if (card && pre.parentNode) pre.parentNode.replaceChild(card, pre);
     });
   }
+  // 选项类字段只认用户定的那几个：把当前选项灌进 <select>；历史值不在里面就补一个「旧值」占位
+  function fillEnum(ctl, f, val){
+    ctl.textContent = '';
+    var blank = document.createElement('option');
+    blank.value = ''; blank.textContent = '—';
+    ctl.appendChild(blank);
+    (f.enum || []).forEach(function(v){
+      var o = document.createElement('option');
+      o.value = String(v); o.textContent = String(v);
+      ctl.appendChild(o);
+    });
+    ctl.value = val || '';
+    if (val && ctl.value !== String(val)) {
+      var keep = document.createElement('option');
+      keep.value = String(val); keep.textContent = String(val) + (EN ? ' (old)' : '（旧值）');
+      ctl.appendChild(keep);
+      ctl.value = String(val);
+    }
+  }
+  // 确认前就地加/删这个字段的选项：当场生效，写入时先存表头再按新选项校验
+  function mfEnumEdit(row, f, ctl, data, edits, edBtn){
+    var box = row.querySelector('.mf-opts');
+    if (box) { row.removeChild(box); edBtn.textContent = EN ? 'edit options' : '改选项'; return; }
+    box = document.createElement('div');
+    box.className = 'mf-opts';
+    var cur = (f.enum || []).slice();
+    edBtn.textContent = EN ? 'done' : '收起';
+
+    function render(){
+      box.textContent = '';
+      cur.forEach(function(v, idx){
+        var chip = document.createElement('span');
+        chip.className = 'of' + (String(ctl.value) === String(v) ? ' on' : '');
+        var b = document.createElement('b');
+        b.textContent = v;
+        var del = document.createElement('button');
+        del.type = 'button'; del.textContent = '×';
+        del.title = EN ? 'remove (existing rows keep their value)' : '删掉这个选项（已有记录里的值不动）';
+        del.onclick = function(){
+          if (cur.length <= 1) return;
+          cur.splice(idx, 1);
+          if (String(ctl.value) === String(v)) ctl.value = '';
+          commit('');
+        };
+        chip.appendChild(b); chip.appendChild(del);
+        box.appendChild(chip);
+      });
+      var inp = document.createElement('input');
+      inp.type = 'text';
+      inp.placeholder = EN ? 'new option' : '新选项';
+      var add = document.createElement('button');
+      add.type = 'button'; add.className = 'oi'; add.textContent = EN ? '+ add' : '＋ 加';
+      function doAdd(){
+        var v = String(inp.value || '').trim();
+        if (!v) return;
+        inp.value = '';
+        if (cur.indexOf(v) < 0) cur.push(v);
+        commit(v);
+      }
+      add.onclick = doAdd;
+      inp.onkeydown = function(ev){ if (ev.key === 'Enter') { ev.preventDefault(); doAdd(); } };
+      box.appendChild(inp); box.appendChild(add);
+      var hint = document.createElement('div');
+      hint.className = 'oh';
+      hint.textContent = EN
+        ? 'Options belong to this table; existing rows keep their values.'
+        : '选项属于这张表，已有记录里的值不动；写入时先改表头再按新选项校验。';
+      box.appendChild(hint);
+    }
+    function commit(justAdded){
+      f.enum = cur.slice();
+      edits[f.name] = cur.slice();
+      fillEnum(ctl, f, justAdded || ctl.value);
+      if (justAdded) ctl.value = justAdded;
+      render();
+    }
+    render();
+    row.appendChild(box);
+  }
   function mfCard(data, pre){
     var fields = (data.fields || []).slice();
     if (!fields.length) {
@@ -1147,6 +1241,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }
     if (!fields.length) return null;
     var missing = data.missing || [];
+    var edits = {};
     var el = document.createElement('div');
     el.className = 'mf';
     el.setAttribute('data-matter', data.matter);
@@ -1183,17 +1278,21 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       var val = (data.values || {})[f.name];
       val = val == null ? '' : String(val);
       var ctl;
-      if (f.type === 'enum' && (f.enum || []).length) {
+      if (f.type === 'enum') {
         ctl = document.createElement('select');
-        var blank = document.createElement('option');
-        blank.value = ''; blank.textContent = '—';
-        ctl.appendChild(blank);
-        f.enum.forEach(function(v){
-          var o = document.createElement('option');
-          o.value = String(v); o.textContent = String(v);
-          ctl.appendChild(o);
-        });
-        ctl.value = val;
+        fillEnum(ctl, f, val);
+        ctl.setAttribute('data-field', f.name);
+        inputs[f.name] = ctl;
+        row.appendChild(ctl);
+        // 选项是用户定的：确认前发现这里缺一个，就地加上，不用去改表头
+        var ed = document.createElement('button');
+        ed.type = 'button';
+        ed.className = 'mf-ed';
+        ed.textContent = EN ? 'edit options' : '改选项';
+        ed.onclick = function(){ mfEnumEdit(row, f, ctl, data, edits, ed); };
+        row.appendChild(ed);
+        body.appendChild(row);
+        return;
       } else if (f.type === 'number') {
         ctl = document.createElement('input');
         ctl.type = 'number'; ctl.step = 'any'; ctl.value = val;
@@ -1269,10 +1368,12 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       }
       ok.disabled = true;
       msg.className = 'mf-msg'; msg.textContent = EN ? 'Saving…' : '写入中…';
+      var payload = {matter: data.matter, values: values};
+      if (Object.keys(edits).length) payload.options = edits;
       fetch('/factory/api/matter/append', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({matter: data.matter, values: values})
+        body: JSON.stringify(payload)
       }).then(function(r){ return r.json(); }).then(function(d){
         ok.disabled = false;
         if (d && d.ok) {
@@ -1311,6 +1412,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       });
     var go = document.createElement('button');
     go.type = 'button'; go.className = 'pri'; go.textContent = EN ? 'Add' : '加到表';
+    var opts = document.createElement('input');
+    opts.type = 'text';
+    opts.placeholder = EN ? 'options, comma separated' : '选项，逗号分隔，如 功能,修复,下线';
+    opts.hidden = true;
+    type.onchange = function(){ opts.hidden = type.value !== 'enum'; };
     var msg = document.createElement('span');
     msg.className = 'mf-msg';
     go.onclick = function(){
@@ -1322,7 +1428,17 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         msg.className = 'mf-msg err'; msg.textContent = EN ? 'Column exists' : '这一列已经有了';
         return;
       }
-      base.push({name: fname, type: type.value});
+      var nf = {name: fname, type: type.value};
+      if (type.value === 'enum') {
+        var list = String(opts.value || '').split(/[,，、\s]+/).filter(function(x){ return !!x; });
+        if (!list.length) {
+          msg.className = 'mf-msg err';
+          msg.textContent = EN ? 'Give it a few options first' : '选项列得先给几个选项，不然没得选';
+          return;
+        }
+        nf.enum = list;
+      }
+      base.push(nf);
       go.disabled = true; msg.className = 'mf-msg'; msg.textContent = EN ? 'Adding…' : '加列中…';
       fetch('/factory/api/matter/schema', {
         method: 'POST',
@@ -1344,7 +1460,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         msg.textContent = EN ? 'Network error' : '网络不通';
       });
     };
-    box.appendChild(name); box.appendChild(type); box.appendChild(go); box.appendChild(msg);
+    box.appendChild(name); box.appendChild(type); box.appendChild(opts);
+    box.appendChild(go); box.appendChild(msg);
     el.appendChild(box);
   }
   // 「再改」用：拿同一份数据重建一张卡（原卡已经被折叠块替掉了）

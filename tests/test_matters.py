@@ -324,6 +324,24 @@ class AggregateTest(unittest.TestCase):
         self.assertTrue(all("-W" in p["key"] for p in got["points"]))
         self.assertEqual(sum(p["value"] for p in got["points"]), 6)
 
+    def test_group_by_returns_buckets_by_count_desc(self):
+        """构成看的是「谁占大头」：按条数降序，不是按字典序。"""
+        matters.append(home=self.home, matter="告警",
+                       values={"告警等级": "1", "内容": "又一条一级的", "时间": "2026-12-02"})
+        got = matters.aggregate(home=self.home, matter="告警", agg="count", group_by="告警等级")
+        self.assertEqual([(p["key"], p["value"]) for p in got["points"]], [("2", 6), ("1", 1)])
+        self.assertIn("按「告警等级」分组", got["note"])
+
+    def test_group_by_unknown_column_is_refused(self):
+        with self.assertRaises(matters.MatterError) as ctx:
+            matters.aggregate(home=self.home, matter="告警", agg="count", group_by="级别")
+        self.assertIn("级别", str(ctx.exception))
+
+    def test_ratio_truthy_value_missing_gets_a_note(self):
+        got = matters.aggregate(home=self.home, matter="告警", agg="ratio",
+                                period="month", field="是否有效", truthy="有效")
+        self.assertIn("一直是 0", got["note"])
+
 
 class OkrLedgerMergeTest(unittest.TestCase):
     """KR 的数值可以从台账来，但不能把 run 的读数挤掉。"""
@@ -422,6 +440,110 @@ class OkrLedgerMergeTest(unittest.TestCase):
         # 解除
         cleared = svc.set_check_source("g1", "k1", {"kind": ""})
         self.assertNotIn("source", [c for c in cleared["goal"]["checks"] if c["id"] == "k1"][0])
+
+
+class EnumOptionTest(unittest.TestCase):
+    """选项类字段只能从用户定的范围里选；范围本身可以在表单确认时当场改。"""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="matter-enum-"))
+        matters.register(home=self.home, matter="提交", fields=[
+            {"name": "内容", "type": "text", "required": True},
+            {"name": "类型", "type": "enum", "enum": ["功能", "修复"], "derived": True},
+        ])
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def _fields(self):
+        return {f["name"]: f for f in matters.list_matters(home=self.home)[0]["fields"]}
+
+    def test_value_outside_options_is_refused(self):
+        with self.assertRaises(matters.MatterError) as ctx:
+            matters.append(home=self.home, matter="提交", values={"内容": "x", "类型": "重构"})
+        self.assertIn("只能从这几个里选", str(ctx.exception))
+
+    def test_obvious_variant_lands_on_the_option(self):
+        got = matters.append(home=self.home, matter="提交",
+                             values={"内容": "x", "类型": " 修复类 "})
+        self.assertEqual(got["values"]["类型"], "修复")
+
+    def test_options_can_be_extended_at_confirm_time(self):
+        """用户在表单里加了个新选项并直接选它：先写回表头，再按新范围校验这一条。"""
+        got = matters.append(home=self.home, matter="提交",
+                             values={"内容": "撤掉频道线", "类型": "下线"},
+                             options={"类型": ["功能", "修复", "下线"]})
+        self.assertEqual(got["values"]["类型"], "下线")
+        self.assertEqual(self._fields()["类型"]["enum"], ["功能", "修复", "下线"])
+
+    def test_narrowing_options_reports_stale_rows(self):
+        matters.append(home=self.home, matter="提交", values={"内容": "a", "类型": "修复"})
+        got = matters.set_fields(home=self.home, matter="提交",
+                                 fields=[{"name": "内容", "type": "text", "required": True},
+                                         {"name": "类型", "type": "enum", "enum": ["功能"],
+                                          "derived": True}])
+        self.assertEqual(got["stale_values"].get("类型"), {"修复": 1})
+        self.assertIn("旧值不在新选项里", got["message"])
+
+    def test_derived_column_can_be_rejudged_but_not_swapped_for_new_option(self):
+        matters.append(home=self.home, matter="提交", values={"内容": "x", "类型": "功能"})
+        ok = matters.update_row(home=self.home, matter="提交", row=2, values={"类型": "修 复"})
+        self.assertEqual(ok["values"]["类型"], "修复")
+        with self.assertRaises(matters.MatterError):
+            matters.update_row(home=self.home, matter="提交", row=2, values={"类型": "重构"})
+
+    def test_fact_column_edit_needs_explicit_flag(self):
+        matters.append(home=self.home, matter="提交", values={"内容": "原文"})
+        with self.assertRaises(matters.MatterError) as ctx:
+            matters.update_row(home=self.home, matter="提交", row=2, values={"内容": "改过"})
+        self.assertIn("事实列", str(ctx.exception))
+        got = matters.update_row(home=self.home, matter="提交", row=2,
+                                 values={"内容": "改过"}, allow_fact=True)
+        self.assertEqual(got["values"]["内容"], "改过")
+
+
+class ConcurrentWriteTest(unittest.TestCase):
+    """两个进程同时往一张表里写：谁也不能把对方的数据覆盖掉。
+
+    台账的真实现场就是这样——hub 进程和 agent 的 MCP 进程各开一个进程写同一本 xlsx。
+    靠的是 `事项表格/.lock/<stem>.lock` 上的文件锁 + tmp 原子替换。
+    """
+
+    N = 20
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="matter-race-"))
+        self.item = matters.register(home=self.home, matter="提交", fields=[
+            {"name": "内容", "type": "text", "required": True},
+        ])
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def test_two_processes_do_not_lose_rows(self):
+        import subprocess
+        child = (
+            "import sys\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from autoloop.factory import matters\n"
+            f"home, tag, n = {str(self.home)!r}, sys.argv[1], {self.N}\n"
+            "for i in range(n):\n"
+            "    matters.append(home=home, matter='提交', values={'内容': f'{tag}{i:02d}'})\n"
+        )
+        procs = [subprocess.Popen([sys.executable, "-c", child, tag],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                 for tag in ("a", "b")]
+        outs = [p.communicate(timeout=180)[0] for p in procs]
+        self.assertEqual([p.returncode for p in procs], [0, 0], "\n".join(outs))
+
+        rows = matters.rows(home=self.home, matter="提交", limit=999)["rows"]
+        self.assertEqual(len(rows), self.N * 2, "并发写丢了行")
+        seqs = [r["序号"] for r in rows]
+        self.assertEqual(len(set(seqs)), self.N * 2, f"序号重复：{sorted(seqs)}")
+        contents = {r["内容"] for r in rows}
+        self.assertEqual(len(contents), self.N * 2)
 
 
 if __name__ == "__main__":
