@@ -132,9 +132,13 @@
 .mem-btn.on{background:var(--blue-soft);border-color:var(--blue);color:var(--ink)}
 .mem-btn .n{font-variant-numeric:tabular-nums;color:var(--faint)}
 .mem-btn.on .n{color:var(--ink-2)}
-.ch-room{position:relative}
+.ch-room{--dw:min(360px,86%);position:relative}
+/* 抽屉滑入时把会话主体压窄，而不是盖上去：两个动作同帧进行，眼睛能顺着「我从哪来」
+   看回去；遮罩硬盖会把这层联系切断。窄屏没地方压，就退回覆盖，别把正文挤成一条 */
+.ch-scroll-wrap,.ch-composer{transition:margin-right .18s cubic-bezier(.2,.7,.3,1)}
+.ch-room.mem-open .ch-scroll-wrap,.ch-room.mem-open .ch-composer{margin-right:var(--dw)}
 /* 从标题栏下沿开始滑，别把「记忆」按钮自己盖住——不然没法再点一次收起 */
-.mem-drawer{position:absolute;top:61px;right:0;bottom:0;width:min(360px,86%);z-index:40;
+.mem-drawer{position:absolute;top:61px;right:0;bottom:0;width:var(--dw);z-index:40;
   display:flex;flex-direction:column;background:var(--surface);
   border-left:1px solid var(--line);box-shadow:-18px 0 38px rgba(17,17,17,.07);
   transform:translateX(100%);transition:transform .18s cubic-bezier(.2,.7,.3,1)}
@@ -319,6 +323,38 @@
 
 /* 输入区：钉在底部 */
 .ch-composer{flex:0 0 auto;padding:10px 20px 18px;background:linear-gradient(180deg,rgba(255,255,255,0),var(--surface) 22%)}
+
+/* ---- 写操作回执：刚往库里写了一条，就地给一张能核对的条 + 一键撤销 ----
+   为什么不插进对话流：回执是「这次操作干了什么」的证据，不是对话内容。进了 history
+   就会进下一轮的上下文，白占预算，还会让 Agent 以为自己被要求过这件事。 */
+.ch-receipt{display:flex;align-items:flex-start;gap:9px;max-width:760px;margin:0 auto 8px;
+  padding:9px 9px 9px 11px;border:1px solid var(--line-strong);border-radius:12px;
+  background:var(--surface);box-shadow:0 2px 10px rgba(17,17,17,.05);
+  animation:rc-in .16s cubic-bezier(.2,.7,.3,1)}
+.ch-receipt[hidden]{display:none}
+@keyframes rc-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.ch-receipt .rc-ic{flex:none;width:16px;height:16px;margin-top:1px;border-radius:50%;
+  background:var(--blue-soft);color:var(--blue);display:flex;align-items:center;justify-content:center;
+  font-size:10px;font-weight:700;line-height:1}
+.ch-receipt .rc-main{flex:1;min-width:0}
+.ch-receipt .rc-t{font-size:12.5px;font-weight:600;color:var(--ink);line-height:1.5}
+.ch-receipt .rc-t .sc{font-weight:500;color:var(--faint);font-size:11.5px;margin-left:6px}
+.ch-receipt .rc-rows{margin-top:3px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;
+  font-size:12px;line-height:1.55;color:var(--ink-2,#475569)}
+.ch-receipt .rc-rows b{font-weight:500;color:var(--faint);white-space:nowrap}
+.ch-receipt .rc-rows span{min-width:0;overflow:hidden;text-overflow:ellipsis;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.ch-receipt .rc-undo{flex:none;border:1px solid var(--line-strong);background:var(--surface);
+  color:var(--ink);border-radius:8px;padding:4px 9px;font:inherit;font-size:12px;cursor:pointer;
+  line-height:1.5;white-space:nowrap}
+.ch-receipt .rc-undo:hover{background:var(--surface-2);border-color:#C9CDD4}
+.ch-receipt .rc-undo[disabled]{color:var(--faint);cursor:default;background:var(--surface-2);
+  border-color:var(--line)}
+.ch-receipt .rc-x{flex:none;border:0;background:none;color:var(--faint);font-size:14px;
+  line-height:1;cursor:pointer;padding:3px 5px;border-radius:6px}
+.ch-receipt .rc-x:hover{background:rgba(17,24,39,.06);color:var(--ink)}
+.ch-receipt.done{opacity:.6}
+
 .ch-box{position:relative;max-width:760px;margin:0 auto;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface);
   box-shadow:0 2px 10px rgba(31,35,41,.05);padding:10px 10px 8px 14px;transition:border-color .15s,box-shadow .15s}
 .ch-box:focus-within{border-color:#9DBCF5;box-shadow:0 2px 14px rgba(51,112,255,.10)}
@@ -808,6 +844,8 @@
   .ch-thread,.ch-composer{padding-left:14px;padding-right:14px}
   .ch-sugs{grid-template-columns:1fr}
   .ch-empty{padding-top:6vh}
+  /* 窄屏抽屉直接覆盖，压窄会把正文挤成一条 */
+  .ch-room.mem-open .ch-scroll-wrap,.ch-room.mem-open .ch-composer{margin-right:0}
 }
 
 </style>
@@ -903,6 +941,18 @@
       </div>
 
       <div class="ch-composer">
+        <!-- 写操作回执：贴在输入框上方，跟 Slack 那个 Undo 条同一个位置感 -->
+        <div class="ch-receipt" id="receipt" hidden>
+          <span class="rc-ic" aria-hidden="true">✓</span>
+          <div class="rc-main">
+            <div class="rc-t"><span id="rcT">{{ 'Saved' if ui_lang == 'en' else '已记住' }}</span>
+              <span class="sc" id="rcSc"></span></div>
+            <div class="rc-rows" id="rcRows"></div>
+          </div>
+          <button class="rc-undo" id="rcUndo" type="button">{{ 'Undo' if ui_lang == 'en' else '撤销' }}</button>
+          <button class="rc-x" id="rcClose" type="button"
+            title="{{ 'Close' if ui_lang == 'en' else '关掉' }}">×</button>
+        </div>
         <div class="ch-box">
           <div class="ch-ment" id="mention"></div>
           <div class="ch-shots" id="shots"></div>
@@ -2568,13 +2618,20 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       if (!val) { err.textContent = EN ? 'Say what is right' : '先写正确该怎么算'; vEl.focus(); return; }
       err.textContent = '';
       okBtn.disabled = true;
-      memWrite({scope: scope, key: key, value: val, project: S.project || '',
-                pinned: pop.querySelector('.p').checked}).then(function(d){
+      // 覆盖前先记下旧值：撤销时要能原样还回去，而不是只把回执条关掉
+      var prevItem = null;
+      (S.memItems || []).forEach(function(it){
+        if (!prevItem && it && it.scope === scope && it.key === key) prevItem = it;
+      });
+      rememberWithReceipt({scope: scope, key: key, value: val,
+                           pinned: pop.querySelector('.p').checked,
+                           prev: prevItem ? prevItem.value : null,
+                           pinnedPrev: prevItem ? !!prevItem.pinned : false})
+        .then(function(d){
         okBtn.disabled = false;
         if (d && d.ok) {
           close();
-          toast(EN ? 'Noted — the agent carries it from the next turn'
-                   : '已记住，下一轮对话就会带上');
+          // 不再额外 toast：回执条已经把「写了什么、写到哪、怎么撤回」都摆出来了
           S.memItems = null;
           if (memDrawer && memDrawer.classList.contains('open')) loadMemory();
         } else {
@@ -2595,6 +2652,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 点右上角「记忆」滑出右侧一栏；钉住的排前面，能删、能钉。
   // 没有记忆的时候也要能看见这块儿——不然人会以为「它怎么什么都不记得」。
   var memBtn = document.getElementById('memBtn');
+  var chRoom = document.querySelector('.ch-room');
   var memDrawer = document.getElementById('memDrawer');
   var memBody = document.getElementById('memBody');
   var memCount = document.getElementById('memCount');
@@ -2851,16 +2909,105 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
       .then(function(r){ return r.json(); }).catch(function(){ return null; });
   }
+
+  // ---------- 写操作回执：写完给一张能核对的条，能一键撤回 ----------
+  // 三条口径：
+  // 1) 贴在输入框上方，不插进对话流——回执是「这次操作干了什么」的证据，不是对话内容；
+  //    进了 history 就会进下一轮的上下文，白占预算，还会让 Agent 以为自己被要求过这件事。
+  // 2) 写什么就照实列出来（哪件事 / 内容 / 生效范围），不做成一句「已保存」。
+  // 3) 撤销要真的把库改回去，不是把条关掉：原来有值就写回旧值，原来没有就删掉。
+  var rcEl = document.getElementById('receipt');
+  var rcT = document.getElementById('rcT'), rcSc = document.getElementById('rcSc');
+  var rcRows = document.getElementById('rcRows'), rcUndo = document.getElementById('rcUndo');
+  var rcClose = document.getElementById('rcClose');
+  var RC = null;
+  function scopeLabel(scope){
+    if (scope === 'project') return EN ? 'this project' : '本项目';
+    if (scope === 'team') return EN ? 'whole team' : '全团队';
+    return EN ? 'just me' : '只跟我';
+  }
+  function receiptClose(){
+    if (!rcEl) return;
+    rcEl.hidden = true;
+    rcEl.classList.remove('done');
+    RC = null;
+  }
+  // o = {title, scope, rows:[[label, text], ...], undo: function(){ return Promise<ok> }}
+  function receipt(o){
+    if (!rcEl) return;
+    RC = o || null;
+    rcEl.classList.remove('done');
+    rcEl.hidden = false;
+    if (rcT) rcT.textContent = (o && o.title) || (EN ? 'Saved' : '已记住');
+    if (rcSc) rcSc.textContent = (o && o.scope) ? scopeLabel(o.scope) : '';
+    if (rcRows) {
+      rcRows.innerHTML = ((o && o.rows) || []).map(function(r){
+        return '<b>' + esc(r[0]) + '</b><span>' + esc(r[1]) + '</span>';
+      }).join('');
+    }
+    if (rcUndo) { rcUndo.disabled = false; rcUndo.textContent = EN ? 'Undo' : '撤销'; }
+  }
+  if (rcUndo) rcUndo.onclick = function(){
+    if (!RC || typeof RC.undo !== 'function') return;
+    rcUndo.disabled = true;
+    rcUndo.textContent = EN ? 'Undoing…' : '撤销中…';
+    Promise.resolve(RC.undo()).then(function(ok){
+      if (ok) {
+        rcEl.classList.add('done');
+        if (rcT) rcT.textContent = EN ? 'Undone' : '已撤销';
+        rcUndo.textContent = EN ? 'Undone' : '已撤销';
+        S.memItems = null;
+        loadMemory();
+      } else {
+        rcUndo.disabled = false;
+        rcUndo.textContent = EN ? 'Retry' : '重试';
+      }
+    }, function(){
+      rcUndo.disabled = false;
+      rcUndo.textContent = EN ? 'Retry' : '重试';
+    });
+  };
+  if (rcClose) rcClose.onclick = receiptClose;
+  // 记住一条 -> 回执；撤销时若原本没有这条就删掉，有就写回旧值。
+  function rememberWithReceipt(o){
+    // o = {scope, key, value, prev}，prev 是覆盖前的值（没有则为 null）
+    return memWrite({scope: o.scope, key: o.key, value: o.value,
+                     project: S.project || '', pinned: o.pinned}).then(function(d){
+      if (!d || !d.ok) return d;
+      receipt({
+        title: EN ? 'Remembered' : '已记住',
+        scope: o.scope,
+        rows: [
+          [EN ? 'About' : '哪件事', o.key],
+          [EN ? 'Right answer' : '正确口径', o.value]
+        ],
+        undo: function(){
+          var back = (o.prev == null || o.prev === '')
+            ? memWrite({act: 'forget', key: o.key, scope: o.scope, project: S.project || ''})
+            : memWrite({scope: o.scope, key: o.key, value: o.prev,
+                        project: S.project || '', pinned: o.pinnedPrev});
+          return back.then(function(x){ return !!(x && x.ok); });
+        }
+      });
+      S.memItems = null;
+      return d;
+    });
+  }
   function openMem(open){
     if (!memDrawer) return;
     if (open) {
       memDrawer.hidden = false;
       // 下一帧再加 class，否则浏览器把 hidden 和动画一起跳过，抽屉是凭空出现的
-      requestAnimationFrame(function(){ memDrawer.classList.add('open'); });
+      // 主区压窄和抽屉滑入放在同一帧，两个动作一起走才像「推挤」而不是「盖上去」
+      requestAnimationFrame(function(){
+        memDrawer.classList.add('open');
+        if (chRoom) chRoom.classList.add('mem-open');
+      });
       if (memBtn) memBtn.classList.add('on');
       loadMemory();
     } else {
       memDrawer.classList.remove('open');
+      if (chRoom) chRoom.classList.remove('mem-open');
       if (memBtn) memBtn.classList.remove('on');
       setTimeout(function(){ if (!memDrawer.classList.contains('open')) memDrawer.hidden = true; }, 200);
     }
@@ -2881,8 +3028,24 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var valEl = item.querySelector('.v');
     var doWhat = btn.getAttribute('data-do');
     if (doWhat === 'del') {
+      var oldVal = valEl ? valEl.textContent : '';
       memWrite({act: 'forget', key: key, scope: scope, project: S.project || ''})
-        .then(function(d){ if (d && d.ok) loadMemory(); });
+        .then(function(d){
+          if (!(d && d.ok)) return;
+          loadMemory();
+          // 删也能撤回：把原来的内容照原样写回去，不算新记一条
+          receipt({
+            title: EN ? 'Deleted' : '已删掉这条记忆',
+            scope: scope,
+            rows: [[EN ? 'About' : '哪件事', key],
+                   [EN ? 'Was' : '原来的内容', oldVal]],
+            undo: function(){
+              return memWrite({scope: scope, key: key, value: oldVal, pinned: pinned,
+                               project: S.project || ''})
+                .then(function(x){ return !!(x && x.ok); });
+            }
+          });
+        });
       return;
     }
     // 改：记错一个字不用让 Agent 重记一遍，直接在抽屉里改。
@@ -2892,8 +3055,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       if (next == null) return;
       next = next.trim();
       if (!next || next === cur) return;
-      memWrite({scope: scope, key: key, value: next, pinned: pinned,
-                project: S.project || ''}).then(function(){ loadMemory(); });
+      rememberWithReceipt({scope: scope, key: key, value: next,
+                           pinned: pinned, prev: cur, pinnedPrev: pinned})
+        .then(function(){ loadMemory(); });
       return;
     }
     // 钉住 = 原值再写一遍 + pinned：接口按 (scope, key) 覆盖，不会多出一条
