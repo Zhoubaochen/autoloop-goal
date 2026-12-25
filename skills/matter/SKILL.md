@@ -162,6 +162,28 @@ tools.excel.matter_aggregate({"matter": "告警", "agg": "ratio", "period": "mon
 它的值只看台账。用户问「离目标是近了还是远了」，就是看 `kr.trend`（`closer` / `farther` / `flat`），
 回答时把最近两期的数说出来（`kr.trend.text` 里就有），不要另编趋势。
 
+## 钉一张看板：用户要「随时能看到」的指标
+
+用户说「给我钉个告警趋势」「项目上挂个完成率」时，不要生成 HTML 或截图（那是快照，第二天就不对了），
+调 `tools.excel.view_save` 存一条**视图定义**，前端自己取数自己画，打开就是当前数据。
+
+```
+tools.excel.view_save({"name": "告警按月趋势", "matter": "告警", "chart": "line",
+                       "agg": "count", "period": "month", "project": "<当前项目 id>"})
+tools.excel.view_save({"name": "级别构成", "matter": "告警", "chart": "pie", "group_by": "级别"})
+tools.excel.view_save({"name": "平均耗时", "matter": "告警", "chart": "kpi", "agg": "avg",
+                       "field": "耗时(分钟)"})
+```
+
+- 你只决定「要什么视图」：读哪张表（`matter`）、算什么（`agg`）、按什么分（`group_by` / `period`）、
+  画成什么图（`chart`）。画图不用你管。
+- 选图：看趋势 `line`，比大小 `bar`，看构成（有 `group_by`）`pie`，单个数字 `kpi`。
+- 返回里 `ok=false` 就是定义存下了但取不到数（多半是列名不对），把 `warn` 里的原话转告用户，
+  改完再存一次；别跟用户说「钉好了」。
+- 钉到项目卡片上要带 `project`；只是自己看就留空。
+- 改已有看板带 `id`（先 `view_list` 拿），删用 `view_delete`。
+- 不要为了做图去新建一张"汇总表"再往里面抄数——看板直接读原表。
+
 ## 不要做的事
 
 - 不要为同义说法新建第二个事项（「报警」应该登记成「告警」的别名）。

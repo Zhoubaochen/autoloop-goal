@@ -192,6 +192,61 @@ TOOLS = [
             "required": ["matter", "fields"],
         },
     },
+    {
+        "name": "view_list",
+        "description": (
+            "列已钉的看板（视图定义）。带 project 就只看钉在这个项目卡片上的。"
+            "带 with_data 会顺带取一次数，用来看这张图现在长什么样。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "项目 id，只看钉在这个项目上的"},
+                "with_data": {"type": "boolean", "description": "顺便取数，默认 false"},
+            },
+        },
+    },
+    {
+        "name": "view_save",
+        "description": (
+            "新建或修改一张看板，钉到项目卡片上。用户说「给我钉一个 XX 趋势/构成」时用。\n"
+            "只需要决定「要什么视图」：读哪张事项表、算什么、按什么分组、画成什么图——不用自己画。\n"
+            "选图：看趋势用 line，比大小用 bar，看构成（按某列分组）用 pie，单个数字用 kpi。\n"
+            "没把握有哪些表就先调 matter_list；表里有哪些列看它的 fields。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "看板标题，如「告警按月趋势」"},
+                "matter": {"type": "string", "description": "读哪张事项表（事项名，不是文件路径）"},
+                "chart": {"type": "string", "enum": ["bar", "line", "pie", "kpi"],
+                          "description": "画成什么图，默认 bar"},
+                "agg": {"type": "string", "enum": ["count", "sum", "avg", "ratio"],
+                        "description": "算什么，默认 count（计数）"},
+                "period": {"type": "string", "enum": ["day", "week", "month"],
+                           "description": "时间粒度，默认 month"},
+                "field": {"type": "string", "description": "sum/avg/ratio 算哪一列"},
+                "truthy": {"type": "string", "description": "ratio 时什么算「命中」，比如「是」"},
+                "date_field": {"type": "string", "description": "按哪一列分周期，默认取日期列"},
+                "group_by": {"type": "string", "description": "按哪一列分组（构成/对比）"},
+                "project": {"type": "string", "description": "钉到哪个项目卡片上（项目 id）"},
+                "order": {"type": "integer", "description": "排在前面的数字小，默认 0"},
+                "id": {"type": "string", "description": "改已有看板时传它的 id；新建不要传"},
+            },
+            "required": ["name", "matter"],
+        },
+    },
+    {
+        "name": "view_delete",
+        "description": "删掉一张看板。用户明确说要撤掉时用，先 view_list 拿到 id。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "看板 id（v_ 开头）"},
+            },
+            "required": ["id"],
+        },
+    },
 ]
 
 
@@ -217,6 +272,8 @@ def _brief(item: dict) -> dict:
 def call(name: str, args: dict) -> str:
     if name.startswith("matter_"):
         return _call_matter(name, args)
+    if name.startswith("view_"):
+        return _call_view(name, args)
     src = _source()
     path = str(args.get("path") or "").strip()
     ctx = src.resolve(repo_path="", explicit=path)
@@ -305,6 +362,64 @@ def _call_matter(name: str, args: dict) -> str:
             fields=args.get("fields") or [],
             drop=args.get("drop") or [],
         ))
+    raise ValueError(f"没有这个工具：{name}")
+
+
+def _call_view(name: str, args: dict) -> str:
+    """看板：只存「要什么视图」，取数和画图在别处。改定义不花 token，打开就是当前数据。"""
+    from autoloop.factory import views
+
+    def out(obj) -> str:
+        return json.dumps(obj, ensure_ascii=False, indent=2)
+
+    if name == "view_list":
+        items = views.list_views(project=str(args.get("project") or ""))
+        if not args.get("with_data"):
+            return out({"count": len(items), "views": items})
+        got = []
+        for item in items:
+            try:
+                got.append(views.data(vid=str(item.get("id") or "")))
+            except views.ViewError as exc:  # 表被删/列改了：把原因带回去，不假装是空图
+                got.append({"view": item, "error": str(exc), "hint": getattr(exc, "hint", "")})
+        return out({"count": len(items), "views": got})
+
+    if name == "view_save":
+        item = views.upsert(view={
+            "id": str(args.get("id") or ""),
+            "name": args.get("name"),
+            "matter": args.get("matter"),
+            "chart": args.get("chart"),
+            "agg": args.get("agg"),
+            "period": args.get("period"),
+            "field": args.get("field"),
+            "truthy": args.get("truthy"),
+            "date_field": args.get("date_field"),
+            "group_by": args.get("group_by"),
+            "project": args.get("project"),
+            "order": args.get("order") or 0,
+        })
+        # 存完立刻取一次数：定义写错了（列名不存在之类）现在就报，别等用户打开看板才发现。
+        probe = ""
+        failed = ""
+        try:
+            got = views.data(vid=item["id"])
+            probe = f"{len(got['points'])} 个数据点，合计 {got.get('total')}"
+        except views.ViewError as exc:
+            failed = str(exc)
+            probe = f"取数失败：{failed}"
+        message = f"已钉上「{item['name']}」（{item['chart']}，{item['matter']}）"
+        if failed:
+            message = f"「{item['name']}」的定义已存，但取不到数，先改一下字段：{failed}"
+        return out({"ok": not failed, "view": item, "probe": probe,
+                    "warn": failed, "message": message})
+
+    if name == "view_delete":
+        ok = views.delete(vid=str(args.get("id") or ""))
+        if not ok:
+            raise ValueError(f"没有 id 为「{args.get('id')}」的看板")
+        return out({"ok": True, "message": "已删掉"})
+
     raise ValueError(f"没有这个工具：{name}")
 
 

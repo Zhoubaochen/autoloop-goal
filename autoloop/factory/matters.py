@@ -965,6 +965,11 @@ def aggregate(home=None, matter: str = "", agg: str = "count", period: str = "mo
     if group_by and header and group_by not in header:
         raise MatterError(f"表里没有「{group_by}」这一列，没法按它分组",
                           f"现在有：{'、'.join(header)}；分组只认表里真有的列")
+    # 算数用的列写错了，过去会静默算成 0（每行都解析失败被跳过），看着像「这段时间没量」。
+    # 列名对不上就直接报，把现有列名给它。
+    if agg in ("sum", "avg", "ratio") and field and header and field not in header:
+        raise MatterError(f"表里没有「{field}」这一列，没法按它算 {agg}",
+                          f"现在有：{'、'.join(header)}；field 只能填表里真有的列")
     buckets: dict[str, dict] = {}
     skipped, bad_value = 0, 0
     for row in rows:

@@ -200,7 +200,7 @@
 
   /* ---------- 卡片 ---------- */
 
-  function renderCard(view, mount) {
+  function renderCard(view, grid) {
     var card = el('div', 'ayv-card');
     var head = el('div', 'ayv-hd');
     head.appendChild(el('div', 'ayv-t', view.name));
@@ -220,9 +220,12 @@
     var foot = el('div', 'ayv-ft');
     card.appendChild(foot);
 
-    function paint() {
-      body.innerHTML = '';
-      body.appendChild(el('div', 'ayv-loading', '取数中…'));
+    function paint(opts) {
+      var quiet = !!(opts && opts.quiet);
+      if (!quiet) {
+        body.innerHTML = '';
+        body.appendChild(el('div', 'ayv-loading', '取数中…'));
+      }
       api('/factory/api/views/' + encodeURIComponent(view.id) + '/data').then(function (payload) {
         body.innerHTML = '';
         var chart = payload.chart || view.chart;
@@ -238,6 +241,11 @@
         bits.push((payload.as_of || '').replace('T', ' ') + ' 现取');
         foot.textContent = bits.join(' · ');
       }).catch(function (err) {
+        // 自动刷新失败：留上一张图，只在脚注说明，别把用户正在看的东西换成错误页。
+        if (quiet && body.querySelector('svg')) {
+          foot.textContent = '刷新失败：' + (err.message || '') + ' · 上面是上一次的数据';
+          return;
+        }
         body.innerHTML = '';
         var bad = el('div', 'ayv-err');
         bad.appendChild(el('div', 'ayv-err-m', err.message || '取数失败'));
@@ -259,9 +267,9 @@
         .catch(function (err) { window.alert(err.message || '删除失败'); });
     });
 
-    mount.appendChild(card);
+    grid.appendChild(card);
     paint();
-    return card;
+    return function () { paint({quiet: true}); };
   }
 
   /* ---------- 新建 ---------- */
@@ -459,8 +467,11 @@
     node.innerHTML = '';
     node.appendChild(wrap);
 
+    var paints = [];
+
     function render() {
       grid.innerHTML = '';
+      paints = [];
       api('/factory/api/views' + (project ? '?project=' + encodeURIComponent(project) : ''))
         .then(function (body) {
           var items = (body && body.views) || [];
@@ -472,7 +483,7 @@
             grid.appendChild(empty);
             return;
           }
-          items.forEach(function (v) { renderCard(v, grid); });
+          items.forEach(function (v) { paints.push(renderCard(v, grid)); });
         })
         .catch(function (err) {
           grid.innerHTML = '';
@@ -484,6 +495,19 @@
     }
 
     render();
+
+    // 自动刷新：一分钟静默重取一次。页面在后台、正在填新建表单时都不刷，免得抢焦点。
+    if (node.__ayvTimer) clearInterval(node.__ayvTimer);
+    node.__ayvTimer = setInterval(function () {
+      // 页面切走之后容器已经从文档里摘掉了：停掉自己，别再对着空气取数。
+      if (!document.body.contains(node)) { clearInterval(node.__ayvTimer); return; }
+      if (document.hidden) return;
+      if (document.querySelector('.ayv-modal-back')) return;
+      paints.forEach(function (refresh) {
+        try { refresh(); } catch (e) { /* 一张图画挂了不影响别的 */ }
+      });
+    }, 60000);
+
     return {reload: render};
   }
 
