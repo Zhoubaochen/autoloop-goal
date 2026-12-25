@@ -89,6 +89,34 @@
 .me-pop button{border:1px solid var(--blue);background:var(--blue);color:#fff;border-radius:8px;
   padding:6px 14px;font:inherit;font-size:13px;cursor:pointer}
 .me-pop button.ghost{border-color:var(--line-strong);background:var(--surface);color:var(--ink-2)}
+/* 纠错浮层：跟改名弹窗一个调子，只是宽一点、放得下多行口径 */
+.fix-pop{width:min(560px,94vw)}
+.fix-pop textarea{font:inherit;font-size:13px;line-height:1.6;padding:8px 10px;min-height:76px;
+  border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink);
+  outline:none;resize:vertical}
+.fix-pop textarea:focus{border-color:var(--blue)}
+.fix-pop .kchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.fix-pop .kchips button{border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2);
+  border-radius:999px;padding:2px 9px;font:inherit;font-size:11.5px;cursor:pointer;
+  max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fix-pop .kchips button:hover{border-color:var(--blue);color:var(--ink)}
+.fix-pop .sc{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:12px}
+.fix-pop .sc .lb{font-size:12px;color:var(--faint)}
+.fix-pop .sc button{border:1px solid var(--line-strong);background:var(--surface);color:var(--ink-2);
+  border-radius:999px;padding:3px 11px;font:inherit;font-size:12px;cursor:pointer}
+.fix-pop .sc button.on{border-color:var(--blue);background:var(--blue-soft);color:var(--ink)}
+.fix-pop .sc button:disabled{opacity:.45;cursor:not-allowed}
+.fix-pop .sc .hint{font-size:11.5px;color:var(--faint)}
+.fix-pop .pinl{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2);
+  margin-top:10px;cursor:pointer}
+.fix-pop .err{font-size:12px;color:#C0322B;margin-top:6px;min-height:17px}
+.fix-pop button[disabled]{opacity:.6;cursor:default}
+/* 轻提示：浮层保存完给一句“已经生效”，不占会话流 */
+.ch-toast{position:fixed;left:50%;bottom:34px;transform:translateX(-50%);z-index:200;
+  max-width:min(560px,92vw);padding:9px 16px;border-radius:10px;background:rgba(23,26,31,.92);
+  color:#fff;font-size:12.5px;line-height:1.5;box-shadow:0 8px 24px rgba(0,0,0,.18);
+  animation:chToastIn .16s ease-out}
+@keyframes chToastIn{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
 /* 记忆抽屉：右上角点开，右侧滑出一栏，看这台机器到底记住了什么 */
 .hd-right{display:flex;align-items:center;gap:8px;flex:0 0 auto}
 .mem-btn{display:flex;align-items:center;gap:6px;border:1px solid var(--line-strong);
@@ -1664,7 +1692,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     quote: '<svg viewBox="0 0 24 24"><path d="M9.5 6.5H5.5a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1.2"/>' +
            '<path d="M9.5 6.5v6.2c0 3-1.4 4.6-3.8 5.3"/>' +
            '<path d="M20.5 6.5h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1.2"/>' +
-           '<path d="M20.5 6.5v6.2c0 3-1.4 4.6-3.8 5.3"/></svg>'
+           '<path d="M20.5 6.5v6.2c0 3-1.4 4.6-3.8 5.3"/></svg>',
+    fix: '<svg viewBox="0 0 24 24"><path d="M15.6 3.4a4.7 4.7 0 0 0-4.1 6.9L4 17.8V20h2.2l7.5-7.5' +
+         'a4.7 4.7 0 0 0 6.9-4.1l-2.8 2.8-2.9-.6-.6-2.9z"/></svg>'
   };
   // 复制：优先剪贴板 API，http 下没有就走 textarea 兜底
   function copyText(text, btn){
@@ -1743,6 +1773,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       box.appendChild(actBtn('regen',
         EN ? 'Ask again from the same question' : '用同一个问题重新回答一遍',
         function(){ regenerate(el); }));
+      // 纠正：这条答得不对，就地写一句正确口径进长期记忆，下一轮就带上
+      box.appendChild(actBtn('fix',
+        EN ? 'This answer is wrong — say what is right' : '这条答得不对，纠正它（记成记忆，下轮就带上）',
+        function(){ editFix(el); }));
     }
   }
   // ---------- 引用某条消息 ----------
@@ -2328,6 +2362,121 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   if (rmMeBtnInit) rmMeBtnInit.onclick = editMe;
   loadMe();
 
+  // ---------- 纠正：Agent 这条答得不对，就地写一句正确口径 ----------
+  // 为什么要在消息上给个按钮：纠正是"人已经知道对的是什么"，让模型从那句抱怨里
+  // 自己猜口径并不可靠；而记忆已经有 scope/注入预算/key 覆盖，所以这里只做一个
+  // 入口，落库走现成的 POST /api/memory，不另造存储、也不在会话里留一条"已纠正"。
+  function toast(msg){
+    var t = document.createElement('div');
+    t.className = 'ch-toast';
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(function(){ if (t.parentNode) t.parentNode.removeChild(t); }, 2600);
+  }
+  // 已经记过的 key：纠正优先改现有的那条，别换个说法又堆一条同义的
+  function memKeys(){
+    var seen = {}, out = [];
+    (S.memItems || []).forEach(function(it){
+      var k = String((it && it.key) || '').trim();
+      if (!k || seen[k]) return;
+      seen[k] = 1;
+      out.push(k);
+    });
+    return out.slice(0, 10);
+  }
+  function editFix(el){
+    if (document.querySelector('.fix-pop')) return;
+    var teamOnly = !S.project;
+    var scope = teamOnly ? 'team' : 'project';
+    var pop = document.createElement('div');
+    pop.className = 'me-pop fix-pop';
+    pop.innerHTML = '<div class="hd">' + (EN ? 'Correct this answer' : '纠正这条回答') + '</div>'
+      + '<div class="ip">' + (EN
+        ? 'Saved as long-term memory: the agent carries it from the next turn on.'
+        : '存成长期记忆，下一轮对话就会带上；选全团队时，所有人问同类问题都吃这条。')
+      + '</div>'
+      + '<label>' + (EN ? 'What is this about' : '这是哪件事（下次对上这条）') + '</label>'
+      + '<input class="k" maxlength="60" placeholder="'
+      + (EN ? 'e.g. how work hours are counted' : '比如：工时统计口径') + '">'
+      + '<div class="kchips"></div>'
+      + '<label>' + (EN ? 'The right way' : '正确该怎么算 / 怎么做') + '</label>'
+      + '<textarea class="v" maxlength="600" placeholder="'
+      + (EN ? 'e.g. count by commit date, not merge date' : '比如：按提交时间统计，不按合并时间')
+      + '"></textarea>'
+      + '<div class="sc"><span class="lb">' + (EN ? 'Applies to' : '生效范围') + '</span>'
+      + '<button type="button" data-sc="project"' + (teamOnly
+          ? ' disabled title="' + (EN ? 'This chat has no project' : '这段会话没挂项目，存不了项目范围') + '"'
+          : '') + '>' + (EN ? 'This project' : '本项目') + '</button>'
+      + '<button type="button" data-sc="team">' + (EN ? 'Whole team' : '全团队') + '</button>'
+      + '<span class="hint sc-hint"></span></div>'
+      + '<label class="pinl"><input type="checkbox" class="p">'
+      + (EN ? ' Pin it — always carried, never squeezed out'
+            : ' 钉住：每轮都带上，不会被预算挤掉') + '</label>'
+      + '<div class="err"></div>'
+      + '<div class="ft"><button type="button" class="ghost" data-x="0">'
+      + (EN ? 'Cancel' : '取消') + '</button><button type="button" data-x="1">'
+      + (EN ? 'Remember it' : '记住') + '</button></div>';
+    document.body.appendChild(pop);
+    var kEl = pop.querySelector('.k'), vEl = pop.querySelector('.v');
+    var err = pop.querySelector('.err'), hint = pop.querySelector('.sc-hint');
+    function paintScope(){
+      Array.prototype.forEach.call(pop.querySelectorAll('[data-sc]'), function(b){
+        b.classList.toggle('on', b.getAttribute('data-sc') === scope);
+      });
+      hint.textContent = scope === 'team'
+        ? (EN ? 'all chats on this machine' : '这台机器上所有会话都带上')
+        : (S.project || '');
+    }
+    Array.prototype.forEach.call(pop.querySelectorAll('[data-sc]'), function(b){
+      b.onclick = function(){
+        if (b.disabled) return;
+        scope = b.getAttribute('data-sc');
+        paintScope();
+      };
+    });
+    paintScope();
+    var chips = pop.querySelector('.kchips');
+    memKeys().forEach(function(k){
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = k;
+      b.title = EN ? 'Reuse this one and overwrite its text' : '改这条（同一个 key 覆盖，旧值留在历史里）';
+      b.onclick = function(){ kEl.value = k; vEl.focus(); };
+      chips.appendChild(b);
+    });
+    if (!chips.children.length) chips.style.display = 'none';
+    kEl.focus();
+    function close(){ if (pop.parentNode) pop.parentNode.removeChild(pop); }
+    var okBtn = pop.querySelector('[data-x="1"]');
+    function save(){
+      var key = (kEl.value || '').trim(), val = (vEl.value || '').trim();
+      if (!key) { err.textContent = EN ? 'Say what this is about' : '先说要纠正的是哪件事'; kEl.focus(); return; }
+      if (!val) { err.textContent = EN ? 'Say what is right' : '先写正确该怎么算'; vEl.focus(); return; }
+      err.textContent = '';
+      okBtn.disabled = true;
+      memWrite({scope: scope, key: key, value: val, project: S.project || '',
+                pinned: pop.querySelector('.p').checked}).then(function(d){
+        okBtn.disabled = false;
+        if (d && d.ok) {
+          close();
+          toast(EN ? 'Noted — the agent carries it from the next turn'
+                   : '已记住，下一轮对话就会带上');
+          S.memItems = null;
+          if (memDrawer && memDrawer.classList.contains('open')) loadMemory();
+        } else {
+          err.textContent = (d && (d.message || d.error)) || (EN ? 'Could not save' : '没存上，再试一次');
+        }
+      });
+    }
+    pop.querySelector('[data-x="0"]').onclick = close;
+    pop.querySelector('[data-x="1"]').onclick = save;
+    pop.onkeydown = function(e){
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'Enter' && (e.target === kEl || (e.target === okBtn))) { e.preventDefault(); save(); }
+    };
+    pop.onclick = function(e){ if (e.target === pop) close(); };
+  }
+
   // ---------- 记忆：这台机器跨会话记住的事 ----------
   // 点右上角「记忆」滑出右侧一栏；钉住的排前面，能删、能钉。
   // 没有记忆的时候也要能看见这块儿——不然人会以为「它怎么什么都不记得」。
@@ -2580,7 +2729,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     loadLast();
     var q = S.project ? ('?project=' + encodeURIComponent(S.project)) : '';
     return fetch('/factory/api/memory' + q).then(function(r){ return r.json(); })
-      .then(function(d){ if (d && d.ok) paintMemory(d.items); })
+      .then(function(d){ if (d && d.ok) { S.memItems = d.items || []; paintMemory(d.items); } })
       .catch(function(){});
   }
   function memWrite(body){
