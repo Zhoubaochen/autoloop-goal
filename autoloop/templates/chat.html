@@ -132,17 +132,48 @@
 .mem-btn.on{background:var(--blue-soft);border-color:var(--blue);color:var(--ink)}
 .mem-btn .n{font-variant-numeric:tabular-nums;color:var(--faint)}
 .mem-btn.on .n{color:var(--ink-2)}
-.ch-room{--dw:min(360px,86%);position:relative}
+.ch-room{--dw:min(360px,86%);--aw:min(560px,92%);position:relative}
 /* 抽屉滑入时把会话主体压窄，而不是盖上去：两个动作同帧进行，眼睛能顺着「我从哪来」
    看回去；遮罩硬盖会把这层联系切断。窄屏没地方压，就退回覆盖，别把正文挤成一条 */
 .ch-scroll-wrap,.ch-composer{transition:margin-right .18s cubic-bezier(.2,.7,.3,1)}
 .ch-room.mem-open .ch-scroll-wrap,.ch-room.mem-open .ch-composer{margin-right:var(--dw)}
+.ch-room.art-open .ch-scroll-wrap,.ch-room.art-open .ch-composer{margin-right:var(--aw)}
 /* 从标题栏下沿开始滑，别把「记忆」按钮自己盖住——不然没法再点一次收起 */
 .mem-drawer{position:absolute;top:61px;right:0;bottom:0;width:var(--dw);z-index:40;
   display:flex;flex-direction:column;background:var(--surface);
   border-left:1px solid var(--line);box-shadow:-18px 0 38px rgba(17,17,17,.07);
   transform:translateX(100%);transition:transform .18s cubic-bezier(.2,.7,.3,1)}
 .mem-drawer.open{transform:none}
+
+/* ---- 产物面板：跟记忆抽屉同一个位置、同一套推挤动效，装的是「要看的东西」 ----
+   交付物、附件正文都在这里读。消息流里只留一句「已生成 X，右边看」，
+   不然一轮任务跑完，对话就被一堵文字墙埋了。 */
+.art-drawer{position:absolute;top:61px;right:0;bottom:0;width:var(--aw);z-index:41;
+  display:flex;flex-direction:column;background:var(--surface);
+  border-left:1px solid var(--line);box-shadow:-18px 0 38px rgba(17,17,17,.07);
+  transform:translateX(100%);transition:transform .18s cubic-bezier(.2,.7,.3,1)}
+.art-drawer.open{transform:none}
+.art-hd{flex:0 0 auto;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
+  padding:12px 14px;border-bottom:1px solid var(--line)}
+.art-hd-l{min-width:0;flex:1}
+.art-tt{font-size:13.5px;font-weight:600;color:var(--ink);line-height:1.45;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.art-sub{font-size:11.5px;color:var(--faint);margin-top:2px;line-height:1.5;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.art-hd-r{flex:0 0 auto;display:flex;align-items:center;gap:4px}
+.art-a{font-size:12px;color:var(--ink-2);text-decoration:none;border:1px solid var(--line-strong);
+  border-radius:7px;padding:3px 8px;line-height:1.6;white-space:nowrap}
+.art-a:hover{background:var(--surface-2);color:var(--ink)}
+.art-x{border:0;background:none;color:var(--faint);font-size:16px;line-height:1;cursor:pointer;
+  padding:3px 6px;border-radius:6px}
+.art-x:hover{background:var(--surface-2);color:var(--ink)}
+.art-body{flex:1;min-height:0;overflow:auto;padding:14px 16px 28px;
+  font-size:13px;line-height:1.72;color:var(--ink-2)}
+.art-body pre{overflow:auto}
+/* 交付物是 html 报告：嵌成品，不显示源码 */
+.art-body.embed{padding:0;display:flex;overflow:hidden}
+.art-frame{flex:1;width:100%;border:0;background:#fff}
+.art-note{font-size:12px;color:var(--faint);padding:2px 0 10px}
 .mem-drawer-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;
   padding:12px 14px;border-bottom:1px solid var(--line);flex:0 0 auto}
 .mem-drawer-hd .t{font-size:13.5px;font-weight:600;color:var(--ink)}
@@ -846,6 +877,7 @@
   .ch-empty{padding-top:6vh}
   /* 窄屏抽屉直接覆盖，压窄会把正文挤成一条 */
   .ch-room.mem-open .ch-scroll-wrap,.ch-room.mem-open .ch-composer{margin-right:0}
+  .ch-room.art-open .ch-scroll-wrap,.ch-room.art-open .ch-composer{margin-right:0}
 }
 
 </style>
@@ -930,6 +962,23 @@
              else '想加一条就说「记住：项目跑测试用 pytest -q」。每轮都会带上这些，不用重复讲。' }}
           · <a id="memExport" href="/factory/api/memory.md" target="_blank" rel="noopener">{{ 'Markdown' if ui_lang == 'en' else '导出' }}</a>
         </div>
+      </aside>
+
+      <!-- 产物面板：交付物/附件在这儿读，不挤消息流 -->
+      <aside class="art-drawer" id="artDrawer" hidden
+        aria-label="{{ 'Artifact' if ui_lang == 'en' else '产物' }}">
+        <div class="art-hd">
+          <div class="art-hd-l">
+            <div class="art-tt" id="artTitle"></div>
+            <div class="art-sub" id="artSub"></div>
+          </div>
+          <div class="art-hd-r">
+            <a class="art-a" id="artRaw" target="_blank" rel="noreferrer" hidden>{{ 'Original' if ui_lang == 'en' else '原件' }}</a>
+            <button class="art-x" id="artClose" type="button"
+              title="{{ 'Close' if ui_lang == 'en' else '关闭' }}">×</button>
+          </div>
+        </div>
+        <div class="art-body" id="artBody"></div>
       </aside>
 
       <div class="ch-scroll-wrap">
@@ -2968,6 +3017,68 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     });
   };
   if (rcClose) rcClose.onclick = receiptClose;
+
+  // ---------- 产物面板：要看的东西去右边，不挤消息流 ----------
+  // 为什么值得单独一块地方：一轮任务跑完，交付物、附件正文、报告全塞进消息流，
+  // 对话就被一堵文字墙埋了；点一下挪到右栏读，消息流只留一句「右边看」。
+  var artDrawer = document.getElementById('artDrawer');
+  var artBody = document.getElementById('artBody');
+  var artTitle = document.getElementById('artTitle');
+  var artSub = document.getElementById('artSub');
+  var artRaw = document.getElementById('artRaw');
+  var artClose = document.getElementById('artClose');
+
+  function closeArt(){
+    if (!artDrawer) return;
+    artDrawer.classList.remove('open');
+    if (chRoom) chRoom.classList.remove('art-open');
+    setTimeout(function(){ if (!artDrawer.classList.contains('open')) artDrawer.hidden = true; }, 200);
+  }
+  // o = {title, sub, raw（原件地址，可选）, html | text（二选一）, note}
+  function openArt(o){
+    if (!artDrawer) return;
+    o = o || {};
+    // 右边只有一个位置：开产物先把记忆收起来
+    if (memDrawer && memDrawer.classList.contains('open')) openMem(false);
+    if (artTitle) artTitle.textContent = o.title || (EN ? 'Artifact' : '产物');
+    if (artSub) artSub.textContent = o.sub || '';
+    if (artRaw) {
+      if (o.raw) { artRaw.href = o.raw; artRaw.hidden = false; }
+      else { artRaw.hidden = true; artRaw.removeAttribute('href'); }
+    }
+    if (artBody) {
+      // html 类交付物直接嵌预览，看的是成品不是源码；文档类才走 markdown 渲染
+      if (o.src || o.srcdoc != null) {
+        artBody.classList.add('embed');
+        artBody.innerHTML = '';
+        var fr = document.createElement('iframe');
+        fr.className = 'art-frame';
+        fr.setAttribute('sandbox', 'allow-scripts allow-popups allow-forms');
+        fr.setAttribute('referrerpolicy', 'no-referrer');
+        // 原件接口带 X-Frame-Options: DENY，不能直接当 src 嵌；
+        // 取回源码走 srcdoc，既绕开这道头，又让沙箱仍然生效
+        if (o.srcdoc != null) fr.srcdoc = String(o.srcdoc);
+        else fr.src = o.src;
+        artBody.appendChild(fr);
+      } else {
+        artBody.classList.remove('embed');
+        if (o.html != null) artBody.innerHTML = o.html;
+        else if (o.text != null) artBody.innerHTML = mdRender(String(o.text));
+        else artBody.innerHTML = '<div class="art-note">' + (EN ? 'Loading…' : '读取中…') + '</div>';
+        if (o.note) artBody.insertAdjacentHTML('afterbegin',
+          '<div class="art-note">' + esc(o.note) + '</div>');
+      }
+    }
+    artDrawer.hidden = false;
+    requestAnimationFrame(function(){
+      artDrawer.classList.add('open');
+      if (chRoom) chRoom.classList.add('art-open');
+    });
+  }
+  if (artClose) artClose.onclick = closeArt;
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape' && artDrawer && artDrawer.classList.contains('open')) closeArt();
+  });
   // 记住一条 -> 回执；撤销时若原本没有这条就删掉，有就写回旧值。
   function rememberWithReceipt(o){
     // o = {scope, key, value, prev}，prev 是覆盖前的值（没有则为 null）
@@ -2996,6 +3107,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function openMem(open){
     if (!memDrawer) return;
     if (open) {
+      // 右边只有一个位置：要开记忆，先把产物收起来
+      if (artDrawer && artDrawer.classList.contains('open')) closeArt();
       memDrawer.hidden = false;
       // 下一帧再加 class，否则浏览器把 hidden 和动画一起跳过，抽屉是凭空出现的
       // 主区压窄和抽屉滑入放在同一帧，两个动作一起走才像「推挤」而不是「盖上去」
@@ -3483,51 +3596,23 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       .catch(function(){ DOCS = []; renderDocChips(); return []; });
   }
 
+  // 附件正文走右栏，不再盖一个居中弹窗：弹窗把对话挡死，读完还得关一次
   function openDoc(d){
     var cid = S.chat;
     if (!cid) return;
     var url = '/factory/api/chats/' + encodeURIComponent(cid) + '/docs/'
             + encodeURIComponent(d.name) + '/text';
-    var mask = document.createElement('div');
-    mask.className = 'ch-docv';
-    var box = document.createElement('div');
-    box.className = 'box';
-    var hd = document.createElement('div');
-    hd.className = 'hd';
-    var t = document.createElement('div');
-    t.className = 't';
-    t.textContent = d.name;
-    var sub = document.createElement('div');
-    sub.className = 'sub';
-    sub.textContent = (d.md ? d.md + ' · ' : '') + fmtSize(d.size);
-    var sp = document.createElement('div');
-    sp.className = 'sp';
-    var dl = document.createElement('a');
-    dl.className = 'btn';
-    dl.href = '/factory/api/chats/' + encodeURIComponent(cid) + '/docs/'
+    var raw = '/factory/api/chats/' + encodeURIComponent(cid) + '/docs/'
             + encodeURIComponent(d.name) + '/raw';
-    dl.textContent = EN ? 'Original' : '原件';
-    dl.setAttribute('download', d.name);
-    var close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'btn';
-    close.textContent = EN ? 'Close' : '关闭';
-    var bd = document.createElement('div');
-    bd.className = 'bd';
-    bd.textContent = EN ? 'Loading…' : '读取中…';
-    hd.appendChild(t); hd.appendChild(sub); hd.appendChild(sp);
-    hd.appendChild(dl); hd.appendChild(close);
-    box.appendChild(hd); box.appendChild(bd);
-    mask.appendChild(box);
-    // 点遮罩空白处关掉，点内容不关
-    mask.onclick = function(ev){ if (ev.target === mask) document.body.removeChild(mask); };
-    close.onclick = function(){ document.body.removeChild(mask); };
-    document.body.appendChild(mask);
+    var sub = (d.md ? d.md + ' · ' : '') + fmtSize(d.size);
+    openArt({title: d.name, sub: sub, raw: raw});
     fetch(url).then(function(r){ return r.json(); }).then(function(res){
-      if (!res.ok) throw new Error(res.error || '读不到正文');
-      bd.innerHTML = mdRender(res.text || '');
+      if (!res.ok) throw new Error(res.error || (EN ? 'cannot read' : '读不到正文'));
+      openArt({title: d.name, sub: sub, raw: raw, text: res.text || ''});
     }).catch(function(e){
-      bd.textContent = (EN ? 'Nothing to show: ' : '看不了：') + e.message;
+      openArt({title: d.name, sub: sub, raw: raw,
+               html: '<div class="art-note">'
+                 + esc((EN ? 'Nothing to show: ' : '看不了：') + e.message) + '</div>'});
     });
   }
 
@@ -4327,7 +4412,64 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     ft.appendChild(idl);
     el.appendChild(ft);
     var opened = null;
+    // 交付物不在这儿把全文铺开：正文流要保持能扫，正文挪到右栏去读
+    var isArt = (c.badge === '交付物');
     more.onclick = function(){
+      if (isArt) {
+        // id 形如 artifact:<pid>/<文件名>，拆出项目和文件名就能拼原文件地址
+        var mm = /^artifact:([^/]+)\/(.+)$/.exec(String(c.id || ''));
+        var pid = mm ? mm[1] : '';
+        var nm = mm ? mm[2] : '';
+        var subA = (EN ? 'deliverable · ' : '交付物 · ') + pid;
+        more.textContent = EN ? 'Open →' : '右边看 →';
+        if (pid && nm && /\.html?$/i.test(nm)) {
+          // html 交付物看的是成品，不是源码：取原件文本塞进沙箱 iframe 渲染
+          var rawUrl = '/factory/api/projects/' + encodeURIComponent(pid)
+                     + '/artifacts/raw/' + encodeURI(nm);
+          openArt({title: nm, sub: subA, raw: c.url || '',
+            html: '<div class="art-note">' + (EN ? 'Loading…' : '读取中…') + '</div>'});
+          fetch(rawUrl).then(function(r){ return r.text(); })
+            .then(function(txt){
+              openArt({title: nm, sub: subA, raw: c.url || '', srcdoc: txt || ''});
+            })
+            .catch(function(){
+              openArt({title: nm, sub: subA, raw: c.url || '',
+                html: '<div class="art-note">' + (EN ? 'Cannot read it' : '读不到这份交付物') + '</div>'});
+            });
+          return;
+        }
+        if (pid && nm) {
+          // 文档类：直接读原始文件正文，比索引里的摘要更完整
+          openArt({title: nm, sub: subA, raw: c.url || ''});
+          fetch('/factory/api/projects/' + encodeURIComponent(pid)
+                + '/artifacts/raw/' + encodeURI(nm))
+            .then(function(r){ return r.text(); })
+            .then(function(txt){
+              openArt({title: nm, sub: subA, raw: c.url || '', text: txt || ''});
+            })
+            .catch(function(){
+              openArt({title: nm, sub: subA, raw: c.url || '',
+                html: '<div class="art-note">' + (EN ? 'Cannot read it' : '读不到这份交付物') + '</div>'});
+            });
+          return;
+        }
+        openArt({title: c.title || c.id, sub: subA});
+        fetch('/factory/api/kb/doc?id=' + encodeURIComponent(c.id || '')
+              + '&q=' + encodeURIComponent(q || ''))
+          .then(function(r){ return r.json(); })
+          .then(function(d){
+            if (d && d.ok) { openArt({title: c.title || c.id, sub: subA, text: d.body || ''}); }
+            else {
+              openArt({title: c.title || c.id, sub: subA,
+                html: '<div class="art-note">' + esc((d && d.error) || (EN ? 'Failed' : '取不到')) + '</div>'});
+            }
+          })
+          .catch(function(){
+            openArt({title: c.title || c.id, sub: subA,
+              html: '<div class="art-note">' + (EN ? 'Network error' : '网络不通，取不到') + '</div>'});
+          });
+        return;
+      }
       if (opened) { opened.remove(); opened = null; more.textContent = EN ? 'Show source' : '看全文'; return; }
       var box = document.createElement('div');
       box.className = 'kb-doc';
