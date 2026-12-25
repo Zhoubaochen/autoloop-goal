@@ -350,6 +350,57 @@
 .m .ch-pics{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .m .ch-pics a{display:block;border-radius:10px;overflow:hidden;border:1px solid var(--line);line-height:0}
 
+/* 会话附件：一行 chip，点开按 md 看。原件不动，md 是服务端转出来的派生文件 */
+.ch-docs{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 8px}
+.ch-docs:empty{display:none}
+.ch-doc{display:flex;align-items:center;gap:6px;max-width:260px;padding:4px 8px;
+  border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-2);
+  font-size:12px;color:var(--fg);cursor:pointer;user-select:none}
+.ch-doc:hover{border-color:#8aa6c8;background:#f4f8ff}
+.ch-doc .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px}
+.ch-doc .tag{font-size:11px;color:#5a6b80;background:#e8eef6;border-radius:4px;padding:0 4px}
+.ch-doc .tag.no{color:#8a5a00;background:#fdf1d8}
+.ch-doc .x{border:0;background:none;color:#98a2b3;font-size:13px;line-height:1;cursor:pointer;padding:0 2px}
+.ch-doc .x:hover{color:#b42318}
+.ch-docv{position:fixed;inset:0;z-index:80;background:rgba(17,24,39,.42);display:flex;
+  align-items:center;justify-content:center;padding:24px}
+.ch-docv .box{width:min(880px,94vw);max-height:86vh;display:flex;flex-direction:column;
+  background:var(--surface);border-radius:12px;overflow:hidden;box-shadow:0 18px 48px rgba(16,24,40,.22)}
+.ch-docv .hd{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.ch-docv .hd .t{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-docv .hd .sub{font-size:11px;color:var(--muted)}
+.ch-docv .hd .sp{flex:1}
+.ch-docv .bd{padding:16px 20px;overflow:auto;font-size:13px;line-height:1.7}
+.ch-docv .bd pre{background:var(--surface-2);padding:10px;border-radius:8px;overflow:auto}
+
+/* 顶栏那行钉住的目标：只占一行，不钉就整条不显示 */
+.ch-goalbar{display:flex;align-items:center;gap:6px;margin-top:5px;max-width:100%;font-size:12px}
+.ch-goalbar[hidden]{display:none}
+.ch-goalbar .gb-pin{font-size:11px;opacity:.75}
+.ch-goalbar .gb-title{color:var(--blue,#3370FF);text-decoration:none;font-weight:600;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px}
+.ch-goalbar .gb-title:hover{text-decoration:underline}
+.ch-goalbar .gb-status{font-size:11px;padding:0 6px;border-radius:9px;background:var(--surface-2,#f1f4f9);
+  color:var(--muted);white-space:nowrap}
+.ch-goalbar .gb-status.ok{background:#e6f4ea;color:#1e7a3c}
+.ch-goalbar .gb-status.no,.ch-goalbar .gb-status.er{background:#fdecec;color:#b42318}
+.ch-goalbar .gb-status.rn,.ch-goalbar .gb-status.vg{background:#eaf1ff;color:#1b4fbf}
+.ch-goalbar .gb-x{border:0;background:none;color:var(--faint);font-size:13px;line-height:1;
+  cursor:pointer;padding:0 2px;border-radius:3px}
+.ch-goalbar .gb-x:hover{background:rgba(17,24,39,.06);color:var(--ink)}
+.gb-add{margin-top:5px;border:1px dashed var(--line,#e3e8ef);background:none;color:var(--muted);
+  font-size:11px;padding:1px 7px;border-radius:9px;cursor:pointer;line-height:1.6}
+.gb-add:hover{color:var(--blue,#3370FF);border-color:var(--blue,#3370FF)}
+.gb-add[hidden]{display:none}
+.gb-menu{position:fixed;z-index:60;width:340px;max-height:320px;overflow:auto;
+  background:#fff;border:1px solid var(--line,#e3e8ef);border-radius:10px;
+  box-shadow:0 10px 28px rgba(17,24,39,.16);padding:5px}
+.gb-menu .it{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:7px;cursor:pointer}
+.gb-menu .it:hover{background:var(--surface-2,#f5f7fb)}
+.gb-menu .it .t{flex:1;min-width:0;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gb-menu .it .s{font-size:10px;color:var(--muted);white-space:nowrap}
+.gb-menu .et{padding:9px;font-size:12px;color:var(--muted)}
+
 /* 引用某条消息：上面那条是「正要发给谁之前先看被引用的原文」，下面那条是发出去之后贴在消息里 */
 .ch-quote-bar{display:flex;align-items:flex-start;gap:8px;margin:2px 0 8px;padding:7px 9px;
   border-left:2px solid var(--blue,#3370FF);border-radius:0 8px 8px 0;background:var(--blue-soft,#f3f7ff)}
@@ -766,6 +817,17 @@
               title="{{ 'Rename this chat' if ui_lang == 'en' else '改标题' }}">✎</button>
           </div>
           <div class="sub" id="roomSub">{{ 'One sentence, one action. Everything you say here is saved.' if ui_lang == 'en' else '一句话一次操作，说过的都存着。' }}</div>
+          <!-- 钉住的目标：这段话是围着哪件事开的。没钉就整条不显示，不占高度。 -->
+          <div class="ch-goalbar" id="goalBar" hidden>
+            <span class="gb-pin" aria-hidden="true">📌</span>
+            <a class="gb-title" id="goalBarTitle" target="_blank" rel="noopener"></a>
+            <span class="gb-status" id="goalBarStatus"></span>
+            <button class="gb-x" id="goalBarOff" type="button"
+              title="{{ 'Unpin' if ui_lang == 'en' else '取消钉住' }}">×</button>
+          </div>
+          <button class="gb-add" id="goalBarAdd" type="button" hidden>
+            {{ '+ Pin a goal' if ui_lang == 'en' else '＋ 钉个目标' }}
+          </button>
         </div>
         <div class="hd-right">
         <button class="mem-btn" id="memBtn" type="button"
@@ -810,6 +872,7 @@
         <div class="ch-box">
           <div class="ch-ment" id="mention"></div>
           <div class="ch-shots" id="shots"></div>
+          <div class="ch-docs" id="docChips"></div>
           <div class="ch-quote-bar" id="quoteBar" hidden></div>
           <textarea id="chatInput" rows="1"
             placeholder="{{ 'Say what you want to do — create a ticket, run a goal, sync issues…' if ui_lang == 'en' else '说一句要干什么：建个工单、跑一下目标、同步 issue…' }}"></textarea>
@@ -821,6 +884,9 @@
               <select id="chatAgent" title="{{ 'Which agent understands the sentence' if ui_lang == 'en' else '这句话交给谁来理解' }}"></select>
               <button class="ch-kb" id="kbBtn" type="button"
                 title="{{ 'Search knowledge instead of asking the agent' if ui_lang == 'en' else '不交给 Agent，直接查知识（本地 + 表格 + Wiki + 代码）' }}"><span class="dot"></span>{{ 'Knowledge' if ui_lang == 'en' else '知识' }}</button>
+              <button class="ch-kb" id="docBtn" type="button"
+                title="{{ 'Attach a file to this chat — Office files are converted to Markdown, the original is kept' if ui_lang == 'en' else '给这段会话传附件：doc/x、ppt/x、xlsx 自动转 md，原件不动' }}"><span class="dot"></span>{{ 'Attach' if ui_lang == 'en' else '附件' }}</button>
+              <input type="file" id="docInput" multiple hidden>
             </div>
             <div class="ch-tools-r">
               <button class="ch-expand" id="expandBtn" type="button"
@@ -2719,6 +2785,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       S.project = d.chat.project || '';
       mountWorkDir(workSel, workPathEl, S.project, saveChatProject);
       renderList();
+      loadDocs();                              // 这个会话传过哪些附件
+      renderGoalBar(d.goal);                   // 顶部钉的目标
       S.pin = false;
       down();
       input.focus();
@@ -2736,6 +2804,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     renderEmpty();
     setHeader(null);
     mountWorkDir(workSel, workPathEl, '', saveChatProject);
+    DOCS = []; renderDocChips();     // 新会话没有附件，别把上一段的 chip 留着
+    renderGoalBar(null);             // 新会话也还没钉目标
     renderList();
     input.focus();
   }
@@ -2891,6 +2961,302 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       });
     });
   }
+  // ---------- 会话附件 ----------
+  // 附件是会话级的：传一次，这个会话里每一轮 agent 都能按路径读到。
+  // 上传即转 md（服务端做），原件原样留着，点 chip 看的是 md。
+  var DOCS = [];
+  var docChips = document.getElementById('docChips');
+  var docBtn = document.getElementById('docBtn');
+  var docInput = document.getElementById('docInput');
+  function fmtSize(n){
+    if (!n) return '';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+    return (n / 1024 / 1024).toFixed(1) + ' MB';
+  }
+  function docHint(msg){
+    if (!hintEl) return;
+    hintEl.textContent = msg;
+    clearTimeout(docHint._t);
+    docHint._t = setTimeout(function(){
+      hintEl.textContent = HINT_DEFAULT;
+    }, 4200);
+  }
+  var HINT_DEFAULT = hintEl ? hintEl.textContent : '';
+
+  function ensureChat(cb){
+    if (S.chat) { cb(S.chat); return; }
+    fetch('/factory/api/chats', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({agent: agentValue(), project: S.project || ''})})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d.ok || !d.chat) throw new Error(d.error || '建会话失败');
+        S.chat = d.chat.id;
+        try { history.replaceState(null, '', '#/c/' + encodeURIComponent(S.chat)); } catch (e) {}
+        cb(S.chat);
+      })
+      .catch(function(e){ docHint((EN ? 'Could not create a chat: ' : '建会话失败：') + e.message); });
+  }
+
+  function renderDocChips(){
+    if (!docChips) return;
+    docChips.innerHTML = '';
+    DOCS.filter(function(d){ return !d.is_md; }).forEach(function(d){
+      var chip = document.createElement('div');
+      chip.className = 'ch-doc';
+      chip.title = d.md ? (EN ? 'Open as Markdown' : '按 md 看：' + d.md)
+                        : (EN ? 'No markdown yet' : '没有 md，只能下载原件');
+      var ico = document.createElement('span');
+      ico.textContent = '📄';
+      var nm = document.createElement('span');
+      nm.className = 'nm';
+      nm.textContent = d.name;
+      var tag = document.createElement('span');
+      tag.className = 'tag' + (d.md ? '' : ' no');
+      tag.textContent = d.md ? 'md' : '原件';
+      var x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'x';
+      x.textContent = '×';
+      x.title = EN ? 'Remove from this chat' : '从这个会话里删掉';
+      x.onclick = function(ev){
+        ev.stopPropagation();
+        var sure = EN ? ('Remove ' + d.name + ' from this chat? The file on disk goes away too.')
+                      : ('从会话里删掉「' + d.name + '」？磁盘上的这份也会删。');
+        if (!window.confirm(sure)) return;
+        fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/docs/' + encodeURIComponent(d.name),
+              {method: 'DELETE'})
+          .then(function(r){ return r.json(); })
+          .then(function(res){
+            if (!res.ok) throw new Error(res.error || '删除失败');
+            DOCS = DOCS.filter(function(q){
+              return q.name !== d.name && !(res.removed || []).includes(q.name);
+            });
+            renderDocChips();
+          })
+          .catch(function(e){ docHint(e.message); });
+      };
+      chip.onclick = function(){ openDoc(d); };
+      chip.appendChild(ico); chip.appendChild(nm); chip.appendChild(tag); chip.appendChild(x);
+      docChips.appendChild(chip);
+    });
+  }
+
+  function loadDocs(){
+    if (!S.chat) { DOCS = []; renderDocChips(); return Promise.resolve([]); }
+    return fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/docs')
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d.ok) throw new Error(d.error || '读附件列表失败');
+        DOCS = d.files || [];
+        renderDocChips();
+        return DOCS;
+      })
+      .catch(function(){ DOCS = []; renderDocChips(); return []; });
+  }
+
+  function openDoc(d){
+    var cid = S.chat;
+    if (!cid) return;
+    var url = '/factory/api/chats/' + encodeURIComponent(cid) + '/docs/'
+            + encodeURIComponent(d.name) + '/text';
+    var mask = document.createElement('div');
+    mask.className = 'ch-docv';
+    var box = document.createElement('div');
+    box.className = 'box';
+    var hd = document.createElement('div');
+    hd.className = 'hd';
+    var t = document.createElement('div');
+    t.className = 't';
+    t.textContent = d.name;
+    var sub = document.createElement('div');
+    sub.className = 'sub';
+    sub.textContent = (d.md ? d.md + ' · ' : '') + fmtSize(d.size);
+    var sp = document.createElement('div');
+    sp.className = 'sp';
+    var dl = document.createElement('a');
+    dl.className = 'btn';
+    dl.href = '/factory/api/chats/' + encodeURIComponent(cid) + '/docs/'
+            + encodeURIComponent(d.name) + '/raw';
+    dl.textContent = EN ? 'Original' : '原件';
+    dl.setAttribute('download', d.name);
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'btn';
+    close.textContent = EN ? 'Close' : '关闭';
+    var bd = document.createElement('div');
+    bd.className = 'bd';
+    bd.textContent = EN ? 'Loading…' : '读取中…';
+    hd.appendChild(t); hd.appendChild(sub); hd.appendChild(sp);
+    hd.appendChild(dl); hd.appendChild(close);
+    box.appendChild(hd); box.appendChild(bd);
+    mask.appendChild(box);
+    // 点遮罩空白处关掉，点内容不关
+    mask.onclick = function(ev){ if (ev.target === mask) document.body.removeChild(mask); };
+    close.onclick = function(){ document.body.removeChild(mask); };
+    document.body.appendChild(mask);
+    fetch(url).then(function(r){ return r.json(); }).then(function(res){
+      if (!res.ok) throw new Error(res.error || '读不到正文');
+      bd.innerHTML = mdRender(res.text || '');
+    }).catch(function(e){
+      bd.textContent = (EN ? 'Nothing to show: ' : '看不了：') + e.message;
+    });
+  }
+
+  if (docBtn && docInput) {
+    docBtn.addEventListener('click', function(){
+      ensureChat(function(){
+        docInput.value = '';
+        docInput.click();
+      });
+    });
+    docInput.addEventListener('change', function(){
+      var files = docInput.files;
+      if (!files || !files.length) return;
+      var fd = new FormData();
+      for (var i = 0; i < files.length; i++) fd.append('files', files[i]);
+      docBtn.disabled = true;
+      docHint(EN ? 'Uploading…' : '上传中…');
+      fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/docs',
+            {method: 'POST', body: fd})
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+          docBtn.disabled = false;
+          docInput.value = '';
+          if (!d.ok) throw new Error(d.error || '上传失败');
+          S.docDir = d.dir || S.docDir;
+          DOCS = d.files || [];
+          renderDocChips();
+          var saved = d.saved || [], bad = d.failed || [];
+          var mdOk = saved.filter(function(s){ return s.md; }).length;
+          var msg = (EN ? ('Uploaded ' + saved.length + ', converted ' + mdOk + ' to Markdown')
+                       : ('传了 ' + saved.length + ' 个，' + mdOk + ' 个转成了 md'));
+          var why = saved.filter(function(s){ return s.why; })
+                         .map(function(s){ return s.name + '：' + s.why; });
+          bad.forEach(function(b){ why.push(b.name + '：' + b.why); });
+          if (why.length) msg += '；' + why.join('；');
+          docHint(msg);
+        })
+        .catch(function(e){
+          docBtn.disabled = false;
+          docInput.value = '';
+          docHint((EN ? 'Upload failed: ' : '上传失败：') + e.message);
+        });
+    });
+  }
+
+  // ---------- 目标钉住到会话顶部 ----------
+  // 一段会话常是「围着某个目标开的」，钉住就是把这件事抬到抬头上一行，随时能点过去看。
+  // 注意它不是归属：project 才是归属（决定记忆作用域和工作目录），
+  // 所以换目标不丢原生 session、不动消息，只是换个抬头。
+  var goalBar = document.getElementById('goalBar');
+  var goalBarTitle = document.getElementById('goalBarTitle');
+  var goalBarStatus = document.getElementById('goalBarStatus');
+  var goalBarOff = document.getElementById('goalBarOff');
+  var goalBarAdd = document.getElementById('goalBarAdd');
+  var goalPick = null;
+
+  var GOAL_ST = {
+    ready: ['待开始', 'rd'], running: ['跑着', 'rn'], executed: ['已执行', 'ex'],
+    verifying: ['复核中', 'vg'], awaiting_user: ['等你拍板', 'au'], reviewing: ['复核中', 'vg'],
+    met: ['已达成', 'ok'], not_met: ['未达成', 'no'], failed: ['失败', 'er'],
+    rejected: ['已否决', 'rj'], archived: ['已归档', 'ar']
+  };
+  function goalStatusTxt(st){
+    var m = GOAL_ST[st];
+    if (!m) return st || '';
+    return EN ? st : m[0];
+  }
+
+  function renderGoalBar(g){
+    S.goal = g || null;
+    if (!goalBar) return;
+    var has = !!(g && g.id);
+    goalBar.hidden = !has;
+    if (has) {
+      goalBarTitle.textContent = g.title || g.id;
+      goalBarTitle.href = '/v3/?goal=' + encodeURIComponent(g.id);
+      goalBarTitle.title = g.outcome || g.title || g.id;
+      var cls = GOAL_ST[g.status] ? GOAL_ST[g.status][1] : '';
+      goalBarStatus.className = 'gb-status ' + cls;
+      goalBarStatus.textContent = goalStatusTxt(g.status)
+        + (g.checks ? ' · ' + g.checks + (EN ? ' checks' : ' 条验收') : '');
+    }
+    // 没会话时钉到哪儿都不知道；已经钉了就不用再显示「钉个目标」
+    if (goalBarAdd) goalBarAdd.hidden = !S.chat || has;
+  }
+
+  function closeGoalMenu(){
+    if (goalPick && goalPick.parentNode) goalPick.parentNode.removeChild(goalPick);
+    goalPick = null;
+  }
+
+  function pinGoal(gid){
+    if (!S.chat) return;
+    closeGoalMenu();
+    fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/goal', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({goal_id: gid || ''})
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (!d.ok) throw new Error(d.error || '钉不住');
+      renderGoalBar(d.goal);
+    }).catch(function(e){
+      docHint((EN ? 'Could not pin: ' : '钉不住：') + e.message);
+    });
+  }
+
+  function openGoalMenu(){
+    if (goalPick) { closeGoalMenu(); return; }
+    if (!S.chat) { docHint(EN ? 'Send one message first' : '先发一句话建个会话再钉'); return; }
+    var r = goalBarAdd.getBoundingClientRect();
+    goalPick = document.createElement('div');
+    goalPick.className = 'gb-menu';
+    goalPick.style.left = Math.round(Math.min(r.left, window.innerWidth - 356)) + 'px';
+    goalPick.style.top = Math.round(r.bottom + 4) + 'px';
+    var ld = document.createElement('div');
+    ld.className = 'et';
+    ld.textContent = EN ? 'Loading…' : '读取中…';
+    goalPick.appendChild(ld);
+    document.body.appendChild(goalPick);
+    fetch('/v3/api/goals').then(function(res){ return res.json(); }).then(function(d){
+      if (!goalPick) return;
+      goalPick.innerHTML = '';
+      var list = (d && d.goals) || [];
+      if (!list.length) {
+        var e = document.createElement('div');
+        e.className = 'et';
+        e.textContent = EN ? 'No goals yet' : '还没有目标';
+        goalPick.appendChild(e);
+        return;
+      }
+      list.forEach(function(g){
+        var it = document.createElement('div');
+        it.className = 'it';
+        var t = document.createElement('div');
+        t.className = 't';
+        t.textContent = g.title || g.id;
+        var s = document.createElement('span');
+        s.className = 's';
+        s.textContent = goalStatusTxt(g.status);
+        it.appendChild(t); it.appendChild(s);
+        it.onclick = function(){ pinGoal(g.id); };
+        goalPick.appendChild(it);
+      });
+    }).catch(function(){
+      if (goalPick) goalPick.innerHTML = '<div class="et">' + (EN ? 'Could not load goals' : '目标读不出来') + '</div>';
+    });
+  }
+
+  if (goalBarAdd) goalBarAdd.addEventListener('click', openGoalMenu);
+  if (goalBarOff) goalBarOff.addEventListener('click', function(){ pinGoal(''); });
+  document.addEventListener('click', function(ev){
+    if (!goalPick) return;
+    if (goalPick.contains(ev.target) || (goalBarAdd && goalBarAdd.contains(ev.target))) return;
+    closeGoalMenu();
+  });
+  window.addEventListener('resize', closeGoalMenu);
+
   // 原图直接塞进请求体又慢又可能撞上限：最长边压到 1600，截图里的字还看得清，
   // 体积通常从几 MB 掉到几百 KB。
   function shrinkImage(file){
@@ -3712,6 +4078,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                   if (meEl.length) meEl[meEl.length - 1].dataset.id = String(ev.mid);
                 }
                 try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
+                renderGoalBar(null);          // 新会话落地了，「钉个目标」的入口该出来了
                 loadList().then(function(rows){
                   for (var k = 0; k < rows.length; k++) if (rows[k].id === S.chat) setHeader(rows[k]);
                 });

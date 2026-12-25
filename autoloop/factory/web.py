@@ -912,6 +912,12 @@ def _chats() -> ChatStore:
     return current_app.extensions[key]
 
 
+def _chatdocs():
+    """会话附件：无状态模块，目录按会话 id 现算，不用挂扩展。"""
+    from . import chatdocs
+    return chatdocs
+
+
 @bp.get("/api/chats")
 def api_chats():
     """会话列表：默认只给活跃的最近 50 段。
@@ -972,7 +978,53 @@ def api_chat_get(cid: str):
     except Exception:  # noqa: BLE001
         pass
     return jsonify(_tr_payload({"ok": True, "chat": chat, "messages": chats.messages(cid),
+                                "goal": _goal_card(chat.get("goal_id")),
                                 "live": live.get(cid), "me": _who()}))
+
+
+def _goal_card(goal_id: str) -> dict | None:
+    """把目标压成会话顶部那一行要的东西；取不到就当没钉。
+
+    只读 goal.json，不跑 metric 取数：开会话时顺手打一次指标接口，等于每进一次页面
+    就多一轮外部请求，而且指标可能几十秒不回。顶部只放「钉的是哪件事、现在什么状态」。
+    """
+    gid = str(goal_id or "").strip()
+    if not gid:
+        return None
+    try:
+        from autoloop.goal_v3.store import GoalStore
+        goal = GoalStore(Path(current_app.config.get("GOAL_V3_HOME") or (home_dir() / "goal_v3"))).load(gid)
+    except (OSError, ValueError, ImportError):
+        goal = None
+    if not goal:
+        return None
+    checks = goal.get("checks") if isinstance(goal.get("checks"), list) else []
+    return {"id": str(goal.get("id") or gid), "title": str(goal.get("title") or ""),
+            "outcome": str(goal.get("outcome") or ""), "status": str(goal.get("status") or ""),
+            "checks": len(checks)}
+
+
+@bp.get("/api/chats/<cid>/goal")
+def api_chat_goal_get(cid: str):
+    chat = _chats().get(cid)
+    if not chat:
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能是换了机器或已被删掉", 404))
+    gid = str(chat.get("goal_id") or "")
+    return jsonify(_tr_payload({"ok": True, "goal_id": gid, "goal": _goal_card(gid)}))
+
+
+@bp.post("/api/chats/<cid>/goal")
+def api_chat_goal_set(cid: str):
+    """钉 / 取消钉：{goal_id: "..."}，空串就是取消。"""
+    chats = _chats()
+    if not chats.get(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能是换了机器或已被删掉", 404))
+    payload = request.get_json(silent=True) or {}
+    gid = str(payload.get("goal_id") or "").strip()
+    if gid and _goal_card(gid) is None:
+        return _error(FactoryError("goal_unknown", "没有这个目标", "可能已被删掉，刷新一下目标列表", 404))
+    chats.set_goal(cid, gid)
+    return jsonify(_tr_payload({"ok": True, "goal_id": gid, "goal": _goal_card(gid)}))
 
 
 @bp.post("/api/chats/<cid>/close")
@@ -1082,6 +1134,70 @@ def api_chat_file(cid: str, name: str):
     # 文件名带随机串、内容不会再变：让浏览器放心缓存
     resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return resp
+
+
+@bp.get("/api/chats/<cid>/docs")
+def api_chat_docs_list(cid: str):
+    """这个会话传过哪些文件。md 是派生文件，跟原件分开列。"""
+    try:
+        files = _chatdocs().listing(cid)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "files": files,
+                                "dir": str(_chatdocs().folder(cid))}))
+
+
+@bp.post("/api/chats/<cid>/docs")
+def api_chat_docs_upload(cid: str):
+    """上传附件：落会话目录，Office 文档顺手转 md。转不出来不影响原件。"""
+    from .. import attachments as _att
+    request.max_content_length = _att.MAX_TOTAL_BYTES + (1 << 20)
+    request.max_form_memory_size = _att.MAX_TOTAL_BYTES + (1 << 20)
+    uploads = [f for f in request.files.getlist("files") if f and f.filename]
+    if not uploads:
+        return _error(FactoryError("no_files", "没有选到文件", "重新选一次", 400))
+    try:
+        got = _chatdocs().save(cid, uploads)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, **got}))
+
+
+@bp.get("/api/chats/<cid>/docs/<path:name>/text")
+def api_chat_doc_text(cid: str, name: str):
+    """附件正文：能拿到 md 就给 md。页面点附件就是打开这里。"""
+    try:
+        text = _chatdocs().md_text(cid, name)
+    except FileNotFoundError:
+        return _error(FactoryError("doc_missing", "这个附件没有可读的正文",
+                                   "可能是旧格式没转成 md，下载原件看看", 404))
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "name": name, "text": text}))
+
+
+@bp.delete("/api/chats/<cid>/docs/<path:name>")
+def api_chat_doc_delete(cid: str, name: str):
+    try:
+        gone = _chatdocs().remove(cid, name)
+    except FileNotFoundError:
+        return _error(FactoryError("doc_missing", "附件已经不在磁盘上了",
+                                   "刷新一下列表", 404))
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, "removed": gone}))
+
+
+@bp.get("/api/chats/<cid>/docs/<path:name>/raw")
+def api_chat_doc_raw(cid: str, name: str):
+    """下载原件。目录由服务端自己算，前端不用猜会话目录名。"""
+    from flask import send_file
+    try:
+        target = _chatdocs().raw_path(cid, name)
+    except FileNotFoundError:
+        return _error(FactoryError("doc_missing", "这个附件不在磁盘上了",
+                                   "刷新一下列表", 404))
+    return send_file(str(target), as_attachment=True, download_name=target.name)
 
 
 @bp.patch("/api/chats/<cid>/messages/<int:mid>")
@@ -2381,6 +2497,59 @@ def api_matter_aggregate():
         return _error(FactoryError("matter_aggregate_failed", str(exc),
                                    getattr(exc, "hint", ""), 400))
     return jsonify(_tr_payload(got))
+
+
+# ---------- 看板：存「要什么视图」，每次打开现取数 ----------
+
+@bp.get("/api/views")
+def api_views_list():
+    """列出看板。带 project 只返回钉在这个项目上的。"""
+    from . import views as _v
+    try:
+        items = _v.list_views(project=str(request.args.get("project") or ""))
+    except _v.ViewError as exc:
+        return _error(FactoryError("views_read_failed", str(exc),
+                                   getattr(exc, "hint", ""), 400))
+    return jsonify({"views": items})
+
+
+@bp.post("/api/views")
+def api_views_save():
+    """新建或改一张看板。带 id 是改，不带是建。"""
+    from . import views as _v
+    body = request.get_json(silent=True) or {}
+    try:
+        view = _v.upsert(view=dict(body))
+    except _v.ViewError as exc:
+        return _error(FactoryError("view_invalid", str(exc),
+                                   getattr(exc, "hint", ""), 400))
+    return jsonify({"view": view})
+
+
+@bp.delete("/api/views/<vid>")
+def api_views_delete(vid: str):
+    from . import views as _v
+    try:
+        ok = _v.delete(vid=vid)
+    except _v.ViewError as exc:
+        return _error(FactoryError("views_write_failed", str(exc),
+                                   getattr(exc, "hint", ""), 400))
+    if not ok:
+        return _error(FactoryError("view_missing", "没有这张看板，可能已经被删掉了",
+                                   "刷新一下列表", 404))
+    return jsonify({"ok": True})
+
+
+@bp.get("/api/views/<vid>/data")
+def api_views_data(vid: str):
+    """这张看板此刻的数据。页面每次打开都读这里，所以看板永远是实时的。"""
+    from . import views as _v
+    try:
+        got = _v.data(vid=vid)
+    except _v.ViewError as exc:
+        return _error(FactoryError("view_data_failed", str(exc),
+                                   getattr(exc, "hint", ""), 400))
+    return jsonify(got)
 
 
 def _kb_runner(agent: str = "", on_line=None):

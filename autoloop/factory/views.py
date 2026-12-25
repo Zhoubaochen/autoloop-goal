@@ -1,0 +1,259 @@
+"""看板：一张视图定义 + 一次取数 = 一个实时图表。
+
+为什么要分这一层：让 Agent 直接生成「带图表的 HTML」看着省事，实际是死路——
+生成出来的是快照，台账第二天多几条它不会变；每次生成样式还不一样，用户记不住
+哪个是准的；想改个筛选条件还得重跑一遍 Agent。
+
+这里只存「要什么视图」：数据源是哪张表、算哪个指标、按什么维度、画成什么图。
+取数走已有的 matters.aggregate，画图由前端同一套 SVG 负责。于是：
+- 打开就是当前数据，不用重新生成；
+- 同一张看板任何时候长一个样；
+- 改筛选条件只改 JSON，不花 token。
+
+存储是 `<数据目录>/views.json`，跟 matters.json 一样是给人看、能手改的格式。
+写盘用 tmp + os.replace，避免写一半断电留下半个文件。
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+
+from ..config import home_dir
+
+SCHEMA_VERSION = 1
+
+# 图形就这四种：够表达「趋势 / 构成 / 对比 / 单值」，再多就得引入图表库了。
+CHART_KINDS = ("bar", "line", "pie", "kpi")
+AGGS = ("count", "sum", "avg", "ratio")
+PERIODS = ("day", "week", "month")
+
+MAX_VIEWS = 80
+NAME_MAX = 40
+
+_lock = threading.RLock()
+
+
+class ViewError(ValueError):
+    """看板定义不合法：message 给人看，hint 说下一步怎么办。"""
+
+    def __init__(self, message: str, hint: str = ""):
+        super().__init__(message)
+        self.hint = hint
+
+
+def _path(home=None) -> Path:
+    base = Path(home) if home else home_dir()
+    return base / "views.json"
+
+
+def _load_raw(home=None) -> dict:
+    """读整个文件。文件坏掉不静默返回空——那会让所有看板凭空消失。"""
+    p = _path(home)
+    if not p.exists():
+        return {"version": SCHEMA_VERSION, "views": []}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ViewError(f"views.json 读不出来：{exc}",
+                        "这个文件是能手改的；改坏了就把它删掉重建，或按 README 的格式修回来") from exc
+    if not isinstance(raw, dict):
+        raise ViewError("views.json 顶层应该是一个对象（{\"views\": [...]}）")
+    views = raw.get("views")
+    if not isinstance(views, list):
+        views = []
+    return {"version": int(raw.get("version") or SCHEMA_VERSION), "views": views}
+
+
+def _save_raw(home, data: dict) -> None:
+    p = _path(home)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _clip(value, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    return text[:limit]
+
+
+def _norm(view: dict, existing: dict | None = None) -> dict:
+    """把外部来的定义收拾成固定字段集。认不出来的东西一律报错，不静默丢掉。"""
+    if not isinstance(view, dict):
+        raise ViewError("看板定义应该是一个对象")
+
+    name = _clip(view.get("name"), NAME_MAX)
+    if not name:
+        raise ViewError("看板得有个名字", "比如「git 提交节奏」")
+
+    source = str(view.get("source") or "matter").strip().lower()
+    if source != "matter":
+        raise ViewError(f"现在只支持 matter 这一个数据源，收到的是「{source}」",
+                        "台账类数据都走 source=matter + matter=<事项名>")
+
+    matter = _clip(view.get("matter"), 40)
+    if not matter:
+        raise ViewError("没说要读哪张表", "先 matter_list 看有哪些事项，把名字填进 matter")
+
+    chart = str(view.get("chart") or "bar").strip().lower()
+    if chart not in CHART_KINDS:
+        raise ViewError(f"没有「{chart}」这种图", "只能选：" + " / ".join(CHART_KINDS))
+
+    agg = str(view.get("agg") or "count").strip().lower()
+    if agg not in AGGS:
+        raise ViewError(f"没有「{agg}」这种算法", "只能选：" + " / ".join(AGGS))
+
+    period = str(view.get("period") or "month").strip().lower()
+    if period not in PERIODS:
+        raise ViewError(f"没有「{period}」这种周期", "只能选：" + " / ".join(PERIODS))
+
+    field = _clip(view.get("field"), 40)
+    truthy = _clip(view.get("truthy"), 40)
+    if agg in ("sum", "avg", "ratio") and not field:
+        raise ViewError(f"{agg} 得说明算哪一列", "把列名填进 field，比如「耗时(分钟)」")
+    if agg == "ratio" and not truthy:
+        raise ViewError("ratio 得说明什么算「命中」", "比如 truthy=是，就统计这一列等于「是」的比例")
+
+    group_by = _clip(view.get("group_by"), 40)
+    # 按某列分组时没有时间轴，折线没有任何意义，直接拦住而不是画成一条奇怪的线。
+    if group_by and chart == "line":
+        raise ViewError("按列分组的图不能画折线", "分组看构成用 pie，看对比用 bar")
+
+    now = _now()
+    base = dict(existing or {})
+    out = {
+        "id": base.get("id") or ("v_" + secrets.token_hex(4)),
+        "name": name,
+        "project": _clip(view.get("project", base.get("project", "")), 60),
+        "source": source,
+        "matter": matter,
+        "chart": chart,
+        "agg": agg,
+        "period": period,
+        "field": field,
+        "truthy": truthy,
+        "date_field": _clip(view.get("date_field", ""), 40),
+        "group_by": group_by,
+        "order": int(view.get("order", base.get("order", 0)) or 0),
+        "created": base.get("created") or now,
+        "updated": now,
+    }
+    return out
+
+
+def list_views(home=None, project: str = "") -> list[dict]:
+    """列出看板。给了 project 就只要钉在这个项目上的（空字符串表示「不筛」）。"""
+    with _lock:
+        items = _load_raw(home)["views"]
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if project and str(item.get("project") or "") != project:
+            continue
+        out.append(item)
+    out.sort(key=lambda v: (int(v.get("order") or 0), str(v.get("created") or "")))
+    return out
+
+
+def get(home=None, vid: str = "") -> dict:
+    for item in list_views(home):
+        if str(item.get("id") or "") == str(vid or ""):
+            return item
+    raise ViewError(f"没有 id 为「{vid}」的看板", "刷新一下列表，可能已经被删掉了")
+
+
+def upsert(home=None, view: dict | None = None) -> dict:
+    """新增或更新一张看板。带 id 就是更新，不带就是新建。"""
+    view = dict(view or {})
+    with _lock:
+        data = _load_raw(home)
+        items = data["views"]
+        vid = str(view.get("id") or "").strip()
+        existing = None
+        if vid:
+            for item in items:
+                if isinstance(item, dict) and str(item.get("id") or "") == vid:
+                    existing = item
+                    break
+            if existing is None:
+                raise ViewError(f"没有 id 为「{vid}」的看板，改不了", "新建就别传 id")
+        if existing is None and len([i for i in items if isinstance(i, dict)]) >= MAX_VIEWS:
+            raise ViewError(f"看板最多 {MAX_VIEWS} 张", "先删掉不用的，再建新的")
+
+        norm = _norm(view, existing)
+        if existing is None:
+            items.append(norm)
+        else:
+            index = items.index(existing)
+            items[index] = norm
+        _save_raw(home, {"version": SCHEMA_VERSION, "views": items})
+        return norm
+
+
+def delete(home=None, vid: str = "") -> bool:
+    with _lock:
+        data = _load_raw(home)
+        items = data["views"]
+        kept = [i for i in items
+                if not (isinstance(i, dict) and str(i.get("id") or "") == str(vid or ""))]
+        if len(kept) == len(items):
+            return False
+        _save_raw(home, {"version": SCHEMA_VERSION, "views": kept})
+        return True
+
+
+def data(home=None, vid: str = "") -> dict:
+    """取这一张看板此刻的数据。表或列不在了就抛出带 hint 的错，不画一张空图糊弄人。"""
+    from . import matters as _m
+
+    view = get(home, vid)
+    try:
+        got = _m.aggregate(home=home,
+                           matter=str(view.get("matter") or ""),
+                           agg=str(view.get("agg") or "count"),
+                           period=str(view.get("period") or "month"),
+                           field=str(view.get("field") or ""),
+                           truthy=(str(view.get("truthy") or "").strip() or None),
+                           date_field=str(view.get("date_field") or ""),
+                           group_by=str(view.get("group_by") or ""))
+    except _m.MatterError as exc:
+        raise ViewError(f"「{view.get('name')}」取不到数：{exc}",
+                        getattr(exc, "hint", "")) from exc
+
+    points = [{"key": str(p.get("key") or ""),
+               "value": p.get("value"),
+               "rows": int(p.get("rows") or 0)}
+              for p in (got.get("points") or [])]
+
+    agg = str(view.get("agg") or "count")
+    total = None
+    if agg in ("count", "sum"):
+        nums = [p["value"] for p in points if isinstance(p["value"], (int, float))]
+        total = round(sum(nums), 2) if nums else 0
+    elif agg == "avg":
+        nums = [p["value"] for p in points if isinstance(p["value"], (int, float))]
+        total = round(sum(nums) / len(nums), 2) if nums else None
+    else:  # ratio：KPI 看最新一期，没值就是 None，不能当 0
+        for p in reversed(points):
+            if isinstance(p["value"], (int, float)):
+                total = p["value"]
+                break
+
+    return {
+        "view": view,
+        "chart": str(view.get("chart") or "bar"),
+        "points": points,
+        "total": total,
+        "unit": "%" if agg == "ratio" else "",
+        "note": str(got.get("note") or ""),
+        "as_of": _now(),
+    }

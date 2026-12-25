@@ -503,6 +503,7 @@
 <script>window.__UI_LANG = {{ ui_lang|tojson }};</script>
 <script src="/static/js/ui-i18n.js?v={{ version }}"></script>
 <script src="/static/js/prompt-input.js?v={{ version }}"></script>
+<script src="/static/js/views.js?v={{ version }}"></script>
 <script>
   // 工单里所有「写给 Agent 的话」都能 @ 引用现成对象、/ 引用技能
   PromptInput.watch('#tBrief, #tAc, #eBrief, #eAc, #addNote, .fx-case textarea');
@@ -977,7 +978,11 @@ function renderDash(){
       <td>${CANRUN.includes(t.status)?`<button class="fx-run" type="button" onclick="event.stopPropagation();runAttempt('${esc(t.id)}',this)">${T('跑一轮','Run')}</button>`
         :(t.status==='awaiting_gate'?`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('去复核','Review')}</button>`
         :`<button class="fx-run" type="button" onclick="event.stopPropagation();openTicket('${esc(t.id)}')">${T('查看','Open')}</button>`)}</td></tr>`).join('')}
-  </table>`:`<div class="fx-empty">${emptyForFilter()}</div>`}</div>`}`;
+  </table>`:`<div class="fx-empty">${emptyForFilter()}</div>`}</div>`}
+  <div id="projBoards" style="margin-top:14px"></div>`;
+  /* 看板每次打开现取数，所以这里不留缓存：重绘就重拉，代价是几张小请求。
+     数据每次都从台账算，不存快照——台账变了看板立刻跟着变。 */
+  if(window.AyViews&&$('projBoards'))window.AyViews.mount($('projBoards'),{project:S.pid});
 }
 function emptyForFilter(){
   if(S.filter==='review')return T('没有待你复核的工单','Nothing to review');

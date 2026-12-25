@@ -1870,6 +1870,15 @@ def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = 
             ctx = "\n".join(file_lines) + "\n" + ctx
     except Exception:  # noqa: BLE001
         pass
+    # 这个会话上传的文档：只说 md 在哪，正文让 Agent 自己按需读。
+    # 把文档正文整段塞进来，一轮就把上下文占满了，而且下次还塞一遍。
+    try:
+        from . import chatdocs as _cd
+        docs_note = _cd.note(cid)
+        if docs_note:
+            ctx = docs_note + "\n" + ctx
+    except Exception:  # noqa: BLE001 - 附件读不出来不该让这句话整体失败
+        pass
     # 交付物目录：要产出报告/表格/可视化单页，就写到这儿，人才在项目卡片的「交付物」里找得到。
     if pid:
         try:

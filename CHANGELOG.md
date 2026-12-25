@@ -1,3 +1,55 @@
+## 0.22.113 — 会话附件 + 目标钉在会话顶部
+
+两件事都是「这段对话在围着什么转」：一个是料（附件），一个是事（目标）。
+
+**会话附件**
+
+- **落在会话目录里**：`<home>/chat-files/<会话>/`，跟粘贴图片同目录，一段会话的料都在一起。
+- **上传即转 md，原件不动**：`.docx` / `.pptx` / `.xlsx` 零依赖解析（docx/pptx 走 zipfile +
+  ElementTree 读 OOXML，xlsx 用 openpyxl），转出的 md 首行带
+  `<!-- autoloop: 由 xxx.docx 自动转换 -->`。靠这行区分「派生物」：重传可以覆盖它、
+  删原件会一起删掉；**用户自己传的 md 绝不被覆盖、也不被连坐删除**。
+- **老格式明确拒绝**：`.doc` / `.ppt` / `.xls` 直接提示「另存为 .docx/.pptx/.xlsx」，
+  不假装能转；PDF 只留原件、不转正文。
+- **提示词只给路径**：有附件时只把 md 的绝对路径 + 原文件名写进提示词，正文让 agent
+  自己按需读——否则每轮固定几万字的开销，比不挂更糟。
+- **点开按 md 看**：chip 点开是渲染后的 md（`mdRender`），右上角保留「原件」下载。
+- 接口：`GET/POST /factory/api/chats/<cid>/docs`、`.../docs/<name>/text`、`.../docs/<name>/raw`、
+  `DELETE .../docs/<name>`。
+
+**目标钉住到会话顶部**
+
+- `chats` 加 `goal_id` 一列（`ALTER TABLE` 迁移，老会话是空串）。抬头一行显示
+  「📌 目标标题 · 状态 · N 条验收」，点标题跳 `/v3/?goal=<id>`，× 取消。
+- **它跟 `project` 是两件事**：`project` 是归属（决定记忆作用域、工作目录，换它要丢原生
+  session），`goal_id` 只是抬头——所以 `set_goal` 只写这一列，不动消息、不动 session，
+  随时能换，一段会话也可以中途换目标。
+- **只读 `goal.json`，不跑取数**：开会话时顺手打一次指标接口，等于每进一次页面就多一轮
+  外部请求，还可能几十秒不回。顶部只回答「钉的是哪件事、现在什么状态」。
+- 钉不存在的目标返回 404 而不是默默写进去，否则抬头会一直显示一条查不到的东西。
+- 接口：`GET/POST /factory/api/chats/<cid>/goal`；chat 详情里也带 `goal`，前端一次拿全。
+
+测试：`tests/test_chatdocs.py`（12 条）、`tests/test_chat_goal.py`（7 条）。
+## 0.22.112 — 看板：存「要什么视图」，每次打开现取数
+
+之前的图表是 agent 生成一段带图的 HTML，落盘就是快照：数据一变就过期，样式每次还不一样。
+现在反过来——只存「哪张表、算什么、画成什么图」，页面打开时现算现画，台账改了看板立刻跟着变。
+
+- **视图定义而不是结果**：一张看板就是十几行 JSON（`name` / `matter` / `chart` / `agg` / `period`
+  / `field` / `truthy` / `group_by`），存在 `<home>/views.json`，原子写。
+  绘制统一由前端 SVG 渲染器负责，不依赖 agent 每次生成不同风格的 HTML。
+- **四种图**：`bar` 柱、`line` 折线、`pie` 饼（构成）、`kpi` 单值。聚合沿用台账已有的
+  `count` / `sum` / `avg` / `ratio`，周期 `day` / `week` / `month`，口径与 KR 取数完全一致——
+  不新增第二套统计逻辑。
+- **不合法的定义当场拒**：`ratio` 必须给 `truthy`、`sum/avg` 必须给 `field`、
+  `line` 不能配 `group_by`（分组没有时间轴）、未知列报错并带 hint；单项目上限 80 张。
+- **接口**：`GET /factory/api/views?project=`、`POST /factory/api/views`、
+  `DELETE /factory/api/views/<vid>`、`GET /factory/api/views/<vid>/data`。
+  `data` 返回 `points` / `total` / `as_of`，`as_of` 是这次取数的时间，方便判断新不新。
+- **钉在项目详情页**：项目页底部一块看板区，随项目切换，可新建/刷新/删除。
+  每轮重绘会重新取数，代价是几张小请求，换来的是台账变更立刻可见。
+
+版本号沿用 0.22.111 → 0.22.112 的线。
 ## 0.22.111 — 选项只能从给定范围里选，判断交给 agent
 
 分类这件事不再靠「请大家按规范写」。事实照原话抄进来，类型、细类这些由 agent 看完再判，

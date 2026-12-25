@@ -104,9 +104,14 @@ class ChatStore:
         # 只是从活动列表里挪走，消息一条不删：搜索照样能搜到、点进去照样能看。
         if "archived_at" not in ccols:
             self._conn.execute("ALTER TABLE chats ADD COLUMN archived_at TEXT")
+        # goal_id：这段会话是围着哪个目标开的。跟 project 不是一回事——
+        # project 决定记忆作用域（单值归属），goal_id 只是「顶部钉一条目标」，随时能换。
+        if "goal_id" not in ccols:
+            self._conn.execute("ALTER TABLE chats ADD COLUMN goal_id TEXT")
 
         # 补列之前的老会话是 NULL，页面拿到 None 会当成「绑了个叫 None 的项目」
         self._conn.execute("UPDATE chats SET project='' WHERE project IS NULL")
+        self._conn.execute("UPDATE chats SET goal_id='' WHERE goal_id IS NULL")
         self._conn.execute("UPDATE chats SET agent_session='' WHERE agent_session IS NULL")
         self._conn.execute("UPDATE chats SET session_agent='' WHERE session_agent IS NULL")
         # recall_claims：谁正在给这段会话抽记忆。进程内的 set 管不了多 worker，
@@ -228,6 +233,19 @@ class ChatStore:
                 "UPDATE chats SET project=?, agent_session='', session_agent='', updated=? "
                 "WHERE id=?",
                 (str(project or ""), _now(), str(cid or "")))
+            self._conn.commit()
+        return bool(cur.rowcount)
+
+    def set_goal(self, cid: str, goal_id: str) -> bool:
+        """把目标钉到这段会话顶部（空＝取消）。
+
+        跟 set_project 的本质区别：换项目会丢原生 session（目录变了，续着没意义），
+        换目标只是换个「我们在围着哪件事聊」的抬头，不该动 session，也不动消息。
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE chats SET goal_id=?, updated=? WHERE id=?",
+                (str(goal_id or ""), _now(), str(cid or "")))
             self._conn.commit()
         return bool(cur.rowcount)
 
