@@ -2578,6 +2578,39 @@ def api_matter_append():
     return jsonify(_tr_payload(got))
 
 
+@bp.get("/api/matter/drafts")
+def api_matter_drafts():
+    """还没批准写入的草案。会话页轮询这个，把新草案渲染成可编辑的批准卡。"""
+    from . import matters as _m
+    chat = str(request.args.get("chat") or "")
+    return jsonify({"ok": True, "drafts": _m.list_drafts(chat=chat)})
+
+
+@bp.post("/api/matter/draft/commit")
+def api_matter_draft_commit():
+    """批准：按（可能改过的）值真写进表。人改完点这一下，才轮到 Excel 动。"""
+    from . import matters as _m
+    payload = request.get_json(silent=True) or {}
+    values = payload.get("values")
+    try:
+        got = _m.commit_draft(draft_id=str(payload.get("id") or ""),
+                              values=values if isinstance(values, dict) else None,
+                              by=str(payload.get("by") or ""))
+    except _m.MatterError as exc:
+        return _error(FactoryError("matter_commit_failed", str(exc),
+                                   getattr(exc, "hint", ""), 400))
+    return jsonify(_tr_payload(got))
+
+
+@bp.post("/api/matter/draft/drop")
+def api_matter_draft_drop():
+    """退回：这条不写了。草案删掉，表从头到尾没被碰过。"""
+    from . import matters as _m
+    payload = request.get_json(silent=True) or {}
+    gone = _m.drop_draft(draft_id=str(payload.get("id") or ""))
+    return jsonify({"ok": True, "dropped": bool(gone)})
+
+
 @bp.post("/api/matter/delete")
 def api_matter_delete():
     """撤销刚写的那一行。"""

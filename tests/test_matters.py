@@ -118,6 +118,80 @@ class MatterTest(unittest.TestCase):
         self.assertEqual(item["fields"][2]["type"], "datetime")
 
 
+class DraftTest(unittest.TestCase):
+    """写前批准：Agent 写的行先冻成草案，人改完点批准才真的落进 Excel。
+
+    守四件事：草案阶段表里不能多出这一行、草案本身要合法（必填缺了当场拦）、
+    批准按人改过的值写、退回之后表从头到尾没被碰过。
+    """
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="matter-draft-"))
+        matters.register(home=self.home, matter="告警", fields=FIELDS)
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def test_draft_does_not_touch_sheet(self):
+        d = matters.save_draft(home=self.home, matter="告警",
+                               values={"告警等级": "2", "内容": "磁盘 92%"})
+        self.assertTrue(d["draft_id"])
+        self.assertEqual(d["values"]["告警等级"], "2")
+        self.assertEqual(matters.rows(home=self.home, matter="告警")["total"], 0)
+        self.assertEqual(len(list(matters.drafts_dir(self.home).glob("*.json"))), 1)
+
+    def test_draft_is_validated_like_a_real_write(self):
+        with self.assertRaises(matters.MatterError) as ctx:
+            matters.save_draft(home=self.home, matter="告警", values={"告警等级": "2"})
+        self.assertIn("内容", str(ctx.exception))
+        with self.assertRaises(matters.MatterError):
+            matters.save_draft(home=self.home, matter="告警",
+                               values={"告警等级": "9", "内容": "越界选项"})
+        self.assertEqual(len(matters.list_drafts(home=self.home)), 0, "没通过的草案不该留在池子里")
+
+    def test_commit_uses_edited_values(self):
+        d = matters.save_draft(home=self.home, matter="告警",
+                               values={"告警等级": "3", "内容": "Agent 写的原文"})
+        got = matters.commit_draft(home=self.home, draft_id=d["draft_id"],
+                                   values={"告警等级": "2", "内容": "人改过的话"},
+                                   by="张三")
+        self.assertEqual(got["row"], 2)
+        self.assertEqual(got["approved_by"], "张三")
+        rows = matters.rows(home=self.home, matter="告警")["rows"]
+        self.assertEqual(rows[0]["内容"], "人改过的话")
+        self.assertEqual(rows[0]["告警等级"], "2")
+        self.assertEqual(len(matters.list_drafts(home=self.home)), 0, "批过的草案要清掉")
+
+    def test_drop_never_writes(self):
+        d = matters.save_draft(home=self.home, matter="告警",
+                               values={"告警等级": "1", "内容": "不要这条"})
+        self.assertTrue(matters.drop_draft(home=self.home, draft_id=d["draft_id"]))
+        self.assertEqual(matters.rows(home=self.home, matter="告警")["total"], 0)
+        self.assertEqual(matters.list_drafts(home=self.home), [])
+        with self.assertRaises(matters.MatterError):
+            matters.commit_draft(home=self.home, draft_id=d["draft_id"])
+
+    def test_draft_carries_chat_for_the_right_conversation(self):
+        matters.save_draft(home=self.home, matter="告警",
+                           values={"告警等级": "2", "内容": "给 A 会话"},
+                           chat="chatA")
+        matters.save_draft(home=self.home, matter="告警",
+                           values={"告警等级": "2", "内容": "给 B 会话"},
+                           chat="chatB")
+        self.assertEqual(len(matters.list_drafts(home=self.home, chat="chatA")), 1)
+        self.assertEqual(matters.list_drafts(home=self.home, chat="chatA")[0]["values"]["内容"],
+                         "给 A 会话")
+
+    def test_duplicate_draft_is_not_created(self):
+        vals = {"告警等级": "2", "内容": "同一条"}
+        matters.append(home=self.home, matter="告警", values=vals)
+        got = matters.save_draft(home=self.home, matter="告警", values=vals)
+        self.assertTrue(got["duplicate"])
+        self.assertFalse(got.get("draft_id"))
+        self.assertEqual(matters.list_drafts(home=self.home), [], "已经有的就不该再攒一份草案")
+
+
 class McpDispatchTest(unittest.TestCase):
     """MCP server 的四个 matter_* 工具要真的通到同一个模块。"""
 
@@ -149,10 +223,31 @@ class McpDispatchTest(unittest.TestCase):
         wrote = json.loads(self.server.call("matter_append", {
             "matter": "发布", "values": {"产品": "x", "内容": "对话功能"},
         }))
-        self.assertEqual(wrote["row"], 2)
+        self.assertTrue(wrote["draft"])
+        matters.commit_draft(home=Path(os.environ["AGENT_AUTOLOOP_HOME"]),
+                             draft_id=wrote["draft_id"])
         listed = json.loads(self.server.call("matter_list", {"match": "发布上线", "with_rows": True}))
         self.assertEqual(listed["matched"], "上线")
         self.assertEqual(listed["matters"][0]["rows"], 1)
+
+    def test_mcp_append_defaults_to_draft(self):
+        """工具默认不落表：Agent 写台账要先成人看的草案，不传 approve 就不许写进去。"""
+        self.server.call("matter_register", {
+            "matter": "上线",
+            "fields": [{"name": "内容", "type": "text", "required": True}],
+        })
+        got = json.loads(self.server.call("matter_append", {
+            "matter": "上线", "values": {"内容": "待批准的一条"},
+        }))
+        self.assertTrue(got["draft"])
+        self.assertTrue(got["draft_id"])
+        self.assertNotIn("row", got)
+        self.assertEqual(matters.rows(home=self.home, matter="上线")["total"], 0,
+                         "草案阶段表里不该有这一行")
+        # 人批准后才真写
+        done = matters.commit_draft(home=self.home, draft_id=got["draft_id"])
+        self.assertEqual(done["row"], 2)
+        self.assertEqual(matters.rows(home=self.home, matter="上线")["total"], 1)
 
 
 class BookAndSheetTest(unittest.TestCase):

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -112,6 +113,9 @@ TOOLS = [
             "schema 里没有的键会进「额外字段」；内容完全相同的重复提交不会写第二行。"
             "选项类字段（类型、细类这类）的值必须来自字段已定义的选项，自造会被拒；"
             "先把事实照原样写进去，判断留给派生列。"
+            "**这条工具不直写**：只生成一份待批准草案（返回 draft=true 和 draft_id），"
+            "会话里会出现一张可编辑的卡，人在那儿改完点「批准写入」才真正落表。"
+            "你不需要问用户「要不要写」，也不要试图绕过——这条路没有直写开关。"
         ),
         "inputSchema": {
             "type": "object",
@@ -122,6 +126,7 @@ TOOLS = [
                 "options": {"type": "object",
                             "description": "可选：字段名 → 这个字段此刻应该有哪些选项。只在该字段选项需要变时带，"
                                            "会先写回表头再按新选项校验"},
+                "chat": {"type": "string", "description": "可选：这份草案该在哪个会话里等人批（会话 id）"},
             },
             "required": ["matter", "values"],
         },
@@ -329,11 +334,16 @@ def _call_matter(name: str, args: dict) -> str:
         )
         return out({"ok": True, "matter": item, "message": f"已登记「{item['matter']}」，表在 {item['sheet']}"})
     if name == "matter_append":
-        return out(matters.append(
+        # 只出草案，永远不直写。这个开关注定不能交给 Agent 判断：
+        # 真机跑过一轮，Agent 看到「写完告诉我结果」就自己补了个 approve 直接落了表。
+        # 人要不要跳过复核只能由人决定，所以这条路上干脆不存在直写。
+        return out(matters.save_draft(
             matter=str(args.get("matter") or ""),
             values=args.get("values") or {},
             when=str(args.get("when") or ""),
             options=args.get("options") if isinstance(args.get("options"), dict) else None,
+            source="mcp",
+            chat=str(args.get("chat") or os.environ.get("AUTOLOOP_CHAT_ID") or ""),
         ))
     if name == "matter_update":
         return out(matters.update_row(

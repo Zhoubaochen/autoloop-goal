@@ -27,6 +27,7 @@ import os
 import shutil
 import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -551,21 +552,25 @@ def _idem(item: dict, values: dict) -> str:
 
 def append(home=None, matter: str = "", values: dict | None = None,
            when: str = "", allow_duplicate: bool = False,
-           options: dict | None = None) -> dict:
+           options: dict | None = None, dry_run: bool = False) -> dict:
     """把一条记录追加到该事项的表中。
 
     - 必填字段缺了直接报错，并说清缺哪个；
     - schema 里没有的键进「额外字段」，不丢；
     - 幂等键相同的行已存在就返回 duplicate，重复提交不会写第二行；
     - `options` 给的是「这个字段的选项现在应该是什么」，用户当场改过就带上，
-      先写回表头再按新选项校验（选项类字段只能从给定范围里选）。
+      先写回表头再按新选项校验（选项类字段只能从给定范围里选）；
+    - `dry_run` 只出草案、不落盘：校验、选项归一、幂等检查全跑一遍，
+      返回的是「写入会变成什么样」，这一行此刻还不存在于表里。
+      Agent 走这条路，人看过改过再 commit，才对得上「AI 的产出一律先当提案」。
     """
     item = _find(load(home), matter)
     if item is None:
         raise MatterError(f"没登记过事项「{matter}」",
                           "先 matter_list 看已有事项；确实是新的一类，让用户确认后用 matter_register 登记")
-    if options:
-        # 表单卡里用户当场加/删过选项：先把它写回表头，再按新选项校验这次的值
+    if options and not dry_run:
+        # 表单卡里用户当场加/删过选项：先把它写回表头，再按新选项校验这次的值。
+        # 草案不写表头——人还没批，表就不该动。
         live = [dict(f) for f in item.get("fields") or [] if f.get("enabled", True)]
         touched = []
         for field in live:
@@ -619,6 +624,14 @@ def append(home=None, matter: str = "", values: dict | None = None,
                         return {"ok": True, "duplicate": True, "matter": item["matter"],
                                 "sheet": str(path), "row": None, "warnings": warn,
                                 "message": f"同样的内容之前已经记过（幂等键 {key}），没有重复写入"}
+            if dry_run:
+                # 草案：校验全过、幂等也查了，但这行还没写进表。
+                # 返回 clean 而不是用户原始输入——人要在卡上看到的是「真正会落进去的值」，
+                # 比如「修复类」已经被归一到「修复」，选项越界早在上面就报错了。
+                return {"ok": True, "draft": True, "matter": item["matter"], "values": clean,
+                        "extra": unknown, "warnings": warn, "key": key,
+                        "sheet": str(path), "sheet_name": str(item.get("sheet_name") or ""),
+                        "message": f"草案已生成：「{item['matter']}」还没写入，等人批准"}
             seq_col = _col(header, COL_SEQ)
             seq = (ws.max_row if ws.max_row > 1 else 1) if seq_col else None
             record = {}
@@ -648,6 +661,126 @@ def append(home=None, matter: str = "", values: dict | None = None,
             "seq": seq if seq_col else new_row - 1, "values": clean,
             "extra": unknown, "warnings": warn, "key": key,
             "message": f"已写入「{item['matter']}」第 {seq if seq_col else new_row - 1} 条"}
+
+
+# ------------------------------------------------------------ 写前批准（草案）
+
+# 为什么要有草案这一层：Agent 把一条记录直接 append 进表，人只会在「事后」看到它，
+# 而台账是要拿来算 KR、写复盘的——错一行就是错一条事实。所以 Agent 这条路默认先出草案：
+# 校验、选项归一、幂等检查全做，但不落表；人在会话卡上看着改完点批准，才真的写进去。
+# 人自己填表单不走这层：填表本身就是人审，再拦一次只是多一次点击。
+
+DRAFT_DIR = "matter_drafts"
+
+
+def drafts_dir(home=None) -> Path:
+    if home is None:
+        from ..config import home_dir
+        base = home_dir()
+    else:
+        base = Path(home).expanduser()
+    return Path(base) / DRAFT_DIR
+
+
+def _draft_path(home, draft_id: str) -> Path:
+    leaf = "".join(ch for ch in str(draft_id or "") if ch.isalnum() or ch in "-_")
+    return drafts_dir(home) / f"{leaf}.json"
+
+
+def save_draft(home=None, matter: str = "", values: dict | None = None,
+               when: str = "", options: dict | None = None,
+               source: str = "", chat: str = "", by: str = "") -> dict:
+    """把「Agent 想写的这一行」冻成一份待批准草案，返回草案本身（含 id）。
+
+    `source` 记是谁提的（MCP 工具 / 页面），`chat` 记该在哪个会话里等人批，
+    两者只做标注、不参与校验。校验失败照样抛 MatterError——草案也要先合法。
+    """
+    got = append(home=home, matter=matter, values=values, when=when,
+                 options=options, dry_run=True)
+    if got.get("duplicate"):
+        return {**got, "draft": False}
+    rec = {
+        "draft": True,
+        "draft_id": "d" + uuid.uuid4().hex[:12],
+        "matter": got.get("matter") or matter,
+        "values": got.get("values") or {},
+        "extra": got.get("extra") or {},
+        "when": when or _now(),
+        "key": got.get("key") or "",
+        "sheet": got.get("sheet") or "",
+        "warnings": got.get("warnings") or [],
+        "source": source, "chat": chat, "by": by,
+        "created": _now(), "status": "pending",
+    }
+    path = _draft_path(home, rec["draft_id"])
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        raise MatterError(f"草案存不下来：{exc}", "检查数据目录是否可写") from exc
+    return rec
+
+
+def load_draft(home=None, draft_id: str = "") -> dict | None:
+    path = _draft_path(home, draft_id)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def list_drafts(home=None, chat: str = "", limit: int = 20) -> list[dict]:
+    """还没批的草案，新的在前。`chat` 给了就只列这个会话该看的（空 chat 的草案谁都看得见）。"""
+    base = drafts_dir(home)
+    if not base.is_dir():
+        return []
+    out = []
+    for p in base.glob("*.json"):
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(rec, dict) or rec.get("status") != "pending":
+            continue
+        if chat and rec.get("chat") and rec.get("chat") != chat:
+            continue
+        out.append(rec)
+    out.sort(key=lambda r: str(r.get("created") or ""), reverse=True)
+    return out[:limit]
+
+
+def drop_draft(home=None, draft_id: str = "") -> bool:
+    path = _draft_path(home, draft_id)
+    try:
+        path.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def commit_draft(home=None, draft_id: str = "", values: dict | None = None,
+                 by: str = "") -> dict:
+    """批准：按（可能被人改过的）值真写进表，然后删掉草案。
+
+    批准这一下不再接受 `options`：表头在草案阶段没被动过，批准时也不该顺手改 schema，
+    要改表头走 set_fields 那条明路。
+    """
+    rec = load_draft(home, draft_id)
+    if not rec:
+        raise MatterError("这份草案已经不在了", "可能已经批过或被退回；刷新一下看最新的")
+    got = append(home=home, matter=str(rec.get("matter") or ""),
+                 values=values if isinstance(values, dict) and values else rec.get("values") or {},
+                 when=str(rec.get("when") or ""))
+    drop_draft(home, draft_id)
+    got["draft_id"] = draft_id
+    got["approved_by"] = by
+    got["message"] = f"已批准并写入「{got.get('matter')}」{got.get('message', '')}".strip()
+    return got
 
 
 def delete_row(home=None, matter: str = "", row: int = 0, expect: str = "") -> dict:

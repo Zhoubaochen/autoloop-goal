@@ -1965,6 +1965,10 @@ def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = 
             ctx = ctx + "\n\n" + dg
     except Exception:  # noqa: BLE001 - 清单算不出来不该让这句话失败
         pass
+    if cid:
+        # 让 agent 下面起的 MCP server 知道「我现在替哪个会话干活」：
+        # 它往台账写东西只能出草案，草案得挂回发起的那个会话等人批。
+        env["AUTOLOOP_CHAT_ID"] = str(cid)
     return ctx, env
 
 

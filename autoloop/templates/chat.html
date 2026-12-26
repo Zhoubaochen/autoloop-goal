@@ -221,6 +221,40 @@
 .au-tx code.au-code{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--surface-2);
   border:1px solid var(--line);border-radius:4px;padding:0 3px;color:var(--ink)}
 .au-done .au-by{color:var(--ink-2)}
+/* 台账草案卡：Agent 想往表里写的那一行，先摆在这儿让人改完再点头。
+   和自动化卡同一套骨架，但走蓝色——它要的是「你看一眼」，不是「你选一个」。 */
+.ch-draft-zone{display:block}
+.ch-draft{margin:10px 0 4px;border:1px solid #C9D8F0;border-radius:10px;
+  background:#F6F9FE;padding:10px 12px;max-width:620px}
+.ch-draft.done{border-color:#BFE5CB;background:#F4FBF6}
+.ch-draft.rejected{border-color:var(--line);background:var(--surface-2)}
+.ch-draft .dr-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dr-badge{flex:none;font-size:11px;font-weight:600;padding:1px 7px;border-radius:6px;
+  background:#E7EFFC;border:1px solid #C9D8F0;color:#1D4E8F}
+.ch-draft.done .dr-badge{background:#EAF7EE;border-color:#BFE5CB;color:#1F6B3B}
+.ch-draft.rejected .dr-badge{background:var(--surface-2);border-color:var(--line);color:var(--ink-2)}
+.dr-matter{font-size:12.5px;font-weight:600;color:var(--ink)}
+.dr-from{font-size:11.5px;color:var(--faint)}
+.dr-tip{font-size:11.5px;color:var(--faint);margin-top:8px;line-height:1.6}
+.dr-rows{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;margin-top:9px;align-items:center}
+.dr-rows label{display:contents}
+.dr-rows .k{font-size:12px;color:var(--ink-2);text-align:right;white-space:nowrap}
+.dr-rows .v input{width:100%;box-sizing:border-box;border:1px solid var(--line-strong);
+  border-radius:7px;padding:4px 8px;font-size:12.5px;color:var(--ink);background:var(--surface)}
+.dr-rows .v input:focus{outline:none;border-color:#9BB8E6;box-shadow:0 0 0 2px #EAF1FD}
+.dr-extra{margin-top:8px;font-size:11.5px;color:var(--ink-2);line-height:1.6;
+  white-space:pre-wrap;overflow-wrap:anywhere}
+.dr-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.dr-acts button{border:1px solid var(--line-strong);background:var(--surface);
+  border-radius:8px;padding:4px 12px;font-size:12.5px;color:var(--ink);cursor:pointer}
+.dr-acts button.ok{background:#1D4E8F;border-color:#1D4E8F;color:#fff;font-weight:600}
+.dr-acts button.ok:hover{background:#17406F;border-color:#17406F}
+.dr-acts button.ok[disabled]{background:#A9BEDD;border-color:#A9BEDD;cursor:default}
+.dr-acts button.ghost{color:var(--ink-2)}
+.dr-acts button.ghost:hover{background:var(--surface-2)}
+.dr-acts button[disabled]{cursor:default;opacity:.6}
+.dr-done{font-size:12px;color:var(--ink-2);margin-top:9px;line-height:1.6}
+.dr-done b{color:#1F6B3B}
 .mem-drawer-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;
   padding:12px 14px;border-bottom:1px solid var(--line);flex:0 0 auto}
 .mem-drawer-hd .t{font-size:13.5px;font-weight:600;color:var(--ink)}
@@ -2249,6 +2283,173 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     el.insertBefore(box, el.firstChild);
   }
 
+  // ---------- 台账草案卡：Agent 写的行先出草案，人改完点批准才落表 ----------
+  // 放在会话里而不是台账页：这一行就是 Agent 这轮干活的产物，人得在「它产生的地方」
+  // 就地看、就地改。批准按钮和原始事实同屏，才谈得上复核；跳到台账页去批，
+  // 人只会看见一张已经写好的表，那时候唯一能做的就是删。
+  var draftTimer = null, draftZone = null, draftSeen = {};
+
+  function draftZoneEl(){
+    if (!draftZone || !draftZone.parentNode) {
+      draftZone = document.createElement('div');
+      draftZone.className = 'ch-draft-zone';
+      thread.appendChild(draftZone);
+    }
+    return draftZone;
+  }
+
+  function draftFieldRow(k, v){
+    var wrap = document.createElement('label');
+    var kk = document.createElement('span'); kk.className = 'k'; kk.textContent = k;
+    var vv = document.createElement('span'); vv.className = 'v';
+    var inp = document.createElement('input');
+    inp.type = 'text';
+    inp.value = (v == null ? '' : String(v));
+    inp.setAttribute('data-k', k);
+    vv.appendChild(inp);
+    wrap.appendChild(kk); wrap.appendChild(vv);
+    return wrap;
+  }
+
+  function drawDraft(rec){
+    var box = document.createElement('div');
+    box.className = 'ch-draft';
+    box.setAttribute('data-draft', rec.draft_id);
+    var hd = document.createElement('div');
+    hd.className = 'dr-hd';
+    hd.innerHTML = '<span class="dr-badge">' + (EN ? 'Needs approval' : '待批准写入') + '</span>' +
+      '<span class="dr-matter">' + esc(rec.matter || '') + '</span>' +
+      '<span class="dr-from">' + (rec.source === 'mcp' ? (EN ? 'from agent' : '来自 Agent') : '') + '</span>';
+    box.appendChild(hd);
+    var rows = document.createElement('div');
+    rows.className = 'dr-rows';
+    var vals = rec.values || {};
+    Object.keys(vals).forEach(function(k){ rows.appendChild(draftFieldRow(k, vals[k])); });
+    box.appendChild(rows);
+    var ek = Object.keys(rec.extra || {});
+    if (ek.length) {
+      var ex = document.createElement('div');
+      ex.className = 'dr-extra';
+      ex.textContent = (EN ? 'Extra fields: ' : '额外字段：') +
+        ek.map(function(k){ return k + '=' + rec.extra[k]; }).join(' · ');
+      box.appendChild(ex);
+    }
+    var tip = document.createElement('div');
+    tip.className = 'dr-tip';
+    tip.textContent = EN ? 'Nothing written yet. Fix any value, then approve.'
+                        : '还没写进表。哪个字段不对就直接改，改完点「批准写入」。';
+    box.appendChild(tip);
+    var acts = document.createElement('div');
+    acts.className = 'dr-acts';
+    var ok = document.createElement('button');
+    ok.type = 'button'; ok.className = 'ok'; ok.textContent = EN ? 'Approve' : '批准写入';
+    var no = document.createElement('button');
+    no.type = 'button'; no.className = 'ghost'; no.textContent = EN ? 'Discard' : '退回';
+    acts.appendChild(ok); acts.appendChild(no);
+    box.appendChild(acts);
+
+    ok.onclick = function(){
+      var out = {};
+      Array.prototype.forEach.call(box.querySelectorAll('.dr-rows input'), function(i){
+        out[i.getAttribute('data-k')] = i.value;
+      });
+      ok.disabled = true; no.disabled = true;
+      ok.textContent = EN ? 'Writing…' : '写入中…';
+      draftSeen[rec.draft_id] = 'pending';   // 先占位：commit 会删掉草案文件，晚一步轮询就会把这张卡当孤儿清掉
+      fetch('/factory/api/matter/draft/commit', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: rec.draft_id, values: out})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        if (!d || d.ok === false) throw new Error((d && (d.error || d.message)) || 'failed');
+        draftSeen[rec.draft_id] = 'ok';
+        box.classList.add('done');
+        box.querySelector('.dr-badge').textContent = EN ? 'Written' : '已写入';
+        if (acts.parentNode) acts.remove();
+        var done = document.createElement('div');
+        done.className = 'dr-done';
+        done.innerHTML = (EN ? 'Written to “' : '已写进「') + esc(d.matter || rec.matter) + '」' +
+          (EN ? ' row ' : ' 第 ') + esc(String(d.row || '?')) + (EN ? '' : ' 行');
+        tip.textContent = EN ? 'Committed with the values you edited.' : '已按你改后的值写进表了。';
+        box.appendChild(done);
+        var undo = document.createElement('div');
+        undo.className = 'dr-acts';
+        var ub = document.createElement('button');
+        ub.type = 'button'; ub.className = 'ghost';
+        ub.textContent = EN ? 'Undo this row' : '撤销这一行';
+        ub.onclick = function(){
+          ub.disabled = true;
+          fetch('/factory/api/matter/delete', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({matter: d.matter || rec.matter, row: d.row || 0, key: d.key || rec.key || ''})
+          }).then(function(r){ return r.json(); }).then(function(x){
+            if (!x || x.ok === false) throw new Error((x && (x.error || x.message)) || 'failed');
+            box.classList.remove('done');
+            box.classList.add('rejected');
+            box.querySelector('.dr-badge').textContent = EN ? 'Withdrawn' : '已撤销';
+            done.textContent = EN ? 'Row removed.' : '这一行已经删掉了。';
+            tip.textContent = EN ? 'Undone — the sheet is back to what it was.' : '已删掉，表回到写之前那样。';
+            undo.remove();
+          }).catch(function(e){
+            ub.disabled = false;
+            done.textContent = (EN ? 'Undo failed: ' : '撤销没成功：') + (e && e.message || '');
+          });
+        };
+        undo.appendChild(ub);
+        box.appendChild(undo);
+      }).catch(function(e){
+        delete draftSeen[rec.draft_id];        // 没写成：撤掉占位，卡留在原地还能再点一次
+        ok.disabled = false; no.disabled = false;
+        ok.textContent = EN ? 'Approve' : '批准写入';
+        tip.textContent = (EN ? 'Write failed: ' : '没写进去：') + (e && e.message || '');
+      });
+    };
+
+    no.onclick = function(){
+      ok.disabled = true; no.disabled = true;
+      draftSeen[rec.draft_id] = 'pending';     // 同上：drop 也会删草案文件
+      fetch('/factory/api/matter/draft/drop', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: rec.draft_id})
+      }).then(function(r){ return r.json(); }).then(function(){
+        draftSeen[rec.draft_id] = 'drop';
+        box.classList.add('rejected');
+        box.querySelector('.dr-badge').textContent = EN ? 'Discarded' : '已退回';
+        if (acts.parentNode) acts.remove();
+        var done = document.createElement('div');
+        done.className = 'dr-done';
+        done.textContent = EN ? 'Discarded. The sheet was never touched.' : '已退回，表没被碰过。';
+        box.appendChild(done);
+      }).catch(function(){ delete draftSeen[rec.draft_id]; ok.disabled = false; no.disabled = false; });
+    };
+    return box;
+  }
+
+  function loadDrafts(){
+    // 不判 document.hidden：标签在后台时也要能拉到，切回来才看得见卡
+    if (!S.chat) return;
+    var cid = S.chat;
+    fetch('/factory/api/matter/drafts?chat=' + encodeURIComponent(cid))
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || cid !== S.chat) return;
+        var zone = draftZoneEl();
+        var list = (d.drafts || []).filter(function(r){ return !draftSeen[r.draft_id]; });
+        var have = {}, alive = {};
+        Array.prototype.forEach.call(zone.querySelectorAll('.ch-draft'), function(el){
+          have[el.getAttribute('data-draft')] = el;
+        });
+        list.forEach(function(r){ alive[r.draft_id] = 1; });
+        // 已批/已退回的卡在服务端已经没有对应草案了，但它还挂着「撤销这一行」的回执，别一起清掉
+        Object.keys(have).forEach(function(id){ if (!alive[id] && !draftSeen[id]) have[id].remove(); });
+        list.forEach(function(r){ if (!have[r.draft_id]) zone.appendChild(drawDraft(r)); });
+        if (zone.childNodes.length) thread.appendChild(zone);   // 始终吊在最底下
+        else if (zone.parentNode) zone.remove();
+      }).catch(function(e){
+        // 草案这条路出问题不能连累会话本身；留一个能查的痕迹，不弹任何东西
+        window.__draftErr = String((e && e.stack) || e);
+      });
+  }
+
   // ---------- 连接器引用：只负责「认得出是哪个对象 + 一点就跳」 ----------
   // 会话里不再铺对象正文/状态/页内排版：要看内容由 Agent 按 skill 自己去取，
   // 人要看就点链接去源站。一行一个对象，尽量不打断对话。
@@ -3760,6 +3961,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         if (rows.length) {
           stopLive();                         // 落库了就以数据库的为准
           appendNew(rows);
+          loadDrafts();                       // agent 刚答完这一轮，草案多半也是刚写的
         }
         if (d.last && d.last > (S.lastId || 0)) S.lastId = d.last;
         if (d.live) showLive(d.live); else stopLive();
@@ -3768,9 +3970,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function startSync(){
     if (syncTimer) return;
     syncTimer = setInterval(syncTick, 3000);
+    loadDrafts();
   }
+  // 草案轮询不能挂在 startSync 上：新建对话是先发消息、后才知道 cid 的，
+  // startSync 在这条路径上不会被调用，卡就永远出不来。定时常驻，靠 S.chat 自己判断。
+  if (!draftTimer) draftTimer = setInterval(loadDrafts, 4000);
   document.addEventListener('visibilitychange', function(){
-    if (!document.hidden) syncTick();         // 切回来立刻补一次，不用等 3 秒
+    if (!document.hidden) { syncTick(); loadDrafts(); }   // 切回来立刻补一次，不用等 3 秒
   });
 
   function openChat(id){
@@ -3780,6 +3986,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       S.chat = d.chat.id;
       try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
       thread.innerHTML = '';
+      draftSeen = {};                          // 换会话：上一个会话处理过的草案不必记住
       var lastId = 0;
       (d.messages || []).forEach(function(m){
         var el = m.role === 'user'
@@ -3797,6 +4004,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       mountWorkDir(workSel, workPathEl, S.project, saveChatProject);
       renderList();
       loadDocs();                              // 这个会话传过哪些附件
+      loadDrafts();                            // 已经等着人批的草案，别等 4 秒的定时器
       loadSubs();                              // 这段会话订阅了哪几条自动化任务
       renderGoalBar(d.goal);                   // 顶部钉的目标
       S.pin = false;
