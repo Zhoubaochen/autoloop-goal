@@ -657,7 +657,7 @@ body.embed{background:#fff}
 
       <div class="field">
         <label for="f_prompt">让它做什么 <span class="req">必填</span></label>
-        <textarea id="f_prompt" rows="4" placeholder="检查今天的日志和告警，有问题发卡片问我。可用 {object} {type} {changed}" oninput="clearRuleFieldError('f_prompt')"></textarea>
+        <textarea id="f_prompt" rows="4" placeholder="检查今天的日志和告警，有问题发卡片问我。可用 {object} {type} {changed} {data.字段名}" oninput="clearRuleFieldError('f_prompt')"></textarea>
         <div class="assistrow">
           <input id="f_assist" placeholder="不会写？用一句话说需求，让 Agent 改成提示词">
           <button class="btn sm" id="f_assistBtn" onclick="draftPrompt()">让 Agent 帮我写</button>

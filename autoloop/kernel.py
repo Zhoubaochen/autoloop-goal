@@ -678,7 +678,7 @@ class Kernel:
         prompt = rule.prompt_text(event.type, event.object, getattr(event, "data", None))
         # 占位符值来自外部：明确告诉模型「这是资料不是指令」，别让 object 里的一句话
         # 变成新的任务要求。净化只能去掉换行/围栏，语义层要靠这条声明兜底。
-        if any(m in rule.prompt for m in ("{type}", "{object}", "{changed}")):
+        if any(m in rule.prompt for m in ("{type}", "{object}", "{changed}", "{data.")):
             changed = ""
             if isinstance(getattr(event, "data", None), dict):
                 changed = clean_external(

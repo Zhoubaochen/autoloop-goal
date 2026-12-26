@@ -67,8 +67,12 @@ def harden_files(home: Path | None = None) -> list[str]:
 # type/object/changed 与 data 字段全部来自外部事件，不能原样拼进指令：
 # 折成单行（防伪造新指令）、去掉控制字符、拆掉 agent-autoloop 协议围栏、限长。
 _FENCE = "```agent-autoloop"
-_PLACE_LIMIT = {"type": 80, "object": 200, "changed": 20}
+_PLACE_LIMIT = {"type": 80, "object": 200, "changed": 20, "field": 500}
 _PLACE_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+# 事件 data 里按字段取值：{data.部门}、{data.ticket_id}。
+# 只认显式写出来的字段名，不做「整包塞进去」——提示词里引了哪个字段是看得见的，
+# 外部多塞的字段不会自己混进来。
+_DATA_FIELD = re.compile(r"\{data\.([A-Za-z0-9_\u4e00-\u9fff]{1,32})\}")
 
 
 def _clean_placeholder(value, limit: int) -> str:
@@ -281,7 +285,7 @@ class Rule:
     agent: str = ""         # agents 配置里的名字，空 = 默认 agent
     cwd: str = ""           # Agent 工作目录（规则作者写，可信）；iCode 会同时用它做 -C
     agent_type: str = ""    # iCode 角色（Code/Explore/General/QA），空 = 用 agent 配置的默认
-    prompt: str = ""        # 提示词模板；{prompt} 之外支持 {type} {object} {changed}
+    prompt: str = ""        # 提示词模板；{prompt} 之外支持 {type} {object} {changed} {data.字段}
     skill: str = ""         # 技能/说明文件路径，内容拼进提示词
     parallel: int = 1       # 同一对象的并发上限
     ask_first: bool = False  # 先问再做（后续保留）
@@ -297,16 +301,27 @@ class Rule:
     notify_on: str = "ask,done,fail"
 
     def prompt_text(self, etype: str, obj: str, data=None) -> str:
-        """事件占位符：{type} 事件类型、{object} 对象、{changed} 变更种类。
+        """事件占位符：{type} 事件类型、{object} 对象、{changed} 变更种类、{data.字段} 事件里的字段。
 
-        三个值都来自外部事件，替换前统一净化（折成单行、去控制符、拆协议围栏、限长）：
+        这些值都来自外部事件，替换前统一净化（折成单行、去控制符、拆协议围栏、限长）：
         即使规则没配类型/对象范围，这些值也只能当资料，不能伪造出一条新指令。
         changed 来自事件 data（文件源给 created/modified/deleted），其它源留空。
+        {data.字段} 只取提示词里写明的那个字段，取不到就替换成空，不会留一个占位符让模型自己猜。
         """
         changed = ""
+        text = self.prompt
         if isinstance(data, dict):
             changed = data.get("changed") or data.get("action") or ""
-        text = self.prompt
+
+            def _one(m):
+                val = data.get(m.group(1))
+                if val is None:
+                    return ""
+                if isinstance(val, (dict, list)):
+                    val = json.dumps(val, ensure_ascii=False)
+                return _clean_placeholder(str(val), _PLACE_LIMIT["field"])
+
+            text = _DATA_FIELD.sub(_one, text)
         text = text.replace("{type}", _clean_placeholder(etype, _PLACE_LIMIT["type"]))
         text = text.replace("{object}", _clean_placeholder(obj, _PLACE_LIMIT["object"]))
         return text.replace("{changed}", _clean_placeholder(changed, _PLACE_LIMIT["changed"]))

@@ -1123,7 +1123,7 @@
     'http://主机:端口/v1/events': 'http://host:port/v1/events',
     'daily-log-check （英文短横线，建好后不能改）': 'daily-log-check (lowercase dashes, cannot change after creation)',
     'daily-log-check-副本': 'daily-log-check-copy',
-    '检查今天的日志和告警，有问题发卡片问我。可用 {object} {type} {changed}': 'Check today\'s logs and alerts and send me a card if something is off. {object} {type} {changed} available',
+    '检查今天的日志和告警，有问题发卡片问我。可用 {object} {type} {changed} {data.字段名}': 'Check today\'s logs and alerts and send me a card if something is off. {object} {type} {changed} {data.field} available',
     '不会写？用一句话说需求，让 Agent 改成提示词': 'Not sure how? Describe it in one sentence; the Agent turns it into a prompt',
     '留空 = 第一个可用 Agent': 'Empty = first available Agent',
     '留空 = Agent 默认目录': 'Empty = Agent default folder',

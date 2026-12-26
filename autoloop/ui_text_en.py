@@ -356,8 +356,8 @@ EN.update({
     "cron 表达式，例 0 9 * * 1-5": "cron expression, e.g. 0 9 * * 1-5",
     "一行一个目录，例 D:\\inbox\\invoices": "One directory per line, e.g. D:\\inbox\\invoices",
     "http://主机:端口/v1/events": "http://host:port/v1/events",
-    "检查今天的日志和告警，有问题发卡片问我。可用 {object} {type} {changed}":
-        "Check today's logs and alerts, ask me when something is wrong. {object} {type} {changed} are available",
+    "检查今天的日志和告警，有问题发卡片问我。可用 {object} {type} {changed} {data.字段名}":
+        "Check today's logs and alerts, ask me when something is wrong. {object} {type} {changed} {data.field} are available",
     "让 Agent 帮我写规则": "Let the agent write the rule",
     "只处理哪些对象": "Objects it handles",
     "只处理哪些事件": "Events it handles",
