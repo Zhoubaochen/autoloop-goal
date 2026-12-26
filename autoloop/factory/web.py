@@ -17,7 +17,7 @@ from autoloop import __version__
 from autoloop import attachments
 from autoloop import authkey
 from autoloop import i18n
-from autoloop.config import home_dir, load_json, save_config_value
+from autoloop.config import home_dir, load_json, load_rules, save_config_value
 from autoloop.log import info as log_info
 from autoloop.security import role_allows
 
@@ -1067,6 +1067,64 @@ def api_chat_goal_set(cid: str):
         return _error(FactoryError("goal_unknown", "没有这个目标", "可能已被删掉，刷新一下目标列表", 404))
     chats.set_goal(cid, gid)
     return jsonify(_tr_payload({"ok": True, "goal_id": gid, "goal": _goal_card(gid)}))
+
+
+@bp.get("/api/chats/<cid>/subs")
+def api_chat_subs_get(cid: str):
+    """这段会话订阅了哪几条自动化任务，以及能订的都有哪些。
+
+    「能订的」＝ rules.json 里所有规则（停用的也列出来，但前端灰掉）：
+    一条规则自己挂的归属会话是 notifyChat，那是任务归属；
+    订阅是别的会话说「这条有动静我也想看见」，两边互不影响。
+    """
+    chats = _chats()
+    if not chats.get(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能是换了机器或已被删掉", 404))
+    mine = chats.subs(cid)
+    rules = []
+    try:
+        for r in load_rules(home_dir() / "rules.json"):
+            rules.append({"name": r.name,
+                          "enabled": bool(getattr(r, "enabled", True)),
+                          "notify_chat": str(getattr(r, "notify_chat", "") or "")})
+    except Exception as exc:  # noqa: BLE001
+        return _error(FactoryError("rules_unreadable", "读不到任务列表", str(exc)[:200], 500))
+    return jsonify(_tr_payload({"ok": True, "subs": mine, "rules": rules}))
+
+
+@bp.post("/api/chats/<cid>/subs")
+def api_chat_subs_set(cid: str):
+    """整组覆盖订阅：{rules: ["规则名", ...]}。
+
+    只收当前真实存在的规则名（防止把已删除的规则写进来，那会永远收不到通知）；
+    返回落库后的实际订阅，前端直接用它刷新，不用自己猜。
+    """
+    chats = _chats()
+    if not chats.get(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能是换了机器或已被删掉", 404))
+    payload = request.get_json(silent=True) or {}
+    raw = payload.get("rules")
+    if raw is None:
+        raw = []
+    if not isinstance(raw, list):
+        return _error(FactoryError("subs_bad", "订阅列表格式不对", "应该是一组规则名", 400))
+    try:
+        known = {r.name for r in load_rules(home_dir() / "rules.json")}
+    except Exception as exc:  # noqa: BLE001
+        return _error(FactoryError("rules_unreadable", "读不到任务列表", str(exc)[:200], 500))
+    wanted = []
+    dropped = []
+    for name in raw:
+        name = str(name or "").strip()
+        if not name:
+            continue
+        if name in known:
+            if name not in wanted:
+                wanted.append(name)
+        else:
+            dropped.append(name)
+    got = chats.set_subs(cid, wanted)
+    return jsonify(_tr_payload({"ok": True, "subs": got, "dropped": dropped}))
 
 
 @bp.post("/api/chats/<cid>/close")

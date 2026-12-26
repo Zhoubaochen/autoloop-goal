@@ -120,6 +120,13 @@ class ChatStore:
             "CREATE TABLE IF NOT EXISTS recall_claims("
             "chat_id TEXT NOT NULL, end_id INTEGER NOT NULL, at REAL NOT NULL,"
             " PRIMARY KEY(chat_id, end_id))")
+        # chat_subs：这段会话「订阅」了哪几条自动化任务。
+        # 跟规则上的 notifyChat 是两件事：notifyChat 是任务自己的归属会话（一个），
+        # 订阅是别的会话主动说「这条任务有动静我也想看见」，可以多条。
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS chat_subs("
+            "chat_id TEXT NOT NULL, rule TEXT NOT NULL, ts TEXT,"
+            " PRIMARY KEY(chat_id, rule))")
 
     # ---------- 会话 ----------
     def create(self, title: str = "", agent: str = "", actor: str = "local",
@@ -249,6 +256,40 @@ class ChatStore:
             self._conn.commit()
         return bool(cur.rowcount)
 
+    def subs(self, cid: str) -> list[str]:
+        """这段会话订阅了哪几条自动化任务。"""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT rule FROM chat_subs WHERE chat_id=? ORDER BY rowid",
+                (str(cid or ""),)).fetchall()
+        return [str(r["rule"]) for r in rows]
+
+    def set_subs(self, cid: str, rules) -> list[str]:
+        """整组覆盖这段会话的订阅（前端给的是最终想要的列表，不是增量）。"""
+        cid = str(cid or "")
+        want = []
+        for r in (rules or []):
+            name = str(r or "").strip()
+            if name and name not in want:
+                want.append(name[:80])
+        ts = _now()
+        with self._lock:
+            self._conn.execute("DELETE FROM chat_subs WHERE chat_id=?", (cid,))
+            for name in want:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO chat_subs (chat_id, rule, ts) VALUES (?,?,?)",
+                    (cid, name, ts))
+            self._conn.commit()
+        return want
+
+    def subscribers(self, rule: str) -> list[str]:
+        """哪些会话订阅了这条规则。排序只保证稳定，不表达优先级。"""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT chat_id FROM chat_subs WHERE rule=? ORDER BY rowid",
+                (str(rule or ""),)).fetchall()
+        return [str(r["chat_id"]) for r in rows]
+
     def session(self, cid: str) -> dict:
         """这段会话续着的 Agent 原生会话：{id, agent}。没有就返回空串。"""
         with self._lock:
@@ -330,6 +371,7 @@ class ChatStore:
     def delete(self, cid: str) -> bool:
         with self._lock:
             self._conn.execute("DELETE FROM messages WHERE chat_id=?", (str(cid or ""),))
+            self._conn.execute("DELETE FROM chat_subs WHERE chat_id=?", (str(cid or ""),))
             cur = self._conn.execute("DELETE FROM chats WHERE id=?", (str(cid or ""),))
             self._conn.commit()
         return bool(cur.rowcount)

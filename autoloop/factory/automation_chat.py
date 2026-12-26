@@ -72,11 +72,36 @@ def _compose(kind: str, rule_name: str, notice: dict) -> tuple[str, dict]:
     return content, meta
 
 
-def on_notice(notice: dict, home: Path | None = None) -> dict:
-    """一条 notice 进来，配了通知会话就往那条会话里写一条消息。
+def _targets(store, rule, owner: str) -> list[tuple[str, str]]:
+    """这条规则这次该写进哪些会话：[(chat_id, via)]。
 
-    返回 {"ok":bool, "reason":..., "chat":..., "mid":...}，不抛异常——
-    通知发不出去绝不能影响任务本身（调用方在 Notifier.send 里）。
+    via=owner 是规则自己挂的归属会话（一个），via=sub 是别的会话主动订阅。
+    同一个会话既是归属又订阅了，只写一条（按 owner 算）。
+    """
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    owner = str(owner or "").strip()
+    if owner:
+        out.append((owner, "owner"))
+        seen.add(owner)
+    try:
+        subs = store.subscribers(rule.name) or []
+    except Exception:
+        subs = []
+    for cid in subs:
+        cid = str(cid or "").strip()
+        if cid and cid not in seen:
+            out.append((cid, "sub"))
+            seen.add(cid)
+    return out
+
+
+def on_notice(notice: dict, home: Path | None = None) -> dict:
+    """一条 notice 进来，写进归属会话和所有订阅了这条规则的会话。
+
+    返回 {"ok":bool, "reason":..., "chats":[...], "skipped":[...], "mids":{...}}，
+    不抛异常——通知发不出去绝不能影响任务本身（调用方在 Notifier.send 里）。
+    一个目标写失败不影响其他目标。
     """
     notice = notice or {}
     kind = _KIND.get(str(notice.get("kind") or ""))
@@ -89,21 +114,33 @@ def on_notice(notice: dict, home: Path | None = None) -> dict:
     rule = _find_rule(home, rule_name)
     if rule is None:
         return {"ok": False, "reason": "rule-gone"}
-    cid = str(getattr(rule, "notify_chat", "") or "").strip()
-    if not cid:
-        return {"ok": False, "reason": "no-chat"}
     allowed = [k for k in str(getattr(rule, "notify_on", "") or "").split(",") if k]
     if kind not in allowed:
-        return {"ok": False, "reason": "kind-off", "chat": cid}
+        return {"ok": False, "reason": "kind-off", "chat": str(getattr(rule, "notify_chat", "") or "")}
 
     store = _store(home)
-    try:
-        if not store.exists(cid):
-            return {"ok": False, "reason": "chat-gone", "chat": cid}
-        content, meta = _compose(kind, rule_name, notice)
-        msg = store.append(cid, "bot", content, store.dumps_meta({"automation": meta}))
-        return {"ok": True, "chat": cid, "mid": (msg or {}).get("id")}
-    except Exception as e:
-        exc("automation_chat", "写会话失败（这条通知没进会话）",
-            rule=rule_name, chat=cid, error=str(e))
-        return {"ok": False, "reason": f"write-failed:{e}", "chat": cid}
+    targets = _targets(store, rule, str(getattr(rule, "notify_chat", "") or ""))
+    if not targets:
+        return {"ok": False, "reason": "no-chat"}
+
+    content, base = _compose(kind, rule_name, notice)
+    done: list[str] = []
+    skipped: list[dict] = []
+    mids: dict[str, object] = {}
+    for cid, via in targets:
+        try:
+            if not store.exists(cid):
+                skipped.append({"chat": cid, "via": via, "reason": "chat-gone"})
+                continue
+            meta = dict(base)
+            meta["via"] = via
+            msg = store.append(cid, "bot", content, store.dumps_meta({"automation": meta}))
+            done.append(cid)
+            mids[cid] = (msg or {}).get("id")
+        except Exception as e:
+            skipped.append({"chat": cid, "via": via, "reason": f"write-failed:{e}"})
+            exc("automation_chat", "写会话失败（这条通知没进这段会话）",
+                rule=rule_name, chat=cid, via=via, error=str(e))
+    if not done:
+        return {"ok": False, "reason": "all-skipped", "skipped": skipped}
+    return {"ok": True, "chats": done, "skipped": skipped, "mids": mids}

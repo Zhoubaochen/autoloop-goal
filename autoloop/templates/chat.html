@@ -548,6 +548,16 @@
 .gb-menu .it .t{flex:1;min-width:0;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gb-menu .it .s{font-size:10px;color:var(--muted);white-space:nowrap}
 .gb-menu .et{padding:9px;font-size:12px;color:var(--muted)}
+/* 订阅自动化任务：一个下拉，勾了立刻生效，不给「保存」按钮（多一步就多一次忘点） */
+.gb-menu .it .ck{flex:none;width:14px;height:14px;border:1px solid var(--line-strong,#c9cdd4);
+  border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;
+  color:#fff;background:var(--surface,#fff)}
+.gb-menu .it.on .ck{background:#1f6b3b;border-color:#1f6b3b}
+.gb-menu .it.off{opacity:.55}
+.gb-menu .sub-tip{padding:6px 9px 2px;font-size:11px;color:var(--muted);line-height:1.5}
+/* 订阅来的卡片在卡头标一下：这不是本任务的归属会话，是它订阅了别人的任务 */
+.au-via{flex:none;font-size:10px;padding:1px 6px;border-radius:5px;
+  background:var(--surface-2);color:var(--faint);border:1px solid var(--line)}
 
 /* 引用某条消息：上面那条是「正要发给谁之前先看被引用的原文」，下面那条是发出去之后贴在消息里 */
 .ch-quote-bar{display:flex;align-items:flex-start;gap:8px;margin:2px 0 8px;padding:7px 9px;
@@ -981,6 +991,13 @@
           </button>
         </div>
         <div class="hd-right">
+        <button class="mem-btn" id="subBtn" type="button"
+          title="{{ 'Automation tasks you want to see here' if ui_lang == 'en' else '订阅别的自动化任务，它有动静就在这段会话里出现' }}">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"
+            stroke-width="1.4" stroke-linecap="round"><path d="M3 4.2h10M3 8h10M3 11.8h6"/><circle cx="12.4" cy="11.6" r="1.6"/></svg>
+          <span>{{ 'Tasks' if ui_lang == 'en' else '订阅' }}</span>
+          <span class="n" id="subCount">0</span>
+        </button>
         <button class="mem-btn" id="memBtn" type="button"
           title="{{ 'What this machine remembers' if ui_lang == 'en' else '这台机器记住的事，跨会话都在' }}">
           <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"
@@ -2165,7 +2182,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var hd = document.createElement('div');
     hd.className = 'au-hd';
     hd.innerHTML = '<span class="au-badge">' + esc(badge) + '</span>' +
-                   '<span class="au-rule">' + esc(a.rule || '') + '</span>';
+                   '<span class="au-rule">' + esc(a.rule || '') + '</span>' +
+                   (a.via === 'sub'
+                     ? '<span class="au-via">' + (EN ? 'subscribed' : '订阅') + '</span>'
+                     : '');
     box.appendChild(hd);
     if (a.title) {
       var tt = document.createElement('div');
@@ -3458,6 +3478,124 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       setTimeout(function(){ if (!memDrawer.classList.contains('open')) memDrawer.hidden = true; }, 200);
     }
   }
+  // ---------- 订阅自动化任务 ----------
+  // 一条任务的归属会话只有一个（规则上的 notifyChat），但「这条任务有动静我也想看见」
+  // 是很多会话都可能的诉求：这里给它一个订阅入口，勾了就写进当前会话。
+  var subBtn = document.getElementById('subBtn');
+  var subCount = document.getElementById('subCount');
+  var subPick = null;
+  var curSubs = [];
+  function paintSubs(){
+    if (subCount) subCount.textContent = String(curSubs.length);
+    if (!subPick) return;
+    Array.prototype.forEach.call(subPick.querySelectorAll('.it'), function(it){
+      var on = curSubs.indexOf(it.getAttribute('data-rule')) >= 0;
+      it.classList.toggle('on', on);
+      var ck = it.querySelector('.ck');
+      if (ck) ck.textContent = on ? '✓' : '';
+    });
+  }
+  function postSubs(list){
+    return fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/subs', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({rules: list})
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (!d || d.ok === false) throw new Error((d && d.error) || 'failed');
+      curSubs = d.subs || [];
+      paintSubs();
+      return d;
+    });
+  }
+  function loadSubs(){
+    if (!S.chat) { curSubs = []; paintSubs(); return Promise.resolve(null); }
+    return fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/subs')
+      .then(function(r){ return r.json(); })
+      .then(function(d){ curSubs = (d && d.subs) || []; paintSubs(); return d; })
+      .catch(function(){ return null; });
+  }
+  function closeSubMenu(){
+    if (subPick && subPick.parentNode) subPick.parentNode.removeChild(subPick);
+    subPick = null;
+  }
+  function openSubMenu(){
+    if (subPick) { closeSubMenu(); return; }
+    if (!S.chat) { docHint(EN ? 'Send one message first' : '先发一句话建个会话再订阅'); return; }
+    var r = subBtn.getBoundingClientRect();
+    subPick = document.createElement('div');
+    subPick.className = 'gb-menu';
+    subPick.style.width = '320px';
+    subPick.style.left = Math.round(Math.max(8, Math.min(r.right - 320, window.innerWidth - 336))) + 'px';
+    subPick.style.top = Math.round(r.bottom + 4) + 'px';
+    subPick.innerHTML = '<div class="et">' + (EN ? 'Loading…' : '读取中…') + '</div>';
+    document.body.appendChild(subPick);
+    fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/subs')
+      .then(function(x){ return x.json(); })
+      .then(function(d){
+        if (!subPick) return;
+        curSubs = (d && d.subs) || [];
+        var rules = (d && d.rules) || [];
+        subPick.innerHTML = '';
+        var tip = document.createElement('div');
+        tip.className = 'sub-tip';
+        tip.textContent = EN
+          ? 'Checked tasks show up here when they finish or need a decision'
+          : '勾上的任务跑完 / 等你拍板时，会写进这段会话';
+        subPick.appendChild(tip);
+        if (!rules.length) {
+          var e0 = document.createElement('div');
+          e0.className = 'et';
+          e0.textContent = EN ? 'No automation tasks yet' : '还没有自动化任务';
+          subPick.appendChild(e0);
+          return;
+        }
+        rules.forEach(function(g){
+          var it = document.createElement('div');
+          it.className = 'it' + (g.enabled ? '' : ' off');
+          it.setAttribute('data-rule', g.name);
+          var ck = document.createElement('span');
+          ck.className = 'ck';
+          var t = document.createElement('div');
+          t.className = 't';
+          t.textContent = g.name;
+          it.appendChild(ck); it.appendChild(t);
+          var tag = [];
+          if (!g.enabled) tag.push(EN ? 'off' : '已停用');
+          if (g.notify_chat === S.chat) tag.push(EN ? 'owns' : '本会话归属');
+          if (tag.length) {
+            var s = document.createElement('span');
+            s.className = 's';
+            s.textContent = tag.join(' · ');
+            it.appendChild(s);
+          }
+          it.onclick = function(){
+            var on = curSubs.indexOf(g.name) < 0;
+            if (on && !g.enabled) {
+              docHint(EN ? 'This task is off' : '这条任务已停用，启用了才会有通知');
+            }
+            var next = on ? curSubs.concat([g.name])
+                          : curSubs.filter(function(x){ return x !== g.name; });
+            curSubs = next;          // 先按点击结果刷（勾子立刻响应）
+            paintSubs();
+            postSubs(next).catch(function(err){
+              curSubs = on ? curSubs.filter(function(x){ return x !== g.name; }) : curSubs.concat([g.name]);
+              paintSubs();
+              docHint((EN ? 'Could not save: ' : '没保存上：') + ((err && err.message) || ''));
+            });
+          };
+          subPick.appendChild(it);
+        });
+        paintSubs();
+      })
+      .catch(function(){
+        if (subPick) subPick.innerHTML = '<div class="et">' + (EN ? 'Could not load' : '订阅读不出来') + '</div>';
+      });
+  }
+  if (subBtn) subBtn.onclick = openSubMenu;
+  document.addEventListener('click', function(ev){
+    if (!subPick) return;
+    if (subPick.contains(ev.target) || (subBtn && subBtn.contains(ev.target))) return;
+    closeSubMenu();
+  });
   if (memBtn) memBtn.onclick = function(){
     if (!memDrawer) return;
     openMem(memDrawer.hidden || !memDrawer.classList.contains('open'));
@@ -3659,6 +3797,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       mountWorkDir(workSel, workPathEl, S.project, saveChatProject);
       renderList();
       loadDocs();                              // 这个会话传过哪些附件
+      loadSubs();                              // 这段会话订阅了哪几条自动化任务
       renderGoalBar(d.goal);                   // 顶部钉的目标
       S.pin = false;
       down();
@@ -3867,6 +4006,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         if (!d.ok || !d.chat) throw new Error(d.error || '建会话失败');
         S.chat = d.chat.id;
         try { history.replaceState(null, '', '#/c/' + encodeURIComponent(S.chat)); } catch (e) {}
+        loadSubs();                          // 新会话默认没订阅，把角标刷成 0
         cb(S.chat);
       })
       .catch(function(e){ docHint((EN ? 'Could not create a chat: ' : '建会话失败：') + e.message); });
