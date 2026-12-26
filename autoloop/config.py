@@ -87,6 +87,58 @@ def _glob_match(text: str, pattern: str) -> bool:
     return text == pattern
 
 
+def _event_value(event, key: str):
+    """按 when.match 的键从事件里取值：type / object / source / data.字段 / 裸字段名。
+
+    取不到返回 None（区分「没有这个字段」和「字段是空串」——两种情况都算不命中，
+    但说明写起来不一样，人要能看懂为什么没处理）。
+    """
+    k = str(key or "").strip()
+    if not k:
+        return None
+    if k == "type":
+        return getattr(event, "type", None)
+    if k == "object":
+        return getattr(event, "object", None)
+    if k == "source":
+        return getattr(event, "source", "") or ""
+    if k.startswith("data."):
+        cur = getattr(event, "data", None)
+        parts = [p for p in k[5:].split(".") if p]
+        for part in parts:
+            if not isinstance(cur, dict) or part not in cur:
+                return None
+            cur = cur[part]
+        return cur
+    data = getattr(event, "data", None)
+    if isinstance(data, dict) and k in data:
+        return data[k]      # 裸字段名也认：人一般就写「级别」而不是「data.级别」
+    return None
+
+
+def _rule_match(name: str, raw) -> dict:
+    """when.match：进规则前的确定性过滤。
+
+    值可以是字符串（等值 / 尾部 * 通配）或字符串数组（命中任一）。写错直接报错——
+    静默忽略等于过滤条件凭空消失，比配错更危险。空值项丢掉：写了空列表等于没写。
+    """
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"规则 {name}: when.match 应该是对象，例如 {{\"data.级别\": [\"P0\", \"P1\"]}}")
+    out: dict[str, list[str]] = {}
+    for k, v in raw.items():
+        key = str(k or "").strip()
+        if not key:
+            continue
+        vals = [str(x).strip()
+                for x in (v if isinstance(v, (list, tuple)) else [v]) if str(x).strip()]
+        if vals:
+            out[key] = vals
+    return out
+
+
 # ---------------- cron 匹配（标准 5 段：分 时 日 月 周） ----------------
 # 每段支持：*  */n  n  n-m  n-m/s  n/s 及逗号列表（与 crontab 一致）
 
@@ -246,6 +298,9 @@ class When:
     manual: bool = False           # 是否可由 try 手动触发
     dirs: list = field(default_factory=list)      # 本规则只认这些目录（空 = 用全局监控目录）
     interval: int = 0              # 本规则要求的扫描间隔（0 = 用全局），目前取所有规则里最小的
+    # 进规则前的确定性过滤：{"data.级别": ["P0","P1"]}。不匹配连 agent 都不起，
+    # 省的不只是钱——「只处理 P0」这种话从「模型每次读懂」变成「代码保证」。
+    match: dict = field(default_factory=dict)
 
     def matches(self, source: str, etype: str) -> bool:
         # 注意：manual 只表示「允许 try 手动触发」，与事件匹配无关。
@@ -297,8 +352,9 @@ class Rule:
     attach_dir: str = ""     # 附件目录（页面上传时定下，随规则存；空 = 按 cwd 推导）
     # 跑完把话带进哪条会话（团队共用会话时，别人也能看到「有事要拍板 / 已经有结果」）
     notify_chat: str = ""
-    # 哪几种节点往会话里写：ask 待拍板 / done 跑完 / fail 失败；空串 = 全都不写
-    notify_on: str = "ask,done,fail"
+    # 哪几种节点往会话里写：ask 待拍板 / done 跑完 / fail 失败 / skip 没处理；
+    # 空串 = 全都不写
+    notify_on: str = "ask,done,fail,skip"
 
     def prompt_text(self, etype: str, obj: str, data=None) -> str:
         """事件占位符：{type} 事件类型、{object} 对象、{changed} 变更种类、{data.字段} 事件里的字段。
@@ -326,29 +382,46 @@ class Rule:
         text = text.replace("{object}", _clean_placeholder(obj, _PLACE_LIMIT["object"]))
         return text.replace("{changed}", _clean_placeholder(changed, _PLACE_LIMIT["changed"]))
 
-    def matches_event(self, event) -> bool:
-        """这条规则该不该处理该事件。
+    def verdict(self, event) -> tuple[bool, str]:
+        """这条规则要不要处理该事件；不要的话给出能直接写进会话的原因。
 
-        cron 事件（type=cron.<规则名>，object=规则名）只匹配自己那条规则；
-        其它事件看 when.sources / when.types 白名单。
+        返回 (要不要处理, 原因)。原因只在「确实做了判断」时给——比如 match 不命中
+        说清要求什么、这次是什么。原因要能让人一眼判断「它是不是判错了」，
+        否则过滤就成了黑箱（人连「这东西来过」都不知道）。
         """
         w = self.when
+        if w.match:
+            for key, wants in w.match.items():
+                got = _event_value(event, key)
+                if got is None:
+                    return False, f"事件里没有「{key}」这一项，规则要求它是 {'/'.join(wants)}"
+                text = (json.dumps(got, ensure_ascii=False)
+                        if isinstance(got, (dict, list)) else str(got))
+                if not text.strip():
+                    return False, f"事件里「{key}」是空的，规则要求它是 {'/'.join(wants)}"
+                if not any(_glob_match(text, p) for p in wants):
+                    return False, f"「{key}」是「{text}」，规则只要 {'/'.join(wants)}"
         if w.cron and event.source == "cron":
-            return event.object == self.name
+            return event.object == self.name, ""
         if w.sources and event.source not in w.sources:
-            return False
+            return False, ""      # 来源不对属于「这条规则本来就不管」，不逐条打扰人
         # 文件变化必须由规则自己声明目录；没填的一条文件事件都不接，不再退回「全局目录」
         if event.source == "filewatch":
             if not w.dirs:
-                return False
+                return False, ""
             if not any(path_under(event.object, d) for d in w.dirs):
-                return False
+                return False, ""
         if w.objects and not any(_glob_match(event.object, p) for p in w.objects):
             # 规则声明了对象范围：范围外的事件一律不处理（外部不能借 object 塞任意内容）
-            return False
+            return False, ""
         if w.types:
-            return any(_glob_match(event.type, t) for t in w.types)
-        return bool(w.sources)
+            # 类型不匹配只说明「这条规则不管这一类事」——是分工，不是筛选条件，
+            # 不逐条记「我没处理」，否则一条事件会把所有规则都刷一遍记录。
+            return any(_glob_match(event.type, t) for t in w.types), ""
+        return bool(w.sources), ""
+
+    def matches_event(self, event) -> bool:
+        return self.verdict(event)[0]
 
 
 def load_json(path: Path) -> dict:
@@ -372,13 +445,15 @@ def _rule_interval(raw) -> int:
         return 0
 
 
-NOTIFY_ON_KINDS = ("ask", "done", "fail")
+NOTIFY_ON_KINDS = ("ask", "done", "fail", "skip")
 
 
 def _rule_notify_on(raw) -> str:
-    """哪几种节点往会话里写：ask 待拍板 / done 跑完 / fail 失败。
+    """哪几种节点往会话里写：ask 待拍板 / done 跑完 / fail 失败 / skip 没处理。
 
-    没配就是三种都写（默认「有事就进会话」）；明确写 none/off/0 表示一条都不写。
+    skip 也要默认写：条件挡掉、agent 判断不用动手，这些「什么都没发生」恰恰
+    是人最查不出来的——事该写没写，只有会话里留一行他才看得见。
+    没配就是四种都写（默认「有事就进会话」）；明确写 none/off/0 表示一条都不写。
     认不出来的词直接丢掉，不因为写错一个词就静默变成全不写。
     """
     text = str(raw or "").strip().lower()
@@ -423,6 +498,7 @@ def load_rules(path: Path) -> list[Rule]:
             manual=bool(when.get("manual", False)),
             dirs=normalize_rule_dirs(when.get("dirs")),
             interval=_rule_interval(when.get("interval")),
+            match=_rule_match(name, when.get("match")),
         )
         if not (w.cron or w.sources or w.manual):
             raise ValueError(f"规则 {name}: when 里至少要给 cron / sources / manual 之一")

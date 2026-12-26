@@ -438,6 +438,16 @@ def _validate_rule(body: dict) -> dict:
     visibility = str(body.get("visibility") or "private").strip().lower()
     if visibility not in ("private", "public"):
         raise ValueError("visibility（允许查看范围）只能是 private 或 public")
+    # 前置过滤条件：页面不填就空着。这里必须原样接住——表单保存一次就把
+    # 人在会话里配好的 match 抹掉，等于悄悄放宽规则范围。
+    raw_match = when.get("match") if isinstance(when.get("match"), dict) else {}
+    match: dict[str, list[str]] = {}
+    for k, v in raw_match.items():
+        key = str(k or "").strip()
+        vals = [str(x).strip()
+                for x in (v if isinstance(v, (list, tuple)) else [v]) if str(x).strip()]
+        if key and vals:
+            match[key] = vals
     rule = {
         "name": name,
         "when": {k: v for k, v in {
@@ -445,6 +455,7 @@ def _validate_rule(body: dict) -> dict:
             "sources": sources,
             "types": types,
             "objects": objects,
+            "match": match,
             "dirs": rule_dirs,
             "interval": rule_interval if rule_interval > 0 else None,
             "manual": manual or None,
@@ -491,6 +502,10 @@ def _validate_rule(body: dict) -> dict:
         rule["requireEvidence"] = True
     # 跑完/待拍板时把话带到哪条会话：空就不写，别给老规则塞字段
     notify_chat = str(body.get("notifyChat") or body.get("notify_chat") or "").strip()
+    if not notify_chat:
+        # 在会话里建规则时，当前会话 id 就在环境里：替调用方兜一层，
+        # 免得每个入口都要自己记得传（漏传会被下面的校验直接挡掉）。
+        notify_chat = str(os.environ.get("AUTOLOOP_CHAT_ID") or "").strip()
     if notify_chat:
         rule["notifyChat"] = notify_chat
         notify_on = str(body.get("notifyOn") or body.get("notify_on") or "").strip()
@@ -4216,8 +4231,15 @@ def create_app(source) -> Flask:
                jobs=made, event_id=ev.id, by=holder)
         out = {"ok": True, "jobs": made, "event_id": ev.id}
         if not made:
-            # 事件本身合法，但没有规则声明接受这个 type/object：不建任务，也不当成功处理
-            out["message"] = "没有规则接受这个事件：检查事件类型与处理对象是否在规则配置范围内"
+            # 事件本身合法，但没有规则声明接受这个 type/object：不建任务，也不当成功处理。
+            # 如果是被规则的条件（when.match）挡下的，把原因原样回给推送方——
+            # 「收到了但按条件跳过」和「压根没规则认领」对调用方是两件完全不同的事。
+            reason = str(getattr(source.kernel, "last_skip_reason", "") or "").strip()
+            if reason:
+                out["message"] = reason
+                out["skipped_reason"] = reason
+            else:
+                out["message"] = "没有规则接受这个事件：检查事件类型与处理对象是否在规则配置范围内"
             out["matched"] = False
             return jsonify(out)
         return jsonify(out)

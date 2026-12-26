@@ -380,7 +380,27 @@ def cron_from_text(text: str) -> str:
     return ""
 
 
-def rule_create(args: dict, raw: str, chat_id: str = "") -> dict:
+def _clean_match(raw) -> dict:
+    """会话里说的过滤条件（「只处理 P0/P1」）归一成 {"data.级别": ["P0","P1"]}。
+
+    键原样保留（type / object / source / data.字段 / 裸字段名都认），值统一成
+    字符串数组。空值项丢掉：写了空列表等于没写这一条。
+    """
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for k, v in raw.items():
+        key = str(k or "").strip()
+        if not key:
+            continue
+        vals = [str(x).strip()
+                for x in (v if isinstance(v, (list, tuple)) else [v]) if str(x).strip()]
+        if vals:
+            out[key] = vals
+    return out
+
+
+def rule_create(args: dict, raw: str, chat_id: str = "", default_cwd: str = "") -> dict:
     args = args or {}
     prompt = str(args.get("prompt") or args.get("text") or "").strip()
     if not prompt:
@@ -414,6 +434,11 @@ def rule_create(args: dict, raw: str, chat_id: str = "") -> dict:
         when["types"] = types
     if objects:
         when["objects"] = objects
+    match = _clean_match(raw_when.get("match"))
+    if match:
+        # 确定性前置过滤：不匹配连 agent 都不起。写在这儿而不是 prompt 里，
+        # 是因为「只处理 P0」交给模型每次读懂，等于把硬条件交给概率。
+        when["match"] = match
     if cron:
         when["cron"] = cron
     if not when:
@@ -422,7 +447,9 @@ def rule_create(args: dict, raw: str, chat_id: str = "") -> dict:
         # 定时规则一直带 manual：页面上还能「跑一下」，这一条别动
         when["manual"] = True
     rule: dict[str, Any] = {"name": name, "when": when, "to": "agent",
-                            "prompt": prompt, "enabled": True}
+                            "prompt": prompt, "enabled": True,
+                            # 会话里建的规则默认带止损：agent 起不来/一直失败时别无限排期
+                            "failLimit": 3}
     # 跑在哪个 agent / 哪个目录 / 草案落到哪段会话。Agent 常把会话 id 写成
     # $AUTOLOOP_CHAT_ID 这种占位，这里就按当前进程的环境变量取真值。
     for key in ("agent", "cwd", "notifyChat"):
@@ -433,6 +460,10 @@ def rule_create(args: dict, raw: str, chat_id: str = "") -> dict:
             rule[key] = val
     if not rule.get("notifyChat") and chat_id:
         rule["notifyChat"] = chat_id
+    if not rule.get("cwd") and default_cwd:
+        # 会话里选了工作目录，规则就默认跑在那儿：目录决定它能看见哪些文件，
+        # 让 Agent 自己编一个（上一轮编到了 Temp 下的残留目录）等于让规则跑错现场。
+        rule["cwd"] = default_cwd
     data["rules"].append(rule)
     _write_rules(data)
     if types or "http" in srcs:
@@ -474,15 +505,28 @@ def rule_update(args: dict, raw: str) -> dict:
     raw_when = args.get("when") if isinstance(args.get("when"), dict) else None
     cron = str(args.get("cron") or "").strip()
     if raw_when is not None or cron:
-        when: dict[str, Any] = {}
+        # 增量改，不从零重建：说「再加一条只处理 P0 的条件」时，原来的
+        # sources/types 必须留着，否则一句话把触发范围也一起抹了。
+        when: dict[str, Any] = dict(row.get("when") or {})
         if raw_when:
             for key in ("sources", "types", "objects"):
+                if key not in raw_when:
+                    continue
                 vals = [str(v).strip() for v in (raw_when.get(key) or []) if str(v).strip()]
                 if vals:
                     when[key] = vals
+                else:
+                    when.pop(key, None)     # 明确给空数组 = 这一条不要了
+            if "match" in raw_when:
+                m = _clean_match(raw_when.get("match"))
+                if m:
+                    when["match"] = m
+                else:
+                    when.pop("match", None)
             cron = cron or str(raw_when.get("cron") or "").strip()
         if cron:
             when["cron"] = cron
+            when.pop("manual", None)
         if not when:
             when["manual"] = True
         row["when"] = when
@@ -597,7 +641,11 @@ def dispatch(act: str, args: dict, raw: str, default_cwd: str = "", actor: str =
     if act == "rules_list":
         return rules_list(args, raw)
     if act == "rule_create":
-        return rule_create(args, raw)
+        # 当前会话就是这条规则的归宿：草案落哪儿、默认跑在哪个目录，都从这儿取。
+        # 让 Agent 自己填这两项，它就会编一个目录、或干脆不填归属。
+        return rule_create(args, raw,
+                           chat_id=(os.environ.get("AUTOLOOP_CHAT_ID") or "").strip(),
+                           default_cwd=default_cwd)
     if act == "rule_update":
         return rule_update(args, raw)
     if act == "rule_enable":

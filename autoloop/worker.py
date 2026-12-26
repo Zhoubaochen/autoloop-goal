@@ -152,6 +152,10 @@ class Worker:
             notify_chat = str(getattr(rule_obj, "notify_chat", "") or "").strip()
             if notify_chat and not extra_env.get("AUTOLOOP_CHAT_ID"):
                 extra_env["AUTOLOOP_CHAT_ID"] = notify_chat
+            # 这一轮的任务号也交给子进程（连带它拉起的 MCP）：agent 写草案时带上它，
+            # 任务结束时才能回答「这轮到底产出没产出东西」，而不是只看它嘴上说的。
+            if job.id:
+                extra_env.setdefault("AUTOLOOP_JOB_ID", job.id)
             receipt = run_agent(
                 agent_cfg, job.prompt, cwd=job.cwd,
                 extra_env=extra_env, timeout=int(agent_cfg.get("timeout", DEFAULT_AGENT_TIMEOUT)),

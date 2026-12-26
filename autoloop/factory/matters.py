@@ -689,12 +689,15 @@ def _draft_path(home, draft_id: str) -> Path:
 
 def save_draft(home=None, matter: str = "", values: dict | None = None,
                when: str = "", options: dict | None = None,
-               source: str = "", chat: str = "", by: str = "") -> dict:
+               source: str = "", chat: str = "", by: str = "",
+               job: str = "") -> dict:
     """把「Agent 想写的这一行」冻成一份待批准草案，返回草案本身（含 id）。
 
     `source` 记是谁提的（MCP 工具 / 页面），`chat` 记该在哪个会话里等人批，
-    两者只做标注、不参与校验。校验失败照样抛 MatterError——草案也要先合法。
+    `job` 记是哪一轮自动化跑出来的（缺省取环境变量 AUTOLOOP_JOB_ID）。
+    这些只做标注、不参与校验。校验失败照样抛 MatterError——草案也要先合法。
     """
+    job = str(job or os.environ.get("AUTOLOOP_JOB_ID") or "").strip()
     got = append(home=home, matter=matter, values=values, when=when,
                  options=options, dry_run=True)
     if got.get("duplicate"):
@@ -709,7 +712,7 @@ def save_draft(home=None, matter: str = "", values: dict | None = None,
         "key": got.get("key") or "",
         "sheet": got.get("sheet") or "",
         "warnings": got.get("warnings") or [],
-        "source": source, "chat": chat, "by": by,
+        "source": source, "chat": chat, "by": by, "job": job,
         "created": _now(), "status": "pending",
     }
     path = _draft_path(home, rec["draft_id"])
@@ -743,6 +746,7 @@ def save_notify_draft(home=None, text: str = "", channel: str = "", title: str =
         "text": body, "channel": chan, "title": str(title or ""),
         "when": _now(), "key": "", "sheet": "", "warnings": [],
         "source": source, "chat": chat, "by": by,
+        "job": str(os.environ.get("AUTOLOOP_JOB_ID") or "").strip(),
         "created": _now(), "status": "pending",
     }
     path = _draft_path(home, rec["draft_id"])
@@ -767,11 +771,14 @@ def load_draft(home=None, draft_id: str = "") -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def list_drafts(home=None, chat: str = "", limit: int = 20) -> list[dict]:
+def list_drafts(home=None, chat: str = "", limit: int = 20, job: str = "") -> list[dict]:
     """还没批的草案，新的在前。`chat` 给了就只列这个会话的草案。
 
     没有归属会话的草案（chat 为空）谁也不显示：它本来就没地方批准，
     塞进每段会话只会让人在同一张卡上反复看到别人的内容。
+
+    `job` 给了就只要这一轮自动化跑出来的草案——任务跑完时要能说清
+    「这一轮到底写没写东西」，不能只看 agent 自己嘴上说了什么。
     """
     base = drafts_dir(home)
     if not base.is_dir():
@@ -786,9 +793,11 @@ def list_drafts(home=None, chat: str = "", limit: int = 20) -> list[dict]:
             continue
         if chat and (rec.get("chat") or "") != chat:
             continue
+        if job and (rec.get("job") or "") != job:
+            continue
         out.append(rec)
     out.sort(key=lambda r: str(r.get("created") or ""), reverse=True)
-    return out[:limit]
+    return out[:limit] if limit else out
 
 
 def drop_draft(home=None, draft_id: str = "") -> bool:
@@ -798,6 +807,180 @@ def drop_draft(home=None, draft_id: str = "") -> bool:
         return True
     except OSError:
         return False
+
+
+def _fix_path(home=None) -> Path:
+    base = Path(home) if home else None
+    if base is None:
+        from ..config import home_dir
+        base = home_dir()
+    return base / "state" / "draft_fixes.json"
+
+
+def _norm_val(v) -> str:
+    return str(v if v is not None else "").strip()
+
+
+def record_fix(home=None, rec: dict | None = None, final: dict | None = None) -> dict:
+    """记下「agent 起草的值」和「人最后批准的值」差在哪。
+
+    这是唯一能让它自己变强的原料：模型不是不够聪明，是每次都从零开始，
+    人改过的地方改完就扔。这里只记事实，不猜原因。
+    """
+    rec = rec or {}
+    was = rec.get("values") or {}
+    now = final if isinstance(final, dict) and final else was
+    item = {"matter": str(rec.get("matter") or ""), "job": str(rec.get("job") or ""),
+            "at": _now(), "fields": {}}
+    for k, before in was.items():
+        after = now.get(k, before)
+        a, b = _norm_val(before), _norm_val(after)
+        item["fields"][str(k)] = {"changed": a != b}
+        if a != b:
+            item["fields"][str(k)].update({"was": a[:400], "now": b[:400]})
+    path = _fix_path(home)
+    with _LOCK:
+        data = {"items": []}
+        try:
+            if path.is_file():
+                data = json.loads(path.read_text(encoding="utf-8")) or {"items": []}
+        except (OSError, json.JSONDecodeError):
+            data = {"items": []}
+        items = list(data.get("items") or [])
+        items.append(item)
+        data["items"] = items[-2000:]     # 够看出趋势就行，别把文件养成数据库
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            pass
+    return item
+
+
+def fix_stats(home=None, matter: str = "") -> dict:
+    """按字段汇总：起草了多少次、被改过几次、最近被改成什么。"""
+    path = _fix_path(home)
+    out: dict[str, dict] = {}
+    if not path.is_file():
+        return out
+    try:
+        items = (json.loads(path.read_text(encoding="utf-8")) or {}).get("items") or []
+    except (OSError, json.JSONDecodeError):
+        return out
+    for it in items:
+        if matter and str(it.get("matter") or "") != matter:
+            continue
+        for field, info in (it.get("fields") or {}).items():
+            s = out.setdefault(field, {"n": 0, "changed": 0, "recent": []})
+            s["n"] += 1
+            if info.get("changed"):
+                s["changed"] += 1
+                val = str(info.get("now") or "")
+                if val and (not s["recent"] or s["recent"][-1] != val):
+                    s["recent"] = (s["recent"] + [val])[-3:]
+    return out
+
+
+def _is_timey_field(field: str, s: dict) -> bool:
+    """时间类字段不算「人改出了规律」。
+
+    人几乎每次都会把「时间」改成真实发生时刻，这是填表习惯，不是起草口径错了；
+    把这种也提示给模型，等于每轮都教它一句话废话，还会挤掉真正有用的提示。
+    """
+    name = str(field or "")
+    if any(w in name for w in ("时间", "日期", "时刻", "时点")):
+        return True
+    rec = [v for v in (s.get("recent") or []) if v]
+    if not rec:
+        return False
+    for v in rec:
+        ok = False
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d",
+                    "%Y/%m/%d %H:%M", "%Y/%m/%d", "%Y年%m月%d日"):
+            try:
+                datetime.strptime(str(v), fmt)
+                ok = True
+                break
+            except (ValueError, TypeError):
+                continue
+        if not ok:
+            return False
+    return True
+
+
+def fix_hint(home=None, matter: str = "", min_times: int = 2) -> str:
+    """给起草用的一段人话：哪些字段以前老被改、常改成什么。
+
+    只在真的被改过至少两次时才说，否则就是拿一次偶然当规律。
+    """
+    stats = fix_stats(home=home, matter=matter)
+    lines = []
+    for field, s in stats.items():
+        if s["changed"] < min_times or not s["n"]:
+            continue
+        rate = s["changed"] / max(s["n"], 1)
+        if rate < 0.4:
+            continue        # 大多数时候是对的，不用专门提醒
+        if _is_timey_field(field, s):
+            continue        # 时间字段被改是常态，说了等于噪音
+        tail = ("，最近被改成：" + " / ".join(s["recent"])) if s["recent"] else ""
+        lines.append(f"- 「{field}」：过去 {s['n']} 次起草里被改了 {s['changed']} 次{tail}")
+    if not lines:
+        return ""
+    return ("这个事项以前的草案常被人改，起草时留意这几项（不是硬规则，按事件内容判断）：\n"
+            + "\n".join(lines))
+
+
+def fix_hint_for_text(text: str, home=None) -> str:
+    """提示词里提到哪个事项，就带哪个事项的历史改动提示。"""
+    try:
+        item = match(home, text)
+    except Exception:
+        item = None
+    if not item:
+        return ""
+    return fix_hint(home=home, matter=str(item.get("matter") or ""))
+
+
+def object_history(home=None, rec: dict | None = None, limit: int = 300) -> str:
+    """这份草案的「对象」以前来过几次、后来怎么了。
+
+    人在批准一条草案时最想知道的往往不是字段对不对，而是「这东西是不是老毛病」。
+    数据本来就在台账里，摆到眼前比让人自己再去查一遍强。
+    只在能明确认出对象字段时才说——认不出就闭嘴，别拿猜的当事实。
+    """
+    rec = rec or {}
+    matter = str(rec.get("matter") or "")
+    values = rec.get("values") or {}
+    if not matter or not values:
+        return ""
+    keys = [k for k in values if any(w in str(k) for w in
+                                    ("对象", "模块", "客户", "设备", "服务", "系统", "仓库"))]
+    if not keys:
+        return ""
+    field = keys[0]
+    val = _norm_val(values.get(field))
+    if not val:
+        return ""
+    try:
+        got = rows(home=home, matter=matter, limit=limit)
+    except MatterError:
+        return ""
+    same = [r for r in (got.get("rows") or [])
+            if _norm_val(r.get(field)) == val]
+    if len(same) < 2:
+        return ""       # 只来过一两次谈不上「老毛病」，不值得占版面
+    status_field = next((k for k in (got.get("fields") or [])
+                         if "状态" in str((k or {}).get("name") or "")), None)
+    status_name = str((status_field or {}).get("name") or "")
+    recent = ""
+    if status_name:
+        seen = [_norm_val(r.get(status_name)) for r in same[-3:] if _norm_val(r.get(status_name))]
+        if seen:
+            recent = "，最近几次状态：" + " / ".join(seen)
+    return f"「{field}」为「{val}」的记录共 {len(same)} 条{recent}"
 
 
 def commit_draft(home=None, draft_id: str = "", values: dict | None = None,
@@ -817,6 +1000,13 @@ def commit_draft(home=None, draft_id: str = "", values: dict | None = None,
     got = append(home=home, matter=str(rec.get("matter") or ""),
                  values=values if isinstance(values, dict) and values else rec.get("values") or {},
                  when=str(rec.get("when") or ""))
+    # 人改了什么，是这套东西唯一能自己变聪明的线索：起草值是 agent 给的，
+    # 批准值是最终真相。先把差异记下来，再拿聚合结果反哺下一次起草。
+    try:
+        record_fix(home=home, rec=rec,
+                   final=values if isinstance(values, dict) and values else None)
+    except Exception:      # noqa: BLE001 - 记不下来也不能挡住写入
+        pass
     drop_draft(home, draft_id)
     got["draft_id"] = draft_id
     got["approved_by"] = by

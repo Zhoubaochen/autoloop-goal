@@ -305,6 +305,11 @@ class Kernel:
         self._last_rules_error = ""
         # 上一次「事件被跳过、没派发」的原因，供页面/CLI 原样显示给用户
         self.last_dispatch_reason = ""
+        # 上一次事件被规则条件（when.match）挡下的原因：HTTP 推送方要能看出
+        # 「事件收到了但按条件跳过」和「压根没有规则认领」是两回事
+        self.last_skip_reason = ""
+        # 每条规则连续被条件挡了几次：连续跳过在会话里合并成一条，只改次数
+        self._skip_counts: dict[str, int] = {}
         self.last_answer_closed = False   # 上一次 answer_card 是不是「选否定→直接结束」
         self.replay()
         self.heal_stale_running()
@@ -430,12 +435,44 @@ class Kernel:
               object=event.object, hop=event.hop)
         self.reload_rules()
         made = 0
+        self.last_skip_reason = ""
         for rule in self.rules.values():
             if not getattr(rule, "enabled", True):
                 continue        # 停用的规则：配置留着，但事件一律不接
-            if rule.matches_event(event):
+            ok, why = rule.verdict(event)
+            if ok:
                 made += self._dispatch(rule, event, via=via)
+            elif why:
+                self._note_skip(rule, event, why)
         return made
+
+    def _note_skip(self, rule, event, why: str):
+        """事件到了规则跟前却被确定性条件挡下：留一条能查的记录。
+
+        不留痕的话，「我配的条件凭什么没触发」只能靠猜，人也看不见被过滤掉的
+        事件长什么样——那等于把判断完全藏起来。
+        """
+        text = (f"「{rule.name}」收到 {event.type}"
+                f"（{getattr(event, 'object', '') or '无对象'}），没动手：{why}")
+        self.last_skip_reason = text
+        n = int(self._skip_counts.get(rule.name, 0)) + 1
+        self._skip_counts[rule.name] = n
+        try:
+            self.store.append("notice", {"text": text, "ts": now_iso(),
+                                         "event_id": event.id, "rule": rule.name,
+                                         "kind": "skipped", "n": n})
+        except Exception as e:      # noqa: BLE001 - 记账失败不能挡住别的事件
+            warn("kernel", "跳过记录写不进去", rule=rule.name, error=str(e))
+        info("kernel", "事件被规则条件挡下", rule=rule.name, etype=event.type,
+             object=getattr(event, "object", ""), why=why)
+        # 光记库等于没人知道：会话里的人打开就该看见「这条事件来过、但没动手」。
+        # 只写会话、不弹桌面通知——它不是需要人马上处理的事，是给人查的。
+        try:
+            from .factory import automation_chat
+            automation_chat.on_notice({"kind": "skipped", "rule": rule.name,
+                                       "text": text, "n": n})
+        except Exception as e:      # noqa: BLE001
+            debug("kernel", "跳过记录没能写进会话", rule=rule.name, error=str(e))
 
     @_guarded
     def trigger_manual(self, rule_name: str, via=None) -> int:
@@ -631,6 +668,8 @@ class Kernel:
     @_guarded
     def _dispatch(self, rule: Rule, event: Event, attempt: int = 0,
                   via=None) -> int:
+        # 这条规则接下活了：连续跳过的计数清零，下次被挡重新从 1 算起
+        self._skip_counts.pop(rule.name, None)
         # 并发上限：只算真正在跑的；waiting 是零消耗挂起，不占额度；
         # 领活进程已经死掉的 running（服务被关/被 kill 留下的）也不再占额度，
         # 否则重启后一个僵尸任务就能让这个对象的新事件永远派发不出去。
@@ -676,6 +715,15 @@ class Kernel:
         # iCode 角色：规则里写了就用规则的，否则用 agent 配置的默认（再不行 Code）
         atype = rule.agent_type or str((self.config.agents.get(agent) or {}).get("agent") or "")
         prompt = rule.prompt_text(event.type, event.object, getattr(event, "data", None))
+        # 人以前在同类草案上改过什么，这一轮就提前告诉他：这是让它「越跑越准」的
+        # 唯一来源——不然每一轮都从零开始，人改一百次它也学不到一次。
+        try:
+            from .factory import matters as _matters
+            _hint = _matters.fix_hint_for_text(rule.prompt)
+            if _hint:
+                prompt += "\n\n[这个事项以前被改过的地方]\n" + _hint
+        except Exception as e:      # noqa: BLE001 - 提示词拼不上不能挡住派发
+            debug("kernel", "改动历史没取到", rule=rule.name, error=str(e))
         # 自动触发不是对话：不这么说，Agent 会用「聊天意图识别」那套回一段
         # {"action":"none",...} 或者反问「要不要继续」，活一件没干。
         prompt += (
@@ -698,6 +746,10 @@ class Kernel:
                 for k, v in list(event.data.items())[:12]:
                     if str(k).lower() in ("changed", "action"):
                         continue
+                    if isinstance(v, (dict, list)):
+                        # 嵌套结构直接 str() 会渲染成 {'a': 1} 这种 Python 字面量，
+                        # 模型读起来别扭、人也对不上；按 JSON 写，跟 payload 长一样。
+                        v = json.dumps(v, ensure_ascii=False)
                     pairs.append(f"data.{clean_external(k, 40)}={clean_external(v, 200)}")
                 if pairs:
                     data_line = "；" + "；".join(pairs)
@@ -849,6 +901,19 @@ class Kernel:
         self._save_job(job, "failed")
         self._after_failure(job, retry=retry)
 
+    def _fatal_error(self, error: str) -> str:
+        """agent 根本跑不起来（连不上/没装/命令不存在）这类错误。
+
+        这类错跟「这条事件怎么写的」无关，重试几次都一样：等 fail_limit 攒够
+        只会让每来一条事件就秒失败一遍，还不如当场停掉、通知一次。
+        """
+        text = str(error or "")
+        for hint in ("WinError 10061", "WinError 10060", "拒绝", "连不上", "Connection refused",
+                     "No such file", "command not found", "未安装", "找不到可执行"):
+            if hint in text:
+                return hint
+        return ""
+
     def _after_failure(self, job: Job, retry: bool = True):
         """失败之后：先看要不要重试，确定不再重试了再看要不要自动停用。"""
         self.reload_rules()
@@ -859,6 +924,13 @@ class Kernel:
         self._fail_streak[job.rule] = streak
         info("kernel", "规则连续失败计数", rule=job.rule, job=job.id,
              streak=streak, error=(job.error or "")[:120])
+
+        fatal = self._fatal_error(job.error)
+        if fatal and rule.enabled:
+            # 起不来就不用再排重试：那只是把同一个必然的失败拖后一分钟
+            self._disable_rule(rule, streak, job,
+                               reason=f"agent 起不来（{fatal}），重试也不会好转")
+            return
 
         if retry and rule.retry > job.attempt:
             src = (self.events.get(job.event_id) or {})
@@ -880,7 +952,7 @@ class Kernel:
         if rule.fail_limit and streak >= rule.fail_limit and rule.enabled:
             self._disable_rule(rule, streak, job)
 
-    def _disable_rule(self, rule: Rule, streak: int, job: Job):
+    def _disable_rule(self, rule: Rule, streak: int, job: Job, reason: str = ""):
         """连续失败到上限：置为无效（写回 rules.json）+ 记一条 notice + 通知人。"""
         rule.enabled = False
         persisted = False
@@ -889,7 +961,8 @@ class Kernel:
         except OSError as e:
             warn("kernel", "自动停用写 rules.json 失败（只在本次运行生效）",
                  rule=rule.name, error=str(e))
-        text = (f"规则「{rule.name}」连续失败 {streak} 次，已自动置为无效，"
+        why = reason or f"连续失败 {streak} 次"
+        text = (f"规则「{rule.name}」{why}，已自动置为无效，"
                 f"不会再排期；查完原因在列表里点「启用」即可恢复。"
                 f"最后一次错误：{(job.error or '')[:120]}")
         error("kernel", "规则连续失败，已自动停用", rule=rule.name, job=job.id,
@@ -915,6 +988,21 @@ class Kernel:
             if hit is None or c.created >= hit.created:
                 hit = c
         return hit
+
+    def _job_draft_count(self, job_id: str) -> int:
+        """这一轮跑出来几条待批草案。
+
+        延迟 import：kernel 是核心层，不该在模块加载时依赖 factory 的表格栈；
+        查不到就按 0 算——宁可多提醒一次，也别把「白跑一轮」当成正常结果。
+        """
+        if not job_id:
+            return 0
+        try:
+            from .factory.matters import list_drafts
+            return len(list_drafts(job=str(job_id), limit=0))
+        except Exception as e:      # noqa: BLE001
+            debug("kernel", "查本轮草案数失败", job=job_id, error=str(e))
+            return 0
 
     def _mark_run_end(self, job: Job):
         """收到 Agent 响应的时刻：算出这一轮真正的执行耗时（不含等拍板）。"""
@@ -1103,6 +1191,12 @@ class Kernel:
                     "text": reply[:600] + ("…" if len(reply) > 600 else ""),
                 })
             # 正文为空时才退回 notice（Agent 只写了一句话告知的极简场景）
+            elif self._job_draft_count(job.id) == 0:
+                # 既没正文、也没写草案：最容易「以为跑了其实白跑」的那一种。
+                # 这里必须留一条，宁可显得啰嗦，也不能让它悄悄什么都没发生。
+                summary["notices"].append({
+                    "kind": "result", "rule": job.rule, "job": job.id, "text": "",
+                })
 
         return summary
 

@@ -1244,13 +1244,23 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
             except Exception:  # noqa: BLE001
                 default_cwd = ""
         if not default_cwd:
-            # 会话页没选项目：只有一个项目时就用它的仓库，别让人为了建目标再报一遍路径
-            try:
-                projects = svc.list_projects()
-                if len(projects) == 1:
-                    default_cwd = str(projects[0].get("repo") or "")
-            except Exception:  # noqa: BLE001
-                default_cwd = ""
+            if act.startswith("rule_"):
+                # 跟会话页那个「工作目录」下拉保持一致：选了项目用项目仓库，
+                # 没选就是数据目录下的 workspace。规则跑在一个会话页上看不见的
+                # 目录里，等于换了个现场干活。
+                from autoloop.config import home_dir as _home
+                try:
+                    default_cwd = str(_home() / "workspace")
+                except Exception:  # noqa: BLE001
+                    default_cwd = ""
+            else:
+                # 目标是要真干活、要产出的，得有仓库：只有一个项目时就用它
+                try:
+                    projects = svc.list_projects()
+                    if len(projects) == 1:
+                        default_cwd = str(projects[0].get("repo") or "")
+                except Exception:  # noqa: BLE001
+                    default_cwd = ""
         res = lab.dispatch(act, args, raw, default_cwd, actor)
         if res is not None:
             return res
@@ -1627,11 +1637,18 @@ _ACTION_DOC = """括号里是这个动作要填的字段（都平铺在顶层）
   触发二选一：cron 如 "0 9 * * *"，或事件推送 when 如
   {"sources":["http"],"types":["ops.alert"]}（objects 可省，支持 *）；
   事件规则的 prompt 里用 {data.字段名} 引用 payload 字段（照抄 key，中文也行），
-  写成 data.字段 不生效；可选 agent / cwd / notifyChat
-  （notifyChat 填环境变量 AUTOLOOP_CHAT_ID 的真实值，规则跑出来的草案才落在这段会话）。
+  写成 data.字段 不生效；可选 agent / cwd / notifyChat / failLimit
+  （notifyChat 填环境变量 AUTOLOOP_CHAT_ID 的真实值，规则跑出来的草案才落在这段会话；
+  cwd 不给就用会话当前的工作目录）。
+  用户说了「只有 P0 才处理」「只管某个类型/对象」这种硬条件，写进 when.match，
+  不要只写进 prompt 让模型每次去读——match 在入口就判，不匹配连 agent 都不起：
+    when: {"sources":["http"],"types":["ops.alert"],"match":{"data.级别":["P0","P1"]}}
+  match 的键可以是 type / object / source / data.字段名 / 裸字段名，值是字符串或数组
+  （数组=命中任一，字符串支持尾部 * 通配）。
   用户给了接口、示例 payload、说「系统会推过来」——这就是要一条事件规则，用 rule_create，不要用 task。）
 - rule_update：改一条已有规则（rule：规则名必填；只写这次要改的字段：prompt / when / cron /
-  agent / cwd / notifyChat，没写的不动）。用户说「把 X 规则改成…」「X 只处理 P0 就行」
+  agent / cwd / notifyChat，没写的不动；when 是增量改，只给 match 不会清掉原来的 sources/types）。
+  「只处理 P0」这类硬条件用 when.match（写法同 rule_create），别只改 prompt。
   就是它——不要用 rule_create（重名会被拒），也不要改成 task。
 - rule_enable / rule_disable：启用/停用一条规则（rule：规则名）
 - rule_run：立刻手动跑一次规则（rule：规则名）

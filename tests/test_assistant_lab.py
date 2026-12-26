@@ -127,6 +127,51 @@ def test_cron_from_text():
     assert lab.cron_from_text("想跑就跑") == ""
 
 
+def test_rule_create_keeps_match_filter(home, monkeypatch):
+    """「只处理 P0/P1」要落成 when.match，不是只写进 prompt 让模型自己记。"""
+    monkeypatch.delenv("AUTOLOOP_CHAT_ID", raising=False)
+    lab.rule_create({"rule": "只接P0", "prompt": "出草案",
+                     "when": {"sources": ["http"], "types": ["ops.alert"],
+                              "match": {"data.级别": ["P0", "P1"]}}}, "")
+    data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
+    row = next(r for r in data["rules"] if r["name"] == "只接P0")
+    assert row["when"]["match"] == {"data.级别": ["P0", "P1"]}
+    assert row["when"]["types"] == ["ops.alert"]
+
+
+def test_rule_create_falls_back_to_default_cwd(home, monkeypatch):
+    """会话里选了工作目录，规则就默认跑在那儿，别让 Agent 自己编。"""
+    monkeypatch.delenv("AUTOLOOP_CHAT_ID", raising=False)
+    lab.rule_create({"rule": "用默认目录", "prompt": "P",
+                     "when": {"sources": ["http"], "types": ["t"]}},
+                    "", default_cwd=r"D:\repo\proj")
+    data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
+    row = next(r for r in data["rules"] if r["name"] == "用默认目录")
+    assert row["cwd"] == r"D:\repo\proj"
+
+
+def test_rule_create_sets_fail_limit(home, monkeypatch):
+    """会话里建的规则默认带止损，别等连续失败几十次还一直排期。"""
+    monkeypatch.delenv("AUTOLOOP_CHAT_ID", raising=False)
+    lab.rule_create({"rule": "带止损", "prompt": "P", "cron": "0 9 * * *"}, "")
+    data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
+    row = next(r for r in data["rules"] if r["name"] == "带止损")
+    assert row["failLimit"] == 3
+
+
+def test_rule_update_match_is_incremental(home):
+    """只加过滤条件时，原来的 sources/types 不能被顺手抹掉。"""
+    lab.rule_create({"rule": "增量改", "prompt": "P",
+                     "when": {"sources": ["http"], "types": ["ops.alert"]}}, "")
+    lab.rule_update({"rule": "增量改",
+                     "when": {"match": {"data.级别": ["P0"]}}}, "")
+    data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
+    row = next(r for r in data["rules"] if r["name"] == "增量改")
+    assert row["when"]["sources"] == ["http"]
+    assert row["when"]["types"] == ["ops.alert"]
+    assert row["when"]["match"] == {"data.级别": ["P0"]}
+
+
 def test_rule_run_refuses_disabled(home):
     with pytest.raises(Exception) as ei:
         lab.rule_run({"rule": "off-rule"}, "")

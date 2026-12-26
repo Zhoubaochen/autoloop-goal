@@ -203,6 +203,11 @@
 .ch-auto[data-kind=ask] .au-badge{background:#FFF7E6;border-color:#F0D6A8;color:#8A5A00}
 .ch-auto[data-kind=done] .au-badge{background:#EAF7EE;border-color:#BFE5CB;color:#1F6B3B}
 .ch-auto[data-kind=fail] .au-badge{background:#FDECEC;border-color:#F3C4C4;color:#8C2B2B}
+/* 「没处理」是给人查的，不是给人看的重点：整张卡压暗，扫一眼知道有这么一条就够了 */
+.ch-auto[data-kind=skip]{background:var(--surface-2);border-style:dashed;opacity:.86}
+.ch-auto[data-kind=skip] .au-badge{background:transparent;border-color:var(--line);
+  color:var(--ink-2);font-weight:500;opacity:.85}
+.ch-auto[data-kind=skip] .au-rule{font-weight:500;color:var(--ink-2)}
 .au-rule{font-size:12.5px;font-weight:600;color:var(--ink);min-width:0;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .au-tt{font-size:13px;color:var(--ink);margin-top:7px;line-height:1.6}
@@ -229,6 +234,9 @@
 .ch-draft.done{border-color:#BFE5CB;background:#F4FBF6}
 .ch-draft.rejected{border-color:var(--line);background:var(--surface-2)}
 .ch-draft .dr-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* 「以往」是一行旁证，不是正文：小字、灰、单行截断，不跟字段抢版面 */
+.ch-draft .dr-hist{font-size:12px;color:var(--ink-2);margin-top:6px;line-height:1.5;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dr-badge{flex:none;font-size:11px;font-weight:600;padding:1px 7px;border-radius:6px;
   background:#E7EFFC;border:1px solid #C9D8F0;color:#1D4E8F}
 .ch-draft.done .dr-badge{background:#EAF7EE;border-color:#BFE5CB;color:#1F6B3B}
@@ -2219,7 +2227,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     box.setAttribute('data-kind', a.kind || 'done');
     var badge = a.kind === 'ask'
       ? (a.status === 'open' ? (EN ? 'Needs you' : '等你拍板') : (EN ? 'Decided' : '已拍板'))
-      : (a.kind === 'fail' ? (EN ? 'Failed' : '失败') : (EN ? 'Done' : '已跑完'));
+      : (a.kind === 'fail' ? (EN ? 'Failed' : '失败')
+         : (a.kind === 'skip' ? (EN ? 'Skipped' : '没处理')
+            : (EN ? 'Done' : '已跑完')));
     var hd = document.createElement('div');
     hd.className = 'au-hd';
     hd.innerHTML = '<span class="au-badge">' + esc(badge) + '</span>' +
@@ -2346,6 +2356,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       Object.keys(vals).forEach(function(k){ rows.appendChild(draftFieldRow(k, vals[k])); });
     }
     box.appendChild(rows);
+    // 这个对象以前来过几次、后来怎么了：拍板前最想知道的一句话，摆出来省得人再去查
+    if (!isSend && rec.history) {
+      var hist = document.createElement('div');
+      hist.className = 'dr-hist';
+      hist.textContent = (EN ? 'History: ' : '以往：') + rec.history;
+      box.appendChild(hist);
+    }
     var ek = Object.keys(rec.extra || {});
     if (!isSend && ek.length) {
       var ex = document.createElement('div');

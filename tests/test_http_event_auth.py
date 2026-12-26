@@ -111,7 +111,14 @@ class EventEndpointTest(unittest.TestCase):
             os.environ.pop("AGENT_AUTOLOOP_HOME", None)
         else:
             os.environ["AGENT_AUTOLOOP_HOME"] = self._old
-        self.tmp.cleanup()
+        # Windows 上 audit.sqlite3 的连接句柄可能还没释放，rmtree 会抛
+        # WinError 32；临时目录交给系统清理即可，别让它把测试判成失败。
+        import gc
+        gc.collect()
+        try:
+            self.tmp.cleanup()
+        except OSError:
+            pass
 
     def _client(self):
         try:
@@ -144,7 +151,7 @@ class EventEndpointTest(unittest.TestCase):
         c = create_app(Src(kernel, cfg)).test_client()
         # 这些用例讲的是「外部系统从外面打进来」：来源必须不是本机回环，
         # 否则本机免口令（0.22.83）会把它当管理员放过去。
-        c.environ_base["REMOTE_ADDR"] = PEER
+        c.environ_base["REMOTE_ADDR"] = self.PEER
         return c
 
     MAIN = GuardSourceKeyTest.MAIN
@@ -189,6 +196,7 @@ class EventEndpointTest(unittest.TestCase):
         h = {"Authorization": "Bearer " + self.MAIN}
         c.post("/api/rules", json={"name": "ui-push",
                                    "when": {"sources": ["http"]},
+                                   "notifyChat": "smoke",
                                    "prompt": "处理 {object}", "agent": "fake"},
                headers=h)
         tok = c.post("/api/tokens", json={"holder": "ci"}, headers=h).get_json()["token"]
@@ -201,12 +209,12 @@ class EventEndpointTest(unittest.TestCase):
         self.assertEqual(d["origin"], "http")
         self.assertEqual(d["etype"], "ui.test")
         self.assertEqual(d["object"], "o")
-        self.assertEqual(d["via_ip"], PEER)
+        self.assertEqual(d["via_ip"], self.PEER)
         self.assertEqual(d["via_by"], "ci", "台账要记到具体持有人，不是笼统的「临时令牌」")
         # 导出 MD 也带上这一行，离线看记录时同样能追责
         md = c.get(f"/api/jobs/{jid}/export.md", headers=h).get_data(as_text=True)
         self.assertIn("投递来源", md)
-        self.assertIn(PEER, md)
+        self.assertIn(self.PEER, md)
         self.assertIn("ci", md)
 
     def test_object_outside_rule_scope_returns_202_not_job(self):
@@ -216,6 +224,7 @@ class EventEndpointTest(unittest.TestCase):
         c.post("/api/rules", json={"name": "scoped",
                                    "when": {"sources": ["http"], "types": ["ui.test"],
                                             "objects": ["repo-1"]},
+                                   "notifyChat": "smoke",
                                    "prompt": "处理 {object}", "agent": "fake"},
                headers=h)
         bad = c.post("/v1/events", json={"type": "ui.test", "object": "evil-1"}, headers=h)
@@ -232,6 +241,7 @@ class EventEndpointTest(unittest.TestCase):
         h = {"Authorization": "Bearer " + self.MAIN}
         c.post("/api/rules", json={"name": "scoped2",
                                    "when": {"sources": ["http"], "types": ["ci.*"]},
+                                   "notifyChat": "smoke",
                                    "prompt": "处理 {object}", "agent": "fake"}, headers=h)
         r = c.post("/v1/events", json={"type": "other.event", "object": "repo-1"}, headers=h)
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))

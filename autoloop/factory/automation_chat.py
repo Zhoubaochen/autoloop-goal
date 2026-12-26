@@ -13,13 +13,16 @@
 
 from __future__ import annotations
 
+import json
+import time
 from pathlib import Path
 
 from ..config import home_dir, load_rules
 from ..log import exc
 
 # notice.kind -> 会话里那张卡的 kind
-_KIND = {"ask": "ask", "result": "done", "notice": "done", "fail": "fail"}
+_KIND = {"ask": "ask", "result": "done", "notice": "done", "fail": "fail",
+         "skipped": "skip"}
 
 _stores: dict[str, object] = {}
 
@@ -64,12 +67,42 @@ def _compose(kind: str, rule_name: str, notice: dict) -> tuple[str, dict]:
     elif kind == "fail":
         content = f"【自动化任务】「{rule_name}」执行失败\n{text or '没有留下错误信息'}"
         meta = {"kind": "fail", "status": "failed", "title": "执行失败", "text": text}
+    elif kind == "skip":
+        # 「什么都没发生」才是人最容易漏掉的情况：宁可留一行也不要不吭声。
+        # n 是同一规则连续被挡的次数（内核进程内计数），连续同类合并显示。
+        n = int(notice.get("n") or 1)
+        why = text or "条件不满足"
+        # 内核写的原因句自带「规则名」，卡片上已经有规则名了，再排一遍是重复
+        prefix = f"「{rule_name}」"
+        if why.startswith(prefix):
+            why = why[len(prefix):].lstrip("，, ")
+        head = (f"【自动化任务】「{rule_name}」最近 {n} 条事件都没处理"
+                if n > 1 else f"【自动化任务】「{rule_name}」这次没处理")
+        content = f"{head}\n{why}"
+        meta = {"kind": "skip", "status": "skipped",
+                "text": why, "n": n, "at": round(time.time(), 3)}
     else:
         body = text or "跑完了，没有额外说明。"
         content = f"【自动化任务】「{rule_name}」已跑完\n{body}"
         meta = {"kind": "done", "status": "done", "title": "已跑完", "text": text}
     meta.update({"rule": rule_name, "job": notice.get("job") or ""})
     return content, meta
+
+
+def _draft_note(home: Path, job: str) -> tuple[int, str]:
+    """这一轮到底写没写东西——按草案算，不听 agent 自己嘴上说的。"""
+    job = str(job or "").strip()
+    if not job:
+        return 0, ""
+    try:
+        from .matters import list_drafts
+        n = len(list_drafts(home=home, job=job, limit=0))
+    except Exception:
+        return 0, ""
+    if n:
+        return n, f"这一轮写了 {n} 条草案，等你批准。"
+    return 0, ("这一轮没有写进任何草案——它判断不用动手。"
+               "如果它判断错了，说明规则的条件或提示词要给得更明确。")
 
 
 def _targets(store, rule, owner: str) -> list[tuple[str, str]]:
@@ -96,9 +129,34 @@ def _targets(store, rule, owner: str) -> list[tuple[str, str]]:
     return out
 
 
+_SKIP_MERGE_WINDOW = 1800.0     # 半小时内同规则的连续「没处理」合并成一条
+
+
+def _prev_skip(store, cid: str, rule_name: str) -> dict | None:
+    """找最近一条同规则的「没处理」消息，用于把连续跳过合并成一行。"""
+    try:
+        recent = store.messages(cid, limit=20)
+    except Exception:
+        return None
+    now = time.time()
+    for m in reversed(recent):
+        try:
+            auto = (json.loads(m.get("meta") or "{}") or {}).get("automation") or {}
+        except (ValueError, TypeError):
+            continue
+        if auto.get("kind") != "skip" or str(auto.get("rule") or "") != rule_name:
+            continue
+        try:
+            at = float(auto.get("at") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        # 只看最近那一条同规则跳过：已经过窗就不再往上翻，直接新开一行。
+        return m if (at and now - at <= _SKIP_MERGE_WINDOW) else None
+    return None
+
+
 def on_notice(notice: dict, home: Path | None = None) -> dict:
     """一条 notice 进来，写进归属会话和所有订阅了这条规则的会话。
-
     返回 {"ok":bool, "reason":..., "chats":[...], "skipped":[...], "mids":{...}}，
     不抛异常——通知发不出去绝不能影响任务本身（调用方在 Notifier.send 里）。
     一个目标写失败不影响其他目标。
@@ -124,6 +182,11 @@ def on_notice(notice: dict, home: Path | None = None) -> dict:
         return {"ok": False, "reason": "no-chat"}
 
     content, base = _compose(kind, rule_name, notice)
+    if kind == "done":
+        n, tip = _draft_note(home, str(notice.get("job") or ""))
+        if tip:
+            content = f"{content}\n{tip}"
+        base["drafts"] = n
     done: list[str] = []
     skipped: list[dict] = []
     mids: dict[str, object] = {}
@@ -134,6 +197,14 @@ def on_notice(notice: dict, home: Path | None = None) -> dict:
                 continue
             meta = dict(base)
             meta["via"] = via
+            if kind == "skip":
+                # 连续被挡不该把会话刷成一片「没处理」：改上一条，只更新次数与最新原因。
+                prev = _prev_skip(store, cid, rule_name)
+                if prev is not None:
+                    store.update_message(cid, int(prev["id"]), content)
+                    done.append(cid)
+                    mids[cid] = prev["id"]
+                    continue
             msg = store.append(cid, "bot", content, store.dumps_meta({"automation": meta}))
             done.append(cid)
             mids[cid] = (msg or {}).get("id")

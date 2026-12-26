@@ -2583,7 +2583,17 @@ def api_matter_drafts():
     """还没批准写入的草案。会话页轮询这个，把新草案渲染成可编辑的批准卡。"""
     from . import matters as _m
     chat = str(request.args.get("chat") or "")
-    return jsonify({"ok": True, "drafts": _m.list_drafts(chat=chat)})
+    items = _m.list_drafts(chat=chat)
+    # 顺手带上「这个对象以前来过几次、后来怎么了」：人拍板时最想知道的是这个，
+    # 而数据本来就在台账里，不该让他再去查一遍。查不到就留空，不编。
+    for rec in items:
+        if str(rec.get("kind") or "matter") != "matter":
+            continue
+        try:
+            rec["history"] = _m.object_history(rec=rec)
+        except Exception:      # noqa: BLE001 - 历史查不到不影响草案本身
+            rec["history"] = ""
+    return jsonify({"ok": True, "drafts": items})
 
 
 @bp.post("/api/matter/draft/commit")
