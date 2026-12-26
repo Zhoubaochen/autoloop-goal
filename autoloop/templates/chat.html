@@ -270,6 +270,26 @@
 .dr-done b{color:#1F6B3B}
 .dr-echo{margin-top:8px;padding:8px 10px;border-left:2px solid #BFE5CB;background:#F4FBF6;
   font-size:12px;line-height:1.7;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
+/* 规则草案卡：跟台账草案卡是两个东西，「写一行」和「定一条长期规则」不该长得一样。
+   规则用暖灰底——它要的是「你把条件看一遍」，不是「你把这一行的值改一改」。 */
+.ch-draft.rule{border-color:#DED2B8;background:#FDFBF4;max-width:660px}
+.ch-draft.rule .dr-badge{background:#F6EEDC;border-color:#DED2B8;color:#7A5B1E}
+.dr-slots{margin-top:9px;display:grid;grid-template-columns:64px 1fr;gap:7px 10px;
+  align-items:start;font-size:12.5px;line-height:1.6}
+.dr-slots .k{color:#8A7654;text-align:right;white-space:nowrap}
+.dr-slots .v{color:var(--ink);overflow-wrap:anywhere}
+.dr-slots textarea{width:100%;box-sizing:border-box;border:1px solid var(--line-strong);
+  border-radius:7px;padding:6px 8px;font-size:12.5px;line-height:1.65;color:var(--ink);
+  background:var(--surface);font-family:inherit;min-height:54px;resize:vertical}
+.dr-slots textarea:focus{outline:none;border-color:#C7AE76;box-shadow:0 0 0 2px #F6EEDC}
+.dr-try{margin-top:9px;padding:8px 10px;border-radius:8px;background:var(--surface);
+  border:1px solid var(--line);font-size:12px;line-height:1.7;color:var(--ink-2);
+  white-space:pre-wrap;overflow-wrap:anywhere}
+.dr-try .hit{color:#1F6B3B;font-weight:600}
+.dr-try .miss{color:#8A7654;font-weight:600}
+.dr-try .warn{display:block;color:#B4531F}
+.dr-try .pv{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);
+  color:var(--ink-2);font-size:11.5px}
 .mem-drawer-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;
   padding:12px 14px;border-bottom:1px solid var(--line);flex:0 0 auto}
 .mem-drawer-hd .t{font-size:13.5px;font-weight:600;color:var(--ink)}
@@ -2485,30 +2505,257 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     return box;
   }
 
+  // ---------- 规则草案卡：规则比台账更该先看一遍 ----------
+  // 台账写错一行只是错一行；规则写错是每天错一次。所以这里把一条规则拆成四句人话摆出来，
+  // 「试一次」只算不落地（不派活、不写表、不发消息），点「这样建」才写进 rules.json。
+  function ruleSample(rule, other){
+    // 照着规则自己造一条样例事件：让人看清「真来一条这样的事，它认不认、会怎么处理」。
+    // 只在浏览器里造，不上报、不落库，纯粹是给人看的一眼预演。
+    // other=true 时把过滤条件换成「不满足的值」，用来验另一半——只演命中那半，
+    // 人看不出「不该处理的到底会不会被挡掉」，而挡错才是规则最贵的错法。
+    var when = rule.when || {}, match = when.match || {}, data = {};
+    Object.keys(match).forEach(function(k){
+      if (k.indexOf('data.') !== 0) return;
+      var v = match[k] || [], first = (v.length ? v[0] : v);
+      if (!other) { data[k.slice(5)] = first; return; }
+      data[k.slice(5)] = (String(first) === '其它值') ? '其它值2' : '其它值';
+    });
+    var types = when.types || [], srcs = when.sources || [];
+    return {
+      source: srcs[0] || (when.cron ? 'cron' : 'manual'),
+      type: types[0] || (when.cron ? 'cron.tick' : 'manual.run'),
+      object: EN ? 'sample' : '样例对象',
+      data: data
+    };
+  }
+
+  function ruleBodyOf(box, rec){
+    // 卡上唯一可改的是「干什么」：触发条件和落点都是结构，改结构这句话交给会话说更准，
+    // 在这儿做成表单只会让人猜字段名。
+    var out = JSON.parse(JSON.stringify(rec.rule || {}));
+    var ta = box.querySelector('textarea[data-k="prompt"]');
+    if (ta) out.prompt = ta.value;
+    return out;
+  }
+
+  function drawRuleDraft(rec){
+    var rule = rec.rule || {}, h = rec.human || {};
+    var isUpd = rec.action === 'update';
+    var box = document.createElement('div');
+    box.className = 'ch-draft rule';
+    box.setAttribute('data-draft', rec.draft_id);
+
+    var hd = document.createElement('div');
+    hd.className = 'dr-hd';
+    hd.innerHTML = '<span class="dr-badge">' +
+      (isUpd ? (EN ? 'Rule change' : '待确认改法') : (EN ? 'New rule' : '待确认规则')) +
+      '</span><span class="dr-matter">' + esc(rec.name || '') + '</span>' +
+      '<span class="dr-from">' + (isUpd ? (EN ? 'editing' : '改的是已有规则')
+                                         : (EN ? 'not saved yet' : '还没写进 rules.json')) + '</span>';
+    box.appendChild(hd);
+
+    var slots = document.createElement('div');
+    slots.className = 'dr-slots';
+    function slot(k, v, no){
+      var kk = document.createElement('span'); kk.className = 'k'; kk.textContent = k;
+      var vv = document.createElement('span'); vv.className = 'v';
+      if (typeof v === 'string') vv.textContent = v; else vv.appendChild(v);
+      slots.appendChild(kk); slots.appendChild(vv);
+      return vv;
+    }
+    slot(EN ? 'When' : '什么时候', h.when || '');
+    var ta = document.createElement('textarea');
+    ta.setAttribute('data-k', 'prompt');
+    ta.value = String(rule.prompt || '');
+    slot(EN ? 'Does' : '干什么', ta);
+    slot(EN ? 'Result' : '结果去哪', h.to || '');
+    slot(EN ? 'Confirm' : '要不要先看', EN ? 'Yes — nothing is saved until you hit Build it'
+                                          : '要：先给你看，点「这样建」才生效');
+    box.appendChild(slots);
+
+    // 改的时候把原来那句摆出来：人改的是差异，看不见「原样」就没法判断改对没有
+    if (isUpd) {
+      var before = (rec.before || {}).prompt || '';
+      if (before && before !== String(rule.prompt || '')) {
+        var old = document.createElement('div');
+        old.className = 'dr-hist';
+        old.textContent = (EN ? 'was: ' : '原来是：') + before.replace(/\s+/g, ' ').slice(0, 160);
+        box.appendChild(old);
+      }
+    }
+
+    var out = document.createElement('div');
+    out.className = 'dr-try';
+    out.style.display = 'none';
+    box.appendChild(out);
+
+    var tip = document.createElement('div');
+    tip.className = 'dr-tip';
+    tip.textContent = EN
+      ? '“Try once” only computes — it sends no job, writes no sheet, sends no message.'
+      : '「试一次」只算不落地：不派活、不写表、不发消息。看着不对就直接说「改成…」。';
+    box.appendChild(tip);
+
+    var acts = document.createElement('div');
+    acts.className = 'dr-acts';
+    var tryBtn = document.createElement('button');
+    tryBtn.type = 'button'; tryBtn.className = 'ghost';
+    tryBtn.textContent = EN ? 'Try once' : '试一次';
+    var ok = document.createElement('button');
+    ok.type = 'button'; ok.className = 'ok';
+    ok.textContent = isUpd ? (EN ? 'Apply it' : '就这么改') : (EN ? 'Build it' : '这样建');
+    var no = document.createElement('button');
+    no.type = 'button'; no.className = 'ghost';
+    no.textContent = EN ? 'Discard' : '不要了';
+    acts.appendChild(tryBtn); acts.appendChild(ok); acts.appendChild(no);
+    box.appendChild(acts);
+
+    function showTry(rows){
+      out.style.display = '';
+      var html = '';
+      rows.forEach(function(r, i){
+        var d = r.data || {};
+        var head = r.label + (d.matched === true ? '' : '');
+        if (d.matched === true) {
+          var why = String(d.why || '').trim();
+          if (/^(会处理|will handle)$/i.test(why)) why = '';
+          html += '<div>' + esc(r.label) + ' <span class="hit">' +
+                  (EN ? 'would handle' : '会处理') + '</span>' +
+                  (why ? ' — ' + esc(why) : '') + '</div>';
+        } else if (d.matched === false) {
+          html += '<div>' + esc(r.label) + ' <span class="miss">' +
+                  (EN ? 'would skip' : '不会动') + '</span> — ' + esc(d.why || '') + '</div>';
+        } else {
+          html += '<div>' + esc(r.label) + ' ' +
+                  esc(EN ? 'checked the rule itself only.' : '只检查了规则本身。') + '</div>';
+        }
+        (d.warnings || []).forEach(function(w){
+          html += '<span class="warn">· ' + esc(w) + '</span>';
+        });
+        if (i === 0 && d.prompt) html += '<span class="pv">' + esc(d.prompt.slice(0, 400)) + '</span>';
+      });
+      out.innerHTML = html;
+    }
+
+    tryBtn.onclick = function(){
+      tryBtn.disabled = true;
+      var r = ruleBodyOf(box, rec);
+      var when = r.when || {}, hasMatch = Object.keys(when.match || {}).length > 0;
+      var jobs = [
+        {label: EN ? 'When it matches:' : '条件对上时：', ev: ruleSample(r, false)}
+      ];
+      if (hasMatch) {
+        jobs.push({label: EN ? 'When it does not:' : '条件对不上时：', ev: ruleSample(r, true)});
+      }
+      function one(job){
+        return fetch('/factory/api/rule/draft/preview', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({id: rec.draft_id, rule: r, sample: job.ev})
+        }).then(function(x){ return x.json(); }).then(function(d){
+          if (!d || d.ok === false) throw new Error((d && (d.error || d.message)) || 'failed');
+          return {label: job.label, data: d};
+        });
+      }
+      Promise.all(jobs.map(one)).then(function(rows){
+        tryBtn.disabled = false;
+        showTry(rows);
+      }).catch(function(e){
+        tryBtn.disabled = false;
+        out.style.display = '';
+        out.innerHTML = '<span class="warn">' + esc((EN ? 'Preview failed: ' : '试跑失败：') +
+                        ((e && e.message) || '')) + '</span>';
+      });
+    };
+
+    ok.onclick = function(){
+      var r = ruleBodyOf(box, rec);
+      tryBtn.disabled = ok.disabled = no.disabled = true;
+      draftSeen[rec.draft_id] = 'pending';   // commit 会删草案文件，晚一步轮询会把卡当孤儿
+      fetch('/factory/api/rule/draft/commit', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: rec.draft_id, rule: r})
+      }).then(function(x){ return x.json(); }).then(function(d){
+        if (!d || d.ok === false) throw new Error((d && (d.error || d.message)) || 'failed');
+        draftSeen[rec.draft_id] = 'ok';
+        box.classList.add('done');
+        box.querySelector('.dr-badge').textContent = EN ? 'Live' : '已生效';
+        var from = box.querySelector('.dr-from');
+        if (from) from.textContent = EN ? 'now in rules.json' : '已写进 rules.json';
+        if (acts.parentNode) acts.remove();
+        var done = document.createElement('div');
+        done.className = 'dr-done';
+        done.innerHTML = EN
+          ? 'Saved to <b>rules.json</b> and picked up — it runs from now on.'
+          : '已写进 <b>rules.json</b> 并热加载，从现在起就按这条跑。';
+        box.appendChild(done);
+      }).catch(function(e){
+        delete draftSeen[rec.draft_id];
+        tryBtn.disabled = ok.disabled = no.disabled = false;
+        tip.textContent = (EN ? 'Not saved: ' : '没写进去：') + ((e && e.message) || '');
+      });
+    };
+
+    no.onclick = function(){
+      tryBtn.disabled = ok.disabled = no.disabled = true;
+      draftSeen[rec.draft_id] = 'pending';
+      fetch('/factory/api/rule/draft/drop', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: rec.draft_id})
+      }).then(function(x){ return x.json(); }).then(function(){
+        draftSeen[rec.draft_id] = 'drop';
+        box.classList.add('rejected');
+        box.querySelector('.dr-badge').textContent = EN ? 'Discarded' : '已退回';
+        var from2 = box.querySelector('.dr-from');
+        if (from2) from2.textContent = EN ? 'rules.json untouched' : 'rules.json 没动';
+        if (acts.parentNode) acts.remove();
+        var done = document.createElement('div');
+        done.className = 'dr-done';
+        done.textContent = EN ? 'Discarded. rules.json was never touched.'
+                              : '已退回，rules.json 没被碰过。';
+        box.appendChild(done);
+      }).catch(function(){
+        delete draftSeen[rec.draft_id];
+        tryBtn.disabled = ok.disabled = no.disabled = false;
+      });
+    };
+    return box;
+  }
+
   function loadDrafts(){
     // 不判 document.hidden：标签在后台时也要能拉到，切回来才看得见卡
     if (!S.chat) return;
     var cid = S.chat;
-    fetch('/factory/api/matter/drafts?chat=' + encodeURIComponent(cid))
-      .then(function(r){ return r.json(); })
-      .then(function(d){
-        if (!d || cid !== S.chat) return;
-        var zone = draftZoneEl();
-        var list = (d.drafts || []).filter(function(r){ return !draftSeen[r.draft_id]; });
-        var have = {}, alive = {};
-        Array.prototype.forEach.call(zone.querySelectorAll('.ch-draft'), function(el){
-          have[el.getAttribute('data-draft')] = el;
-        });
-        list.forEach(function(r){ alive[r.draft_id] = 1; });
-        // 已批/已退回的卡在服务端已经没有对应草案了，但它还挂着「撤销这一行」的回执，别一起清掉
-        Object.keys(have).forEach(function(id){ if (!alive[id] && !draftSeen[id]) have[id].remove(); });
-        list.forEach(function(r){ if (!have[r.draft_id]) zone.appendChild(drawDraft(r)); });
-        if (zone.childNodes.length) thread.appendChild(zone);   // 始终吊在最底下
-        else if (zone.parentNode) zone.remove();
-      }).catch(function(e){
-        // 草案这条路出问题不能连累会话本身；留一个能查的痕迹，不弹任何东西
-        window.__draftErr = String((e && e.stack) || e);
+    function grab(url){
+      return fetch(url).then(function(r){ return r.json(); })
+                       .catch(function(){ return {drafts: []}; });
+    }
+    Promise.all([
+      grab('/factory/api/matter/drafts?chat=' + encodeURIComponent(cid)),
+      grab('/factory/api/rule/drafts?chat=' + encodeURIComponent(cid))
+    ]).then(function(all){
+      if (cid !== S.chat) return;
+      var d = all[0] || {};
+      var zone = draftZoneEl();
+      var matter = (d.drafts || []).filter(function(r){ return !draftSeen[r.draft_id]; });
+      var rules = ((all[1] || {}).drafts || []).filter(function(r){ return !draftSeen[r.draft_id]; });
+      var list = matter.concat(rules);
+      var have = {}, alive = {};
+      Array.prototype.forEach.call(zone.querySelectorAll('.ch-draft'), function(el){
+        have[el.getAttribute('data-draft')] = el;
       });
+      list.forEach(function(r){ alive[r.draft_id] = 1; });
+      // 已批/已退回的卡在服务端已经没有对应草案了，但它还挂着「撤销这一行」的回执，别一起清掉
+      Object.keys(have).forEach(function(id){ if (!alive[id] && !draftSeen[id]) have[id].remove(); });
+      list.forEach(function(r){
+        if (have[r.draft_id]) return;
+        zone.appendChild(r.kind === 'rule' ? drawRuleDraft(r) : drawDraft(r));
+      });
+      if (zone.childNodes.length) thread.appendChild(zone);   // 始终吊在最底下
+      else if (zone.parentNode) zone.remove();
+    }).catch(function(e){
+      // 草案这条路出问题不能连累会话本身；留一个能查的痕迹，不弹任何东西
+      window.__draftErr = String((e && e.stack) || e);
+    });
   }
 
   // ---------- 连接器引用：只负责「认得出是哪个对象 + 一点就跳」 ----------

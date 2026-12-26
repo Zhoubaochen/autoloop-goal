@@ -2683,6 +2683,60 @@ def api_matter_draft_drop():
     return jsonify({"ok": True, "dropped": bool(gone)})
 
 
+@bp.get("/api/rule/drafts")
+def api_rule_drafts():
+    """还没确认的规则草案。会话页把它渲染成「四行 + 试一次 + 这样建」。"""
+    from . import rule_draft as _rd
+    chat = str(request.args.get("chat") or "")
+    items = _rd.list_drafts(chat=chat)
+    for rec in items:
+        rec["human"] = _rd.human(rec.get("rule") or {})
+    return jsonify({"ok": True, "drafts": items})
+
+
+@bp.post("/api/rule/draft/preview")
+def api_rule_draft_preview():
+    """试一次：只算，不派活、不写表、不发消息。
+
+    人在卡上改过提示词时，body 里带 rule 就按改过的判——试的是他眼前这一版。
+    """
+    from . import rule_draft as _rd
+    payload = request.get_json(silent=True) or {}
+    rule = payload.get("rule")
+    if not isinstance(rule, dict):
+        rec = _rd.load(str(payload.get("id") or ""))
+        if not rec:
+            return _error(FactoryError("rule_draft_gone", "这份草案已经不在了",
+                                       "刷新一下看最新的", 400))
+        rule = rec.get("rule") or {}
+    sample = payload.get("sample")
+    got = _rd.preview(rule, sample=sample if isinstance(sample, dict) else None)
+    return jsonify(dict(got, ok=True))
+
+
+@bp.post("/api/rule/draft/commit")
+def api_rule_draft_commit():
+    """这样建：写进 rules.json（写盘后内核会热重载）。"""
+    from . import rule_draft as _rd
+    payload = request.get_json(silent=True) or {}
+    rule = payload.get("rule")
+    try:
+        got = _rd.commit(rid=str(payload.get("id") or ""),
+                         rule=rule if isinstance(rule, dict) else None)
+    except ValueError as exc:
+        return _error(FactoryError("rule_commit_failed", str(exc),
+                                   "改一下名字，或者先说「改一下 XX」", 400))
+    return jsonify(dict(got, message=f"规则「{got.get('name')}」已生效"))
+
+
+@bp.post("/api/rule/draft/drop")
+def api_rule_draft_drop():
+    """不要了：草案删掉，rules.json 从头到尾没被碰过。"""
+    from . import rule_draft as _rd
+    payload = request.get_json(silent=True) or {}
+    return jsonify({"ok": True, "dropped": bool(_rd.drop(rid=str(payload.get("id") or "")))})
+
+
 @bp.post("/api/matter/delete")
 def api_matter_delete():
     """撤销刚写的那一行。"""

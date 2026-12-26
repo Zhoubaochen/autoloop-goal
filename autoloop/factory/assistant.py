@@ -1261,7 +1261,7 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
                         default_cwd = str(projects[0].get("repo") or "")
                 except Exception:  # noqa: BLE001
                     default_cwd = ""
-        res = lab.dispatch(act, args, raw, default_cwd, actor)
+        res = lab.dispatch(act, args, raw, default_cwd, actor, scope)
         if res is not None:
             return res
     # 预算已经取消：不再限制轮次，什么时候停由人按「强制终止」决定

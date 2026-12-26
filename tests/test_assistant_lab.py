@@ -70,7 +70,7 @@ def test_rule_delete_removes_only_target(home):
 
 
 def test_rule_create_parses_daily_time(home):
-    res = lab.rule_create({"rule": "build-watch"}, "新建规则：每天 9:30 检查构建失败并汇总")
+    res = lab.rule_create({"commit": True, "rule": "build-watch"}, "新建规则：每天 9:30 检查构建失败并汇总")
     assert "build-watch" in res["reply"]
     data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
     row = next(r for r in data["rules"] if r["name"] == "build-watch")
@@ -79,7 +79,7 @@ def test_rule_create_parses_daily_time(home):
 
 
 def test_rule_create_without_time_is_manual(home):
-    lab.rule_create({"rule": "manual-one", "prompt": "我想起来才跑"}, "")
+    lab.rule_create({"commit": True, "rule": "manual-one", "prompt": "我想起来才跑"}, "")
     data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
     row = next(r for r in data["rules"] if r["name"] == "manual-one")
     assert "cron" not in row["when"] and row["when"]["manual"] is True
@@ -87,14 +87,14 @@ def test_rule_create_without_time_is_manual(home):
 
 def test_rule_create_rejects_duplicate(home):
     with pytest.raises(Exception) as ei:
-        lab.rule_create({"rule": "daily-check", "prompt": "重复"}, "")
+        lab.rule_create({"commit": True, "rule": "daily-check", "prompt": "重复"}, "")
     assert "已经有" in str(ei.value)
 
 
 def test_rule_create_event_rule_keeps_when_and_agent(home, monkeypatch):
     """事件规则：sources/types/agent/cwd/notifyChat 都要原样落库，别退化成 manual。"""
     monkeypatch.setenv("AUTOLOOP_CHAT_ID", "cabc12345678")
-    lab.rule_create({"rule": "网关告警", "prompt": "按 {data.级别} 汇总后出草案",
+    lab.rule_create({"commit": True, "rule": "网关告警", "prompt": "按 {data.级别} 汇总后出草案",
                      "when": {"sources": ["http"], "types": ["ops.alert"],
                               "objects": ["*"]},
                      "agent": "opencode", "cwd": r"D:\work",
@@ -111,7 +111,7 @@ def test_rule_create_event_rule_keeps_when_and_agent(home, monkeypatch):
 
 def test_rule_create_event_rule_falls_back_to_chat_id(home, monkeypatch):
     monkeypatch.delenv("AUTOLOOP_CHAT_ID", raising=False)
-    lab.rule_create({"rule": "无会话", "prompt": "P",
+    lab.rule_create({"commit": True, "rule": "无会话", "prompt": "P",
                      "when": {"sources": ["http"], "types": ["t"]}},
                     "", chat_id="cfallback01")
     data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
@@ -130,7 +130,7 @@ def test_cron_from_text():
 def test_rule_create_keeps_match_filter(home, monkeypatch):
     """「只处理 P0/P1」要落成 when.match，不是只写进 prompt 让模型自己记。"""
     monkeypatch.delenv("AUTOLOOP_CHAT_ID", raising=False)
-    lab.rule_create({"rule": "只接P0", "prompt": "出草案",
+    lab.rule_create({"commit": True, "rule": "只接P0", "prompt": "出草案",
                      "when": {"sources": ["http"], "types": ["ops.alert"],
                               "match": {"data.级别": ["P0", "P1"]}}}, "")
     data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
@@ -142,7 +142,7 @@ def test_rule_create_keeps_match_filter(home, monkeypatch):
 def test_rule_create_falls_back_to_default_cwd(home, monkeypatch):
     """会话里选了工作目录，规则就默认跑在那儿，别让 Agent 自己编。"""
     monkeypatch.delenv("AUTOLOOP_CHAT_ID", raising=False)
-    lab.rule_create({"rule": "用默认目录", "prompt": "P",
+    lab.rule_create({"commit": True, "rule": "用默认目录", "prompt": "P",
                      "when": {"sources": ["http"], "types": ["t"]}},
                     "", default_cwd=r"D:\repo\proj")
     data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
@@ -153,7 +153,7 @@ def test_rule_create_falls_back_to_default_cwd(home, monkeypatch):
 def test_rule_create_sets_fail_limit(home, monkeypatch):
     """会话里建的规则默认带止损，别等连续失败几十次还一直排期。"""
     monkeypatch.delenv("AUTOLOOP_CHAT_ID", raising=False)
-    lab.rule_create({"rule": "带止损", "prompt": "P", "cron": "0 9 * * *"}, "")
+    lab.rule_create({"commit": True, "rule": "带止损", "prompt": "P", "cron": "0 9 * * *"}, "")
     data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
     row = next(r for r in data["rules"] if r["name"] == "带止损")
     assert row["failLimit"] == 3
@@ -161,9 +161,9 @@ def test_rule_create_sets_fail_limit(home, monkeypatch):
 
 def test_rule_update_match_is_incremental(home):
     """只加过滤条件时，原来的 sources/types 不能被顺手抹掉。"""
-    lab.rule_create({"rule": "增量改", "prompt": "P",
+    lab.rule_create({"commit": True, "rule": "增量改", "prompt": "P",
                      "when": {"sources": ["http"], "types": ["ops.alert"]}}, "")
-    lab.rule_update({"rule": "增量改",
+    lab.rule_update({"commit": True, "rule": "增量改",
                      "when": {"match": {"data.级别": ["P0"]}}}, "")
     data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
     row = next(r for r in data["rules"] if r["name"] == "增量改")
@@ -290,11 +290,11 @@ def test_delete_flow_asks_before_touching_data(home, monkeypatch):
 
 def test_rule_update_only_touches_given_fields(home):
     """改规则：只覆盖这次给的字段，事件条件原样保留。"""
-    lab.rule_create({"rule": "告警入台账", "prompt": "按 {data.级别} 写台账",
+    lab.rule_create({"commit": True, "rule": "告警入台账", "prompt": "按 {data.级别} 写台账",
                      "when": {"sources": ["http"], "types": ["ops.alert"]},
                      "agent": "opencode", "notifyChat": "cabc12345678"}, "")
     res = lab.dispatch("rule_update",
-                       {"rule": "告警入台账",
+                       {"rule": "告警入台账", "commit": True,
                         "prompt": "只有 {data.级别} 是 P0/P1 才写台账"},
                        "把告警入台账规则改成只处理 P0/P1")
     assert "告警入台账" in res["reply"]
@@ -306,9 +306,9 @@ def test_rule_update_only_touches_given_fields(home):
 
 
 def test_rule_update_requires_something_to_change(home):
-    lab.rule_create({"rule": "空的改", "prompt": "p"}, "")
+    lab.rule_create({"commit": True, "rule": "空的改", "prompt": "p"}, "")
     with pytest.raises(Exception) as ei:
-        lab.rule_update({"rule": "空的改"}, "")
+        lab.rule_update({"commit": True, "rule": "空的改"}, "")
     assert "没说清" in str(ei.value)
 
 def test_cron_from_text_ignores_url_port(home):
@@ -319,7 +319,7 @@ def test_cron_from_text_ignores_url_port(home):
 
 def test_event_rule_drops_cron(home):
     """事件规则不挂定时：到点那次没有 payload。"""
-    lab.rule_create({"rule": "事件不挂定时", "prompt": "推 {data.客户名} 时发通知",
+    lab.rule_create({"commit": True, "rule": "事件不挂定时", "prompt": "推 {data.客户名} 时发通知",
                      "when": {"sources": ["http"], "types": ["crm.inquiry"]},
                      "cron": "18 1 * * *"}, "")
     row = [r for r in json.loads((home / "rules.json").read_text(encoding="utf-8"))["rules"]

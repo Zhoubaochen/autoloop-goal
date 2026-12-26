@@ -18,7 +18,26 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import rule_draft
 from .service import FactoryError
+
+
+def _direct(args: dict) -> bool:
+    """人说了「不用给我看，直接建」才走这条：跳过草案一步到位。
+
+    默认一律出草案——规则是长期跑的东西，写错一行台账只错一行，
+    写错一条规则是每天错一次，所以默认让人看一眼。
+    """
+    return str((args or {}).get("commit") or (args or {}).get("direct")
+               or "").strip().lower() in ("1", "true", "yes", "y", "on")
+
+
+def _draft_view(rec: dict) -> dict:
+    """会话页要的那点东西：四行人话 + 原始规则 + 动作类型。"""
+    rule = rec.get("rule") or {}
+    return {"draft_id": rec.get("draft_id"), "action": rec.get("action"),
+            "name": rec.get("name"), "human": rule_draft.human(rule),
+            "rule": rule, "created": rec.get("created")}
 
 
 def _l(zh: str, en: str) -> str:
@@ -318,19 +337,85 @@ def _slug(text: str) -> str:
     return (s[:32] or f"rule-{int(time.time())}")
 
 
+_RULE_NAME_RE = re.compile(
+    r"(?:名字\s*(?:就)?(?:叫|是|为)?|名称\s*(?:就)?(?:叫|是|为)?|就叫|名为|名称是)\s*"
+    r"[「“\"'《]?([^」”\"'》，,。；;\s]{2,24})[」”\"'》]?")
+# 名字太长时在这些动词处断开：后面那段是「往哪儿送」，不该进名字
+_NAME_CUT = ("发到", "发去", "丢到", "推给", "送到", "通知给")
+
+
+def _shorten_name(text: str) -> str:
+    """名字收着点长度，但别在字中间切出半个词（「发到这个会话」被切成「发到这个会」）。"""
+    if len(text) <= 20:
+        return text
+    for verb in _NAME_CUT:
+        i = text.find(verb)
+        if i >= 6:
+            return text[:i]
+    return text[:20]
+
+
 def _auto_rule_name(prompt: str) -> str:
     """没给名字就用「这条规则要干什么」当名字：只剥掉开头的时间说法，别把正事也删了。"""
     text = str(prompt or "").strip()
+    # 人特意点了名的（「名字就叫 昨日告警日报」），就用他给的那个名字：
+    # 起名这个动作本身就是他要这个名字出现在列表里，自动生成的再像也不该覆盖它。
+    for m in _RULE_NAME_RE.finditer(text):
+        cand = m.group(1).strip()
+        if cand in ("什么", "啥", "规则", "自动化", "这个"):
+            continue
+        return _slug(cand)[:24].strip("-") or f"rule-{int(time.time())}"
     text = re.sub(r"^(?:每天|每小时|每\s*\d+\s*分钟|每周[一二三四五六日天])"
                   r"(?:\s*\d{1,2}\s*[点:：]\s*\d{0,2})?", "", text)
     text = re.sub(r"^[，,、:：\s]+", "", text)
     text = re.sub(r"^(?:帮我|定时|定期|看一下|查一下|检查一下|跑一下)", "", text).strip()
-    return _slug(text or prompt)[:20].strip("-") or f"rule-{int(time.time())}"
+    # 「http 推来 ops.alert 时，只处理 P0 的，把告警写进台账」——名字该是那句「把…做什么」，
+    # 不是前半个条件。条件句写进名字，人回头看列表时分不清哪条是哪条。
+    m = re.search(r"[，,]\s*把([^，,。；;]{2,18})", text)
+    if m:
+        text = m.group(1)
+    return _slug(_shorten_name(text or prompt))[:20].strip("-") or f"rule-{int(time.time())}"
+
+
+_HTTP_SRC_RE = re.compile(r"\b(?:http|webhook)\b|推送|推来|回调|打过来的", re.I)
+# 事件类型形如 ops.alert / github.issues.opened；排除文件名、域名这类同形的东西
+_EVT_TYPE_RE = re.compile(r"\b([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)\b", re.I)
+_EVT_TYPE_NOT = {"py", "json", "md", "txt", "com", "cn", "org", "html", "js",
+                 "log", "db", "ps1", "sh", "yaml", "yml", "xlsx", "csv"}
+# 过滤条件只认明写了字段路径的写法：data.级别 是 P0 或 P1
+_MATCH_TXT_RE = re.compile(
+    r"(data\.[A-Za-z0-9_\u4e00-\u9fff]+)\s*(?:是|为|等于|==|=)\s*"
+    r"([A-Za-z0-9_.\-\u4e00-\u9fff]+(?:\s*(?:或|、|,|，|/|和|与)\s*[A-Za-z0-9_.\-\u4e00-\u9fff]+)*)")
+
+
+def _when_from_text(text: str) -> dict:
+    """Agent 没接上（或没填 when）时，从这句原话里认出触发条件。
+
+    只认两种确定性写法：形如 `ops.alert` 的事件类型、明写了字段路径的过滤条件
+    （「data.级别 是 P0 或 P1」）。「只处理重要的」这种交给 Agent 判断，不猜——
+    猜错的过滤条件比没有更糟：它会静默挡掉本来该处理的事件，而且没人知道。
+    """
+    t = str(text or "")
+    out: dict[str, Any] = {}
+    if _HTTP_SRC_RE.search(t):
+        out["sources"] = ["http"]
+    for m in _EVT_TYPE_RE.finditer(t):
+        cand = m.group(1)
+        if cand.rsplit(".", 1)[-1].lower() in _EVT_TYPE_NOT:
+            continue
+        out["types"] = [cand]
+        break
+    mm = _MATCH_TXT_RE.search(t)
+    if mm:
+        vals = [v.strip() for v in re.split(r"\s*(?:或|、|,|，|/|和|与)\s*", mm.group(2))
+                if v.strip()]
+        if vals:
+            out["match"] = {mm.group(1): vals}
+    return out
 
 
 _CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
            "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
-
 
 def _cn_int(raw: str) -> int:
     t = str(raw or "").strip()
@@ -413,12 +498,19 @@ def rule_create(args: dict, raw: str, chat_id: str = "", default_cwd: str = "") 
     name = str(args.get("rule") or args.get("name") or "").strip() \
         or _auto_rule_name(prompt)
     data = _read_rules()
-    if any(isinstance(r, dict) and str(r.get("name")) == name for r in data["rules"]):
-        raise FactoryError("rule_exists", f"已经有叫「{name}」的规则了",
-                           "换个名字，或者直接说「跑一下 XX 规则」")
+    # 重名不在这里拦：草案阶段撞名是常事（人忘了自己建过），直接报错会连卡都不给，
+    # 只剩一行冷冰冰的「已经有叫…的规则了」。草案照出，把撞名提示写在回复里，
+    # 真正落盘时（_direct / 卡上「这样建」）再拦一次——那时才该阻止。
+    dup = any(isinstance(r, dict) and str(r.get("name")) == name for r in data["rules"])
     # 触发条件：写了 when（外部事件推送）就按它来，其次 cron，都没有才是「只手动」。
     # 只认这几个键，别的字段不进规则文件，跟页面表单能填的保持一套。
     raw_when = args.get("when") if isinstance(args.get("when"), dict) else {}
+    if not (raw_when.get("sources") or raw_when.get("types")):
+        # Agent 没填触发条件（或者干脆没接上、这句是按关键词兜底认出来的）时，
+        # 从原话里再认一遍：认不出就还是手动规则，绝不给个假的触发条件。
+        guess = _when_from_text(prompt + " " + str(raw or ""))
+        if guess:
+            raw_when = {**guess, **raw_when}
     srcs = [str(s).strip() for s in (raw_when.get("sources") or []) if str(s).strip()]
     types = [str(t).strip() for t in (raw_when.get("types") or []) if str(t).strip()]
     objects = [str(o).strip() for o in (raw_when.get("objects") or []) if str(o).strip()]
@@ -464,8 +556,6 @@ def rule_create(args: dict, raw: str, chat_id: str = "", default_cwd: str = "") 
         # 会话里选了工作目录，规则就默认跑在那儿：目录决定它能看见哪些文件，
         # 让 Agent 自己编一个（上一轮编到了 Temp 下的残留目录）等于让规则跑错现场。
         rule["cwd"] = default_cwd
-    data["rules"].append(rule)
-    _write_rules(data)
     if types or "http" in srcs:
         what = "、".join(types) or "外部事件"
         trig = _l(f"外部推 {what} 时跑", f"runs when {what} is pushed in")
@@ -474,12 +564,37 @@ def rule_create(args: dict, raw: str, chat_id: str = "", default_cwd: str = "") 
         trig = _l(f"按 `{cron}` 定时跑", "scheduled by " + cron)
     else:
         trig = _l("只在你点/说的时候跑", "manual only")
-    return {"reply": _l(f"自动化规则「{name}」建好了，{trig}。要立刻试一次就说「跑一下 {name}」。",
-                        f"Rule “{name}” created ({trig})."),
-            "actions": [{"op": "rule_create", "ok": True, "rule": name}], "refresh": True}
+
+    if _direct(args):
+        if dup:
+            raise FactoryError("rule_exists", f"已经有叫「{name}」的规则了",
+                               "换个名字，或者直接说「跑一下 XX 规则」")
+        data["rules"].append(rule)
+        _write_rules(data)
+        return {"reply": _l(f"自动化规则「{name}」建好了，{trig}。要立刻试一次就说「跑一下 {name}」。",
+                            f"Rule “{name}” created ({trig})."),
+                "actions": [{"op": "rule_create", "ok": True, "rule": name}], "refresh": True}
+
+    draft = rule_draft.save(rule, "create", chat=chat_id)
+    # 回执里说触发条件时说全（含 match 过滤）：只说「外部推 ops.alert 时跑」会让人以为全量都进，
+    # 而实际只处理 P0/P1——这类半句话最容易让人以为建对了。
+    said_when = rule_draft.human(rule).get("when") or trig
+    tail = ""
+    if dup:
+        tail = _l(f"另外：已经有一条叫「{name}」的规则了，点「这样建」会先拦你一下——"
+                  f"要么给它换个名，要么说「改一下 {name}」去改那条。",
+                  f"Note: a rule named “{name}” already exists; “Build it” will stop you — "
+                  "rename this one, or say “change <name>”.")
+    return {"reply": _l(f"规则「{name}」我拟好了：{said_when}。草案摆在会话下面——四行对不对你看一眼，"
+                        "要改哪句直接说；「试一次」只算不落地；点「这样建」才真生效。",
+                        f"Rule “{name}” drafted ({said_when}). It sits below the chat — fix anything by "
+                        "saying it, “Try once” changes nothing, “Build it” saves it.") + tail,
+            "actions": [{"op": "rule_create", "ok": True, "rule": name,
+                         "draft": draft["draft_id"], "pending": True}],
+            "refresh": True, "ruleDraft": _draft_view(draft)}
 
 
-def rule_update(args: dict, raw: str) -> dict:
+def rule_update(args: dict, raw: str, chat_id: str = "") -> dict:
     """改已有规则：只覆盖这次给了的字段，没给的保持原样。
 
     会话里「把 X 规则改成只处理 P0」这种话必须落到这里——走 rule_create 会因重名
@@ -492,11 +607,13 @@ def rule_update(args: dict, raw: str) -> dict:
     row = None
     for it in data["rules"]:
         if isinstance(it, dict) and str(it.get("name")) == name:
-            row = it
+            # 改在副本上：还没确认之前，rules.json 里的这条不能动
+            row = json.loads(json.dumps(it, ensure_ascii=False))
             break
     if row is None:
         raise FactoryError("rule_missing", f"没有叫「{name}」的规则",
                            "先说「有哪些自动化规则」看清楚名字")
+    orig = json.loads(json.dumps(row, ensure_ascii=False))
     changed = []
     prompt = str(args.get("prompt") or args.get("text") or "").strip()
     if prompt:
@@ -539,10 +656,26 @@ def rule_update(args: dict, raw: str) -> dict:
     if not changed:
         raise FactoryError("rule_no_change", "没说清要改哪一项",
                            "例如：把「告警入台账」的提示词改成只处理 P0/P1")
-    _write_rules(data)
-    return {"reply": _l(f"规则「{name}」改好了（动的是：{'、'.join(changed)}）。",
-                        f"Rule “{name}” updated ({', '.join(changed)})."),
-            "actions": [{"op": "rule_update", "ok": True, "rule": name}], "refresh": True}
+
+    if _direct(args):
+        for i, it in enumerate(data["rules"]):
+            if isinstance(it, dict) and str(it.get("name")) == name:
+                data["rules"][i] = row
+                break
+        _write_rules(data)
+        return {"reply": _l(f"规则「{name}」改好了（动的是：{'、'.join(changed)}）。",
+                            f"Rule “{name}” updated ({', '.join(changed)})."),
+                "actions": [{"op": "rule_update", "ok": True, "rule": name}], "refresh": True}
+
+    chat_id = chat_id or (os.environ.get("AUTOLOOP_CHAT_ID") or "").strip()
+    draft = rule_draft.save(row, "update", chat=chat_id, before=orig)
+    return {"reply": _l(f"规则「{name}」的改法我拟好了（动的是：{'、'.join(changed)}），"
+                        "草案在会话下面——看着不对就说「再改成…」，对就点「这样建」。",
+                        f"Update for “{name}” drafted ({', '.join(changed)}). "
+                        "Review it below; say what else to change, or hit “Build it”."),
+            "actions": [{"op": "rule_update", "ok": True, "rule": name,
+                         "draft": draft["draft_id"], "pending": True}],
+            "refresh": True, "ruleDraft": _draft_view(draft)}
 
 
 def rule_toggle(args: dict, raw: str, enabled: bool) -> dict:
@@ -616,8 +749,14 @@ def context_lines(limit_goals: int = 10, limit_rules: int = 10) -> list[str]:
     return lines
 
 
-def dispatch(act: str, args: dict, raw: str, default_cwd: str = "", actor: str = "local") -> dict | None:
-    """执行目标/自动化动作；不是这两类返回 None。"""
+def dispatch(act: str, args: dict, raw: str, default_cwd: str = "", actor: str = "local",
+             scope: str = "") -> dict | None:
+    """执行目标/自动化动作；不是这两类返回 None。
+
+    scope 是当前这段会话的 id：在这里建/改的规则，结果默认就落回这段会话。
+    以前只能靠 AUTOLOOP_CHAT_ID 环境变量，只有 agent 子进程才有；按关键词兜底
+    那条路（agent 没接上时）拿不到，建出来的规则跑完没人看得见。
+    """
     if act == "goal_list":
         rows = goals_summary()
         if not rows:
@@ -644,10 +783,13 @@ def dispatch(act: str, args: dict, raw: str, default_cwd: str = "", actor: str =
         # 当前会话就是这条规则的归宿：草案落哪儿、默认跑在哪个目录，都从这儿取。
         # 让 Agent 自己填这两项，它就会编一个目录、或干脆不填归属。
         return rule_create(args, raw,
-                           chat_id=(os.environ.get("AUTOLOOP_CHAT_ID") or "").strip(),
+                           chat_id=(scope or os.environ.get("AUTOLOOP_CHAT_ID")
+                                    or "").strip(),
                            default_cwd=default_cwd)
     if act == "rule_update":
-        return rule_update(args, raw)
+        return rule_update(args, raw,
+                           chat_id=(scope or os.environ.get("AUTOLOOP_CHAT_ID")
+                                    or "").strip())
     if act == "rule_enable":
         return rule_toggle(args, raw, True)
     if act == "rule_disable":
