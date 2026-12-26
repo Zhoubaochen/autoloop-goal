@@ -2588,12 +2588,54 @@ def api_matter_drafts():
 
 @bp.post("/api/matter/draft/commit")
 def api_matter_draft_commit():
-    """批准：按（可能改过的）值真写进表。人改完点这一下，才轮到 Excel 动。"""
+    """批准：按（可能改过的）值落地。台账草案写进表，发送草案推到通道。"""
     from . import matters as _m
     payload = request.get_json(silent=True) or {}
     values = payload.get("values")
+    draft_id = str(payload.get("id") or "")
+    rec = _m.load_draft(draft_id=draft_id)
+    if not rec:
+        return _error(FactoryError("matter_commit_failed", "这份草案已经不在了",
+                                   "可能已经批过或被退回；刷新一下看最新的", 400))
+    if str(rec.get("kind") or "matter") == "notify":
+        # 「发到通道」：正文可以是人改过的，通道用草案上记的那个。
+        # 发出去就收不回来（群机器人没有撤回），所以这里不提供撤销，只报结果。
+        text = ""
+        if isinstance(values, dict):
+            text = str(values.get("__text") or "").strip()
+        text = text or str(rec.get("text") or "").strip()
+        if not text:
+            return _error(FactoryError("notify_empty", "正文是空的，没发",
+                                       "写一点内容再点发送", 400))
+        channel = str(rec.get("channel") or "")
+        source = current_app.extensions.get("al_source")
+        notifier = getattr(source, "notifier", None)
+        if notifier is None:
+            # factory 这边的 al_source 是 HttpSource，不是 hub；拿不到常驻实例就
+            # 按当前 config.json 现造一个轻量的：webhook 通道是无状态的，发完即弃没问题。
+            from ..channels import Notifier
+            from ..config import home_dir, load_json
+
+            class _Cfg:
+                pass
+            cfg = _Cfg()
+            data = load_json(Path(home_dir()) / "config.json")
+            cfg.channels = dict(data.get("channels") or {})
+            cfg.notify = list(data.get("notify") or [])
+            notifier = Notifier(cfg)
+        results = notifier.deliver({"kind": "notice", "text": text, "card": None},
+                                   names=[channel])
+        ok = any(r.get("ok") for r in results)
+        if not ok:
+            err = next((r.get("error") for r in results if not r.get("ok")), "")
+            return _error(FactoryError("notify_failed", f"没发出去：{err}",
+                                       "检查通道配置里的 url 和网络", 400))
+        _m.drop_draft(draft_id=draft_id)
+        return jsonify({"ok": True, "kind": "notify", "channel": channel,
+                        "text": text, "sent": results,
+                        "message": f"已发到「{channel}」"})
     try:
-        got = _m.commit_draft(draft_id=str(payload.get("id") or ""),
+        got = _m.commit_draft(draft_id=draft_id,
                               values=values if isinstance(values, dict) else None,
                               by=str(payload.get("by") or ""))
     except _m.MatterError as exc:

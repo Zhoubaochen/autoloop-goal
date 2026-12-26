@@ -252,6 +252,26 @@ TOOLS = [
             "required": ["id"],
         },
     },
+    {
+        "name": "draft_notify",
+        "description": (
+            "把一段要发到群/通道的正文做成**待批准草案**（不会直接发）。"
+            "用在「AI 先写好、人看过再发出去」的场景：入职欢迎、日报、公告、回复客户。"
+            "调用后会话里出现一张可编辑的卡，人改完点「批准发送」才真的推给通道。"
+            "正文要写成可以原样发出去的成品，不要写「我将要发…」这种过程描述。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "要发出去的正文（成品，不是摘要）"},
+                "channel": {"type": "string",
+                            "description": "发到哪个通道名（config.json 的 channels 里配的）；不传就用默认通道"},
+                "title": {"type": "string", "description": "可选：这条消息的一句话标题，给人看"},
+                "chat": {"type": "string", "description": "可选：在哪个会话里等人批（会话 id）"},
+            },
+            "required": ["text"],
+        },
+    },
 ]
 
 
@@ -275,6 +295,25 @@ def _brief(item: dict) -> dict:
 
 
 def call(name: str, args: dict) -> str:
+    if name == "draft_notify":
+        from autoloop.config import home_dir, load_json
+        from autoloop.factory import matters
+        chan = str(args.get("channel") or "").strip()
+        if not chan:
+            try:
+                cfg = load_json(Path(home_dir()) / "config.json")
+            except Exception:
+                cfg = {}
+            picks = list(cfg.get("notify") or []) or list((cfg.get("channels") or {}).keys())
+            chan = str(picks[0]) if picks else "desktop"
+        rec = matters.save_notify_draft(
+            text=str(args.get("text") or ""),
+            channel=chan or "desktop",
+            title=str(args.get("title") or ""),
+            chat=str(args.get("chat") or os.environ.get("AUTOLOOP_CHAT_ID") or ""),
+            source="mcp",
+        )
+        return json.dumps(rec, ensure_ascii=False, indent=2)
     if name.startswith("matter_"):
         return _call_matter(name, args)
     if name.startswith("view_"):

@@ -723,6 +723,39 @@ def save_draft(home=None, matter: str = "", values: dict | None = None,
     return rec
 
 
+def save_notify_draft(home=None, text: str = "", channel: str = "", title: str = "",
+                      chat: str = "", by: str = "", source: str = "mcp") -> dict:
+    """把「要发出去的一段话」冻成待批准草案，返回草案本身。
+
+    跟台账草案同一层：校验（有没有正文、有没有通道）在这一步做完，但不发。
+    人改了再点批准，才真的推到通道。区别只在落地器——那边落 Excel 行，这边落通道。
+    """
+    body = str(text or "").strip()
+    if not body:
+        raise MatterError("没有正文，发不出去", "把要发的那段话写进 text")
+    chan = str(channel or "").strip()
+    if not chan:
+        raise MatterError("没说发到哪个通道", "传 channels 里配好的通道名")
+    rec = {
+        "draft": True, "kind": "notify",
+        "draft_id": "d" + uuid.uuid4().hex[:12],
+        "matter": "", "values": {"__text": body},
+        "text": body, "channel": chan, "title": str(title or ""),
+        "when": _now(), "key": "", "sheet": "", "warnings": [],
+        "source": source, "chat": chat, "by": by,
+        "created": _now(), "status": "pending",
+    }
+    path = _draft_path(home, rec["draft_id"])
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        raise MatterError(f"草案存不下来：{exc}", "检查数据目录是否可写") from exc
+    return rec
+
+
 def load_draft(home=None, draft_id: str = "") -> dict | None:
     path = _draft_path(home, draft_id)
     if not path.is_file():
@@ -773,6 +806,10 @@ def commit_draft(home=None, draft_id: str = "", values: dict | None = None,
     rec = load_draft(home, draft_id)
     if not rec:
         raise MatterError("这份草案已经不在了", "可能已经批过或被退回；刷新一下看最新的")
+    if str(rec.get("kind") or "matter") != "matter":
+        # 发送草案的落地器在通道那边，不在这张表上
+        raise MatterError("这份草案是「发到通道」的，不走写表这条路",
+                          "刷新页面重试；还不行就退回重新起草")
     got = append(home=home, matter=str(rec.get("matter") or ""),
                  values=values if isinstance(values, dict) and values else rec.get("values") or {},
                  when=str(rec.get("when") or ""))

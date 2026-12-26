@@ -242,6 +242,11 @@
 .dr-rows .v input{width:100%;box-sizing:border-box;border:1px solid var(--line-strong);
   border-radius:7px;padding:4px 8px;font-size:12.5px;color:var(--ink);background:var(--surface)}
 .dr-rows .v input:focus{outline:none;border-color:#9BB8E6;box-shadow:0 0 0 2px #EAF1FD}
+/* 发送草案：正文是一整段话，用 textarea；行高给够，人要能一眼读完再决定发不发 */
+.dr-body{grid-column:1 / -1;width:100%;box-sizing:border-box;border:1px solid var(--line-strong);
+  border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.7;color:var(--ink);
+  background:var(--surface);font-family:inherit;min-height:120px;resize:vertical}
+.dr-body:focus{outline:none;border-color:#9BB8E6;box-shadow:0 0 0 2px #EAF1FD}
 .dr-extra{margin-top:8px;font-size:11.5px;color:var(--ink-2);line-height:1.6;
   white-space:pre-wrap;overflow-wrap:anywhere}
 .dr-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
@@ -255,6 +260,8 @@
 .dr-acts button[disabled]{cursor:default;opacity:.6}
 .dr-done{font-size:12px;color:var(--ink-2);margin-top:9px;line-height:1.6}
 .dr-done b{color:#1F6B3B}
+.dr-echo{margin-top:8px;padding:8px 10px;border-left:2px solid #BFE5CB;background:#F4FBF6;
+  font-size:12px;line-height:1.7;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
 .mem-drawer-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;
   padding:12px 14px;border-bottom:1px solid var(--line);flex:0 0 auto}
 .mem-drawer-hd .t{font-size:13.5px;font-weight:600;color:var(--ink)}
@@ -2312,22 +2319,35 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
 
   function drawDraft(rec){
+    // 两种草案共用一张卡：写表的（matter）和发到通道的（notify）。
+    // 差别只在「里面那坨东西是字段还是整段话」，以及批准之后落到哪。
+    var isSend = (rec.kind === 'notify');
     var box = document.createElement('div');
     box.className = 'ch-draft';
     box.setAttribute('data-draft', rec.draft_id);
     var hd = document.createElement('div');
     hd.className = 'dr-hd';
-    hd.innerHTML = '<span class="dr-badge">' + (EN ? 'Needs approval' : '待批准写入') + '</span>' +
-      '<span class="dr-matter">' + esc(rec.matter || '') + '</span>' +
+    var badgeTxt = isSend ? (EN ? 'Needs approval' : '待批准发送') : (EN ? 'Needs approval' : '待批准写入');
+    hd.innerHTML = '<span class="dr-badge">' + badgeTxt + '</span>' +
+      '<span class="dr-matter">' + esc(isSend ? (rec.channel || '') : (rec.matter || '')) + '</span>' +
       '<span class="dr-from">' + (rec.source === 'mcp' ? (EN ? 'from agent' : '来自 Agent') : '') + '</span>';
     box.appendChild(hd);
     var rows = document.createElement('div');
     rows.className = 'dr-rows';
-    var vals = rec.values || {};
-    Object.keys(vals).forEach(function(k){ rows.appendChild(draftFieldRow(k, vals[k])); });
+    if (isSend) {
+      // 正文整段可改：这一步就是「人改值」的全部意义，卡住不让改等于只剩批准/退回
+      var ta = document.createElement('textarea');
+      ta.className = 'dr-body';
+      ta.setAttribute('data-k', '__text');
+      ta.value = String(rec.text || (rec.values && rec.values.__text) || '');
+      rows.appendChild(ta);
+    } else {
+      var vals = rec.values || {};
+      Object.keys(vals).forEach(function(k){ rows.appendChild(draftFieldRow(k, vals[k])); });
+    }
     box.appendChild(rows);
     var ek = Object.keys(rec.extra || {});
-    if (ek.length) {
+    if (!isSend && ek.length) {
       var ex = document.createElement('div');
       ex.className = 'dr-extra';
       ex.textContent = (EN ? 'Extra fields: ' : '额外字段：') +
@@ -2336,13 +2356,17 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }
     var tip = document.createElement('div');
     tip.className = 'dr-tip';
-    tip.textContent = EN ? 'Nothing written yet. Fix any value, then approve.'
-                        : '还没写进表。哪个字段不对就直接改，改完点「批准写入」。';
+    tip.textContent = isSend
+      ? (EN ? 'Not sent yet. Fix the wording, then approve.'
+            : '还没发出去。哪句话不合适就直接改，改完点「批准发送」。')
+      : (EN ? 'Nothing written yet. Fix any value, then approve.'
+            : '还没写进表。哪个字段不对就直接改，改完点「批准写入」。');
     box.appendChild(tip);
     var acts = document.createElement('div');
     acts.className = 'dr-acts';
     var ok = document.createElement('button');
-    ok.type = 'button'; ok.className = 'ok'; ok.textContent = EN ? 'Approve' : '批准写入';
+    ok.type = 'button'; ok.className = 'ok';
+    ok.textContent = isSend ? (EN ? 'Approve & send' : '批准发送') : (EN ? 'Approve' : '批准写入');
     var no = document.createElement('button');
     no.type = 'button'; no.className = 'ghost'; no.textContent = EN ? 'Discard' : '退回';
     acts.appendChild(ok); acts.appendChild(no);
@@ -2350,11 +2374,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 
     ok.onclick = function(){
       var out = {};
-      Array.prototype.forEach.call(box.querySelectorAll('.dr-rows input'), function(i){
-        out[i.getAttribute('data-k')] = i.value;
-      });
+      if (isSend) {
+        out.__text = (box.querySelector('.dr-body') || {}).value || '';
+      } else {
+        Array.prototype.forEach.call(box.querySelectorAll('.dr-rows input'), function(i){
+          out[i.getAttribute('data-k')] = i.value;
+        });
+      }
       ok.disabled = true; no.disabled = true;
-      ok.textContent = EN ? 'Writing…' : '写入中…';
+      ok.textContent = isSend ? (EN ? 'Sending…' : '发送中…') : (EN ? 'Writing…' : '写入中…');
       draftSeen[rec.draft_id] = 'pending';   // 先占位：commit 会删掉草案文件，晚一步轮询就会把这张卡当孤儿清掉
       fetch('/factory/api/matter/draft/commit', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -2363,44 +2391,60 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         if (!d || d.ok === false) throw new Error((d && (d.error || d.message)) || 'failed');
         draftSeen[rec.draft_id] = 'ok';
         box.classList.add('done');
-        box.querySelector('.dr-badge').textContent = EN ? 'Written' : '已写入';
+        box.querySelector('.dr-badge').textContent = EN ? (isSend ? 'Sent' : 'Written')
+                                                       : (isSend ? '已发送' : '已写入');
         if (acts.parentNode) acts.remove();
         var done = document.createElement('div');
         done.className = 'dr-done';
-        done.innerHTML = (EN ? 'Written to “' : '已写进「') + esc(d.matter || rec.matter) + '」' +
-          (EN ? ' row ' : ' 第 ') + esc(String(d.row || '?')) + (EN ? '' : ' 行');
-        tip.textContent = EN ? 'Committed with the values you edited.' : '已按你改后的值写进表了。';
+        if (isSend) {
+          // 发出去就收不回来：群机器人没有撤回接口。所以这里不给「撤销」，
+          // 只把「发到哪、发了什么」留在这儿，事后能对着这条核对。
+          done.innerHTML = (EN ? 'Sent to “' : '已发到「') + esc(d.channel || rec.channel || '') + '」';
+          tip.textContent = EN ? 'Delivered. A bot message cannot be recalled.'
+                               : '已经发出去了。群机器人没有撤回接口，要改只能再发一条更正。';
+          var echo = document.createElement('div');
+          echo.className = 'dr-echo';
+          echo.textContent = String(d.text || out.__text || '').slice(0, 240);
+          box.appendChild(echo);
+        } else {
+          done.innerHTML = (EN ? 'Written to “' : '已写进「') + esc(d.matter || rec.matter) + '」' +
+            (EN ? ' row ' : ' 第 ') + esc(String(d.row || '?')) + (EN ? '' : ' 行');
+          tip.textContent = EN ? 'Committed with the values you edited.' : '已按你改后的值写进表了。';
+        }
         box.appendChild(done);
-        var undo = document.createElement('div');
-        undo.className = 'dr-acts';
-        var ub = document.createElement('button');
-        ub.type = 'button'; ub.className = 'ghost';
-        ub.textContent = EN ? 'Undo this row' : '撤销这一行';
-        ub.onclick = function(){
-          ub.disabled = true;
-          fetch('/factory/api/matter/delete', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({matter: d.matter || rec.matter, row: d.row || 0, key: d.key || rec.key || ''})
-          }).then(function(r){ return r.json(); }).then(function(x){
-            if (!x || x.ok === false) throw new Error((x && (x.error || x.message)) || 'failed');
-            box.classList.remove('done');
-            box.classList.add('rejected');
-            box.querySelector('.dr-badge').textContent = EN ? 'Withdrawn' : '已撤销';
-            done.textContent = EN ? 'Row removed.' : '这一行已经删掉了。';
-            tip.textContent = EN ? 'Undone — the sheet is back to what it was.' : '已删掉，表回到写之前那样。';
-            undo.remove();
-          }).catch(function(e){
-            ub.disabled = false;
-            done.textContent = (EN ? 'Undo failed: ' : '撤销没成功：') + (e && e.message || '');
-          });
-        };
-        undo.appendChild(ub);
-        box.appendChild(undo);
+        if (!isSend) {
+          var undo = document.createElement('div');
+          undo.className = 'dr-acts';
+          var ub = document.createElement('button');
+          ub.type = 'button'; ub.className = 'ghost';
+          ub.textContent = EN ? 'Undo this row' : '撤销这一行';
+          ub.onclick = function(){
+            ub.disabled = true;
+            fetch('/factory/api/matter/delete', {
+              method: 'POST', headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({matter: d.matter || rec.matter, row: d.row || 0, key: d.key || rec.key || ''})
+            }).then(function(r){ return r.json(); }).then(function(x){
+              if (!x || x.ok === false) throw new Error((x && (x.error || x.message)) || 'failed');
+              box.classList.remove('done');
+              box.classList.add('rejected');
+              box.querySelector('.dr-badge').textContent = EN ? 'Withdrawn' : '已撤销';
+              done.textContent = EN ? 'Row removed.' : '这一行已经删掉了。';
+              tip.textContent = EN ? 'Undone — the sheet is back to what it was.' : '已删掉，表回到写之前那样。';
+              undo.remove();
+            }).catch(function(e){
+              ub.disabled = false;
+              done.textContent = (EN ? 'Undo failed: ' : '撤销没成功：') + (e && e.message || '');
+            });
+          };
+          undo.appendChild(ub);
+          box.appendChild(undo);
+        }
       }).catch(function(e){
         delete draftSeen[rec.draft_id];        // 没写成：撤掉占位，卡留在原地还能再点一次
         ok.disabled = false; no.disabled = false;
-        ok.textContent = EN ? 'Approve' : '批准写入';
-        tip.textContent = (EN ? 'Write failed: ' : '没写进去：') + (e && e.message || '');
+        ok.textContent = isSend ? (EN ? 'Approve & send' : '批准发送') : (EN ? 'Approve' : '批准写入');
+        tip.textContent = (EN ? (isSend ? 'Send failed: ' : 'Write failed: ')
+                              : (isSend ? '没发出去：' : '没写进去：')) + (e && e.message || '');
       });
     };
 

@@ -146,6 +146,12 @@ class Worker:
             # 凭据只走环境变量，不进提示词、不进历史、不进日志。
             from . import prompt_refs as _refs
             extra_env = {**(self.config.env or {}), **_refs.env_of(job.prompt)}
+            # 规则的「通知到会话」也是这条任务写草案时该落的地方：
+            # 草案卡按会话过滤，Agent 不知道自己在替哪个会话干活就只能写一份谁都看得见的草案。
+            rule_obj = getattr(self.kernel, "rules", {}).get(getattr(job, "rule", "") or "")
+            notify_chat = str(getattr(rule_obj, "notify_chat", "") or "").strip()
+            if notify_chat and not extra_env.get("AUTOLOOP_CHAT_ID"):
+                extra_env["AUTOLOOP_CHAT_ID"] = notify_chat
             receipt = run_agent(
                 agent_cfg, job.prompt, cwd=job.cwd,
                 extra_env=extra_env, timeout=int(agent_cfg.get("timeout", DEFAULT_AGENT_TIMEOUT)),

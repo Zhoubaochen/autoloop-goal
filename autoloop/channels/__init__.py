@@ -41,9 +41,13 @@ class Notifier:
         self._channels.clear()
         self.start()
 
-    def deliver(self, notice: dict) -> list[dict]:
-        """发一遍并逐通道返回结果，给「测试发送」用；正常发送仍走 send。"""
-        names = self.config.notify or ["desktop"]
+    def deliver(self, notice: dict, names: list | None = None) -> list[dict]:
+        """发一遍并逐通道返回结果，给「测试发送」用；正常发送仍走 send。
+
+        `names` 给了就只发这几条通道：批准卡点「发到某群」时不能顺手把
+        全局 notify 列表里的所有通道都惊一遍。
+        """
+        names = names or self.config.notify or ["desktop"]
         results = []
         for name in names:
             try:
