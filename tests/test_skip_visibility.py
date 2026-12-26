@@ -79,6 +79,17 @@ class SkipVisibilityTest(unittest.TestCase):
         self.assertIn("看过了，不用处理", content)
         self.assertIn("没有写进任何草案", content)
 
+    def test_done_claiming_missing_draft_is_called_out(self):
+        # agent 嘴上说建了草案，目录里却没有：这种「说了没做」比不做更危险
+        got = on_notice({"kind": "result", "rule": "P0告警入台账",
+                         "job": "job_phantom",
+                         "text": "已把这条告警做成待批准草案（草案 id：dff772473edae）"},
+                        home=self.home)
+        self.assertTrue(got["ok"], got)
+        content = self._bot_msgs()[0]["content"]
+        self.assertIn("dff772473edae", content)
+        self.assertIn("查不到", content)
+
     def test_draft_carries_job_from_env(self):
         matters.register(home=self.home, matter="运维台账",
                          fields=[{"name": "标题", "type": "text"},

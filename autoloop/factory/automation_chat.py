@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -25,6 +26,9 @@ _KIND = {"ask": "ask", "result": "done", "notice": "done", "fail": "fail",
          "skipped": "skip"}
 
 _stores: dict[str, object] = {}
+
+# 「草案 id：dff772473edae」这类自述——用来对账 agent 说的和目录里真有的
+_CLAIM_DRAFT_RE = re.compile(r"草案[^\n。；，]{0,24}?([0-9a-f]{12,16})")
 
 
 def _store(home: Path):
@@ -89,7 +93,7 @@ def _compose(kind: str, rule_name: str, notice: dict) -> tuple[str, dict]:
     return content, meta
 
 
-def _draft_note(home: Path, job: str) -> tuple[int, str]:
+def _draft_note(home: Path, job: str, text: str = "") -> tuple[int, str]:
     """这一轮到底写没写东西——按草案算，不听 agent 自己嘴上说的。"""
     job = str(job or "").strip()
     if not job:
@@ -101,6 +105,11 @@ def _draft_note(home: Path, job: str) -> tuple[int, str]:
         return 0, ""
     if n:
         return n, f"这一轮写了 {n} 条草案，等你批准。"
+    # 嘴上说建了、目录里没有：这种「说了没做」比不做更危险，得点名。
+    claim = _CLAIM_DRAFT_RE.search(str(text or ""))
+    if claim:
+        return 0, (f"它说建了草案 {claim.group(1)}，但草案目录里查不到这一条——"
+                   "要么压根没建，要么已经批过。这轮实际上没写进表。")
     return 0, ("这一轮没有写进任何草案——它判断不用动手。"
                "如果它判断错了，说明规则的条件或提示词要给得更明确。")
 
@@ -183,7 +192,8 @@ def on_notice(notice: dict, home: Path | None = None) -> dict:
 
     content, base = _compose(kind, rule_name, notice)
     if kind == "done":
-        n, tip = _draft_note(home, str(notice.get("job") or ""))
+        n, tip = _draft_note(home, str(notice.get("job") or ""),
+                             notice.get("text") or "")
         if tip:
             content = f"{content}\n{tip}"
         base["drafts"] = n
