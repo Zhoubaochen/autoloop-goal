@@ -215,6 +215,12 @@
 .au-opts button[disabled]{cursor:default;opacity:.6}
 .au-opts button.picked{background:#EAF7EE;border-color:#BFE5CB;color:#1F6B3B;font-weight:600;opacity:1}
 .au-done{font-size:11.5px;color:var(--faint);margin-top:7px}
+.au-tx .au-pre{margin:6px 0 0;padding:8px 10px;background:var(--surface-2);
+  border:1px solid var(--line);border-radius:7px;font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;
+  color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.au-tx code.au-code{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--surface-2);
+  border:1px solid var(--line);border-radius:4px;padding:0 3px;color:var(--ink)}
+.au-done .au-by{color:var(--ink-2)}
 .mem-drawer-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;
   padding:12px 14px;border-bottom:1px solid var(--line);flex:0 0 auto}
 .mem-drawer-hd .t{font-size:13.5px;font-weight:600;color:var(--ink)}
@@ -2102,6 +2108,50 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // ---------- 自动化任务卡：跑完 / 待拍板的事落到会话里 ----------
   // a = {kind:ask|done|fail, rule, job, card, key, title, text, options, status}
   // ask 卡直接给选项按钮，点了当场 POST /api/answer —— 不用再跳到首页待拍板面板。
+  // 自动化卡正文只允许「围栏代码块 + 行内反引号」两种轻标记，其余按纯文本；
+  // 先 esc 再拼标签，不引第三方 md，避免把 Agent 输出当 HTML 用。
+  function mdLite(s){
+    var out = esc(s || '');
+    out = out.replace(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g, function(_, code){
+      return '<pre class="au-pre">' + code.replace(/\n$/, '') + '</pre>';
+    });
+    out = out.replace(/`([^`\n]+)`/g, '<code class="au-code">$1</code>');
+    return out;
+  }
+
+  // 卡片的 status 是写消息那一刻的快照；共享会话里别人先拍了，
+  // 我这边看到的还是「等你拍板」。打开会话时按卡片当前状态回填一次。
+  function refreshAutoCard(a, box, row, tip){
+    if (!a || a.kind !== 'ask' || !a.card) return;
+    fetch('/api/cards/state?ids=' + encodeURIComponent(a.card))
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        var st = d && d.cards && d.cards[a.card];
+        if (!st) return;
+        if (st.status === 'open') return;
+        var badge = box.querySelector('.au-badge');
+        if (st.status === 'gone') {
+          if (badge) badge.textContent = EN ? 'Gone' : '已失效';
+          Array.prototype.forEach.call(box.querySelectorAll('button'), function(x){ x.disabled = true; });
+          tip.textContent = EN ? 'This card is gone' : '这条卡片已经不在了';
+          if (!tip.parentNode && row) row.parentNode.insertBefore(tip, row.nextSibling);
+          return;
+        }
+        a.status = 'decided';
+        if (badge) badge.textContent = EN ? 'Decided' : '已拍板';
+        Array.prototype.forEach.call(box.querySelectorAll('button'), function(x){
+          x.disabled = true;
+          if (st.answer && x.textContent === st.answer) x.classList.add('picked');
+        });
+        var who = st.by || (EN ? 'someone' : '有人');
+        tip.textContent = EN
+          ? who + ' picked “' + (st.answer || '') + '”'
+          : who + ' 已经拍过：' + (st.answer || '');
+        if (!tip.parentNode && row) row.parentNode.insertBefore(tip, row.nextSibling);
+      })
+      .catch(function(){});
+  }
+
   function drawAutoCard(el, a){
     if (!a) return;
     var body = el.querySelector('.body');
@@ -2126,7 +2176,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (a.text) {
       var tx = document.createElement('div');
       tx.className = 'au-tx';
-      tx.textContent = a.text;
+      tx.innerHTML = mdLite(a.text);
       box.appendChild(tx);
     }
     var opts = a.options || [];
@@ -2174,6 +2224,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         tip.textContent = EN ? 'Already answered' : '这条已经拍过了';
         box.appendChild(tip);
       }
+      refreshAutoCard(a, box, row, tip);
     }
     el.insertBefore(box, el.firstChild);
   }

@@ -4077,6 +4077,23 @@ def create_app(source) -> Flask:
             return jsonify({"ok": False, "error": "卡片不存在"}), 404
         return jsonify({"ok": True, "rating": rating})
 
+    # ---------------- API：卡片当前状态（会话里的自动化卡要跟着别人拍板的结果变） ----------------
+    @app.get("/api/cards/state")
+    def api_cards_state():
+        raw = request.args.get("ids", "")
+        ids = [x.strip() for x in raw.split(",") if x.strip()][:60]
+        out = {}
+        for cid in ids:
+            card = source.kernel.cards.get(cid)
+            if card is None:
+                out[cid] = {"status": "gone"}
+                continue
+            out[cid] = {"status": card.status,
+                        "answer": card.answer or "",
+                        "by": card.answered_by or "",
+                        "at": card.answered_at or ""}
+        return jsonify({"ok": True, "cards": out})
+
     # ---------------- API：卡片回答 ----------------
     @app.post("/api/answer")
     def api_answer():
