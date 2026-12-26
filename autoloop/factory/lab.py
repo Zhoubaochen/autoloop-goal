@@ -439,7 +439,8 @@ def rule_create(args: dict, raw: str, chat_id: str = "") -> dict:
         what = "、".join(types) or "外部事件"
         trig = _l(f"外部推 {what} 时跑", f"runs when {what} is pushed in")
     elif cron:
-        trig = _l(f"按 {cron} 定时跑", "scheduled by " + cron)
+        # cron 用反引号包住：`*/2 * * * *` 直接写会被当成 markdown 强调，显示成 /2 * * *。
+        trig = _l(f"按 `{cron}` 定时跑", "scheduled by " + cron)
     else:
         trig = _l("只在你点/说的时候跑", "manual only")
     return {"reply": _l(f"自动化规则「{name}」建好了，{trig}。要立刻试一次就说「跑一下 {name}」。",
