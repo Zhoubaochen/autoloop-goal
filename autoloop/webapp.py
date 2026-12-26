@@ -496,6 +496,11 @@ def _validate_rule(body: dict) -> dict:
         notify_on = str(body.get("notifyOn") or body.get("notify_on") or "").strip()
         if notify_on:
             rule["notifyOn"] = notify_on
+    # 事件规则必须指定归属会话：规则跑出来的草案按 chat 归到会话里，
+    # 没归属就没人看得见、也没法批准，等于白跑。这里挡住，别让废规则落库。
+    if sources and not notify_chat:
+        raise ValueError("事件规则要指定 notifyChat（草案落到哪段会话）。"
+                         "页面里选一段会话；在会话里配时填环境变量 AUTOLOOP_CHAT_ID 的值")
     # 停用（置为无效）状态：不写就当启用；编辑时页面没带这个字段由调用方保留旧值
     rule["enabled"] = bool(body.get("enabled", True))
     return rule

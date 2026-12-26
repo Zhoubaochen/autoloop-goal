@@ -2608,6 +2608,26 @@ def api_matter_draft_commit():
             return _error(FactoryError("notify_empty", "正文是空的，没发",
                                        "写一点内容再点发送", 400))
         channel = str(rec.get("channel") or "")
+        # 通道也可以直接写地址：会话说「发到这个 http://…」时，人不会先去 config.json
+        # 注册一个通道名，裸 URL 就按通用 webhook 发。
+        if channel.startswith(("http://", "https://")):
+            from ..channels.webhook import Channel as _Webhook
+            # payload 形状跟着地址走：钉钉/企微要 msgtype 包一层，Slack 和大多数
+            # 自定义 webhook 只认 {"text": ...}。
+            low = channel.lower()
+            kind = ("dingtalk" if "dingtalk" in low else
+                    "wecom" if "weixin" in low else
+                    "slack" if "slack" in low else "slack")
+            try:
+                _Webhook({"url": channel, "kind": kind}, None).send(
+                    {"kind": "notice", "text": text, "card": None})
+            except Exception as exc:
+                return _error(FactoryError("notify_failed", f"没发出去：{exc}",
+                                           "检查这个地址能不能 POST、对方是否收 text 字段", 400))
+            _m.drop_draft(draft_id=draft_id)
+            return jsonify({"ok": True, "kind": "notify", "channel": channel,
+                            "text": text, "sent": [{"channel": channel, "ok": True}],
+                            "message": f"已发到 {channel}"})
         source = current_app.extensions.get("al_source")
         notifier = getattr(source, "notifier", None)
         if notifier is None:

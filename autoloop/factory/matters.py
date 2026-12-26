@@ -768,7 +768,11 @@ def load_draft(home=None, draft_id: str = "") -> dict | None:
 
 
 def list_drafts(home=None, chat: str = "", limit: int = 20) -> list[dict]:
-    """还没批的草案，新的在前。`chat` 给了就只列这个会话该看的（空 chat 的草案谁都看得见）。"""
+    """还没批的草案，新的在前。`chat` 给了就只列这个会话的草案。
+
+    没有归属会话的草案（chat 为空）谁也不显示：它本来就没地方批准，
+    塞进每段会话只会让人在同一张卡上反复看到别人的内容。
+    """
     base = drafts_dir(home)
     if not base.is_dir():
         return []
@@ -780,7 +784,7 @@ def list_drafts(home=None, chat: str = "", limit: int = 20) -> list[dict]:
             continue
         if not isinstance(rec, dict) or rec.get("status") != "pending":
             continue
-        if chat and rec.get("chat") and rec.get("chat") != chat:
+        if chat and (rec.get("chat") or "") != chat:
             continue
         out.append(rec)
     out.sort(key=lambda r: str(r.get("created") or ""), reverse=True)

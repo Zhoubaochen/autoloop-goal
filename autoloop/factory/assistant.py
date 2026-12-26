@@ -67,6 +67,9 @@ _ACTS = [
     # 「配一条规则」这类说法交给 Agent 理解：事件规则要定 types、挑 payload 字段，
     # 关键词快路径拿不到这些，硬命中只会建出一条 {manual:true} 的废规则。
     ("rule_create", r"(?:新建|建|加|创建|做个).{0,8}(?:规则|自动化|定时任务)"),
+    # 「把 X 规则改成…」是改不是建：先认改，别让它落到新建（重名被拒）或 task
+    ("rule_update", r"(?:改|调整|修改|更新|换成).{0,10}(?:规则|自动化)"
+                    r"|(?:规则|自动化).{0,10}(?:改|调整|修改|更新|换成)"),
     ("rule_enable", r"(?:启用|打开|开启|恢复).{0,24}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:启用|打开|开启|恢复)"),
     ("rule_disable", r"(?:停用|禁用|关闭|关掉).{0,24}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:停用|禁用|关闭|关掉)"),
     ("rules_list", r"(?:有哪些|列出|看看|查看|列一下).{0,12}(?:自动化|规则)"),
@@ -1475,7 +1478,7 @@ _PLAN_ACTIONS = {
     "issues_pull", "issues_sync", "source_add", "none", "projects_list",
     "goal_list", "goal_create", "goal_run", "goal_verify", "goal_approve",
     "goal_reject", "goal_delete",
-    "rules_list", "rule_create", "rule_enable", "rule_disable", "rule_run",
+    "rules_list", "rule_create", "rule_update", "rule_enable", "rule_disable", "rule_run",
     "rule_delete", "task",
     "todo_add", "todo_list", "todo_done", "todo_del",
     "remember", "recall", "forget",
@@ -1627,6 +1630,9 @@ _ACTION_DOC = """括号里是这个动作要填的字段（都平铺在顶层）
   写成 data.字段 不生效；可选 agent / cwd / notifyChat
   （notifyChat 填环境变量 AUTOLOOP_CHAT_ID 的真实值，规则跑出来的草案才落在这段会话）。
   用户给了接口、示例 payload、说「系统会推过来」——这就是要一条事件规则，用 rule_create，不要用 task。）
+- rule_update：改一条已有规则（rule：规则名必填；只写这次要改的字段：prompt / when / cron /
+  agent / cwd / notifyChat，没写的不动）。用户说「把 X 规则改成…」「X 只处理 P0 就行」
+  就是它——不要用 rule_create（重名会被拒），也不要改成 task。
 - rule_enable / rule_disable：启用/停用一条规则（rule：规则名）
 - rule_run：立刻手动跑一次规则（rule：规则名）
 - rule_delete：删规则，不可逆、先问人（rule：规则名）
@@ -1878,8 +1884,15 @@ def _rules_hint(text: str) -> str:
         '- 定时触发写 `"when":{"cron":"分 时 日 月 周"}`。',
         "- 提示词里要用 payload 的字段，写成 `{data.字段名}`（字段名照抄 payload 的 key，中文也行）；"
         "写成 `data.字段` 或整包 `{data}` 都不生效，模型只会看到示例里的假值。",
+        "- 规则到点要动手时，prompt 里必须点明用哪个工具：往台账写一条就说「调 matter_append，"
+        "matter 写台账名」；发消息就说「调 draft_notify，channel 写通道名」。只说「往表里写」"
+        "或「发出去」，跑起来 Agent 会去仓库里找代码，什么也不会落。"
+        "- 人给了具体地址（http://… 或 https://…）就直接让 channel 写那个地址，"
+        "不用先去系统参数里注册通道名。",
         "- 必须带 `agent`（本机配置里的 agent 名，就是你这轮用的那个）、`cwd`（绝对路径）、"
-        "`notifyChat`（填环境变量 AUTOLOOP_CHAT_ID 的值，规则跑出来的草案就落在这个会话）。",
+        "`notifyChat`（填环境变量 AUTOLOOP_CHAT_ID 的值，规则跑出来的草案就落在这个会话）。"
+        "事件规则漏了 `notifyChat` 会被 /api/rules 直接拒掉（草案没有会话可看）；"
+        "拿不到就先 `echo $AUTOLOOP_CHAT_ID` 取真值。",
         "- 建完 `GET /api/rules` 核对一次，再告诉用户：规则名、触发条件、引用了哪几个字段。",
     ])
 

@@ -346,9 +346,15 @@ def _cn_int(raw: str) -> int:
     return _CN_NUM.get(t, -1)
 
 
+_URL_RE = re.compile(r"\b[a-zA-Z][\w+.\-]*://\S+")
+
+
 def cron_from_text(text: str) -> str:
     """把「每天 9 点」「每小时」「每 30 分钟」「每周一 9:30」翻成 cron；认不出返回空。"""
     t = str(text or "")
+    # 先剥掉 URL：payload 示例里的 http://127.0.0.1:18080 会被 "1:18" 这种组合
+    # 读成 1:18，凭空给事件规则挂上一条每日定时。
+    t = _URL_RE.sub(" ", t)
     m = re.search(r"每(?:隔)?\s*([0-9]+|[一二两三四五六七八九十]+)\s*分钟", t)
     if m:
         n = _cn_int(m.group(1))
@@ -397,6 +403,10 @@ def rule_create(args: dict, raw: str, chat_id: str = "") -> dict:
     types = [str(t).strip() for t in (raw_when.get("types") or []) if str(t).strip()]
     objects = [str(o).strip() for o in (raw_when.get("objects") or []) if str(o).strip()]
     cron = str(args.get("cron") or "").strip() or cron_from_text(prompt + " " + raw)
+    if cron and (srcs or types):
+        # 事件规则不挂定时：到点那次没有 payload，prompt 里的 {data.x} 全渲染成空，
+        # 等于喂给 agent 一条空通知。真要「另外每天再汇总一次」就单建一条定时规则。
+        cron = ""
     when: dict[str, Any] = {}
     if srcs:
         when["sources"] = srcs
@@ -435,6 +445,59 @@ def rule_create(args: dict, raw: str, chat_id: str = "") -> dict:
     return {"reply": _l(f"自动化规则「{name}」建好了，{trig}。要立刻试一次就说「跑一下 {name}」。",
                         f"Rule “{name}” created ({trig})."),
             "actions": [{"op": "rule_create", "ok": True, "rule": name}], "refresh": True}
+
+
+def rule_update(args: dict, raw: str) -> dict:
+    """改已有规则：只覆盖这次给了的字段，没给的保持原样。
+
+    会话里「把 X 规则改成只处理 P0」这种话必须落到这里——走 rule_create 会因重名
+    被拒，走 task 会跑去改代码，都不对。
+    """
+    args = args or {}
+    r = _find_rule(args, raw)
+    name = str(r.get("name"))
+    data = _read_rules()
+    row = None
+    for it in data["rules"]:
+        if isinstance(it, dict) and str(it.get("name")) == name:
+            row = it
+            break
+    if row is None:
+        raise FactoryError("rule_missing", f"没有叫「{name}」的规则",
+                           "先说「有哪些自动化规则」看清楚名字")
+    changed = []
+    prompt = str(args.get("prompt") or args.get("text") or "").strip()
+    if prompt:
+        row["prompt"] = prompt
+        changed.append(_l("提示词", "prompt"))
+    raw_when = args.get("when") if isinstance(args.get("when"), dict) else None
+    cron = str(args.get("cron") or "").strip()
+    if raw_when is not None or cron:
+        when: dict[str, Any] = {}
+        if raw_when:
+            for key in ("sources", "types", "objects"):
+                vals = [str(v).strip() for v in (raw_when.get(key) or []) if str(v).strip()]
+                if vals:
+                    when[key] = vals
+            cron = cron or str(raw_when.get("cron") or "").strip()
+        if cron:
+            when["cron"] = cron
+        if not when:
+            when["manual"] = True
+        row["when"] = when
+        changed.append(_l("触发条件", "trigger"))
+    for key in ("agent", "cwd", "notifyChat"):
+        val = str(args.get(key) or "").strip()
+        if val:
+            row[key] = val
+            changed.append(key)
+    if not changed:
+        raise FactoryError("rule_no_change", "没说清要改哪一项",
+                           "例如：把「告警入台账」的提示词改成只处理 P0/P1")
+    _write_rules(data)
+    return {"reply": _l(f"规则「{name}」改好了（动的是：{'、'.join(changed)}）。",
+                        f"Rule “{name}” updated ({', '.join(changed)})."),
+            "actions": [{"op": "rule_update", "ok": True, "rule": name}], "refresh": True}
 
 
 def rule_toggle(args: dict, raw: str, enabled: bool) -> dict:
@@ -534,6 +597,8 @@ def dispatch(act: str, args: dict, raw: str, default_cwd: str = "", actor: str =
         return rules_list(args, raw)
     if act == "rule_create":
         return rule_create(args, raw)
+    if act == "rule_update":
+        return rule_update(args, raw)
     if act == "rule_enable":
         return rule_toggle(args, raw, True)
     if act == "rule_disable":
@@ -548,6 +613,6 @@ def dispatch(act: str, args: dict, raw: str, default_cwd: str = "", actor: str =
 GOAL_RULES_ACTS = {
     "goal_list", "goal_create", "goal_run", "goal_verify", "goal_approve",
     "goal_reject", "goal_delete",
-    "rules_list", "rule_create", "rule_enable", "rule_disable", "rule_run",
+    "rules_list", "rule_create", "rule_update", "rule_enable", "rule_disable", "rule_run",
     "rule_delete",
 }

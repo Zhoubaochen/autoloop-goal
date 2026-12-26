@@ -172,6 +172,13 @@ class DraftTest(unittest.TestCase):
         with self.assertRaises(matters.MatterError):
             matters.commit_draft(home=self.home, draft_id=d["draft_id"])
 
+    def test_draft_without_chat_is_hidden_from_conversations(self):
+        """没有归属会话的草案不进任何会话，否则每段会话都多一张跟它无关的卡。"""
+        matters.save_draft(home=self.home, matter="告警",
+                           values={"告警等级": "2", "内容": "没归属"})
+        self.assertEqual(matters.list_drafts(home=self.home, chat="chatA"), [])
+        self.assertEqual(len(matters.list_drafts(home=self.home)), 1)
+
     def test_draft_carries_chat_for_the_right_conversation(self):
         matters.save_draft(home=self.home, matter="告警",
                            values={"告警等级": "2", "内容": "给 A 会话"},

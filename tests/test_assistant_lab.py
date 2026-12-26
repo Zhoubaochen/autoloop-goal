@@ -242,3 +242,41 @@ def test_delete_flow_asks_before_touching_data(home, monkeypatch):
     assert called == []          # 只问，不动
     out = asst._run_delete(None, {"kind": "rule", "rule": "daily-check"}, "tester")
     assert called == ["daily-check"] and out["refresh"] is True
+
+def test_rule_update_only_touches_given_fields(home):
+    """改规则：只覆盖这次给的字段，事件条件原样保留。"""
+    lab.rule_create({"rule": "告警入台账", "prompt": "按 {data.级别} 写台账",
+                     "when": {"sources": ["http"], "types": ["ops.alert"]},
+                     "agent": "opencode", "notifyChat": "cabc12345678"}, "")
+    res = lab.dispatch("rule_update",
+                       {"rule": "告警入台账",
+                        "prompt": "只有 {data.级别} 是 P0/P1 才写台账"},
+                       "把告警入台账规则改成只处理 P0/P1")
+    assert "告警入台账" in res["reply"]
+    row = [r for r in json.loads((home / "rules.json").read_text(encoding="utf-8"))["rules"]
+           if r["name"] == "告警入台账"][0]
+    assert "P0/P1" in row["prompt"]
+    assert row["when"] == {"sources": ["http"], "types": ["ops.alert"]}
+    assert row["agent"] == "opencode" and row["notifyChat"] == "cabc12345678"
+
+
+def test_rule_update_requires_something_to_change(home):
+    lab.rule_create({"rule": "空的改", "prompt": "p"}, "")
+    with pytest.raises(Exception) as ei:
+        lab.rule_update({"rule": "空的改"}, "")
+    assert "没说清" in str(ei.value)
+
+def test_cron_from_text_ignores_url_port(home):
+    """URL 里的 127.0.0.1:18080 不能被读成 1:18。"""
+    assert lab.cron_from_text("频道地址 http://127.0.0.1:18080/hook") == ""
+    assert lab.cron_from_text("每天 9:30 汇总") == "30 9 * * *"
+
+
+def test_event_rule_drops_cron(home):
+    """事件规则不挂定时：到点那次没有 payload。"""
+    lab.rule_create({"rule": "事件不挂定时", "prompt": "推 {data.客户名} 时发通知",
+                     "when": {"sources": ["http"], "types": ["crm.inquiry"]},
+                     "cron": "18 1 * * *"}, "")
+    row = [r for r in json.loads((home / "rules.json").read_text(encoding="utf-8"))["rules"]
+           if r["name"] == "事件不挂定时"][0]
+    assert "cron" not in row["when"] and row["when"]["types"] == ["crm.inquiry"]
