@@ -66,19 +66,25 @@ def test_commit_writes_and_hot_reloads(home):
     assert rule_draft.list_drafts(home=home) == []
 
 
-def test_create_with_existing_name_still_drafts_but_warns(home):
-    """同名时不闷头报错、也不悄悄覆盖：草案照出（人能看到四行槽位），
-    回复里点明「已经有一条叫这个的」，真正落盘那一步再拦。"""
+def test_create_with_existing_name_becomes_an_edit(home):
+    """同名不是「建了再说」：规则名就是主键，同名两份分不开。
+    所以草案一出生就是「改它」——卡上写明改的是哪条，点下去替换，不会多出一条。"""
     from autoloop.factory.service import FactoryError
     got = lab.rule_create({"name": "告警入台账", "prompt": "重复的",
                            "when": {"sources": ["http"], "types": ["ops.alert"]}},
                           "再建一条同名规则")
-    assert got["ruleDraft"]["draft_id"]
-    assert "已经有一条叫「告警入台账」的规则了" in got["reply"]
-    assert [r["name"] for r in _rules(home)] == ["告警入台账"]
-    with pytest.raises(ValueError):
-        rule_draft.commit(home=home, rid=got["ruleDraft"]["draft_id"])
-    assert [r["name"] for r in _rules(home)] == ["告警入台账"]
+    assert got["ruleDraft"]["action"] == "update"
+    assert "不是新建、是改它" in got["reply"]
+    assert got["ruleDraft"]["before"]["name"] == "告警入台账"
+    # 旧规则里卡上没有的字段（id/enabled）得跟着保住，不能因为「改一下」就丢掉
+    rec = rule_draft.load(home=home, rid=got["ruleDraft"]["draft_id"])
+    assert rec["rule"].get("id") == rec["before"].get("id")
+    out = rule_draft.commit(home=home, rid=got["ruleDraft"]["draft_id"])
+    assert out["ok"] and out["action"] == "update"
+    names = [r["name"] for r in _rules(home)]
+    assert names == ["告警入台账"]                     # 只有一条，没有新增副本
+    assert _rules(home)[0]["prompt"] == "重复的"        # 内容换成了新说法
+    # 直建路径仍然拒绝同名：那是脚本式的、没有「给人看一眼」的机会
     with pytest.raises(FactoryError):
         lab.rule_create({"name": "告警入台账", "prompt": "直建同名", "commit": True}, "直接建")
 

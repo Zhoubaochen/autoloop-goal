@@ -2569,8 +2569,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     ta.value = String(rule.prompt || '');
     slot(EN ? 'Does' : '干什么', ta);
     slot(EN ? 'Result' : '结果去哪', h.to || '');
-    slot(EN ? 'Confirm' : '要不要先看', EN ? 'Yes — nothing is saved until you hit Build it'
-                                          : '要：先给你看，点「这样建」才生效');
+    slot(EN ? 'Confirm' : '要不要先看',
+         isUpd ? (EN ? 'Yes — nothing is changed until you hit Apply it'
+                     : '要：先给你看，点「就这么改」才生效')
+               : (EN ? 'Yes — nothing is saved until you hit Build it'
+                     : '要：先给你看，点「这样建」才生效'));
     box.appendChild(slots);
 
     // 改的时候把原来那句摆出来：人改的是差异，看不见「原样」就没法判断改对没有

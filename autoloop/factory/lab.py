@@ -33,11 +33,15 @@ def _direct(args: dict) -> bool:
 
 
 def _draft_view(rec: dict) -> dict:
-    """会话页要的那点东西：四行人话 + 原始规则 + 动作类型。"""
+    """会话页要的那点东西：四行人话 + 原始规则 + 动作类型。
+
+    `before` 只在「改已有规则」的草案里有：卡上能说清改的是哪条、原来长什么样。
+    """
     rule = rec.get("rule") or {}
     return {"draft_id": rec.get("draft_id"), "action": rec.get("action"),
             "name": rec.get("name"), "human": rule_draft.human(rule),
-            "rule": rule, "created": rec.get("created")}
+            "rule": rule, "before": rec.get("before") or {},
+            "created": rec.get("created")}
 
 
 def _l(zh: str, en: str) -> str:
@@ -575,20 +579,32 @@ def rule_create(args: dict, raw: str, chat_id: str = "", default_cwd: str = "") 
                             f"Rule “{name}” created ({trig})."),
                 "actions": [{"op": "rule_create", "ok": True, "rule": name}], "refresh": True}
 
-    draft = rule_draft.save(rule, "create", chat=chat_id)
     # 回执里说触发条件时说全（含 match 过滤）：只说「外部推 ops.alert 时跑」会让人以为全量都进，
     # 而实际只处理 P0/P1——这类半句话最容易让人以为建对了。
     said_when = rule_draft.human(rule).get("when") or trig
-    tail = ""
     if dup:
-        tail = _l(f"另外：已经有一条叫「{name}」的规则了，点「这样建」会先拦你一下——"
-                  f"要么给它换个名，要么说「改一下 {name}」去改那条。",
-                  f"Note: a rule named “{name}” already exists; “Build it” will stop you — "
-                  "rename this one, or say “change <name>”.")
+        # 已经有同名规则：这句话的意思多半是「把它改成这样」，不是再造一份同名的
+        # （规则文件里名字就是主键，同名两份根本分不开）。所以这张卡一出生就是「改它」，
+        # 不给人一张看着像新建、点下去才被拦回来的卡——那等于让人白点一次。
+        # 以旧规则为底再盖上新草案：id/enabled/上次跑过 这些没在卡上的东西不能丢。
+        orig = next(r for r in data["rules"]
+                    if isinstance(r, dict) and str(r.get("name")) == name)
+        merged = {**orig, **rule}
+        draft = rule_draft.save(merged, "update", chat=chat_id, before=orig)
+        return {"reply": _l(
+            f"已经有叫「{name}」的规则了，所以这张卡不是新建、是改它：下面四行写的是改完的样子，"
+            f"点「就这么改」就把原来那条换成这样，不会多出一条。想另起一条新的，给它换个名字再说一遍。",
+            f"A rule named “{name}” already exists, so this card edits it rather than adding a second one: "
+            "“Apply it” replaces the old one. Want a separate rule? Give it another name."),
+            "actions": [{"op": "rule_create", "ok": True, "rule": name,
+                         "draft": draft["draft_id"], "pending": True, "action": "update"}],
+            "refresh": True, "ruleDraft": _draft_view(draft)}
+
+    draft = rule_draft.save(rule, "create", chat=chat_id)
     return {"reply": _l(f"规则「{name}」我拟好了：{said_when}。草案摆在会话下面——四行对不对你看一眼，"
                         "要改哪句直接说；「试一次」只算不落地；点「这样建」才真生效。",
                         f"Rule “{name}” drafted ({said_when}). It sits below the chat — fix anything by "
-                        "saying it, “Try once” changes nothing, “Build it” saves it.") + tail,
+                        "saying it, “Try once” changes nothing, “Build it” saves it."),
             "actions": [{"op": "rule_create", "ok": True, "rule": name,
                          "draft": draft["draft_id"], "pending": True}],
             "refresh": True, "ruleDraft": _draft_view(draft)}
