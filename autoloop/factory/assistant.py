@@ -64,6 +64,8 @@ _ACTS = [
     # 放到后面会被工单的「开工」「状态」先吃掉，结果总是操作到工单上。
     ("rule_run", r"(?:试?跑|执行|触发|跑一下).{0,20}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:试?跑|执行|触发|跑一下)"),
     ("rule_delete", r"(?:删|删除|清掉).{0,24}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:删|删除|清掉)"),
+    # 「配一条规则」这类说法交给 Agent 理解：事件规则要定 types、挑 payload 字段，
+    # 关键词快路径拿不到这些，硬命中只会建出一条 {manual:true} 的废规则。
     ("rule_create", r"(?:新建|建|加|创建|做个).{0,8}(?:规则|自动化|定时任务)"),
     ("rule_enable", r"(?:启用|打开|开启|恢复).{0,24}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:启用|打开|开启|恢复)"),
     ("rule_disable", r"(?:停用|禁用|关闭|关掉).{0,24}(?:规则|自动化)|(?:规则|自动化).{0,12}(?:停用|禁用|关闭|关掉)"),
@@ -1618,7 +1620,13 @@ _ACTION_DOC = """括号里是这个动作要填的字段（都平铺在顶层）
 - goal_approve / goal_reject：目标验收通过后拍板归档 / 打回重跑（goal, note）
 - goal_delete：删目标，不可逆、先问人（goal）
 - rules_list：列出自动化规则（无）
-- rule_create：新建自动化规则（rule 名字可省, prompt 这条规则干什么必填, cron 如 "0 9 * * *" 可省）
+- rule_create：新建自动化规则（rule 名字可省, prompt 这条规则干什么必填；
+  触发二选一：cron 如 "0 9 * * *"，或事件推送 when 如
+  {"sources":["http"],"types":["ops.alert"]}（objects 可省，支持 *）；
+  事件规则的 prompt 里用 {data.字段名} 引用 payload 字段（照抄 key，中文也行），
+  写成 data.字段 不生效；可选 agent / cwd / notifyChat
+  （notifyChat 填环境变量 AUTOLOOP_CHAT_ID 的真实值，规则跑出来的草案才落在这段会话）。
+  用户给了接口、示例 payload、说「系统会推过来」——这就是要一条事件规则，用 rule_create，不要用 task。）
 - rule_enable / rule_disable：启用/停用一条规则（rule：规则名）
 - rule_run：立刻手动跑一次规则（rule：规则名）
 - rule_delete：删规则，不可逆、先问人（rule：规则名）
@@ -1845,6 +1853,37 @@ def _plan_from(output: str) -> dict | None:
     return None
 
 
+_RULE_HINT_WORDS = ("规则", "自动化", "事件", "推送", "定时", "配一条", "配个", "新建任务")
+
+
+def _rules_hint(text: str) -> str:
+    """这句话像在让 Agent 配自动化规则时，给一小段硬要求。
+
+    没有这段，Agent 会把接口推过来的事件规则写成 `{"manual": true}`（只手动跑），
+    把 payload 字段写成 `data.级别`（渲染不出值，模型只能看到示例里的假数据）。
+    """
+    if not text or not any(w in text for w in _RULE_HINT_WORDS):
+        return ""
+    port = 4177
+    try:
+        from autoloop.config import Config, home_dir
+        port = int((Config.load(home_dir() / "config.json").hub or {}).get("port") or port)
+    except Exception:  # noqa: BLE001 - 拿不到端口就用默认
+        pass
+    return "\n".join([
+        "【替用户配自动化规则时的硬要求】",
+        f"- 用 `POST http://127.0.0.1:{port}/api/rules`（本机免口令），建之前先 `GET /api/rules` 查重名。",
+        '- 事件触发写 `"when":{"sources":["http"],"types":["a.b"]}`。不要写 `{"manual":true}`——'
+        "那只是手动跑，外部推过来的事件不会命中。",
+        '- 定时触发写 `"when":{"cron":"分 时 日 月 周"}`。',
+        "- 提示词里要用 payload 的字段，写成 `{data.字段名}`（字段名照抄 payload 的 key，中文也行）；"
+        "写成 `data.字段` 或整包 `{data}` 都不生效，模型只会看到示例里的假值。",
+        "- 必须带 `agent`（本机配置里的 agent 名，就是你这轮用的那个）、`cwd`（绝对路径）、"
+        "`notifyChat`（填环境变量 AUTOLOOP_CHAT_ID 的值，规则跑出来的草案就落在这个会话）。",
+        "- 建完 `GET /api/rules` 核对一次，再告诉用户：规则名、触发条件、引用了哪几个字段。",
+    ])
+
+
 def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
                 refresh: bool = False, images: list[str] | None = None,
                 actor: str = "", cid: str = "") -> tuple[str, dict[str, str]]:
@@ -1916,6 +1955,14 @@ def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = 
         if extra:
             ctx = ctx + "\n" + "\n".join(extra)
     except Exception:  # noqa: BLE001 - skill 读不到不该让整句话失败
+        pass
+    # 用户在会话里让「配一条自动化规则」：Agent 没见过 autoloop 的规则 schema，
+    # 光靠自己猜会写成 manual、字段也进不了提示词。给一段硬要求，别再让它试错。
+    try:
+        hint = _rules_hint(text)
+        if hint:
+            ctx = ctx + "\n" + hint
+    except Exception:  # noqa: BLE001
         pass
     # 这次粘贴了图片：不是把图塞进提示词（命令行 Agent 收不了图），而是告诉它
     # 「图在这台机器的这几个路径上，去看」。能不能看懂图取决于 Agent 自己的读图能力，

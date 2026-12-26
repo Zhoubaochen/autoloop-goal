@@ -427,6 +427,12 @@ def _validate_rule(body: dict) -> dict:
     if not (cron or sources or manual):
         # 什么都没选时默认「只手动」：保存成功但不会自动跑，避免逼用户先猜一个触发方式。
         manual = True
+    # 事件字段只在外部推送触发时才有值。只手动的规则引用了 {data.x} 一定是配错了，
+    # 存下去只会跑出空值，不如当场说清该怎么改。
+    if manual and not (cron or sources) and "{data." in str(body.get("prompt") or ""):
+        raise ValueError("这条规则现在是「只手动」，手动跑的时候没有事件字段，"
+                         "{data.…} 会全部是空。要接外部推送，when 写成 "
+                         '{"sources":["http"],"types":["事件名"]}')
     if cron:
         cron_matches(cron, clock.now())  # 预校验语法
     visibility = str(body.get("visibility") or "private").strip().lower()

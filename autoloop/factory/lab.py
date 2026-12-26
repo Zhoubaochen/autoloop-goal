@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -373,8 +374,9 @@ def cron_from_text(text: str) -> str:
     return ""
 
 
-def rule_create(args: dict, raw: str) -> dict:
-    prompt = str((args or {}).get("prompt") or (args or {}).get("text") or "").strip()
+def rule_create(args: dict, raw: str, chat_id: str = "") -> dict:
+    args = args or {}
+    prompt = str(args.get("prompt") or args.get("text") or "").strip()
     if not prompt:
         # Agent 没给 prompt 时，把「：」后面那段当提示词：人往往就是这么说出来的
         m = re.search(r"[：:]\s*(.+)$", str(raw or ""))
@@ -382,22 +384,56 @@ def rule_create(args: dict, raw: str) -> dict:
     if not prompt:
         raise FactoryError("rule_no_prompt", "没听出这条自动化任务要干什么",
                            "例如：每工作日九点检查一次构建失败，有就汇总给我")
-    name = str((args or {}).get("rule") or (args or {}).get("name") or "").strip() \
+    name = str(args.get("rule") or args.get("name") or "").strip() \
         or _auto_rule_name(prompt)
     data = _read_rules()
     if any(isinstance(r, dict) and str(r.get("name")) == name for r in data["rules"]):
         raise FactoryError("rule_exists", f"已经有叫「{name}」的规则了",
                            "换个名字，或者直接说「跑一下 XX 规则」")
-    cron = str((args or {}).get("cron") or "").strip() or cron_from_text(prompt + " " + raw)
-    when: dict[str, Any] = {"manual": True}
+    # 触发条件：写了 when（外部事件推送）就按它来，其次 cron，都没有才是「只手动」。
+    # 只认这几个键，别的字段不进规则文件，跟页面表单能填的保持一套。
+    raw_when = args.get("when") if isinstance(args.get("when"), dict) else {}
+    srcs = [str(s).strip() for s in (raw_when.get("sources") or []) if str(s).strip()]
+    types = [str(t).strip() for t in (raw_when.get("types") or []) if str(t).strip()]
+    objects = [str(o).strip() for o in (raw_when.get("objects") or []) if str(o).strip()]
+    cron = str(args.get("cron") or "").strip() or cron_from_text(prompt + " " + raw)
+    when: dict[str, Any] = {}
+    if srcs:
+        when["sources"] = srcs
+    if types:
+        when["types"] = types
+    if objects:
+        when["objects"] = objects
     if cron:
         when["cron"] = cron
-    rule = {"name": name, "when": when, "to": "agent", "prompt": prompt, "enabled": True}
+    if not when:
+        when["manual"] = True
+    elif cron and not srcs:
+        # 定时规则一直带 manual：页面上还能「跑一下」，这一条别动
+        when["manual"] = True
+    rule: dict[str, Any] = {"name": name, "when": when, "to": "agent",
+                            "prompt": prompt, "enabled": True}
+    # 跑在哪个 agent / 哪个目录 / 草案落到哪段会话。Agent 常把会话 id 写成
+    # $AUTOLOOP_CHAT_ID 这种占位，这里就按当前进程的环境变量取真值。
+    for key in ("agent", "cwd", "notifyChat"):
+        val = str(args.get(key) or "").strip()
+        if val.upper().lstrip("$").strip("{}") == "AUTOLOOP_CHAT_ID":
+            val = (os.environ.get("AUTOLOOP_CHAT_ID") or "").strip() or chat_id
+        if val:
+            rule[key] = val
+    if not rule.get("notifyChat") and chat_id:
+        rule["notifyChat"] = chat_id
     data["rules"].append(rule)
     _write_rules(data)
-    trig = _l(f"按 {cron} 定时跑", "scheduled by " + cron) if cron else _l("只在你点/说的时候跑", "manual only")
+    if types or "http" in srcs:
+        what = "、".join(types) or "外部事件"
+        trig = _l(f"外部推 {what} 时跑", f"runs when {what} is pushed in")
+    elif cron:
+        trig = _l(f"按 {cron} 定时跑", "scheduled by " + cron)
+    else:
+        trig = _l("只在你点/说的时候跑", "manual only")
     return {"reply": _l(f"自动化规则「{name}」建好了，{trig}。要立刻试一次就说「跑一下 {name}」。",
-                        f"Rule “{name}” created ({'scheduled ' + cron if cron else 'manual only'})."),
+                        f"Rule “{name}” created ({trig})."),
             "actions": [{"op": "rule_create", "ok": True, "rule": name}], "refresh": True}
 
 

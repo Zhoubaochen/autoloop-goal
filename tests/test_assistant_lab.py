@@ -91,6 +91,34 @@ def test_rule_create_rejects_duplicate(home):
     assert "已经有" in str(ei.value)
 
 
+def test_rule_create_event_rule_keeps_when_and_agent(home, monkeypatch):
+    """事件规则：sources/types/agent/cwd/notifyChat 都要原样落库，别退化成 manual。"""
+    monkeypatch.setenv("AUTOLOOP_CHAT_ID", "cabc12345678")
+    lab.rule_create({"rule": "网关告警", "prompt": "按 {data.级别} 汇总后出草案",
+                     "when": {"sources": ["http"], "types": ["ops.alert"],
+                              "objects": ["*"]},
+                     "agent": "opencode", "cwd": r"D:\work",
+                     "notifyChat": "$AUTOLOOP_CHAT_ID"}, "")
+    data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
+    row = next(r for r in data["rules"] if r["name"] == "网关告警")
+    assert row["when"] == {"sources": ["http"], "types": ["ops.alert"],
+                           "objects": ["*"]}
+    assert "manual" not in row["when"]
+    assert row["agent"] == "opencode" and row["cwd"] == r"D:\work"
+    assert row["notifyChat"] == "cabc12345678"  # 占位符换成真会话
+    assert row["prompt"] == "按 {data.级别} 汇总后出草案"
+
+
+def test_rule_create_event_rule_falls_back_to_chat_id(home, monkeypatch):
+    monkeypatch.delenv("AUTOLOOP_CHAT_ID", raising=False)
+    lab.rule_create({"rule": "无会话", "prompt": "P",
+                     "when": {"sources": ["http"], "types": ["t"]}},
+                    "", chat_id="cfallback01")
+    data = json.loads((home / "rules.json").read_text(encoding="utf-8"))
+    row = next(r for r in data["rules"] if r["name"] == "无会话")
+    assert row["notifyChat"] == "cfallback01"
+
+
 def test_cron_from_text():
     assert lab.cron_from_text("每天九点检查") == "0 9 * * *"
     assert lab.cron_from_text("每小时跑一次") == "0 * * * *"

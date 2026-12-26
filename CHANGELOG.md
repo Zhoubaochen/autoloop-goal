@@ -1,3 +1,16 @@
+## 0.22.127 — 会话里一句话就能配出事件规则
+
+一句话：以前会话只能配「定时/手动」规则，事件规则得人自己去表单里填；现在把接口说明和示例 payload 说给 Agent，它就把事件规则建好，外部推来的事件能真跑到草案。
+
+- `lab.rule_create` 支持事件触发：`when.sources/types/objects`、`agent`、`cwd`、`notifyChat` 都能从会话里落库；只有 cron 的旧路径不变（仍带 `manual:true`）。
+- `notifyChat` 支持 `$AUTOLOOP_CHAT_ID` 占位：Agent 不用知道会话 id，规则跑出来的草案自动回到这段会话。
+- 意图层的 `rule_create` 说明补全：事件触发写 `{"sources":["http"],"types":[...]}`、字段写 `{data.字段名}`、带上 agent/cwd/notifyChat；用户给了接口或示例 payload 就用 rule_create，不要用 task。
+- 会话现场那片「配规则的硬要求」生效（直接打 `/api/rules`、建前查重、字段占位符、建完核对）。
+- `/api/rules` 加防呆：prompt 里写了 `{data.` 却给 `{manual:true}` 且没有 cron/事件源，直接报错提示改成 `sources:["http"]`。
+- 关键词快路径故意不认识「配一条规则」：事件规则要定 types、挑字段，交给 Agent 理解，别让正则建出一条只能手动跑的废规则。
+
+真机验收：会话里对 opencode 说「告警网关会推 ops.alert，payload 形如 …」→ 建出 `支付网关告警通知`（sources http / types ops.alert / agent opencode / notifyChat 本会话）→ `POST /v1/events` 推一条 → Agent 用真实字段写出告警句并起草 → 点批准 → mock 通道收到。
+
 ## 0.22.126 — 事件里的业务字段能进提示词了
 
 一句话：外部系统推过来的 payload 里那些字段（部门、职级、部门、工单号……），现在能直接写进规则提示词，规则从「知道有个事件」变成「拿到事实」。
