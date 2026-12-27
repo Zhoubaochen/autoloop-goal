@@ -1141,8 +1141,9 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 .cal-row .k{flex:0 0 auto;font-size:11.5px;color:var(--muted);margin-top:1px}
 /* 待办内容可能是一整段：默认两行、点「展开」看全文，别一律压成一行省略号 */
 .cal-row .bd{flex:1;min-width:0}
-.cal-row .ln{display:flex;align-items:flex-start;gap:6px;min-width:0}
-.cal-row .tx{flex:1;min-width:0;color:var(--ink);white-space:pre-wrap;word-break:break-word;
+.cal-row .ln{display:flex;align-items:flex-start;gap:6px;min-width:0;flex-wrap:wrap}
+/* 标题至少要占 9em：右边栏一窄，重复标记和时段就不会把标题挤成一列竖排，而是整块换到下一行 */
+.cal-row .tx{flex:1 1 9em;min-width:0;color:var(--ink);white-space:pre-wrap;word-break:break-word;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .cal-row.exp .tx{-webkit-line-clamp:unset;display:block;overflow:visible}
 /* 展开后：时间跟「收起」先占一行，正文单独占满整行，别被挤成一根细条 */
@@ -1192,6 +1193,39 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 .cal-src-btn{border:1px solid var(--line-strong);background:var(--surface);border-radius:6px;
   font:inherit;font-size:12.5px;color:var(--ink-2);padding:5px 10px;cursor:pointer;white-space:nowrap}
 .cal-src-btn:hover{border-color:var(--blue,#3370FF);color:var(--blue,#3370FF)}
+/* 待办编辑浮层：一条待办的所有字段都在这一张表里改，不再只能改描述 */
+.td-mask{position:fixed;inset:0;background:rgba(20,24,32,.30);display:none;align-items:center;
+  justify-content:center;z-index:90}
+.td-mask.on{display:flex}
+.td-box{width:min(520px,94vw);max-height:88vh;display:flex;flex-direction:column;
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:10px;
+  box-shadow:0 18px 50px rgba(16,24,40,.18)}
+.td-hd{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;
+  border-bottom:1px solid var(--line);font-size:13.5px;font-weight:600;color:var(--ink)}
+.td-hd .x{border:0;background:none;font-size:18px;line-height:1;color:var(--faint);cursor:pointer;padding:0 4px}
+.td-body{padding:12px 14px;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.td-f{display:flex;flex-direction:column;gap:4px}
+.td-f > label{font-size:11.5px;color:var(--faint)}
+.td-f input[type=date],.td-f input[type=time],.td-f select,.td-f textarea{
+  border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);
+  font:inherit;font-size:13px;color:var(--ink);padding:5px 8px;min-width:0}
+.td-f textarea{resize:vertical;min-height:2.4em;line-height:1.6}
+.td-f input:focus,.td-f select:focus,.td-f textarea:focus{outline:none;border-color:var(--blue,#3370FF)}
+.td-2{display:flex;gap:10px}
+.td-2 > .td-f{flex:1 1 0}
+.td-ck{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink-2)}
+.td-btns{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}
+.td-btns button{border:1px solid var(--line-strong);background:var(--surface);border-radius:6px;
+  font:inherit;font-size:12.5px;padding:4px 12px;cursor:pointer;color:var(--ink-2)}
+.td-btns button:hover{border-color:var(--blue,#3370FF);color:var(--blue,#3370FF)}
+.td-btns button.prime{border-color:var(--blue,#3370FF);background:var(--blue,#3370FF);color:#fff}
+.td-btns button.prime:hover{opacity:.9;color:#fff}
+.td-btns .sp{flex:1 1 auto}
+.td-btns button.danger:hover{border-color:#C4341B;color:#C4341B}
+.cal-row .edt{border:0;background:none;color:var(--faint);cursor:pointer;font-size:12px;
+  padding:0 3px;line-height:1;opacity:0;transition:opacity .12s}
+.cal-row:hover .edt{opacity:1}
+.cal-row .edt:hover{color:var(--blue,#3370FF)}
 .src-mask{position:fixed;inset:0;background:rgba(20,24,32,.28);display:none;align-items:center;
   justify-content:center;z-index:60}
 .src-mask.on{display:flex}
@@ -1559,7 +1593,57 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
         <button type="button" id="calToastUndo">{{ 'Undo' if ui_lang == 'en' else '撤销' }}</button>
       </div>
     </aside>
-    <div class="src-mask" id="srcMask">
+    <div class="td-mask" id="tdMask">
+  <div class="td-box" role="dialog" aria-modal="true">
+    <div class="td-hd">
+      <span id="tdTitle">{{ 'Edit this to-do' if ui_lang == 'en' else '改这条待办' }}</span>
+      <button type="button" class="x" id="tdClose" title="{{ 'Close' if ui_lang == 'en' else '关闭' }}">×</button>
+    </div>
+    <div class="td-body">
+      <div class="td-f">
+        <label for="tdName">{{ 'What' if ui_lang == 'en' else '内容' }}</label>
+        <textarea id="tdName" rows="2"></textarea>
+      </div>
+      <div class="td-2">
+        <div class="td-f">
+          <label for="tdDate">{{ 'Date' if ui_lang == 'en' else '日期' }}</label>
+          <input type="date" id="tdDate">
+        </div>
+        <div class="td-f">
+          <label for="tdRepeat">{{ 'Repeat' if ui_lang == 'en' else '重复' }}</label>
+          <select id="tdRepeat"></select>
+        </div>
+      </div>
+      <div class="td-2">
+        <div class="td-f">
+          <label for="tdTime">{{ 'From' if ui_lang == 'en' else '开始时间' }}</label>
+          <input type="time" id="tdTime">
+        </div>
+        <div class="td-f">
+          <label for="tdTimeEnd">{{ 'To' if ui_lang == 'en' else '结束时间' }}</label>
+          <input type="time" id="tdTimeEnd">
+        </div>
+      </div>
+      <div class="td-f" id="tdUntilWrap">
+        <label for="tdUntil">{{ 'Repeat until' if ui_lang == 'en' else '重复到（这天为止）' }}</label>
+        <input type="date" id="tdUntil">
+      </div>
+      <div class="td-f">
+        <label for="tdNote">{{ 'Note' if ui_lang == 'en' else '备注' }}</label>
+        <textarea id="tdNote" rows="3"></textarea>
+      </div>
+      <label class="td-ck"><input type="checkbox" id="tdDone">
+        {{ 'Done' if ui_lang == 'en' else '已完成' }}</label>
+    </div>
+    <div class="td-btns">
+      <button type="button" class="danger" id="tdDel">{{ 'Delete' if ui_lang == 'en' else '删除' }}</button>
+      <span class="sp"></span>
+      <button type="button" id="tdCancel">{{ 'Cancel' if ui_lang == 'en' else '取消' }}</button>
+      <button type="button" class="prime" id="tdSave">{{ 'Save' if ui_lang == 'en' else '保存' }}</button>
+    </div>
+  </div>
+</div>
+<div class="src-mask" id="srcMask">
       <div class="src-box">
         <div class="src-hd">
           <span>{{ 'To-do sources' if ui_lang == 'en' else '待办源' }}</span>
@@ -7739,6 +7823,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                '</div>' +
                (note ? '<div class="nt" hidden>' + escQ(note) + '</div>' : '') +
                '</div>' +
+               // 只改标题不够用：日期、时间、重复、备注都得能改，所以给一个开浮层的入口
+               '<button type="button" class="edt" data-act="open" title="' +
+               escQ(EN ? 'Edit all fields' : '改日期、时间、重复、备注') + '">✎</button>' +
                '<button type="button" class="del" data-act="del" title="' + escQ(T.del) + '">×</button>' +
                '</div>';
       }
@@ -7756,6 +7843,100 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       S.focusTodo = '';
     }
   }
+
+  /* ---- 待办编辑浮层：一条待办的所有字段都在这一张表里改 ---- */
+  var tdMask = document.getElementById('tdMask');
+  var tdName = document.getElementById('tdName');
+  var tdDate = document.getElementById('tdDate');
+  var tdTime = document.getElementById('tdTime');
+  var tdTimeEnd = document.getElementById('tdTimeEnd');
+  var tdRepeat = document.getElementById('tdRepeat');
+  var tdUntil = document.getElementById('tdUntil');
+  var tdUntilWrap = document.getElementById('tdUntilWrap');
+  var tdNote = document.getElementById('tdNote');
+  var tdDone = document.getElementById('tdDone');
+  var tdEditing = '';        // 正在改哪条
+  tdRepeat.innerHTML = T.repeats.map(function(p){
+    return '<option value="' + p[0] + '">' + escQ(p[1]) + '</option>';
+  }).join('');
+
+  // 重复为「仅一次」时，「重复到」没有意义，藏起来而不是留一个填了也没用的框
+  function tdSyncUntil(){
+    var rep = tdRepeat.value || 'none';
+    tdUntilWrap.style.display = rep === 'none' ? 'none' : '';
+    if (rep === 'none') tdUntil.value = '';
+  }
+  tdRepeat.addEventListener('change', tdSyncUntil);
+
+  function tdFind(id){
+    for (var i = 0; i < S.items.length; i++){
+      var it = S.items[i];
+      if (it.kind === 'todo' && it.id === id) return it;
+    }
+    return null;
+  }
+
+  // 打开：所有字段按现值预填，人只需要改他关心的那一个
+  function openTodoEdit(id){
+    var it = tdFind(id);
+    if (!it) return;
+    tdEditing = id;
+    tdName.value = it.title || '';
+    tdDate.value = it.date || S.sel || iso(new Date());
+    tdTime.value = it.time || '';
+    tdTimeEnd.value = it.timeEnd || '';
+    tdRepeat.value = it.repeat || 'none';
+    tdUntil.value = it.until || '';
+    tdNote.value = it.note || '';
+    tdDone.checked = it.status === 'done';
+    tdSyncUntil();
+    tdMask.classList.add('on');
+    tdName.focus();
+    tdName.setSelectionRange(tdName.value.length, tdName.value.length);
+  }
+  function tdClose(){ tdMask.classList.remove('on'); tdEditing = ''; }
+
+  function tdSave(){
+    var id = tdEditing;
+    if (!id) return;
+    var name = String(tdName.value || '').trim();
+    if (!name) { tdName.focus(); return; }
+    var t1 = String(tdTime.value || ''), t2 = String(tdTimeEnd.value || '');
+    if (t2 && !t1) { alert(T.endNeedsStart); tdTime.focus(); return; }
+    if (t2 && t1 && t2 <= t1) { alert(T.endBeforeStart); tdTimeEnd.focus(); return; }
+    var day = String(tdDate.value || '');
+    var until = String(tdUntil.value || '');
+    if (until && day && until < day) {
+      alert(EN ? 'The repeat end date is before the start date.' : '「重复到」早于起始日期。');
+      tdUntil.focus(); return;
+    }
+    // 整条提交：后端按字段是否存在判断改不改，全给也不会误伤
+    var body = {title: name, date: day, time: t1, time_end: t2,
+                repeat: tdRepeat.value || 'none', until: until,
+                note: String(tdNote.value || ''), done: !!tdDone.checked};
+    api('PATCH', '/factory/api/todos/' + encodeURIComponent(id), body)
+      .then(function(){ tdClose(); if (day) S.sel = day; return reload(); })
+      .catch(function(err){ alert((EN ? 'Could not save: ' : '没存下：') + err.message); });
+  }
+
+  document.getElementById('tdSave').addEventListener('click', tdSave);
+  document.getElementById('tdCancel').addEventListener('click', tdClose);
+  document.getElementById('tdClose').addEventListener('click', tdClose);
+  document.getElementById('tdDel').addEventListener('click', function(){
+    var id = tdEditing;
+    if (!id) return;
+    var hit = tdFind(id);
+    api('DELETE', '/factory/api/todos/' + encodeURIComponent(id))
+      .then(function(){ tdClose(); if (hit) showUndo(hit); return reload(); })
+      .catch(function(err){ alert((EN ? 'Could not delete: ' : '没删掉：') + err.message); });
+  });
+  tdMask.addEventListener('click', function(e){ if (e.target === tdMask) tdClose(); });
+  document.addEventListener('keydown', function(e){
+    if (!tdMask.classList.contains('on')) return;
+    if (e.key === 'Escape') { e.preventDefault(); tdClose(); return; }
+    // Ctrl/Cmd+Enter 存：内容可能是多行，单 Enter 留给换行
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); tdSave(); }
+  });
 
   /* ---- 待办增删改 ---- */
   function api(method, url, body){
@@ -7952,6 +8133,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var act = (e.target.closest('[data-act]') || {}).dataset;
     var id = row.dataset.id;
     if (!act) return;
+    if (act.act === 'open') { openTodoEdit(id); return; }
     if (act.act === 'ex') {
       // 展开／收起：内容长的和带备注的都靠它看全文
       var open = row.classList.toggle('exp');
