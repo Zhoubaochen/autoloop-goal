@@ -1232,6 +1232,38 @@ def api_chat_get(cid: str):
                                 "live": live.get(cid), "me": _who()}))
 
 
+@bp.get("/api/chats/<cid>/peek")
+def api_chat_peek(cid: str):
+    """按需拉一眼某段会话的最近几条：给「引用了一段会话、想展开看看」用。
+
+    引用卡默认只显示标题/条数/时间，正文一律走这里现拉、现算——
+    不做定时轮询、不做自动跟随，谁想看谁点一下（刷新按钮也是打这个接口）。
+    """
+    row = _chat_visible(cid)
+    if not row:
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能已被删掉或不在你名下", 404))
+    try:
+        limit = max(1, min(int(request.args.get("limit") or 20), 50))
+    except (TypeError, ValueError):
+        limit = 20
+    rows = _chats().messages(cid, limit=limit) or []
+    out = []
+    for m in rows[-limit:]:
+        out.append({"id": int(m.get("id") or 0),
+                    "role": str(m.get("role") or ""),
+                    "text": str(m.get("content") or "")[:1200],
+                    "by": str(m.get("by") or ""),
+                    "at": str(m.get("ts") or "")})
+    return jsonify(_tr_payload({"ok": True, "chat": str(cid),
+                                # at 是「这一眼是什么时候看到的」，卡片上要标出来：
+                                # 内容是快照，不是实时跟随
+                                "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                "title": str(row.get("title") or ""),
+                                "count": int(row.get("count") or 0),
+                                "updated": str(row.get("updated") or ""),
+                                "messages": out}))
+
+
 def _goal_card(goal_id: str) -> dict | None:
     """把目标压成会话顶部那一行要的东西；取不到就当没钉。
 
@@ -2078,6 +2110,29 @@ def _todos_brief() -> list[dict]:
     return out[:80]
 
 
+def _chats_brief() -> list[dict]:
+    """会话里 @会话 用的清单：最近聊过的几段，标题 + 条数 + 最后说话时间。
+
+    跟左栏列表同一个判据（actor + 未归档优先），所以「这里能 @ 的」就是「左栏看得到的」。
+    """
+    try:
+        rows = _chats().list(actor=_actor(), limit=30, archived=None)
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for r in rows:
+        cid = str(r.get("id") or "")
+        if not cid:
+            continue
+        out.append({"id": cid,
+                    "label": str(r.get("title") or cid),
+                    "count": int(r.get("count") or 0),
+                    "updated": str(r.get("updated") or ""),
+                    "desc": "%d 条 · %s" % (int(r.get("count") or 0),
+                                            str(r.get("updated") or ""))})
+    return out
+
+
 def _tasks_brief() -> list[dict]:
     """会话里 @任务 用的清单：规则名 + 下次执行时间。"""
     path = home_dir() / "rules.json"
@@ -2341,6 +2396,7 @@ def api_chat_mentions():
                                 "tasks": _tasks_brief(),
                                 "todos": _todos_brief(),
                                 "projects": projects,
+                                "chats": _chats_brief(),
                                 "connectors": _connectors_brief()}))
 
 
@@ -2375,9 +2431,22 @@ _INTERNAL_KINDS = {
     "项目": "project", "projects": "project",
     "工单": "ticket", "tickets": "ticket",
     "待办": "todo", "todos": "todo",
+    # 会话也能被 @：把「上次那段里得出的结论」指过来，而不是让人翻列表再复制粘贴
+    "会话": "chat", "chats": "chat", "会话记录": "chat",
 }
 _INTERNAL_LABEL = {"goal": "目标", "task": "任务", "project": "项目", "ticket": "工单",
-                   "todo": "待办"}
+                   "todo": "待办", "chat": "会话"}
+
+
+def _chat_visible(cid: str) -> dict | None:
+    """这段会话当前操作人看不看得见：用跟左栏列表同一个判据，别让 @引用变成越权读别人会话。"""
+    want = str(cid or "").strip()
+    if not want:
+        return None
+    for row in _chats().list(actor=_actor(), limit=500, archived=None) or []:
+        if str(row.get("id") or "") == want:
+            return row
+    return None
 
 
 def _internal_ref_object(ref: str):
@@ -2414,6 +2483,7 @@ def _internal_ref_object(ref: str):
             pid, tid = "", ""
 
     label, url = key, ""
+    extra = {}
     try:
         svc = _svc()
         if kind == "project":
@@ -2475,11 +2545,25 @@ def _internal_ref_object(ref: str):
                 url = "/factory/chat#tab=cal&date=" + found["date"] + "&todo=" + found["id"]
             else:
                 url = "/factory/chat#tab=cal"
+        elif kind == "chat":
+            # 会话引用只给「哪一段 + 多少条 + 什么时候」，正文按需再拉（peek 接口）。
+            # 不把整段历史塞进引用行：一是会很重，二是正文应当由人点开才拉。
+            row = _chat_visible(key)
+            if row:
+                label = str(row.get("title") or key)
+                url = "/factory/chat?c=" + key
+                extra = {"session": True, "chat": key,
+                         "count": int(row.get("count") or 0),
+                         "updated": str(row.get("updated") or "")}
+            else:
+                url = "/factory/chat"
     except Exception:  # noqa: BLE001 - 取不到就退回列表页，别把整行弄成错误
         url = {"goal": "/v3/", "task": "/?panel=rules",
-               "todo": "/factory/chat#tab=cal"}.get(kind, "/factory/")
-    return {"ref": raw, "connector": "internal", "kind": _INTERNAL_LABEL[kind],
-            "key": key, "label": label, "url": url, "internal": True}
+               "todo": "/factory/chat#tab=cal", "chat": "/factory/chat"}.get(kind, "/factory/")
+    out = {"ref": raw, "connector": "internal", "kind": _INTERNAL_LABEL[kind],
+           "key": key, "label": label, "url": url, "internal": True}
+    out.update(extra)
+    return out
 
 
 @bp.post("/api/chat-mentions/resolve")

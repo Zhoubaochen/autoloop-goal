@@ -824,6 +824,22 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 .ch-ref .ti a:hover + .go{color:var(--blue,#3370FF)}
 .ch-ref .id{flex:0 0 auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--faint)}
 .ch-ref.bad .ti{color:#B3231C}
+/* 引用的会话：默认只一行（标题 + 条数 + 最后时间），点「展开」才现拉正文。
+   不做自动跟随：谁想看谁点，刷新按钮也是手动打接口。 */
+.ch-sref-meta{flex:0 1 auto;min-width:0;font-size:11px;color:var(--faint);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-sref-btn{flex:0 0 auto;font:inherit;font-size:11px;line-height:1;padding:4px 7px;border-radius:5px;
+  border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);cursor:pointer}
+.ch-sref-btn:hover{color:var(--blue,#3370FF);border-color:#9DBCF5}
+.ch-sref-body{display:none;margin:4px 0 8px 0;padding:8px 10px;border:1px solid var(--line);
+  border-radius:9px;background:var(--surface-2);max-height:320px;overflow:auto}
+.ch-sref.open .ch-sref-body{display:block}
+.ch-sref-msg{font-size:12px;line-height:1.7;color:var(--muted);padding:3px 0;
+  border-top:1px dashed var(--line);white-space:pre-wrap;word-break:break-word}
+.ch-sref-msg:first-child{border-top:0}
+.ch-sref-msg b{font-weight:500;color:var(--faint);margin-right:6px;font-size:11px}
+.ch-sref-msg.bot{color:var(--ink-2)}
+.ch-sref-note{font-size:11px;color:var(--faint);padding:2px 0 4px}
 /* 正文里那个 @引用 本身变成链接：点一下新标签打开，样式上只是「能点的字」，不抢戏 */
 .body .m-ref{color:inherit;text-decoration:underline;text-decoration-color:var(--line-strong);
   text-decoration-thickness:1px;text-underline-offset:2px;cursor:pointer}
@@ -3027,8 +3043,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 会话里不再铺对象正文/状态/页内排版：要看内容由 Agent 按 skill 自己去取，
   // 人要看就点链接去源站。一行一个对象，尽量不打断对话。
   // 内部对象（目标/任务/项目/工单）同样一行，但链接指向本应用对应页面。
-  var INNER_TOK = {'目标':1,'任务':1,'项目':1,'工单':1,
-                   'goals':1,'tasks':1,'projects':1,'tickets':1};
+  var INNER_TOK = {'目标':1,'任务':1,'项目':1,'工单':1,'会话':1,
+                   'goals':1,'tasks':1,'projects':1,'tickets':1,'chats':1};
   // 引用卡的标题万一是条 URL/路径（交付物那种），别把百分号编码整条铺出来，
   // 取最后一段并解码——人认的是文件名，不是路径。
   function refLabel(o){
@@ -3076,6 +3092,110 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     row.appendChild(id);
     return row;
   }
+  // 引用的会话：默认只一行（标题 + 条数 + 最后说话时间），点「展开」才现拉最近几条。
+  // 正文不自动跟随——谁想看谁点，「刷新」也是手动再打一次接口。
+  function sessionRefLine(o){
+    var box = document.createElement('div');
+    box.className = 'ch-sref';
+    var row = document.createElement('div');
+    row.className = 'ch-ref inner';
+    var tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = EN ? 'chat' : '会话';
+    row.appendChild(tag);
+    var ti = document.createElement('span');
+    ti.className = 'ti';
+    var a = document.createElement('a');
+    a.href = o.url;
+    a.target = '_blank';
+    a.rel = 'noreferrer';
+    a.textContent = refLabel(o);
+    a.title = (EN ? 'Open this chat: ' : '打开这段会话：') + o.url;
+    ti.appendChild(a);
+    row.appendChild(ti);
+    var meta = document.createElement('span');
+    meta.className = 'ch-sref-meta';
+    meta.textContent = (o.count || 0) + (EN ? ' msgs' : ' 条') + (o.updated ? ' · ' + fmtTs(o.updated) : '');
+    row.appendChild(meta);
+    var toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'ch-sref-btn';
+    toggle.textContent = EN ? 'Show' : '展开';
+    row.appendChild(toggle);
+    var go = document.createElement('span');
+    go.className = 'go';
+    go.textContent = '\u2192';
+    row.appendChild(go);
+    box.appendChild(row);
+    var body = document.createElement('div');
+    body.className = 'ch-sref-body';
+    box.appendChild(body);
+    var cid = o.chat || o.key || '', loading = false;
+    function paint(d){
+      body.innerHTML = '';
+      var note = document.createElement('div');
+      note.className = 'ch-sref-note';
+      note.textContent = (EN ? 'snapshot ' : '快照 · ') + fmtTs(d.at || '')
+        + ' · ' + (d.messages || []).length + (EN ? ' msgs · ' : ' 条 · ');
+      // 刷新是显式动作：不做定时轮询，想看最新就自己点一下
+      var again = document.createElement('button');
+      again.type = 'button';
+      again.className = 'ch-sref-btn';
+      again.textContent = EN ? 'Refresh' : '刷新';
+      again.onclick = function(){ pull(); };
+      note.appendChild(again);
+      body.appendChild(note);
+      (d.messages || []).forEach(function(m){
+        var p = document.createElement('div');
+        p.className = 'ch-sref-msg' + (m.role === 'bot' ? ' bot' : '');
+        var b = document.createElement('b');
+        b.textContent = m.role === 'bot' ? 'Agent' : (m.by || (EN ? 'me' : '我'));
+        p.appendChild(b);
+        p.appendChild(document.createTextNode(m.text || ''));
+        body.appendChild(p);
+      });
+      if (!(d.messages || []).length) {
+        var emp = document.createElement('div');
+        emp.className = 'ch-sref-note';
+        emp.textContent = EN ? 'No messages yet' : '这段还没有消息';
+        body.appendChild(emp);
+      }
+      // 拉完顺手把条数和更新时间对齐，省得卡片上还写着旧的
+      if (typeof d.count === 'number') {
+        meta.textContent = d.count + (EN ? ' msgs' : ' 条') + (d.updated ? ' · ' + fmtTs(d.updated) : '');
+      }
+    }
+    function pull(){
+      if (loading) return;
+      loading = true;
+      toggle.disabled = true;
+      body.innerHTML = '<div class="ch-sref-note">' + (EN ? 'Loading…' : '正在拉…') + '</div>';
+      fetch('/factory/api/chats/' + encodeURIComponent(cid) + '/peek?limit=20')
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+          if (!d || !d.ok) {
+            body.innerHTML = '<div class="ch-sref-note">'
+              + (EN ? 'Cannot read this chat' : '这段读不出来')
+              + (d && d.message ? '：' + esc(d.message) : '') + '</div>';
+            return;
+          }
+          paint(d);
+        })
+        .catch(function(){
+          body.innerHTML = '<div class="ch-sref-note">' + (EN ? 'Network failed, try again' : '取不到，再点一次') + '</div>';
+        })
+        .then(function(){ loading = false; toggle.disabled = false; });
+    }
+    toggle.onclick = function(){
+      var open = box.classList.toggle('open');
+      toggle.textContent = open ? (EN ? 'Hide' : '收起') : (EN ? 'Show' : '展开');
+      if (open) pull();
+    };
+    // 展开状态下再点一次标题旁边的小按钮＝刷新（同一个接口，永远现拉）
+    box.setAttribute('data-cid', cid);
+    box.refresh = pull;
+    return box;
+  }
   function badRefLine(e){
     var row = document.createElement('div');
     row.className = 'ch-ref bad';
@@ -3094,7 +3214,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!objs.length && !errs.length) return;
     var box = document.createElement('div');
     box.className = 'ch-refs';
-    objs.forEach(function(o){ box.appendChild(refLine(o)); });
+    objs.forEach(function(o){ box.appendChild(o && o.session ? sessionRefLine(o) : refLine(o)); });
     errs.forEach(function(e){ box.appendChild(badRefLine(e)); });
     el.appendChild(box);
     down();
@@ -5605,16 +5725,18 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // ---------- @ 引用：目标 / 任务 / 项目 / 工单 ----------
   // 打 @ 就列类别，选类别接着列条目；选项目还能再下一层挑这个项目的工单。
   var mentEl = document.getElementById('mention');
-  var TOK = EN ? {goal:'goals', task:'tasks', project:'projects', ticket:'tickets', todo:'todos'}
-               : {goal:'目标', task:'任务', project:'项目', ticket:'工单', todo:'待办'};
+  var TOK = EN ? {goal:'goals', task:'tasks', project:'projects', ticket:'tickets', todo:'todos', chat:'chats'}
+               : {goal:'目标', task:'任务', project:'项目', ticket:'工单', todo:'待办', chat:'会话'};
   var TOK2KIND = {};
   Object.keys(TOK).forEach(function(k){ TOK2KIND[TOK[k]] = k; });
-  var DATAKEY = {goal:'goals', task:'tasks', project:'projects', todo:'todos'};
+  var DATAKEY = {goal:'goals', task:'tasks', project:'projects', todo:'todos', chat:'chats'};
   var CATS = [
     {kind:'goal', zh:'目标', en:'Goals'},
     {kind:'task', zh:'任务', en:'Tasks'},
     {kind:'project', zh:'项目', en:'Projects'},
-    {kind:'todo', zh:'待办', en:'To-dos'}
+    {kind:'todo', zh:'待办', en:'To-dos'},
+    // 会话也能 @：把「上次那段里得出的结论」指过来，展开就地看几眼，不用翻列表
+    {kind:'chat', zh:'会话', en:'Chats'}
   ];
   var MENT = {data:null, tickets:{}, views:{}, rows:[], idx:0, start:0, open:false, proj:'',
               objects:{}, hints:{}, hint:'', timer:0,
@@ -5878,7 +6000,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       var rows = items.map(function(it){
         // 待办标题里常带空格，插进输入框的 token 只能缩成 id（@待办:td_ab12cd），
         // 其余几类本来就是「按标题认对象」，保持原样。
-        var tokKey = t.kind === 'todo' ? String(it.id || '') : (it.label || it.id);
+        // 会话插 id：标题里常有空格和冒号，插进去会把 token 切断
+        var tokKey = (t.kind === 'todo' || t.kind === 'chat') ? String(it.id || '') : (it.label || it.id);
         var row = {label: it.label || it.id, desc: it.desc || it.status || '',
                    text: '@' + TOK[t.kind] + ':' + tokKey,
                    alias: String(it.id || '')};
