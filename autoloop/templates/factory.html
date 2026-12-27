@@ -17,6 +17,10 @@
 #projForm{position:fixed;z-index:91;left:50%;top:50%;transform:translate(-50%,-50%);
   width:min(780px,94vw);max-height:88vh;overflow:auto;
   box-shadow:0 20px 56px rgba(15,18,24,.20)}
+/* 待处理浮层同理：不固定定位就会挂在页面流最后，人得滚到底才看见，按钮还会被遮罩压住 */
+#attBox{position:fixed;z-index:91;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(620px,94vw);max-height:80vh;overflow:auto;
+  box-shadow:0 20px 56px rgba(15,18,24,.20)}
 /* 浮层右上角关闭：表单很长，保存/取消在最底下，不给个显眼的出口会像卡住 */
 .fx-x{border:0;background:none;font-size:19px;line-height:1;color:var(--muted);cursor:pointer;
   padding:2px 4px;border-radius:2px}
@@ -468,6 +472,11 @@
           <textarea id="pChecks" rows="3" style="font-family:'Fragment Mono',monospace;font-size:12px"></textarea>
           <div id="pChecksHint" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
         </div>
+        <label>待处理通知</label>
+        <div>
+          <select id="pNotifyChat" onchange="paintNotifyHint()"><option value="">不推送</option></select>
+          <div id="pNotifyHint" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
+        </div>
         <label style="grid-column:1/-1;margin-top:6px" id="pRefTitle"></label>
         <div style="grid-column:1/-1">
           <input id="pRefPaths">
@@ -491,6 +500,18 @@
       <div style="margin-top:14px;display:flex;gap:8px">
         <button class="btn primary" type="button" onclick="saveProject()">保存</button>
         <button class="btn" type="button" onclick="closeProjForm()">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="fx-mask" id="attMask" hidden onclick="closeAtt()"></div>
+  <div class="fx-card" id="attBox" hidden style="padding-bottom:16px">
+    <div class="fx-ch"><h2 id="attTitle">待你处理</h2><button class="fx-x" type="button" onclick="closeAtt()" aria-label="关闭">×</button></div>
+    <div class="fx-cb">
+      <div id="attList" style="font-size:13px"></div>
+      <div style="margin-top:14px;display:flex;gap:8px;align-items:center">
+        <button class="btn primary" type="button" id="attPush" onclick="pushAttention(this)">推送到会话</button>
+        <span id="attHint" style="font-size:12px;color:var(--muted)"></span>
       </div>
     </div>
   </div>
@@ -959,6 +980,7 @@ function renderDash(){
       <button class="btn" type="button" onclick="openIssueSheet()">${T('拉取 issue','Pull issues')}</button>
       <select class="sync-scope" title="${T('同步哪个源','Which source to sync')}" onchange="setSyncScope(this.value)">${srcScopeOptions()}</select>
       <button class="btn" type="button" onclick="syncAllIssues()" ${S.syncing?'disabled':''}>${S.syncing?T('同步中…','Syncing…'):T('同步 issue','Sync issues')}</button>
+      <button class="btn" type="button" onclick="openAttention()" id="attBtn">${T('待处理','Waiting')}${S.waiting?' · '+S.waiting:''}</button>
       <button class="btn" type="button" onclick="openProjForm()">${T('编辑','Edit')}</button>
       <button class="btn danger" type="button" onclick="delProject('${esc(p.id)}')">${T('删除项目','Delete')}</button>
       <button class="btn primary" type="button" onclick="openTicketForm()">${T('新建工单','New ticket')}</button>
@@ -2572,7 +2594,9 @@ function loadProject(){
   if(!S.pid)return Promise.resolve();
   return api('/factory/api/projects/'+encodeURIComponent(S.pid)).then(d=>{
     S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;S.loading.projects=false;
+    S.waiting=d.waiting||0;
     trackStatus(S.tickets);
+    paintAttBadge();
     /* 表单开着的时候别重排页面：重绘会把正在填的表单关掉，填到一半就没了 */
     if(!$('projForm').hidden || !$('ticketForm').hidden)return;
     // 看板每 3 秒拉一次，数据没变就不重绘：重绘会打断选中/滚动，也白费 CPU
@@ -2746,8 +2770,69 @@ function openProjForm(){
   /* 候选连接器只填 datalist，不重绘行，免得把正在输入的仓库名冲掉 */
   loadIssueConnectors();
   renderWsBox();
+  loadNotifyChats(p?p.notifyChat:'');
+}
+/* 待处理通知的会话候选：只列活跃会话，归档的不该再被当成收件箱 */
+function loadNotifyChats(selected){
+  const box=$('pNotifyChat');
+  if(!box)return;
+  box.innerHTML='<option value="">'+esc(T('不推送','Off'))+'</option>';
+  api('/factory/api/chats').then(d=>{
+    (d.chats||[]).forEach(c=>{
+      const o=document.createElement('option');
+      o.value=c.id;
+      o.textContent=(c.title||c.id)+(c.project?' · '+c.project:'');
+      if(c.id===selected)o.selected=true;
+      box.appendChild(o);
+    });
+    if(selected&&!box.value)box.value=selected;
+    paintNotifyHint();
+  }).catch(()=>paintNotifyHint());
+}
+function paintNotifyHint(){
+  const hint=$('pNotifyHint');
+  if(!hint)return;
+  hint.textContent=$('pNotifyChat').value
+    ? T('这个项目里等你处理的工单（门禁全绿待合并、卡住、复核没过、待拍板、已暂停）会推到该会话，同一件只提醒一次。',
+        'Work waiting on you (ready to merge, blocked, changes requested, awaiting gate, held) is pushed to that chat once per item.')
+    : T('选一个会话，待你处理的工单会推到那里；不选就不推。','Pick a chat; leave empty to disable.');
 }
 function closeProjForm(){$('projForm').hidden=true;$('projMask').hidden=true;}
+/* 待你处理：门禁全绿待合并、卡住、复核没过、待拍板、已暂停，全是现有状态，不是新账本 */
+/* 数字存 S.waiting，跟着项目详情一起回来：光写 DOM 的话，整页重绘会把按钮换成新的，
+   数字就没了；模板里也读同一个值。 */
+function paintAttBadge(){
+  const btn=$('attBtn');
+  if(btn)btn.textContent=T('待处理','Waiting')+(S.waiting?' · '+S.waiting:'');
+}
+function openAttention(){
+  const mask=$('attMask'),box=$('attBox');
+  if(mask.parentElement!==document.body)document.body.appendChild(mask);
+  mask.hidden=false;box.hidden=false;
+  $('attList').innerHTML=T('读取中…','Loading…');
+  api('/factory/api/projects/'+encodeURIComponent(S.pid)+'/attention').then(d=>{
+    const items=d.items||[];
+    S.att=d;
+    S.waiting=items.length;paintAttBadge();
+    $('attTitle').textContent=T('待你处理 '+items.length+' 件','Waiting on you: '+items.length);
+    $('attList').innerHTML=items.length?items.map(it=>`<div style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #eee">
+      <span style="flex:0 0 auto;font-weight:600">${esc(it.statusText)}</span>
+      <span style="flex:1"><b>#${esc(it.ticket)}</b> ${esc(it.title)}${it.reason?`<div style="color:var(--muted);font-size:12px;margin-top:2px">${esc(it.reason)}</div>`:''}</span>
+      <span style="flex:0 0 auto;font-size:12px;color:${it.pushed?'var(--muted)':'#3370FF'}">${it.pushed?T('已提醒','Notified'):T('新','New')}</span>
+    </div>`).join(''):`<div style="color:var(--muted)">${T('没有等你动手的事了。','Nothing is waiting on you.')}</div>`;
+    const btn=$('attPush');
+    btn.disabled=!d.notifyChat;
+    btn.textContent=d.notifyChat?T('推送到会话','Push to chat'):T('未配置通知会话','No chat configured');
+    $('attHint').textContent=d.notifyChat?(d.chatOk?T('后台每分钟自动推新出现的','Auto-pushed every minute'):T('配的会话已不存在','Configured chat is gone')):T('到项目设置里选一个会话','Pick a chat in project settings');
+  }).catch(e=>{$('attList').textContent='—';sayErr(e);});
+}
+function closeAtt(){$('attBox').hidden=true;$('attMask').hidden=true;}
+function pushAttention(btn){
+  const done=pend(btn,T('推送中…','Pushing…'));
+  api('/factory/api/projects/'+encodeURIComponent(S.pid)+'/attention/push',{method:'POST',body:'{}'})
+    .then(d=>{done();toast(d.pushed?T('已推送 '+d.pushed+' 件','Pushed '+d.pushed):T('没有新的待处理项','Nothing new'));openAttention();})
+    .catch(e=>{done();sayErr(e);});
+}
 /* 项目里配的工单源：新项目读 issueSources，老项目从单源三个字段拼出来，界面上永远是列表 */
 function projectSrcRows(p){
   const rows=(p.issueSources||[]).map(x=>({source:x.source,repo:x.repo||'',token:x.token||'',label:x.label||''}));
@@ -2872,6 +2957,7 @@ function saveProject(){
     requireReview:$('pReview').value==='1',requireHumanReview:$('pHumanReview').value==='1',checks,workspaces,
     refPaths:$('pRefPaths').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean),refNote:$('pRefNote').value.trim(),
     docPaths:$('pDocPaths').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean),
+    notifyChat:$('pNotifyChat').value||'',
     actor:S.actor};
   const editing=!!S.project;
   if(!editing)body.id=$('pId').value.trim();

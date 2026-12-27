@@ -4335,6 +4335,9 @@ def create_app(source) -> Flask:
 
     from .factory.web import bp as factory_bp
     app.register_blueprint(factory_bp)
+    # 待你处理的工单要不要推到会话：起一个后台巡检线程（单实例保护在 hub 层已做）
+    from .factory.web import start_attention_ticker
+    start_attention_ticker(app)
     # 内网分享页 /s/<slug>：不挂 /factory，也不要求口令（见 security.SHARE_PREFIX）
     from .factory.web import share_bp
     app.register_blueprint(share_bp)

@@ -23,6 +23,7 @@ from autoloop.security import role_allows
 
 from . import calendar_view, msg_en, session_state
 from . import live
+from . import attention
 from . import todos as todo_store
 from . import todo_sources as todo_src
 from .chats import ChatStore
@@ -242,8 +243,10 @@ def api_save_users():
 
 @bp.post("/api/projects")
 def api_create_project():
+    body = request.get_json(silent=True) or {}
     try:
-        project = _svc().create_project(request.get_json(silent=True) or {}, actor=_actor())
+        _check_notify_chat(body)
+        project = _svc().create_project(body, actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, "project": project}))
@@ -253,20 +256,58 @@ def api_create_project():
 def api_project(pid: str):
     try:
         project = _svc().get_project(pid)
+        store = _svc().store
+        # 角标数字跟着项目详情一起回：前端不用再单开一个请求，也不会因为重绘
+        # 把只用 DOM 写的数字冲掉
+        waiting = len(attention.scan(store, pid))
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
-    return jsonify(_tr_payload({"ok": True, "project": project,
+    return jsonify(_tr_payload({"ok": True, "project": project, "waiting": waiting,
                                 "metrics": _svc().metrics(pid)}))
 
 
 @bp.patch("/api/projects/<pid>")
 @bp.put("/api/projects/<pid>")
 def api_update_project(pid: str):
+    body = request.get_json(silent=True) or {}
     try:
-        project = _svc().update_project(pid, request.get_json(silent=True) or {})
+        _check_notify_chat(body)
+        project = _svc().update_project(pid, body)
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, "project": project}))
+
+
+@bp.get("/api/projects/<pid>/attention")
+def api_project_attention(pid: str):
+    """这个项目现在有哪几件事在等人：只读，不动账本。
+
+    带 pushed 标记，前端能区分「新的」和「早就提醒过的」，不用再自己算一遍。
+    """
+    try:
+        project = _svc().get_project(pid)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    items = attention.scan(_svc().store, pid)
+    pushed = (attention.load_ledger(_svc().store, pid).get("pushed") or {})
+    for item in items:
+        item["pushed"] = item["fingerprint"] in pushed
+    cid = str(project.get("notifyChat") or "").strip()
+    return jsonify(_tr_payload({
+        "ok": True, "items": items, "total": len(items),
+        "fresh": sum(1 for it in items if not it["pushed"]),
+        "notifyChat": cid,
+        "chatOk": bool(cid) and _chats().exists(cid),
+    }))
+
+
+@bp.post("/api/projects/<pid>/attention/push")
+def api_project_attention_push(pid: str):
+    try:
+        res = _attention_push(pid)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, **res}))
 
 
 @bp.delete("/api/projects/<pid>")
@@ -952,6 +993,86 @@ def _chats() -> ChatStore:
     if key not in current_app.extensions:
         current_app.extensions[key] = ChatStore(home_dir() / "chat.sqlite3")
     return current_app.extensions[key]
+
+
+def _check_notify_chat(body: dict) -> None:
+    """项目上配的通知会话得真的存在，否则配完了永远推不出去，还要人去猜。"""
+    if not isinstance(body, dict) or "notifyChat" not in body:
+        return
+    cid = str(body.get("notifyChat") or "").strip()
+    if cid and not _chats().exists(cid):
+        raise FactoryError("notify_chat_missing", f"会话「{cid}」不存在",
+                           "从会话列表里重新选一个，或留空表示不推送", 400)
+
+
+def _attention_push(pid: str) -> dict:
+    """把「待你处理」里还没提醒过的推到项目配的会话；都提醒过就什么都不做。
+
+    只推新的（账本里没指纹的），否则每扫一次就刷一遍墙，人很快就学会无视这个会话。
+    """
+    svc = _svc()
+    project = svc.get_project(pid)
+    cid = str(project.get("notifyChat") or "").strip()
+    if not cid:
+        raise FactoryError("notify_chat_empty", "这个项目还没选「待处理通知到哪个会话」",
+                           "在项目设置里选一个会话，再来推", 400)
+    chats = _chats()
+    if not chats.exists(cid):
+        raise FactoryError("notify_chat_missing", f"项目配的会话「{cid}」已经不在了",
+                           "重新选一个会话，或把通知会话清空", 400)
+    fresh, all_items = attention.pending(svc.store, pid)
+    if not fresh:
+        return {"pushed": 0, "total": len(all_items), "chat": cid,
+                "reason": "没有新的待处理项"}
+    text = attention.render(project, fresh, len(all_items))
+    meta = chats.dumps_meta({"attention": {"project": pid, "n": len(fresh)}})
+    saved = chats.append(cid, "bot", text, meta, by="attention")
+    attention.mark_pushed(svc.store, pid, fresh)
+    log_info("factory", "待处理已推送", project=pid, chat=cid, n=len(fresh))
+    return {"pushed": len(fresh), "total": len(all_items), "chat": cid,
+            "messageId": saved.get("id")}
+
+
+_ATTENTION_TICKER: dict = {}
+
+
+def _attention_tick_all() -> None:
+    """给每个配了通知会话的项目推一次；单个项目出错不能挡住别的项目。"""
+    svc = _svc()
+    for project in svc.list_projects():
+        if not str(project.get("notifyChat") or "").strip():
+            continue
+        try:
+            _attention_push(str(project.get("id") or ""))
+        except Exception:  # noqa: BLE001
+            current_app.logger.exception("待处理推送失败 project=%s", project.get("id"))
+
+
+def start_attention_ticker(app, interval: float = 60.0) -> None:
+    """起一个守护线程，定期把「待你处理」推到项目配的会话。
+
+    为什么不挂钩子：钩子只覆盖「这一轮跑完」这一个时刻。人手动点暂停造成的
+    ``held``、服务重启后遗留的 ``ready_to_merge``、跨进程改过状态的工单，都不经过
+    任何 hook。按时扫状态是唯一不漏的口径，重复由指纹账本挡。
+    """
+    if _ATTENTION_TICKER.get("thread"):
+        return
+
+    def loop():
+        while True:
+            time.sleep(interval)
+            try:
+                with app.app_context():
+                    _attention_tick_all()
+            except Exception:  # noqa: BLE001 - 后台线程不能因为一次失败就退出
+                try:
+                    app.logger.exception("待处理推送巡检异常")
+                except Exception:  # noqa: BLE001
+                    pass
+
+    thread = threading.Thread(target=loop, name="attention-ticker", daemon=True)
+    _ATTENTION_TICKER["thread"] = thread
+    thread.start()
 
 
 def _chatdocs():

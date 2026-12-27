@@ -1672,6 +1672,8 @@ class FactoryService:
             "issueRepo": src_rows[0]["repo"] if src_rows else "",
             "issueSource": src_rows[0]["source"] if src_rows else "gitee",
             "issueToken": src_rows[0]["token"] if src_rows else "",
+            # 待你处理的工单推到哪个会话；空 = 不推
+            "notifyChat": str(body.get("notifyChat") or "").strip(),
             "created_at": now, "updated_at": now,
         }
         return self.store.save_project(project)
@@ -1748,6 +1750,10 @@ class FactoryService:
         if "docPaths" in body:
             # 传空等于「回到默认」，不然前端没带这个字段就把配置清了
             patch["docPaths"] = _normalise_doc_paths(body.get("docPaths"))
+        if "notifyChat" in body:
+            # 只是记一个会话 id；这个会话存不存在由 web 层在保存前校验，
+            # 因为 FactoryService 不持有 ChatStore。
+            patch["notifyChat"] = str(body.get("notifyChat") or "").strip()
         project.update(patch)
         project["updated_at"] = _now()
         info("factory", "项目已更新", project=pid, fields=",".join(sorted(patch)))
