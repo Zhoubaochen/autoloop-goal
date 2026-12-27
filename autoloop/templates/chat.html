@@ -3018,6 +3018,18 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 内部对象（目标/任务/项目/工单）同样一行，但链接指向本应用对应页面。
   var INNER_TOK = {'目标':1,'任务':1,'项目':1,'工单':1,
                    'goals':1,'tasks':1,'projects':1,'tickets':1};
+  // 引用卡的标题万一是条 URL/路径（交付物那种），别把百分号编码整条铺出来，
+  // 取最后一段并解码——人认的是文件名，不是路径。
+  function refLabel(o){
+    var t = String(o.label || o.key || '');
+    var looksUrl = /^https?:\/\//i.test(t) || t.charAt(0) === '/'
+      || /%[0-9A-Fa-f]{2}/.test(t) || /[\\/]/.test(t) && /\.\w{2,5}$/.test(t);
+    if (!looksUrl) return t;
+    try {
+      var seg = String(o.url || t).split('?')[0].split('#')[0].split(/[\\/]/).pop();
+      return decodeURIComponent(seg) || t;
+    } catch (e) { return t; }
+  }
   function refLine(o){
     var row = document.createElement('div');
     row.className = 'ch-ref' + (o.internal ? ' inner' : '');
@@ -3027,7 +3039,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     row.appendChild(tag);
     var ti = document.createElement('span');
     ti.className = 'ti';
-    var text = o.label || o.key;
+    var text = refLabel(o);
     if (o.url) {
       var a = document.createElement('a');
       a.href = o.url;
@@ -6568,8 +6580,19 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 打开页面：接着上次那段对话
   var last = null;
   try { last = localStorage.getItem('autoloop.chat'); } catch (e) {}
+  // 深链接：?c=<会话id> 或 #/c/<会话id>。贴给别人时比「我最后打开的那段」可靠，
+  // 刷新也不会跳走。只认短的会话 id（邀请码是 32 位，两者靠长度分得开，见 webapp）。
+  var deep = '';
+  try {
+    deep = (new URLSearchParams(location.search).get('c') || '').trim();
+    if (!deep) {
+      var mh = /^#\/c\/([A-Za-z0-9_-]+)/.exec(String(location.hash || ''));
+      if (mh) deep = mh[1];
+    }
+  } catch (e) {}
   paintAtt();                      // 还没开任何会话时，待处理那颗按钮不该露出来
   loadList().then(function(rows){
+    if (deep) { openChat(deep); return; }
     if (!rows || !rows.length) { renderEmpty(); setHeader(null); return; }
     var pick = null;
     for (var i = 0; i < rows.length; i++) if (rows[i].id === last) pick = rows[i];

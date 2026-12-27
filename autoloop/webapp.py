@@ -110,6 +110,21 @@ from . import adapters as adapter_registry
 from . import goal_templates
 
 
+# 邀请码是 secrets.token_urlsafe(24)，固定 32 位；比这短的一律不当邀请码。
+# 会话 id 只有十几位，靠长度就能分开，见 invite_code_of 与 _guard_request。
+_INVITE_CODE_MIN = 24
+
+
+def invite_code_of(args) -> str:
+    """从 URL 参数里认出邀请码；认不出就当没有。
+
+    以前只要有 `c` 就当邀请码：用 `?c=<会话id>` 分享一段对话的人会被
+    判成「邀请链接已失效」直接拦到口令页。会话 id 短、邀请码长，按长度分即可。
+    """
+    code = str((args.get("c") if args is not None else "") or "").strip()
+    return code if len(code) >= _INVITE_CODE_MIN else ""
+
+
 def _is_loopback_host(host: str) -> bool:
     host = (host or "").strip().strip("[]").lower()
     return (not host or host == "localhost" or host == "::1"
@@ -933,7 +948,9 @@ def create_app(source) -> Flask:
                             "error": "hub.httpsOnly=true：请通过 HTTPS 访问"
                                      "（或在本机配好反代）"}), 403
         # 1) 一次性邀请码：换一张会话票就作废，URL 里不出现令牌本体
-        code = (request.args.get("c") or "").strip()
+        #    只认得出「像邀请码」的 c（见 invite_code_of）：会话 id 也走 ?c=，
+        #    不能把分享会话的链接当成过期邀请码拦掉。
+        code = invite_code_of(request.args)
         if request.method == "GET" and code:
             if not guard.host_ok(request.headers.get("Host", "")):
                 return jsonify({"ok": False, "error": "Host 不在白名单"}), 403
