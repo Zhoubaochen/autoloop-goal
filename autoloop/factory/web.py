@@ -2987,7 +2987,8 @@ def _note_kb(got: dict, text: str, cid: str) -> None:
         fb.log(home, {"kind": "serve", "q": text, "chat": cid,
                       "n": int(got.get("n") or 0), "top": float(got.get("top") or 0),
                       "route": got.get("route") or "", "mode": got.get("mode") or "auto",
-                      "alias": got.get("alias") or [], "miss": bool(got.get("miss"))})
+                      "alias": got.get("alias") or [], "miss": bool(got.get("miss")),
+                      "ids": (got.get("ids") or [])[:8]})
         rows = _chats().messages(cid, limit=4) or []
         prev = ""
         for r in reversed(rows):
@@ -3125,6 +3126,139 @@ def api_kb_scan():
     except Exception as exc:      # noqa: BLE001
         return _error(FactoryError("kb_scan_failed", "巡检没跑起来", str(exc), 500))
     return jsonify(_tr_payload({"ok": True, **got}))
+
+
+@bp.get("/api/kb/eval")
+def api_kb_eval():
+    """评测集：攒了哪些题、哪条还没打标、现在能跑出多少分。
+
+    「进评测集」如果只有文件，就等于没有——这里把它变成能看见、能跑分的东西。
+    """
+    home = home_dir()
+    path = Path(home) / "state" / "kb_eval" / "questions.jsonl"
+    rows: list[dict] = []
+    try:
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except Exception:      # noqa: BLE001
+                    continue
+                if isinstance(row, dict) and str(row.get("q") or "").strip():
+                    rows.append(row)
+    except Exception:      # noqa: BLE001
+        rows = []
+    labeled = [r for r in rows if [x for x in (r.get("expect") or []) if str(x).strip()]]
+    return jsonify(_tr_payload({"ok": True, "path": str(path), "n": len(rows),
+                                "labeled": len(labeled),
+                                "rows": rows[-200:][::-1]}))
+
+
+@bp.post("/api/kb/eval/label")
+def api_kb_eval_label():
+    """把一张卡片标成「这句话该搜到的」。不让人去翻 id、手改 jsonl。
+
+    同一句话（按指纹）已经有一条题就补上 expect，没有就顺手建一条——
+    这样评测集是「在正常用的时候顺手长出来的」，不是另开一摊活。
+    """
+    from . import kb_feedback as fb
+    payload = request.get_json(silent=True) or {}
+    q = str(payload.get("q") or "").strip()
+    ids = [str(x).strip() for x in (payload.get("ids") or []) if str(x).strip()]
+    if not q or not ids:
+        return _error(FactoryError("kb_label_empty", "缺问题或答案 id", "", 400))
+    fp = fb.fingerprint(q)
+    path = Path(home_dir()) / "state" / "kb_eval" / "questions.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows: list[dict] = []
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except Exception:      # noqa: BLE001
+                continue
+    hit = None
+    for row in rows:
+        if str(row.get("fp") or "") == fp or str(row.get("q") or "") == q:
+            hit = row
+            break
+    if hit is None:
+        hit = {"q": q, "expect": [], "fp": fp,
+               "note": "人点了「标答案」", "added": time.strftime("%Y-%m-%d %H:%M")}
+        rows.append(hit)
+    cur = [str(x) for x in (hit.get("expect") or [])]
+    for i in ids:
+        if i not in cur:
+            cur.append(i)
+    hit["expect"] = cur
+    with path.open("w", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return jsonify(_tr_payload({"ok": True, "q": hit["q"], "expect": cur,
+                                "n": len(rows)}))
+
+
+@bp.post("/api/kb/eval/run")
+def api_kb_eval_run():
+    """现在跑一遍评测集，返回 recall@1 / recall@5 / MRR。只读，不改索引。"""
+    home = home_dir()
+    path = Path(home) / "state" / "kb_eval" / "questions.jsonl"
+    rows: list[dict] = []
+    try:
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line:
+                    try:
+                        row = json.loads(line)
+                        if isinstance(row, dict) and str(row.get("q") or "").strip():
+                            rows.append(row)
+                    except Exception:      # noqa: BLE001
+                        continue
+    except Exception:      # noqa: BLE001
+        rows = []
+    rt = _kb()._ensure()
+    if rt is None or not rows:
+        return jsonify(_tr_payload({"ok": True, "n": 0, "labeled": 0,
+                                    "note": "还没有题目" if not rows else "索引没起来"}))
+    hit1 = hit5 = 0
+    rr = 0.0
+    graded = 0
+    misses = []
+    for row in rows:
+        want = {str(x).strip() for x in (row.get("expect") or []) if str(x).strip()}
+        if not want:
+            continue
+        graded += 1
+        try:
+            res = rt.search(str(row["q"]), limit=10)
+        except Exception:      # noqa: BLE001
+            continue
+        ids = [h.id for h in (res.get("hits") or [])]
+        rank = 0
+        for i, hid in enumerate(ids, 1):
+            if hid in want:
+                rank = i
+                break
+        if rank == 1:
+            hit1 += 1
+        if rank and rank <= 5:
+            hit5 += 1
+        rr += (1.0 / rank) if rank else 0.0
+        if not rank:
+            misses.append({"q": row["q"], "want": sorted(want), "got": ids[:3]})
+    n = graded or 1
+    return jsonify(_tr_payload({"ok": True, "n": len(rows), "labeled": graded,
+                                "recall@1": round(hit1 / n, 3),
+                                "recall@5": round(hit5 / n, 3),
+                                "mrr": round(rr / n, 3),
+                                "misses": misses[:5]}))
 
 
 @bp.post("/api/kb/actions/<aid>/commit")

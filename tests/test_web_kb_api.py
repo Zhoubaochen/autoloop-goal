@@ -116,3 +116,59 @@ class KbApi(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KbEvalSet(unittest.TestCase):
+    """评测集要能看见、要能跑分——只落一个 jsonl 文件等于没有。"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        (self.home / "todos.json").write_text('{"todos": []}', encoding="utf-8")
+        self.old_home = os.environ.get("AGENT_AUTOLOOP_HOME")
+        os.environ["AGENT_AUTOLOOP_HOME"] = str(self.home)
+        from autoloop.config import Config
+        from autoloop.kernel import Kernel
+        from autoloop.store import Store
+        from autoloop.sources.http import HttpSource
+        from autoloop.webapp import create_app
+        cfg = self.home / "config.json"
+        cfg.write_text('{"agents": {}, "channels": {}, "notify": [],'
+                       ' "hub": {"host": "127.0.0.1", "port": 4191}}', encoding="utf-8")
+        self.config = Config.load(cfg)
+        self.store = Store(self.home / "autoloop.db")
+        self.kernel = Kernel(self.config, self.store)
+        self.app = create_app(HttpSource(self.kernel, self.config, {}))
+        self.app.config["TESTING"] = True
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        if self.old_home is None:
+            os.environ.pop("AGENT_AUTOLOOP_HOME", None)
+        else:
+            os.environ["AGENT_AUTOLOOP_HOME"] = self.old_home
+        try:
+            self.store.close()
+        except Exception:
+            pass
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_empty_and_counting(self):
+        r = self.client.get("/factory/api/kb/eval")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["n"], 0)
+
+        d = self.home / "state" / "kb_eval"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "questions.jsonl").write_text(
+            '{"q": "分享链接怎么作废", "expect": []}\n'
+            '{"q": "发布检查单在哪", "expect": ["wiki:p1"]}\n', encoding="utf-8")
+        body = self.client.get("/factory/api/kb/eval").get_json()
+        self.assertEqual(body["n"], 2)
+        self.assertEqual(body["labeled"], 1, "只有填了 expect 的才算已打标")
+
+    def test_run_without_index_does_not_500(self):
+        r = self.client.post("/factory/api/kb/eval/run", json={})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.get_json()["ok"])

@@ -6959,12 +6959,78 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     row.appendChild(bar);
     return row;
   }
+  // 评测集：攒了多少题、多少题已打标、现在能跑多少分。
+  // 「进评测集」如果只落文件，等于没有——所以在这一条里就能看到并跑分。
+  function paintEvalRow(host){
+    fetch('/factory/api/kb/eval').then(function(r){ return r.json(); }).then(function(j){
+      if (!j || !j.ok || !(j.n > 0)) return;
+      var row = document.createElement('div');
+      row.className = 'kb-act-row kb-eval';
+      var t = document.createElement('div');
+      t.className = 'kb-act-t';
+      t.textContent = (EN ? 'Eval set · ' : '检索评测集 · ') + j.n + (EN ? ' question(s)' : ' 题')
+        + (EN ? ', ' : '，已打标 ') + j.labeled;
+      var w = document.createElement('div');
+      w.className = 'kb-act-w';
+      w.textContent = j.labeled
+        ? (EN ? 'Run it to see recall@1 / recall@5 / MRR — the yardstick for every later change.'
+              : '点「跑一次」看 recall@1 / recall@5 / MRR——以后每次改检索都拿它当尺子。')
+        : (EN ? 'Nothing labeled yet. Fill "expect" with the card id that should be found.'
+              : '还没打标：给每条填上「应该搜到的卡片 id」（卡片左下角那串）。');
+      row.appendChild(t); row.appendChild(w);
+      var bar = document.createElement('div');
+      bar.className = 'kb-act-b';
+      var run = document.createElement('button');
+      run.type = 'button';
+      run.className = 'ok';
+      run.textContent = EN ? 'Run' : '跑一次';
+      run.onclick = function(){
+        run.disabled = true;
+        run.textContent = EN ? 'Running…' : '跑着…';
+        fetch('/factory/api/kb/eval/run', {method: 'POST',
+          headers: {'Content-Type': 'application/json'}, body: '{}'})
+          .then(function(r){ return r.json(); }).then(function(k){
+            run.disabled = false;
+            run.textContent = EN ? 'Run again' : '再跑一次';
+            if (!k || !k.ok) { w.textContent = (EN ? 'Failed' : '没跑起来'); return; }
+            if (!k.labeled) { w.textContent = k.note || (EN ? 'Nothing labeled yet' : '还没打标'); return; }
+            w.textContent = 'recall@1 ' + k['recall@1'] + ' · recall@5 ' + k['recall@5']
+              + ' · MRR ' + k.mrr + (EN ? ' (n=' + k.labeled + ')' : '（' + k.labeled + ' 题）');
+          }).catch(function(){ run.disabled = false; });
+      };
+      bar.appendChild(run);
+      row.appendChild(bar);
+      host.appendChild(row);
+    }).catch(function(){});
+  }
+
+  // 没有待拍板动作、但评测集里有题时，也要留一个入口（否则「进评测集」进了看不见的地方）
+  function paintEvalStandalone(){
+    if (document.getElementById('kbEvalBox')) return;
+    fetch('/factory/api/kb/eval').then(function(r){ return r.json(); }).then(function(j){
+      if (!j || !j.ok || !(j.n > 0) || document.getElementById('kbActBox')) return;
+      var box = document.createElement('div');
+      box.className = 'kb-act';
+      box.id = 'kbEvalBox';
+      var hd = document.createElement('div');
+      hd.className = 'kb-act-hd';
+      hd.innerHTML = '<span class="kb-caret">▾</span><span>'
+        + (EN ? 'Search eval set · ' : '检索评测集 · ') + j.n + (EN ? ' question(s)' : ' 题')
+        + '</span>';
+      var bd = document.createElement('div');
+      bd.className = 'kb-act-bd';
+      box.appendChild(hd); box.appendChild(bd);
+      if (thread && thread.parentNode) thread.parentNode.insertBefore(box, thread);
+      paintEvalRow(bd);
+    }).catch(function(){});
+  }
+
   function showKbActions(){
     fetch('/factory/api/kb/actions?auto=1').then(function(r){ return r.json(); })
       .then(function(j){
         var list = (j && j.actions) || [];
         var old = document.getElementById('kbActBox');
-        if (!list.length) { if (old) old.remove(); return; }
+        if (!list.length) { if (old) old.remove(); paintEvalStandalone(); return; }
         if (old) old.remove();
         var box = document.createElement('div');
         box.className = 'kb-act';
@@ -6985,6 +7051,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         };
         box.appendChild(hd); box.appendChild(bd);
         if (thread && thread.parentNode) thread.parentNode.insertBefore(box, thread);
+        paintEvalRow(bd);
       }).catch(function(){});
   }
 
@@ -7047,6 +7114,25 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       }).catch(function(){});
     };
     ft.appendChild(nope);
+    // 「标答案」：这张卡就是这句话该搜到的东西。点一下，这句话和这张卡
+    // 一起进评测集——不用记 id、不用手改文件。评测集就是这么长出来的。
+    var mark = document.createElement('button');
+    mark.type = 'button';
+    mark.className = 'kb-mark';
+    mark.textContent = EN ? 'Is the answer' : '标答案';
+    mark.title = EN ? 'Mark this card as what this question should find'
+                    : '把这张卡记成「这句话该搜到的」：以后改检索拿它当尺子';
+    mark.onclick = function(){
+      if (mark.disabled) return;
+      mark.disabled = true;
+      mark.textContent = EN ? 'Saved' : '已标';
+      fetch('/factory/api/kb/eval/label', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({q: q || '', ids: [c.id || '']})
+      }).catch(function(){});
+    };
+    ft.appendChild(mark);
     var idl = document.createElement('span');
     idl.textContent = c.id || '';
     idl.style.fontFamily = 'ui-monospace,Menlo,Consolas,monospace';
