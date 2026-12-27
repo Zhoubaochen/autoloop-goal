@@ -1173,9 +1173,25 @@ def api_chat_archive(cid: str):
 @bp.post("/api/chats")
 def api_chat_create():
     payload = request.get_json(silent=True) or {}
+    # parent：从某段会话里「发起子会话」时带上它。只认自己看得见的那段，
+    # 否则等于让人靠 id 挂到别人的会话底下。
+    parent = str(payload.get("parent") or "").strip()
+    if parent and not _chat_visible(parent):
+        parent = ""
     chat = _chats().create(title=str(payload.get("title") or ""),
                            agent=str(payload.get("agent") or ""), actor=_actor(),
-                           project=str(payload.get("project") or ""))
+                           project=str(payload.get("project") or ""),
+                           goal_id=str(payload.get("goal") or ""), parent=parent)
+    if parent:
+        # 子会话第一次打开就能看见「我是从哪段来的」：标题里带上父会话的标题，
+        # 列表里也能一眼分出这是分支出来的活。
+        par = _chats().get(parent) or {}
+        chat["parentTitle"] = str(par.get("title") or "")
+        ptitle = chat["parentTitle"]
+        if not str(payload.get("title") or "").strip():
+            sub = (f"子会话 · {ptitle}" if not _en() else f"Sub-chat · {ptitle}")[:60]
+            _chats().rename(chat["id"], sub)
+            chat["title"] = sub
     return jsonify(_tr_payload({"ok": True, "chat": chat}))
 
 
@@ -1249,9 +1265,12 @@ def api_chat_peek(cid: str):
     rows = _chats().messages(cid, limit=limit) or []
     out = []
     for m in rows[-limit:]:
+        # meta 一并带回去：引用来的这段里同样可能有「回复某条」、知识来源、附件图。
+        # 不带的话，展开看到的就只剩光秃秃的一句话，跟原会话长得不一样。
         out.append({"id": int(m.get("id") or 0),
                     "role": str(m.get("role") or ""),
                     "text": str(m.get("content") or "")[:1200],
+                    "meta": str(m.get("meta") or "")[:4000],
                     "by": str(m.get("by") or ""),
                     "at": str(m.get("ts") or "")})
     return jsonify(_tr_payload({"ok": True, "chat": str(cid),

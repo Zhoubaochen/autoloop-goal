@@ -111,10 +111,15 @@ class ChatStore:
         # project 决定记忆作用域（单值归属），goal_id 只是「顶部钉一条目标」，随时能换。
         if "goal_id" not in ccols:
             self._conn.execute("ALTER TABLE chats ADD COLUMN goal_id TEXT")
+        # parent：这段会话是从哪段会话里「发起子会话」出来的。
+        # 只存一个 id，方便回去看上下文；父子关系不是容器，列表照样平铺。
+        if "parent" not in ccols:
+            self._conn.execute("ALTER TABLE chats ADD COLUMN parent TEXT")
 
         # 补列之前的老会话是 NULL，页面拿到 None 会当成「绑了个叫 None 的项目」
         self._conn.execute("UPDATE chats SET project='' WHERE project IS NULL")
         self._conn.execute("UPDATE chats SET goal_id='' WHERE goal_id IS NULL")
+        self._conn.execute("UPDATE chats SET parent='' WHERE parent IS NULL")
         self._conn.execute("UPDATE chats SET agent_session='' WHERE agent_session IS NULL")
         self._conn.execute("UPDATE chats SET session_agent='' WHERE session_agent IS NULL")
         # recall_claims：谁正在给这段会话抽记忆。进程内的 set 管不了多 worker，
@@ -133,19 +138,20 @@ class ChatStore:
 
     # ---------- 会话 ----------
     def create(self, title: str = "", agent: str = "", actor: str = "local",
-               project: str = "") -> dict:
+               project: str = "", parent: str = "", goal_id: str = "") -> dict:
         cid = "c" + uuid.uuid4().hex[:12]
         ts = _now()
         with self._lock:
             self._conn.execute(
-                "INSERT INTO chats (id,title,agent,project,actor,created,updated) "
-                "VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO chats (id,title,agent,project,actor,created,updated,parent,goal_id) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
                 (cid, title or "新会话", agent or "", str(project or ""),
-                 actor or "", ts, ts))
+                 actor or "", ts, ts, str(parent or ""), str(goal_id or "")))
             self._conn.commit()
         return {"id": cid, "title": title or "新会话", "agent": agent or "",
-                "project": str(project or ""),
-                "actor": actor or "", "created": ts, "updated": ts, "count": 0}
+                "project": str(project or ""), "actor": actor or "",
+                "created": ts, "updated": ts, "count": 0,
+                "parent": str(parent or ""), "goal_id": str(goal_id or "")}
 
     def exists(self, cid: str) -> bool:
         with self._lock:

@@ -1966,6 +1966,15 @@ def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = 
         env = _conn.env_for(text)
     except Exception:  # noqa: BLE001 - 连接器读不到不该让整句话失败
         pass
+    # 这句话 @ 了某段会话（@会话:<cid>）：把那段最近的原文摆进现场。
+    # 只给 id 和链接的话，「总结一下这段」它没读过，只能编。
+    try:
+        from . import chatref as _cr
+        chat_lines = _cr.context_lines(text, actor=actor)
+        if chat_lines:
+            ctx = ctx + "\n" + "\n".join(chat_lines)
+    except Exception:  # noqa: BLE001 - 会话读不出来不该让这句话失败
+        pass
     # 这句话 @ 了某个看板（@项目:<pid>:v:<看板>）：把它的定义摊开。
     # 只给名字的话，「改成折线」「换个分组」到底改哪张、原来怎么配的，Agent 只能猜。
     try:
