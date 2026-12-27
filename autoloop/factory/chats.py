@@ -47,6 +47,9 @@ CREATE INDEX IF NOT EXISTS idx_msg_chat ON messages(chat_id, id);
 # 太短又记不住「这个」「它」指的是上一句里的东西。
 HISTORY_TURNS = 6
 
+# LIKE 里的 % 和 _ 是通配符：人搜「50%」时不转义会把整库都搜出来。
+LIKE_ESC = {"\\": "\\\\", "%": "\\%", "_": "\\_"}
+
 
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -419,6 +422,22 @@ class ChatStore:
         with self._lock:
             rows = self._conn.execute(sql, tuple(args)).fetchall()
         return [dict(r) for r in rows]
+
+    def match_message(self, cid: str, q: str) -> dict | None:
+        """这段会话里最近一条提到 q 的消息：搜索结果要指着那句，不能只说"这段里有"。
+
+        倒序取一条就够——人找的是"在哪儿说过这事"，最近那次通常就是他要回看的那次。
+        """
+        word = str(q or "").strip()
+        if not word:
+            return None
+        like = "%" + "".join(LIKE_ESC.get(ch, ch) for ch in word) + "%"
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id,role,content,by,ts FROM messages "
+                "WHERE chat_id=? AND content LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 1",
+                (str(cid or ""), like)).fetchone()
+        return dict(row) if row else None
 
     def last_id(self, cid: str) -> int:
         with self._lock:

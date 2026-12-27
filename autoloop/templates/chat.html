@@ -33,12 +33,67 @@
 .ch-item:hover .ch-del{opacity:1}
 .ch-del:hover{background:#FDEEEE;color:#C0322B}
 .ch-rail-empty{font-size:12.5px;color:var(--muted);padding:12px 10px;line-height:1.8}
-/* 搜会话：标题和正文一起搜，所以命中正文的要标出来 */
+/* 搜会话：从一格输入框改成一个入口。真正搜的地方是中间那块面板——244px 宽塞不下
+   命中片段，光看标题也不知道它为什么被搜出来。 */
 .ch-find{width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--line);
   border-radius:8px;background:var(--surface-2);color:var(--ink);font:inherit;
   font-size:12.5px;outline:none}
 .ch-find:focus{border-color:var(--blue);background:var(--surface)}
 .ch-find::placeholder{color:var(--faint)}
+.ch-find-btn{display:flex;align-items:center;gap:7px;cursor:pointer;text-align:left;
+  color:var(--muted);padding:7px 9px}
+.ch-find-btn:hover{border-color:var(--line-strong);color:var(--ink-2)}
+.ch-find-btn svg{width:13px;height:13px;flex:none}
+.ch-find-btn span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-find-btn kbd{flex:none;font:inherit;font-size:10.5px;color:var(--faint);
+  border:1px solid var(--line);border-radius:5px;padding:1px 5px;background:var(--surface)}
+
+/* 搜索面板：跟豆包那样中间一块，命中词高亮、每条给出上下文 */
+.sr-mask{position:fixed;inset:0;z-index:70;background:rgba(20,26,38,.28);
+  display:flex;justify-content:center;align-items:flex-start;padding:80px 16px 16px}
+/* 这条不能省：上面写了 display:flex，会盖掉 hidden 属性的 display:none，面板关不掉 */
+.sr-mask[hidden]{display:none}
+.sr-panel{width:min(680px,94vw);max-height:min(72vh,620px);display:flex;flex-direction:column;
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:14px;
+  box-shadow:0 18px 48px rgba(16,24,40,.18);overflow:hidden}
+.sr-bar{display:flex;align-items:center;gap:9px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.sr-bar svg{width:15px;height:15px;flex:none;color:var(--muted)}
+.sr-bar input{flex:1;min-width:0;border:0;outline:none;background:transparent;color:var(--ink);
+  font:inherit;font-size:14px}
+.sr-bar input::placeholder{color:var(--faint)}
+.sr-clear{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;
+  cursor:pointer;padding:3px 6px;border-radius:6px}
+.sr-clear:hover{background:var(--surface-2);color:var(--ink)}
+.sr-x{border:0;background:transparent;color:var(--faint);font-size:17px;line-height:1;
+  cursor:pointer;padding:2px 5px;border-radius:6px}
+.sr-x:hover{background:var(--surface-2);color:var(--ink)}
+.sr-scopes{display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px 4px}
+.sr-scopes button{border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
+  font:inherit;font-size:12px;padding:4px 10px;border-radius:999px;cursor:pointer}
+.sr-scopes button:hover{border-color:var(--line-strong);color:var(--ink)}
+.sr-scopes button.on{background:var(--blue-soft);border-color:var(--blue);color:var(--ink)}
+.sr-scopes button .n{color:var(--muted);margin-left:3px;font-variant-numeric:tabular-nums}
+.sr-body{flex:1;min-height:0;overflow:auto;padding:2px 8px 10px}
+.sr-g{font-size:11.5px;color:var(--faint);padding:12px 8px 4px;letter-spacing:.2px}
+.sr-row{display:flex;gap:9px;align-items:flex-start;padding:8px 8px;border-radius:8px;cursor:pointer}
+.sr-row:hover{background:var(--surface-2)}
+.sr-row.on{background:var(--blue-soft)}
+.sr-ic{flex:none;width:20px;height:20px;border-radius:6px;border:1px solid var(--line);
+  display:flex;align-items:center;justify-content:center;font-size:10.5px;color:var(--muted);
+  background:var(--surface);margin-top:1px}
+.sr-main{flex:1;min-width:0}
+.sr-t{font-size:13.5px;color:var(--ink);line-height:1.5;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.sr-s{font-size:12px;color:var(--muted);line-height:1.6;margin-top:2px;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.sr-m{font-size:11px;color:var(--faint);margin-top:3px}
+.sr-when{flex:none;font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums;margin-top:2px}
+.sr-empty{padding:28px 16px;text-align:center;color:var(--muted);font-size:12.5px;line-height:1.9}
+.sr-foot{border-top:1px solid var(--line);padding:8px 14px;font-size:11px;color:var(--faint);
+  display:flex;gap:14px}
+.sr-body mark{background:#FFF0B8;color:inherit;border-radius:3px;padding:0 1px}
+/* 从搜索结果跳进来的那条：滚到中间再描一圈边，抬眼看就知道是哪句 */
+.sr-hit{box-shadow:0 0 0 2px var(--blue) !important;border-radius:10px;transition:box-shadow .2s}
 .ch-arc{flex:0 0 auto;width:20px;height:20px;display:flex;align-items:center;justify-content:center;
   border-radius:4px;color:var(--faint);opacity:0}
 .ch-arc svg{width:13px;height:13px}
@@ -1081,8 +1136,13 @@
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
           <span>{{ 'New chat' if ui_lang == 'en' else '新建对话' }}</span>
         </button>
-        <input class="ch-find" id="chFind" type="search" autocomplete="off"
-          placeholder="{{ 'Search chats and messages' if ui_lang == 'en' else '搜会话和正文' }}">
+        <!-- 点一下开搜索面板：光靠这一格只能筛会话，工单/目标/自动化/交付物搜不到 -->
+        <button class="ch-find ch-find-btn" id="chFind" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.6"/><path d="M10.6 10.6 14 14"/></svg>
+          <span>{{ 'Search chats and messages' if ui_lang == 'en' else '搜会话、工单、目标…' }}</span>
+          <kbd>{{ 'Ctrl K' if ui_lang == 'en' else 'Ctrl K' }}</kbd>
+        </button>
         <!-- 分组方式：会话一多，按项目翻比按天翻有用；默认还是按时间，符合刚聊完就找的习惯 -->
         <div class="ch-seg" id="chGroup" role="tablist">
           <button type="button" data-g="time" role="tab"
@@ -4496,7 +4556,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!document.hidden) { syncTick(); loadDrafts(); }   // 切回来立刻补一次，不用等 3 秒
   });
 
-  function openChat(id){
+  // mid：从搜索结果点进来时带上命中的那条消息 id，打开后滚到它、闪一下，
+  // 否则人还得在上百条里自己找那句被搜出来的话。
+  function openChat(id, mid){
     stopLive();
     fetch('/factory/api/chats/' + encodeURIComponent(id)).then(function(r){ return r.json(); }).then(function(d){
       if (!d.ok) return;
@@ -4529,7 +4591,17 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       down();
       input.focus();
       startSync();
+      if (mid) flashMsg(mid);
     }).catch(function(){});
+  }
+  function flashMsg(mid){
+    setTimeout(function(){
+      var el = thread.querySelector('[data-id="' + String(mid) + '"]');
+      if (!el) return;
+      try { el.scrollIntoView({block: 'center', behavior: 'smooth'}); } catch (e) { el.scrollIntoView(); }
+      el.classList.add('sr-hit');
+      setTimeout(function(){ el.classList.remove('sr-hit'); }, 1800);
+    }, 80);
   }
   function newChat(){
     S.chat = null;
@@ -4550,27 +4622,225 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
   newBtn.onclick = newChat;
 
-  // ---------- 搜会话：标题和正文一起搜 ----------
-  // 200 多段会话靠翻列表找不回来，靠搜。输入停下 200ms 才发请求，避免每敲一个字打一次库。
+  // ---------- 搜东西：一块面板，跨会话 / 工单 / 目标 / 自动化 / 交付物 ----------
+  // 以前这一格只能筛左边的会话列表：标题一截、正文只标一个「正文」，既不告诉你那句
+  // 话到底说了什么，也搜不到工单和目标。现在整块搬到中间面板里：命中词高亮、每条带
+  // 上下文片段、按种类分组，还能只搜某一类。
   var findEl = document.getElementById('chFind');
-  var findTimer = null;
-  function findNow(){
-    var v = (findEl.value || '').trim();
-    if (v === S.q) return;
-    S.q = v;
-    if (!v) S.arcRows = [];
-    loadList();
+  var srMask = null, srInput = null, srBody = null, srScopes = null;
+  var srState = {q: '', scope: '', rows: [], groups: [], i: -1, seq: 0};
+  var SR_SCOPES = [
+    ['', EN ? 'All' : '全部'],
+    ['chat', EN ? 'Chats' : '会话'],
+    ['ticket', EN ? 'Tickets' : '工单'],
+    ['goal', EN ? 'Goals' : '目标'],
+    ['rule', EN ? 'Automations' : '自动化'],
+    ['artifact', EN ? 'Artifacts' : '交付物']
+  ];
+  var SR_KIND = {
+    chat: [EN ? 'C' : '会', EN ? 'Chats' : '会话'],
+    ticket: [EN ? 'T' : '工', EN ? 'Tickets' : '工单'],
+    goal: [EN ? 'G' : '目', EN ? 'Goals' : '目标'],
+    rule: [EN ? 'A' : '自', EN ? 'Automations' : '自动化任务'],
+    artifact: [EN ? 'F' : '交', EN ? 'Artifacts' : '交付物']
+  };
+
+  function srEsc(s){ return String(s == null ? '' : s); }
+  // 高亮：先把整段转义，再按查询词（多词各算一个）包 <mark>。转义在前，所以嵌在文本里的
+  // <script> 之类不会因为高亮被拼回标签。
+  function srHl(text, q){
+    var html = esc(srEsc(text));
+    var words = String(q || '').split(/\s+/).filter(Boolean);
+    if (!words.length) return html;
+    var re = new RegExp('(' + words.map(function(w){
+      return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }).join('|') + ')', 'gi');
+    return html.replace(re, '<mark>$1</mark>');
   }
-  if (findEl) {
-    findEl.addEventListener('input', function(){
-      if (findTimer) clearTimeout(findTimer);
-      findTimer = setTimeout(findNow, 200);
+
+  function srBuild(){
+    srMask = document.createElement('div');
+    srMask.className = 'sr-mask';
+    srMask.hidden = true;
+    srMask.innerHTML =
+      '<div class="sr-panel" role="dialog" aria-label="' + (EN ? 'Search' : '搜索') + '">'
+      + '<div class="sr-bar">'
+      +   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.6"/><path d="M10.6 10.6 14 14"/></svg>'
+      +   '<input id="srInput" type="text" autocomplete="off" spellcheck="false" placeholder="'
+      +     (EN ? 'Search chats, tickets, goals, automations, artifacts' : '搜会话、工单、目标、自动化、交付物') + '">'
+      +   '<button class="sr-clear" id="srClear" type="button">' + (EN ? 'Clear' : '清空') + '</button>'
+      +   '<button class="sr-x" id="srClose" type="button" title="' + (EN ? 'Close' : '关闭') + '">×</button>'
+      + '</div>'
+      + '<div class="sr-scopes" id="srScopes"></div>'
+      + '<div class="sr-body" id="srBody"></div>'
+      + '<div class="sr-foot"><span>Esc ' + (EN ? 'close' : '关闭') + '</span>'
+      +   '<span>↑↓ ' + (EN ? 'move' : '选择') + '</span>'
+      +   '<span>Enter ' + (EN ? 'open' : '打开') + '</span></div>'
+      + '</div>';
+    document.body.appendChild(srMask);
+    srInput = srMask.querySelector('#srInput');
+    srBody = srMask.querySelector('#srBody');
+    srScopes = srMask.querySelector('#srScopes');
+    srMask.querySelector('#srClose').onclick = srClose;
+    srMask.querySelector('#srClear').onclick = function(){ srInput.value = ''; srState.q = ''; srPaintBody(); srInput.focus(); };
+    srMask.addEventListener('mousedown', function(ev){ if (ev.target === srMask) closeSearch(); });
+    srInput.addEventListener('input', function(){
+      var v = srInput.value.trim();
+      if (v === srState.q) return;
+      srState.q = v;
+      if (srTimer) clearTimeout(srTimer);
+      srTimer = setTimeout(srRun, 160);   // 停手 160ms 才发请求，别每敲一个字打一次
     });
-    findEl.addEventListener('keydown', function(ev){
-      if (ev.key === 'Enter') { if (findTimer) clearTimeout(findTimer); findNow(); }
-      if (ev.key === 'Escape') { findEl.value = ''; S.q = ''; loadList(); }
+    srInput.addEventListener('keydown', function(ev){
+      if (ev.key === 'Escape') { ev.preventDefault(); closeSearch(); return; }
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        var n = srState.rows.length;
+        if (!n) return;
+        var step = ev.key === 'ArrowDown' ? 1 : -1;
+        srState.i = (srState.i + step + n) % n;
+        srPaintSel();
+        return;
+      }
+      if (ev.key === 'Enter') { ev.preventDefault(); srOpen(srState.rows[srState.i] || srState.rows[0]); return; }
+    });
+    srScopes.addEventListener('click', function(ev){
+      var b = ev.target.closest ? ev.target.closest('button[data-sc]') : null;
+      if (!b) return;
+      srState.scope = b.getAttribute('data-sc') || '';
+      srPaintScopes();
+      if (srState.q) srRun();
+    });
+    srPaintScopes();
+    srPaintBody();
+  }
+
+  function srPaintScopes(){
+    if (!srScopes) return;
+    srScopes.innerHTML = SR_SCOPES.map(function(s){
+      return '<button type="button" data-sc="' + s[0] + '"'
+        + (s[0] === srState.scope ? ' class="on"' : '') + '>' + s[1] + '</button>';
+    }).join('');
+  }
+
+  function srEmpty(text){
+    var tips = EN
+      ? 'Type a word. Conversations, tickets, goals, automations and artifacts are searched together.'
+      : '输入关键词，会话、工单、目标、自动化任务、交付物一起搜。';
+    srBody.innerHTML = '<div class="sr-empty">' + (text || tips) + '</div>';
+  }
+
+  function srPaintBody(){
+    if (!srBody) return;
+    if (!srState.q) { srEmpty(''); srState.rows = []; srState.i = -1; return; }
+    if (!srState.groups.length) {
+      srEmpty(EN ? 'Nothing found. Try another word.' : '没搜到。换个词试试，或者换一类看。');
+      srState.rows = []; srState.i = -1;
+      return;
+    }
+    var html = '';
+    srState.groups.forEach(function(g){
+      var meta = SR_KIND[g.kind] || ['·', g.kind];
+      html += '<div class="sr-g">' + meta[1] + ' · ' + g.items.length + '</div>';
+      g.items.forEach(function(it){
+        html += '<div class="sr-row" data-i="' + it._i + '">'
+          + '<div class="sr-ic">' + meta[0] + '</div>'
+          + '<div class="sr-main">'
+          +   '<div class="sr-t">' + srHl(it.title, srState.q) + '</div>'
+          +   (it.sub ? '<div class="sr-s">' + srHl(it.sub, srState.q) + '</div>' : '')
+          +   (it.meta ? '<div class="sr-m">' + esc(it.meta) + '</div>' : '')
+          + '</div>'
+          + '<div class="sr-when">' + esc(it.when || '') + '</div>'
+          + '</div>';
+      });
+    });
+    srBody.innerHTML = html;
+    if (srState.i < 0) srState.i = srState.rows.length ? 0 : -1;
+    srPaintSel();
+  }
+
+  function srPaintSel(){
+    if (!srBody) return;
+    Array.prototype.forEach.call(srBody.querySelectorAll('.sr-row'), function(el){
+      el.classList.toggle('on', Number(el.getAttribute('data-i')) === srState.i);
+      if (Number(el.getAttribute('data-i')) === srState.i && el.scrollIntoView) {
+        el.scrollIntoView({block: 'nearest'});
+      }
     });
   }
+
+  function srRun(){
+    var q = srState.q;
+    var seq = ++srState.seq;
+    if (!q) { srState.groups = []; srState.rows = []; srState.i = -1; srPaintBody(); return; }
+    fetch('/factory/api/search?q=' + encodeURIComponent(q)
+          + (srState.scope ? '&scope=' + encodeURIComponent(srState.scope) : ''))
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (seq !== srState.seq) return;      // 慢的那次回来晚了，别把新结果盖掉
+        srState.groups = (d && d.groups) || [];
+        var flat = [], n = 0;
+        srState.groups.forEach(function(g){
+          g.items.forEach(function(it){ it._i = n++; flat.push(it); });
+        });
+        srState.rows = flat;
+        srState.i = flat.length ? 0 : -1;
+        srPaintBody();
+      })
+      .catch(function(){
+        if (seq !== srState.seq) return;
+        srState.groups = []; srState.rows = [];
+        srEmpty(EN ? 'Search failed. Try again.' : '搜索没跑通，再试一次。');
+      });
+  }
+
+  function srOpen(item){
+    if (!item) return;
+    if (item.kind === 'chat') {
+      closeSearch();
+      openChat(item.id, item.msgId || 0);
+      return;
+    }
+    if (item.link) window.open(item.link, '_blank', 'noopener');
+  }
+
+  // 点行：直接在面板里点，走同一套动作
+  document.addEventListener('click', function(ev){
+    if (!srBody) return;
+    var row = ev.target.closest ? ev.target.closest('.sr-row') : null;
+    if (!row || !srBody.contains(row)) return;
+    srOpen(srState.rows[Number(row.getAttribute('data-i'))]);
+  });
+
+  var srTimer = null;
+  function openSearch(prefill){
+    if (!srMask) srBuild();
+    srMask.hidden = false;
+    if (prefill != null) srInput.value = prefill;
+    srInput.focus();
+    srInput.select();
+    srPaintScopes();
+    if (srInput.value.trim() && srInput.value.trim() !== srState.q) {
+      srState.q = srInput.value.trim();
+      srRun();
+    }
+  }
+  function srClose(){
+    if (!srMask) return;
+    srMask.hidden = true;
+    if (findEl) findEl.focus();
+  }
+  function closeSearch(){ if (srMask) srMask.hidden = true; }
+  function searchOpen(){ return !!(srMask && !srMask.hidden); }
+
+  if (findEl) findEl.onclick = function(){ openSearch(''); };
+  document.addEventListener('keydown', function(ev){
+    // Ctrl/⌘ + K 直接开搜：跟别处的习惯对齐，手不用离开键盘
+    if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'k' || ev.key === 'K')) {
+      ev.preventDefault();
+      openSearch('');
+    }
+  });
 
   // ---------- 分组方式：按时间 / 按项目 ----------
   // 记在本地：人挑过一次"按项目"，下次进来还是按项目，不用每次再点。

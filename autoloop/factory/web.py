@@ -1140,6 +1140,23 @@ def api_chats():
                                 "counts": chats.counts(actor=_actor())}))
 
 
+@bp.get("/api/search")
+def api_search():
+    """一次搜索跨五类东西：会话 / 工单 / 目标 / 自动化 / 交付物。
+
+    scope 空＝全找。命中片段在服务端截好（带前后文），高亮留给前端按同一个词再包。
+    """
+    from . import search
+
+    q = str(request.args.get("q") or "")
+    scope = str(request.args.get("scope") or "")
+    try:
+        data = search.run(_svc(), _chats(), q, scope)
+    except Exception as exc:  # noqa: BLE001
+        return _error(exc)
+    return jsonify(_tr_payload({"ok": True, **data}))
+
+
 @bp.post("/api/chats/<cid>/archive")
 def api_chat_archive(cid: str):
     """归档＝从活动列表收起来，还能搜到、点开看。on=false 是移回列表。"""
