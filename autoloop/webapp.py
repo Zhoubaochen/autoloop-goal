@@ -809,7 +809,7 @@ def create_app(source) -> Flask:
         request.environ["_al_t0"] = time.time()
 
     def _audit_who() -> str:
-        """谁在动：令牌持有人 > 会话持有人 > 这个 IP 自己起过的名字 > 本机。
+        """谁在动：直接取全局认人结果，不再自己拼第二遍。
 
         只用于记账，不参与鉴权——换个 IP 不会多出权限。
         """
@@ -817,18 +817,7 @@ def create_app(source) -> Flask:
             by = str((_requester() or {}).get("by") or "")
         except Exception:  # noqa: BLE001 - 记账不能把请求搞挂
             by = ""
-        if by and by not in ("页面操作", "未登录"):
-            return by
-        ip = str(request.remote_addr or "")
-        try:
-            rec = identities.get(ip)
-            if not rec.get("isDefault") and rec.get("label"):
-                return str(rec["label"])
-        except Exception:  # noqa: BLE001
-            pass
-        if by:
-            return by
-        return "本机" if ip in ("127.0.0.1", "::1", "") else "未登录"
+        return by or "未登录"
 
     def _audit_request(resp):
         path = request.path or ""
@@ -914,19 +903,51 @@ def create_app(source) -> Flask:
         return ""
 
     def _requester() -> dict:
-        """这一请求是谁、从哪个 IP 发起的：页面手动试跑 / 拍板续跑记到任务上。"""
+        """这一请求是谁、从哪个 IP 发起的。**全系统只在这里认人一次。**
+
+        优先级：令牌持有人 > 会话持有人 > 这个 IP 自己起过的名字 > 本机 / 页面操作。
+        IP 昵称只在没有凭据时才用——它只是显示名，不是身份（IP 会变、会多人共用）。
+        算完缓存在 request.environ["al_who"]，工单责任链、审计、派单读的都是这一份。
+        """
+        cached = request.environ.get("al_who")
+        if cached:
+            return dict(cached)
         holder = ""
+        src = ""
         tok = guard.token_from(request.headers)
         if tok:
-            holder = _holder_of(guard.matched_hash(tok))
-            if not holder and guard.role_of(tok) == "admin":
-                holder = "管理员"
+            matched = guard.matched_hash(tok)
+            holder = _holder_of(matched)
+            if holder:
+                src = "local-key" if matched == "local-key" else "token"
+            elif guard.role_of(tok) == "admin":
+                holder, src = "管理员", "local-key"
         if not holder:
             sid = guard.sid_from(request.headers)
             if sid:
                 holder = str((sessions.get(sid) or {}).get("holder") or "")
-        return {"ip": request.remote_addr or "", "by": holder or "页面操作",
-                "role": _role()}
+                if holder:
+                    src = "session"
+        ip = str(request.remote_addr or "")
+        if not holder:
+            # 没凭据才看 IP 昵称：那是这个地址自己起过的名字，不是通行证
+            try:
+                rec = identities.get(ip)
+                if not rec.get("isDefault") and rec.get("label"):
+                    holder, src = str(rec["label"]), "ip"
+            except Exception:  # noqa: BLE001 - 昵称库坏了不能挡住认人
+                pass
+        if not holder:
+            if ip in ("127.0.0.1", "::1", ""):
+                holder, src = "本机", "local"
+            else:
+                holder, src = "页面操作", "anon"
+        # src 说清这个名字是怎么来的：token / local-key / session 是凭据（不可自改），
+        # ip 是自己起的显示名，local / anon 是没认出来。会话页靠它决定能不能改名。
+        who = {"ip": ip, "by": holder, "role": str(request.environ.get("al_role") or ""),
+               "src": src}
+        request.environ["al_who"] = who
+        return dict(who)
 
     def _too_many(wait: int):
         msg = "尝试太频繁，请 %d 秒后再试" % wait
@@ -1024,6 +1045,12 @@ def create_app(source) -> Flask:
                 and guard.token_from(request.headers) == guard.source_key:
             who = "admin"      # 仅限事件入口：sourceKey 只换「能投事件」，不换其它权限
         request.environ["al_role"] = who
+        # 认人只算一次并缓存：工单责任链、审计、派单读的都是这一份，
+        # 缺省不再伪装成 local（那等于给所有人安同一个名字）
+        try:
+            _requester()
+        except Exception:  # noqa: BLE001 - 认人失败不能把请求挡在门外
+            app.logger.exception("认人失败，这次请求按未识别处理")
         if who != "admin" and admin_only(request.method, request.path):
             if not role_allows(who, request.method, request.path):
                 if request.path.startswith(("/api/", "/v1/", "/v3/api/")):
@@ -1837,13 +1864,9 @@ def create_app(source) -> Flask:
     @app.get("/api/state")
     def api_state():
         role = request.environ.get("al_role", "admin")
-        holder = ""
-        sid = guard.sid_from(request.headers)
-        if sid:
-            rec = sessions.get(sid) or {}
-            holder = str(rec.get("holder") or "")
-        if role == "admin" and not holder:
-            holder = "管理员"
+        # 别再自己算一遍「我是谁」：跟会话页、工单、审计读同一份认人结果，
+        # 否则页面右上角写着「管理员」、气泡上却挂着 IP 昵称，两处对不上。
+        holder = str(_requester().get("by") or "")
         status = source.kernel.status()
         cards = source.kernel.open_cards()
         if role != "admin":
@@ -3788,10 +3811,7 @@ def create_app(source) -> Flask:
             return jsonify({"ok": False, "error": "任务不存在"}), 404
         if not _can_see_job(job):
             return jsonify({"ok": False, "error": "任务不存在"}), 404
-        member = ""
-        sid = guard.sid_from(request.headers)
-        if sid:
-            member = str((sessions.get(sid) or {}).get("holder") or "")
+        member = str(_requester().get("by") or "")
         is_admin = request.environ.get("al_role") == "admin"
         if not is_admin:
             # 临时口令导出公开规则记录时，去掉投递来源、监控目录和拍板人/IP

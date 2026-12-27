@@ -93,7 +93,16 @@ def _role() -> str:
 
 
 def _actor() -> str:
-    """当前操作人。多机多人时由前端带 X-Factory-Actor，缺省是 local（单机兼容）。"""
+    """当前操作人：读全局认人结果（令牌持有人 > 会话持有人 > IP 昵称 > 本机）。
+
+    以前读 X-Factory-Actor、缺省填 local，等于给所有操作安同一个名字，
+    责任链从第一格就是假的。现在只有「没凭据、页面访问」时才采纳前端自称，
+    而且只是署名——有令牌时令牌说了算，改不了自己叫什么。
+    """
+    who = request.environ.get("al_who") or {}
+    by = str(who.get("by") or "").strip()
+    if by and by not in ("页面操作", "未识别", "未登录"):
+        return by[:64]
     raw = request.headers.get("X-Factory-Actor")
     if not raw:
         payload = request.get_json(silent=True)
@@ -101,7 +110,7 @@ def _actor() -> str:
             raw = payload.get("actor")
     if not raw:
         raw = request.args.get("actor")
-    return str(raw or "local").strip()[:64] or "local"
+    return str(raw or by or "未识别").strip()[:64] or "未识别"
 
 
 def _ip() -> str:
@@ -119,17 +128,27 @@ def _identities() -> IdentityStore:
 
 
 def _who() -> dict:
-    """当前这个请求说话的是谁：IP 兜底，允许起个昵称、加条备注。
+    """当前这个请求说话的是谁：有令牌就用令牌持有人，没有才退到 IP 昵称。
 
-    命名按 IP 不按账号，因为很多人共用一条邀请链接；权限另行判定，昵称只影响显示。
+    以前只按 IP 认人，多人共用一条邀请链接就全叫同一个名字，跟工单那边的
+    提单人、审计里的操作人对不上。现在跟全站认人共用一份（al_who）：
+    令牌 / 会话票来的名字由凭据决定，自己改不了；只有裸 IP 昵称允许改。
     """
+    who = request.environ.get("al_who") or {}
+    src = str(who.get("src") or "")
+    by = str(who.get("by") or "").strip()
     ip = _ip()
+    if src in ("token", "local-key", "session") and by:
+        return {"ip": ip, "label": by, "alias": by, "note": "", "source": src,
+                "isDefault": False, "canRename": False}
     try:
         rec = _identities().get(ip)
     except Exception:                     # 身份库坏了也不能让会话打不开
         rec = {"ip": ip, "alias": "", "note": "", "label": ip or "未知来源",
                "isDefault": True}
     rec["ip"] = ip
+    rec["source"] = src or "ip"
+    rec["canRename"] = True
     return rec
 
 
@@ -774,7 +793,8 @@ def api_trash_restore(token: str):
 @bp.put("/api/projects/<pid>/tickets/<tid>")
 def api_update_ticket(pid: str, tid: str):
     try:
-        ticket = _svc().update_ticket(pid, tid, request.get_json(silent=True) or {})
+        ticket = _svc().update_ticket(pid, tid, request.get_json(silent=True) or {},
+                                      actor=_actor())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, "ticket": ticket}))
@@ -1227,7 +1247,9 @@ def api_chat_message(cid: str):
                 else f"(sent {len(shots)} image(s), no text)")
     quote = _quote_meta(payload.get("quote"), chats, cid)
     meta = _meta_with(([{"name": s["name"], "url": s["url"]} for s in shots] or None), quote)
-    row = chats.append(cid, "user", text, meta, by=str(_who().get("label") or ""))
+    # 气泡上挂的名字跟工单提单人、审计操作人同一个来源：有令牌就是令牌持有人，
+    # 没令牌才轮到 IP 昵称。会话里谁说的，和「这单谁提的」对得上，事后才追得回人。
+    row = chats.append(cid, "user", text, meta, by=_actor())
     return jsonify(_tr_payload({"ok": True, "id": row.get("id"), "ts": row.get("ts"),
                                 "by": row.get("by")}))
 
@@ -1693,9 +1715,10 @@ def api_assistant_stream():
             return _error(FactoryError("image_save_failed", f"图片存不下去了：{exc}",
                                        "看一下数据目录是不是写满了、或者没有写权限", 500))
     shot_meta = ([{"name": s["name"], "url": s["url"]} for s in shots] or None)
-    # 说话的是谁：昵称存进消息里，别人在同一段会话里才分得清谁说的
+    # 说话的是谁：名字跟工单提单人同源（有令牌就是令牌持有人），别人在同一段
+    # 会话里才分得清谁说的，也才和事后追责的那份名字对得上
     me = _who()
-    by_name = str(me.get("label") or "")
+    by_name = _actor()
     # echo=False：这句已经在这段会话里了（编辑后重发、重新生成），别再存一遍
     echo = payload.get("echo", True) is not False
     # 引用某条消息：界面上是「回它这句」，Agent 那边得看见被引用的原文才知道在说哪句
@@ -2890,7 +2913,7 @@ def api_kb_ask():
         cid = chats.create(agent="", actor=_actor(),
                            project=str(payload.get("project") or ""))["id"]
     me = _who()
-    chats.append(cid, "user", q, "", by=str(me.get("label") or ""))
+    chats.append(cid, "user", q, "", by=_actor())
     got = _kb().ask(q, pid=str(payload.get("project") or ""))
     meta = chats.dumps_meta({"line": got.get("line") or "",
                              "kb": {"q": q, "cards": got.get("cards") or [],

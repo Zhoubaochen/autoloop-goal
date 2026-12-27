@@ -128,9 +128,11 @@ def test_message_meta_is_readable():
 def test_no_error_code_under_message():
     """not_understood / project_ambiguous 这种错误码不该当小字挂到消息底下。"""
     src = (SRC / "web.py").read_text(encoding="utf-8")
-    assert 'chats.append(cid, "bot", msg, "")' in src, "错误码别存成 meta"
+    # append 后面还挂了 dur= 之类的关键字参数，所以只认前半段：meta 位必须是空字符串
+    assert 'chats.append(cid, "bot", msg, ""' in src, "错误码别存成 meta"
     html = (TPL / "chat.html").read_text(encoding="utf-8")
     assert "function cleanMeta(" in html
     assert "/^[a-z][a-z0-9_]*$/i.test(t)" in html, "老数据里的蛇形标识也要挡掉"
-    assert "meta = cleanMeta(meta)" in html
+    # 小字现在统一从 meta.line 取、过一遍 cleanMeta（早先是整条 meta 过一遍）
+    assert "cleanMeta(pm.line)" in html
     assert "var _meta = cleanMeta(ev.meta)" in html

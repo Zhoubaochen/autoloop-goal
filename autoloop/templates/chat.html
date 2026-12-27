@@ -3762,9 +3762,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function paintMe(me){
     if (!me) return;
     S.me = me;
+    var locked = me.canRename === false;
     var tip = (me.note ? me.note + '\n' : '')
-      + (EN ? 'You appear as “' + (me.label || '') + '” (IP ' + me.ip + ')'
-            : '在别人眼里你是「' + (me.label || '') + '」，来自 ' + me.ip);
+      + (locked
+          ? (EN ? 'Signed in as “' + (me.label || '') + '” — name comes from your access token'
+                : '你是「' + (me.label || '') + '」，名字来自你登录用的访问令牌')
+          : (EN ? 'You appear as “' + (me.label || '') + '” (IP ' + me.ip + ')'
+                : '在别人眼里你是「' + (me.label || '') + '」，来自 ' + me.ip));
     if (meNameEl) meNameEl.textContent = me.label || me.ip || (EN ? 'Me' : '我是…');
     if (meBtn) meBtn.title = tip;
     // 顶栏那颗同名按钮跟这里共用一份数据，别让两处显示打架
@@ -3782,6 +3786,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function editMe(){
     if (document.querySelector('.me-pop')) return;
     var me = S.me || {};
+    if (me.canRename === false) {
+      // 名字是令牌带的：这里能改，工单和审计那边就对不上了，所以只读
+      alert(EN
+        ? 'Your name comes from the access token you signed in with, so it cannot be changed here.\nTo use another name, sign in with another token.'
+        : '你的名字来自登录用的访问令牌，这里改不了。\n要换名字，用另一个令牌登录。');
+      return;
+    }
     var pop = document.createElement('div');
     pop.className = 'me-pop';
     pop.innerHTML = '<div class="hd">' + (EN ? 'How others see you' : '别人眼里你是谁') + '</div>'

@@ -1210,7 +1210,7 @@ function renderTicket(){
     <div class="fx-tools"><span class="fx-tag ${st.c}">${st.t}</span>
       ${t.ownWork?`<span class="fx-tag" title="${T('这张单在自己的目录里干活','works in its own copy')}">${T('独立目录','Own dir')}</span>`:''}
       ${t.scope?`<span class="fx-tag blue" title="${t.scopeAuto?T('从工单文字或改动文件里认出来的，可以在编辑里改','Inferred from the ticket text or changed files; edit to override'):T('门禁和起服务只针对这个工程','gate and run target this workspace only')}">${t.scopeAuto?T('自动 · ','auto · '):''}${esc(t.scope)}</span>`:''}
-      <span style="font-size:13px;color:var(--muted);white-space:nowrap">${esc(who(t.author))} · ${ats.length} ${T('次','attempts')}</span>
+      <span style="font-size:13px;color:var(--muted);white-space:nowrap">${T('提单','Filed')} ${esc(who(t.author))}${assigneeOf(t)?` · ${T('跟进','Follow-up')} ${esc(who(assigneeOf(t)))}`:''}${(t.transfers||[]).length?` · <a href="#handoffs" onclick="toggleHandoffs();return false;" style="color:var(--blue);text-decoration:none">${T('转派','Hand-offs')} ${t.transfers.length}</a>`:''} · ${ats.length} ${T('次','attempts')}</span>
       <button class="btn" type="button" onclick="openTicketEdit()" ${running?'disabled':''}>${T('编辑工单','Edit ticket')}</button>
       <button class="btn" type="button" onclick="openShareSheet()">${T('分享验收页','Share')}</button>
       <button class="btn danger" type="button" onclick="delTicket('${esc(t.id)}')" ${running?'disabled':''}>${T('删除工单','Delete')}</button>
@@ -1229,6 +1229,7 @@ function renderTicket(){
       <div class="sep"></div>
       ${attachBlock()}
     </div></div>
+  ${handoffBlock(t)}
   ${renderFlow(te,p)}
   <div class="fx-card" id="rounds" style="margin-top:14px"><div class="fx-ch"><h2>${T('轮次','Attempts')}${scope==='*'?'':` · ${esc(stageName(scope))}`}</h2>
     <span style="font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:center">
@@ -2161,6 +2162,15 @@ function issueLine(t){
   const at=s.synced_at?` · ${T('同步于','synced')} ${fmt(s.synced_at).slice(5)}`:'';
   return `<span>· ${esc(srcKindName(t))} ${link}${st?' · '+esc(st):''}${owner?' · '+T('负责人 ','owner ')+esc(owner):''}${at}</span>`;
 }
+/* 派单记录：这单手到过谁的手里。默认收起，点标题旁的数字展开 */
+function handoffBlock(t){
+  const rows=(t&&t.transfers)||[];
+  if(!rows.length||!S.handoffs)return '';
+  return `<div class="fx-card" id="handoffs" style="margin-top:14px"><div class="fx-ch"><h2>${T('派单记录','Hand-offs')}</h2>
+    <span style="font-size:12px;color:var(--muted)">${rows.length} ${T('次','times')}</span></div>
+    <div class="fx-cb">${rows.slice().reverse().map(r=>`<p style="margin:6px 0">· ${esc(fmt(r.at))} ${r.from?esc(who(r.from))+' → ':''}<b>${r.to?esc(who(r.to)):T('未指派','Unassigned')}</b> <span style="font-size:11.5px;color:var(--muted)">${T('由','by')} ${esc(who(r.by))}${r.source==='source'?' · '+T('源站同步','from upstream'):''}${r.note?' · '+esc(r.note):''}</span></p>`).join('')}</div></div>`;
+}
+function toggleHandoffs(){S.handoffs=!S.handoffs;render();}
 function openIssueSheet(){
   rememberFocus();
   S.sheet='issue';S.issues=null;S.issuePick=[];S.issueErr=null;
@@ -2544,10 +2554,14 @@ function renderEditSheet(){
       <textarea id="eBrief" style="min-height:88px">${esc(t.brief||'')}</textarea>
       <label>${T('验收条件','Acceptance')}</label>
       <textarea id="eAc" style="min-height:66px">${esc((t.acceptance||[]).join('\n'))}</textarea>
-      <label>${T('负责人','Owner')}</label>
-      ${srcOf(t)
-        ? `<input value="${esc(assigneeOf(t)||T('未指派','Unassigned'))}" disabled title="${T('issue 工单的负责人跟着源站走，改请到 issue 上改','Owner follows the issue; change it there')}">`
-        : `<input id="eAssignee" value="${esc(assigneeOf(t))}" placeholder="${T('谁来做，可留空','Who does it; optional')}">`}
+      <label>${T('提单人 / 跟进人','Filed by / Follow-up')}</label>
+      <div style="font-size:12px;color:var(--muted);line-height:1.6">
+        ${T('提单人','Filed by')} <b>${esc(t.author||'—')}</b> · ${T('谁提谁负责，这个不会变；下面填的是跟进人，换人会自动记一笔转派','Filed by stays fixed; below is who follows up — changing it records a hand-off')}
+        ${(t.srcAssignee&&assigneeOf(t)&&t.srcAssignee!==assigneeOf(t))?` · ${T('源站负责人','Upstream owner')} ${esc(t.srcAssignee)}`:''}
+      </div>
+      <input id="eAssignee" list="ePeople" value="${esc(assigneeOf(t))}" placeholder="${T('谁跟这单，可留空或从成员里选','Who follows up; empty or pick a member')}">
+      <datalist id="ePeople">${(S.users||[]).map(u=>`<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}</datalist>
+      <input id="eTransferNote" maxlength="60" placeholder="${T('换人原因（可留空）','Why handing over (optional)')}">
       <label>${T('计划日','Planned day')}</label>
       <input id="ePlan" type="date" value="${esc(String(t.planDate||''))}">
       <div style="font-size:12px;color:var(--muted)">${T('排到日历上哪天动手；留空就按创建日显示。日历里把这单拖到某天也能改。','Which day you plan to work on it on the calendar; empty falls back to the created day. Dragging the ticket on the calendar also sets it.')}</div>
@@ -2582,11 +2596,12 @@ function saveTicketEdit(){
   el.style.borderColor='';
   const ac=$('eAc').value.split('\n').map(s=>s.trim()).filter(Boolean);
   const btn=$('eSave');if(btn)btn.disabled=true;
-  const ownEl=$('eAssignee');const planEl=$('ePlan');
+  const ownEl=$('eAssignee');const planEl=$('ePlan');const tnEl=$('eTransferNote');
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}`,
       {method:'PATCH',body:JSON.stringify({
         title:$('eTitle').value.trim(),brief:$('eBrief').value.trim(),acceptance:ac,actor:S.actor,
         assignee:ownEl?ownEl.value.trim():undefined,
+        transferNote:tnEl?tnEl.value.trim():'',
         ...(planEl?{planDate:planEl.value}:{}),
         ownWork:!!($('eOwn')&&$('eOwn').checked),
         scope:($('eScope')?$('eScope').value:(S.detail||{}).scope||'')})})

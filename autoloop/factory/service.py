@@ -2165,7 +2165,7 @@ class FactoryService:
             "status": "queued", "attempts": [], "pr": {}, "blocked": "",
             "stage": "analysis", "gate": {}, "stages": [],
             "author": actor, "human_review": {}, "merge": {}, "source": source,
-            "assignee": person_name(body.get("assignee") or src_issue.get("assignee") or "")[:120],
+            "assignee": "", "transfers": [],
             "issueState": str(body.get("issueState") or src_issue.get("state_text")
                               or src_issue.get("state") or "").strip()[:24],
             "ownWork": bool(body.get("ownWork", False)),
@@ -2173,9 +2173,17 @@ class FactoryService:
             "scope": scope, "scopeAuto": scope_auto,
             "created_at": _now(), "updated_at": _now(),
         }
+        # 派单链从这里开始：author 是提单人（谁提谁负责，之后不改），
+        # assignee 是跟进人，可以换，但每换一次都要在 transfers 里留一行。
+        first = person_name(body.get("assignee") or src_issue.get("assignee") or "")[:120]
+        if first and first != str(actor or ""):
+            self._log_transfer(ticket, "", first, str(actor or ""),
+                               "建单时指定跟进人",
+                               "source" if src_issue else "local")
         return self.store.save_ticket(ticket)
 
-    def update_ticket(self, pid: str, tid: str, body: dict) -> dict:
+    def update_ticket(self, pid: str, tid: str, body: dict,
+                      actor: str = "local") -> dict:
         """改工单内容；跑动中不许改，已合并的只留档不改验收口径。"""
         project = self.store.load_project(pid)
         ticket = self.store.load_ticket(pid, tid)
@@ -2204,10 +2212,15 @@ class FactoryService:
                 raise _err("ticket_has_runs", "这单已经跑过，不能再切目录",
                            "换目录等于把历史轮次留在旧地方；要隔离就新建一条工单")
             ticket["ownWork"] = bool(body.get("ownWork"))
-        # issue 工单的负责人/状态跟着源站走，手改会被下次同步覆盖，所以只让改人工单
+        # 派单：任何单都能派（含从 issue 同步来的），但换一次人就在 transfers 里留一行。
+        # issue 单的 assignee 也不再被源站无痕覆盖——源站改人算一次「源站转派」，同样留痕。
         manual = str((ticket.get("source") or {}).get("kind") or "") != "issue"
-        if manual and "assignee" in body:
-            ticket["assignee"] = person_name(body.get("assignee") or "")[:120]
+        if "assignee" in body:
+            to = person_name(body.get("assignee") or "")[:120]
+            cur = str(ticket.get("assignee") or "")
+            if to != cur:
+                self._log_transfer(ticket, cur, to, actor,
+                                   str(body.get("transferNote") or ""), "local")
         if manual and "issueState" in body:
             ticket["issueState"] = str(body.get("issueState") or "").strip()[:24]
         if "planDate" in body:
@@ -2275,7 +2288,8 @@ class FactoryService:
                 # 产物按旧口径出的，补了需求就要重新出，把闸门收回自己手里
                 ticket["gate"] = {}
                 ticket["status"] = "queued"
-                self._mark_stage(ticket, str(ticket.get("stage") or ""), "changes_requested", 0)
+                self._mark_stage(ticket, str(ticket.get("stage") or ""), "changes_requested", 0,
+                                 by=actor)
             ticket["updated_at"] = _now()
             self.store.save_ticket(ticket)
             info("factory", "补了需求点", project=pid, ticket=tid)
@@ -2645,9 +2659,18 @@ class FactoryService:
         # 负责人 / issue 状态跟源站走，不受本地改过标题的影响：它们不在工单里编辑，
         # 覆盖了也不会冲掉人的改动，所以不参与冲突判定。
         src_fields = []
-        if meta_patch["assignee"] != str(ticket.get("assignee") or ""):
-            ticket["assignee"] = meta_patch["assignee"]
-            src_fields.append("assignee")
+        src_assignee = str(meta_patch["assignee"] or "")
+        if src_assignee != str(ticket.get("srcAssignee") or ""):
+            # 源站当前负责人另存一份，页面上能看出「两边不是一个人」
+            ticket["srcAssignee"] = src_assignee
+        if src_assignee != str(ticket.get("assignee") or ""):
+            local_taken = any(str(r.get("source") or "") == "local"
+                              for r in (ticket.get("transfers") or []))
+            if not local_taken:
+                # 本地没派过单：跟着源站走，但这是负责人变了，同样留一行
+                self._log_transfer(ticket, str(ticket.get("assignee") or ""), src_assignee,
+                                   "源站同步", "源站 issue 负责人变更", "source")
+                src_fields.append("assignee")
         if meta_patch["state_text"] and meta_patch["state_text"] != str(ticket.get("issueState") or ""):
             ticket["issueState"] = meta_patch["state_text"]
             src_fields.append("issueState")
@@ -3778,9 +3801,29 @@ class FactoryService:
 
     # ---------------- 人工复核（分析与设计段的闸门） ----------------
     @staticmethod
-    def _mark_stage(ticket: dict, stage: str, state: str, attempt: int = 0) -> None:
+    def _log_transfer(ticket: dict, frm: str, to: str, by: str,
+                      note: str = "", source: str = "local") -> None:
+        """派单留一行：谁把单从谁手里交给了谁、为什么。
+
+        只存最终 assignee 的话，事后只看到「这单是某人的」，说不清是「一开始就是他」
+        还是「被人转过来的」。转派本身就是一次责任交接，得留链。
+        """
+        rows = list(ticket.get("transfers") or [])
+        rows.append({"at": _now(), "from": str(frm or ""), "to": str(to or ""),
+                     "by": str(by or ""), "note": str(note or "")[:200],
+                     "source": str(source or "local")})
+        ticket["transfers"] = rows[-200:]
+        ticket["assignee"] = str(to or "")
+
+    @staticmethod
+    def _mark_stage(ticket: dict, stage: str, state: str, attempt: int = 0,
+                    by: str = "") -> None:
         rows = [r for r in (ticket.get("stages") or []) if r.get("stage") != stage]
-        rows.append({"stage": stage, "state": state, "attempt": attempt, "at": _now()})
+        row = {"stage": stage, "state": state, "attempt": attempt, "at": _now()}
+        # 谁在这一段做的决定：门禁通过/退回都记人名，账本才追得回人
+        if by:
+            row["by"] = by
+        rows.append(row)
         order = {s: i for i, s in enumerate(STAGES)}
         rows.sort(key=lambda r: order.get(str(r.get("stage")), 99))
         ticket["stages"] = rows
@@ -3814,7 +3857,7 @@ class FactoryService:
                                   "note": text, "at": _now(), "by": actor}
                 self._mark_stage(ticket, "test",
                                  "approved" if act == "approve" else "rejected",
-                                 _int(gate.get("attempt") or 0))
+                                 _int(gate.get("attempt") or 0), by=actor)
                 ticket["stage"] = "test"
                 ticket["status"] = "queued"
                 ticket["blocked"] = ""
@@ -3824,7 +3867,7 @@ class FactoryService:
                 ticket["gate"] = {**gate, "status": "approved" if act == "approve" else "rejected",
                                   "note": text, "at": _now(), "by": actor}
                 self._mark_stage(ticket, stage, "approved" if act == "approve" else "rejected",
-                                 _int(gate.get("attempt") or 0))
+                                 _int(gate.get("attempt") or 0), by=actor)
                 nxt = ""
                 if act == "approve":
                     nxt = next_stage(stage)
@@ -3940,7 +3983,7 @@ class FactoryService:
                 if k in STAGES and STAGES.index(k) <= STAGES.index(tgt):
                     keep.append(st)
             ticket["stages"] = keep
-            self._mark_stage(ticket, tgt, "rewound")
+            self._mark_stage(ticket, tgt, "rewound", by=actor)
             ticket["stage"] = tgt
             ticket["status"] = "queued"
             ticket["blocked"] = ""
@@ -4381,7 +4424,7 @@ class FactoryService:
                     info("factory", "推回主仓库失败", project=pid, ticket=tid, error=warn[:200])
             ticket["status"] = "merged"
             ticket["stage"] = "merge"
-            self._mark_stage(ticket, "merge", "merged")
+            self._mark_stage(ticket, "merge", "merged", by=actor)
             ticket["merge"] = merged
             self.store.save_ticket(ticket)
             info("factory", "已合并", project=pid, ticket=tid, sha=sha[:8], by=actor)
