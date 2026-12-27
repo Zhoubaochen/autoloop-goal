@@ -311,6 +311,21 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
    一眼看到「有事要拍板」或「已经有结果」，按钮当场就能拍。 */
 .ch-auto{margin:2px 0 2px;border:1px solid var(--line);border-radius:10px;
   background:var(--surface);padding:10px 12px;max-width:620px}
+/* 交付物卡片：Agent 说「写到了 C:\...\artifacts\pid\xxx.html」时，把那段路径变成能点的卡。
+   路径对人没用——他要的是打开看，而不是照着路径去文件管理器里翻。 */
+.ch-arts{margin-top:8px;max-width:620px}
+.ch-arts-hd{font-size:11.5px;color:var(--faint);margin:0 0 5px 2px;letter-spacing:.2px}
+.ch-art{display:flex;align-items:center;gap:10px;padding:9px 11px;margin-bottom:6px;
+  border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);
+  text-decoration:none}
+.ch-art:hover{background:var(--surface-2);border-color:var(--line-strong)}
+.ch-art .ic{flex:none;width:26px;height:26px;border-radius:7px;display:flex;align-items:center;
+  justify-content:center;font-size:10.5px;font-weight:600;background:var(--blue-soft);
+  color:var(--blue);border:1px solid var(--line)}
+.ch-art .mn{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ch-art .nm{font-size:13px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-art .sub{font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-art .go{flex:none;color:var(--muted);font-size:12px}
 .ch-auto .au-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .au-badge{flex:none;font-size:11px;font-weight:600;padding:1px 7px;border-radius:6px;
   background:var(--surface-2);color:var(--ink-2);border:1px solid var(--line)}
@@ -2299,6 +2314,63 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (body) body.insertAdjacentElement('afterend', box);
     else el.appendChild(box);
   }
+  // ---------- 交付物卡片：Agent 那句「写到了 C:\...\artifacts\<pid>\xxx.html」 ----------
+  // 它报的是本机路径，人拿到没用——要的是能点开看。所以从正文里认出这类路径，
+  // 在回复底下补一张卡，点开就是 /factory/api/projects/<pid>/artifacts/raw/<文件名>。
+  // 老消息也照着渲染：不依赖后端存 meta，历史里当时只贴了路径的那些也能点。
+  var ART_RE = /artifacts[\\/]([0-9A-Za-z_-]+)[\\/]([^\\/\s`"'<>|*?]+?\.(?:html?|md|markdown|txt|csv|tsv|xlsx?|pdf|png|jpe?g|gif|svg|webp))/gi;
+  var ART_LABEL = {'html': 'HTML', htm: 'HTML', md: 'MD', markdown: 'MD', txt: 'TXT',
+    csv: 'CSV', tsv: 'CSV', xls: 'XLS', xlsx: 'XLS', pdf: 'PDF',
+    png: 'IMG', jpg: 'IMG', jpeg: 'IMG', gif: 'IMG', svg: 'IMG', webp: 'IMG'};
+  function artItems(text){
+    var out = [], seen = {};
+    var s = String(text || '');
+    var m;
+    ART_RE.lastIndex = 0;
+    while ((m = ART_RE.exec(s)) !== null) {
+      var pid = m[1], name = m[2];
+      if (!pid || !name) continue;
+      var k = pid + '/' + name;
+      if (seen[k]) continue;
+      seen[k] = 1;
+      var ext = (name.split('.').pop() || '').toLowerCase();
+      out.push({pid: pid, name: name, label: ART_LABEL[ext] || '文件'});
+      if (out.length >= 6) break;
+    }
+    return out;
+  }
+  function attachArtifacts(el, text){
+    var items = artItems(text);
+    if (!items.length || !el) return;
+    var box = document.createElement('div');
+    box.className = 'ch-arts';
+    var hd = document.createElement('div');
+    hd.className = 'ch-arts-hd';
+    hd.textContent = EN ? 'Deliverable — click to open' : '交付物 · 点开就能看';
+    box.appendChild(hd);
+    items.forEach(function(it){
+      var url = '/factory/api/projects/' + encodeURIComponent(it.pid)
+              + '/artifacts/raw/' + encodeURIComponent(it.name);
+      var a = document.createElement('a');
+      a.className = 'ch-art';
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.title = url;
+      a.innerHTML = '<span class="ic">' + esc(it.label) + '</span>'
+        + '<span class="mn"><span class="nm">' + esc(it.name) + '</span>'
+        + '<span class="sub">' + esc(it.pid) + ' · ' + (EN ? 'open in a new tab' : '新标签打开') + '</span></span>'
+        + '<span class="go">↗</span>';
+      box.appendChild(a);
+      // 文件可能已经被删或改名：探一下，404 就把这张卡撤掉，别留个点了报错的链接
+      fetch(url, {method: 'HEAD'}).then(function(r){
+        if (r && r.ok) return;
+        if (a.parentNode) a.parentNode.removeChild(a);
+      }).catch(function(){});
+    });
+    el.appendChild(box);
+  }
+
   function msgNode(role, text, meta, bad, m){
     var pm = parseMeta(meta), line = cleanMeta(pm.line);
     var el = document.createElement('div');
@@ -2321,6 +2393,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     appendStamp(el, m || {});
     attachActs(el, m || {});
     renderRefCards(el, text, pm.refs);
+    if (role === 'bot') attachArtifacts(el, text);
     if (pm.automation) drawAutoCard(el, pm.automation);
     if (pm.kb) drawKbCards(el, pm.kb);
     // 引用块贴在正文上方：先看到「我说的是哪句」，再读这句话本身。
@@ -6467,6 +6540,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 // 答完补上这一刻和这一轮花了多久，跟历史里看到的一致
                 appendStamp(node, {ts: ev.ts || '', dur: ev.dur});
                 renderRefCards(node, got, ev.refs || null);
+                attachArtifacts(node, got);
                 // 这一轮给 Agent 垫过资料的话，把来源挂在答案下面：能点回原文
                 if (ev.kb && ev.kb.cards && ev.kb.cards.length) drawKbCards(node, ev.kb);
                 if (caret) caret.remove();

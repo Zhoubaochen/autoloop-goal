@@ -75,6 +75,20 @@ class ArtifactsUnitTest(unittest.TestCase):
         self.assertIn(str(self.art.folder("p1")), text)
         self.assertIn("Slack", text)
 
+    def test_prompt_lines_give_an_openable_url(self):
+        # 只给目录等于没给：Agent 会照着报一条本机路径，人点不开。
+        text = "\n".join(self.art.prompt_lines("p1"))
+        self.assertIn("/factory/api/projects/p1/artifacts/raw/", text)
+        self.assertIn("127.0.0.1:4200", text)
+
+    def test_chat_renders_artifact_cards_from_paths(self):
+        # 老消息只留了本地路径的，前端也要能补出可点的卡；正则与前端保持一致的口径
+        html = (Path(__file__).resolve().parents[1] / "autoloop" / "templates" / "chat.html").read_text("utf-8")
+        self.assertIn("function attachArtifacts", html)
+        self.assertIn("attachArtifacts(el, text)", html)
+        self.assertIn("attachArtifacts(node, got)", html)
+        self.assertIn("/artifacts/raw/", html)
+
     def test_revoke_kills_the_old_link(self):
         old = self.art.token("p1", "洞察.html")
         self.assertTrue(self.art.check("p1", "洞察.html", old))
