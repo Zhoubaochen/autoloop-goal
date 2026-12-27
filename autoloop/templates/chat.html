@@ -822,6 +822,13 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 .ch-ref .ti a:hover + .go{color:var(--blue,#3370FF)}
 .ch-ref .id{flex:0 0 auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--faint)}
 .ch-ref.bad .ti{color:#B3231C}
+/* 正文里那个 @引用 本身变成链接：点一下新标签打开，样式上只是「能点的字」，不抢戏 */
+.body .m-ref{color:inherit;text-decoration:underline;text-decoration-color:var(--line-strong);
+  text-decoration-thickness:1px;text-underline-offset:2px;cursor:pointer}
+.body .m-ref:hover{color:var(--blue,#3370FF);text-decoration-color:var(--blue,#3370FF)}
+.body .m-ref::after{content:"\2197";font-size:9px;margin-left:1px;color:var(--faint);
+  vertical-align:super;text-decoration:none;display:inline-block}
+.body .m-ref.inner::after{content:"\2192"}
 .ch-fix{margin-top:6px;display:flex;gap:8px}
 .ch-fix button{border:1px solid var(--line-strong);background:var(--surface);border-radius:6px;
   padding:3px 10px;font-size:12px;color:var(--muted);cursor:pointer}
@@ -2392,6 +2399,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }
     appendStamp(el, m || {});
     attachActs(el, m || {});
+    // 正文里的 @引用 先就地点成链接，再在下面补对象卡：一个能点，一个说清是什么
+    linkRefs(el, text, pm.refs);
     renderRefCards(el, text, pm.refs);
     if (role === 'bot') attachArtifacts(el, text);
     if (pm.automation) drawAutoCard(el, pm.automation);
@@ -3088,36 +3097,100 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     el.appendChild(box);
     down();
   }
-  function renderRefCards(el, text, snap){
-    // 两种写法都要认：外部 @连接器:种类:key，内部 @项目:pid / @目标:标题（只有两段）。
-    // 以前只认三段，句子里的 @工单:issue_XX 就被整条漏掉，底下什么也不显示。
+  // 两种写法都要认：外部 @连接器:种类:key，内部 @项目:pid / @目标:标题（只有两段）。
+  // 以前只认三段，句子里的 @工单:issue_XX 就被整条漏掉，底下什么也不显示。
+  function refsOf(text){
     var re = /@([A-Za-z0-9_\u4e00-\u9fa5-]+):([^\s@，。、；：！？]+)/g, m, refs = [];
     var said = String(text || '');
     while ((m = re.exec(said))) {
       var ref = m[1] + ':' + m[2].replace(/[.,;:]+$/, '');
       if (refs.indexOf(ref) < 0) refs.push(ref);
     }
-    if (!refs.length) return;
-    loadMent().then(function(){
+    return refs;
+  }
+  // 解析结果按这组 ref 缓存：一句话同时要「正文变链接」和「底下列卡片」，
+  // 不缓存就会对同一组 ref 打两遍接口。
+  var REF_CACHE = {};
+  function resolveRefs(refs, snap){
+    // 这条消息存过快照：照快照画，不再打接口（历史消息里标题/链接也不会变样）
+    if (snap && (snap.objects || snap.errors)) return Promise.resolve(snap);
+    // 先等连接器清单落地再筛：清单还没到时 connOf() 一律 null，
+    // 那会把所有外部引用当成「没配过」直接丢掉。
+    return loadMent().then(function(){
       // 外部的只认已配好的连接器；内部的（目标 / 任务 / 项目 / 工单）照收——
       // 它们不指向源站，而是回到本应用对应页面。
       var real = refs.filter(function(r){
         var tok = r.split(':')[0];
         return !!connOf(tok) || !!INNER_TOK[tok];
       });
-      if (!real.length) return;
-      // 这条消息存过快照：照快照画，不再打接口（历史消息里标题/链接也不会变样）
-      if (snap && (snap.objects || snap.errors)) {
-        drawRefs(el, snap);
-        return;
-      }
+      if (!real.length) return null;
+      var key = real.slice().sort().join('|');
+      if (REF_CACHE[key]) return REF_CACHE[key];
       return fetch('/factory/api/chat-mentions/resolve', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({refs: real})
       }).then(function(r){ return r.json(); }).then(function(d){
-        drawRefs(el, d);
+        REF_CACHE[key] = d || {};
+        return d;
       });
-    }).catch(function(){});
+    }).catch(function(){ return null; });
+  }
+  function renderRefCards(el, text, snap){
+    var refs = refsOf(text);
+    if (!refs.length) return;
+    resolveRefs(refs, snap).then(function(d){ if (d) drawRefs(el, d); });
+  }
+  // 正文里的 @引用 就地变链接：点一下新标签打开（外站去源站，内部回应用里）。
+  // 只改文本节点，不碰已有的 <a>/<code>/<pre>，也不动 Agent 回答里自己写的 md 链接。
+  function linkRefsIn(el, data){
+    var objs = (data && data.objects) || [];
+    if (!objs.length) return;
+    var map = {}, keys = [];
+    objs.forEach(function(o){
+      if (!o || !o.url || !o.ref) return;
+      var k = '@' + o.ref;
+      if (!map[k]) { map[k] = o; keys.push(k); }
+    });
+    if (!keys.length) return;
+    // 长的先匹：@工单:issue_1 不能被 @工单:issue 抢先切一半
+    keys.sort(function(a, b){ return b.length - a.length; });
+    var body = el.querySelector('.body');
+    if (!body) return;
+    var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, null), nodes = [], tn;
+    while ((tn = walker.nextNode())) nodes.push(tn);
+    nodes.forEach(function(node){
+      var p = node.parentNode;
+      if (!p || /^(A|CODE|PRE|MARK|SCRIPT|STYLE|TEXTAREA)$/.test(p.nodeName)) return;
+      var rest = node.nodeValue || '';
+      if (!keys.some(function(k){ return rest.indexOf(k) >= 0; })) return;
+      var frag = document.createDocumentFragment();
+      while (rest.length) {
+        var at = -1, hit = '';
+        keys.forEach(function(k){
+          var i = rest.indexOf(k);
+          if (i >= 0 && (at < 0 || i < at || (i === at && k.length > hit.length))) { at = i; hit = k; }
+        });
+        if (at < 0) { frag.appendChild(document.createTextNode(rest)); break; }
+        if (at > 0) frag.appendChild(document.createTextNode(rest.slice(0, at)));
+        var o = map[hit];
+        var a = document.createElement('a');
+        a.className = 'm-ref' + (o.internal ? ' inner' : '');
+        a.href = o.url;
+        a.target = '_blank';
+        a.rel = 'noreferrer';
+        a.textContent = hit;
+        a.title = (o.internal ? (EN ? 'Open in app: ' : '在应用里打开：') : (EN ? 'Open: ' : '外站打开：'))
+                + (o.label || o.key || '') + (o.url ? ' · ' + o.url : '');
+        frag.appendChild(a);
+        rest = rest.slice(at + hit.length);
+      }
+      if (p.replaceChild) p.replaceChild(frag, node);
+    });
+  }
+  function linkRefs(el, text, snap){
+    var refs = refsOf(text);
+    if (!refs.length) return;
+    resolveRefs(refs, snap).then(function(d){ if (d) linkRefsIn(el, d); });
   }
 
   // ---------- 编辑一句话：改完从这儿往后重发 ----------
@@ -6551,6 +6624,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 attachActs(node, {id: ev.mid || '', content: got});
                 // 答完补上这一刻和这一轮花了多久，跟历史里看到的一致
                 appendStamp(node, {ts: ev.ts || '', dur: ev.dur});
+                linkRefs(node, got, ev.refs || null);
                 renderRefCards(node, got, ev.refs || null);
                 attachArtifacts(node, got);
                 // 这一轮给 Agent 垫过资料的话，把来源挂在答案下面：能点回原文
