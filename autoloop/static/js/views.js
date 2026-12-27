@@ -233,7 +233,7 @@
         else if (chart === 'pie') body.appendChild(drawPie(payload.points, payload.unit));
         else if (chart === 'line') body.appendChild(drawLine(payload.points, payload.unit));
         else body.appendChild(drawBars(payload.points, payload.unit));
-        var bits = ['数据源：' + (view.matter || '')];
+        var bits = ['数据源：' + (payload.source_label || view.matter || '')];
         if (view.agg) bits.push(view.agg + (view.field ? '(' + view.field + ')' : ''));
         // 分组时 note 已经说过「按「类型」分组」，这里再说一遍就成了「按 类型 · 按「类型」分组」
         if (!view.group_by && view.period) bits.push(view.period === 'day' ? '按天' : view.period === 'week' ? '按周' : '按月');
@@ -275,9 +275,9 @@
   /* ---------- 新建 ---------- */
 
   function openNew(project, onSaved) {
-    api('/factory/api/matter/list').then(function (body) {
-      var list = (body && (body.matters || body.items || body.list)) || [];
-      var names = list.map(function (m) { return m.matter || m.name || m; });
+    api('/factory/api/views/sources').then(function (body) {
+      var names = (body && body.matters) || [];
+      var groups = (body && body.connectors) || [];
 
       var back = el('div', 'ayv-modal-back');
       var box = el('div', 'ayv-modal');
@@ -295,12 +295,68 @@
       var nameIn = row('名字', el('input', 'ayv-in'));
       nameIn.placeholder = '比如「提交节奏」';
 
+      /* 数据源：台账里的某张表，或者连接器里的某张表。
+         两边的「表」不是一个东西，所以选完源才决定下面填什么。 */
+      var srcSel = row('数据源', el('select', 'ayv-in'));
+      [['matter', '事项台账'], ['connector', '连接器里的表']].forEach(function (p) {
+        var o = el('option', null, p[1]);
+        o.value = p[0];
+        srcSel.appendChild(o);
+      });
+
       var matSel = row('读哪张表', el('select', 'ayv-in'));
       names.forEach(function (n) {
         var o = el('option', null, n);
         o.value = n;
         matSel.appendChild(o);
       });
+      var matRow = matSel.parentNode;
+
+      var connSel = el('select', 'ayv-in');
+      groups.forEach(function (g) {
+        var o = el('option', null, g.name + '（' + g.id + '）');
+        o.value = g.id;
+        connSel.appendChild(o);
+      });
+      var connRow = row('哪个连接器', connSel);
+
+      var tblSel = row('哪张表', el('select', 'ayv-in'));
+      var tblRow = tblSel.parentNode;
+      var tblKind = {value: ''};
+
+      function loadTables() {
+        var g = groups.filter(function (x) { return x.id === connSel.value; })[0];
+        var kind = (g && g.kinds && g.kinds[0] && g.kinds[0].id) || '';
+        tblKind.value = kind;
+        tblSel.innerHTML = '';
+        api('/factory/api/views/tables?connector=' + encodeURIComponent(connSel.value)
+            + '&kind=' + encodeURIComponent(kind)).then(function (r) {
+          var list = (r && r.tables) || [];
+          if (!list.length) {
+            var o = el('option', null, '（这个连接器下没读到表）');
+            o.value = '';
+            tblSel.appendChild(o);
+            return;
+          }
+          list.forEach(function (t) {
+            var o = el('option', null, t.label || t.value);
+            o.value = t.value;
+            tblSel.appendChild(o);
+          });
+        }).catch(function (e) {
+          errLine.textContent = '读表失败：' + (e.message || '');
+        });
+      }
+
+      function syncSource() {
+        var isConn = srcSel.value === 'connector';
+        matRow.style.display = isConn ? 'none' : '';
+        connRow.style.display = isConn ? '' : 'none';
+        tblRow.style.display = isConn ? '' : 'none';
+        if (isConn) loadTables();
+      }
+      srcSel.addEventListener('change', syncSource);
+      connSel.addEventListener('change', loadTables);
 
       var chartSel = row('画成', el('select', 'ayv-in'));
       [['bar', '柱状（对比）'], ['line', '折线（趋势）'],
@@ -330,6 +386,7 @@
 
       var errLine = el('div', 'ayv-err-m');
       f.appendChild(errLine);
+      syncSource();
 
       var acts = el('div', 'ayv-acts2');
       var cancel = el('button', 'ayv-btn', '取消');
@@ -347,7 +404,6 @@
       ok.addEventListener('click', function () {
         var payload = {
           name: nameIn.value.trim(),
-          matter: matSel.value,
           chart: chartSel.value,
           agg: aggSel.value,
           period: periodSel.value,
@@ -356,6 +412,15 @@
           group_by: groupIn.value.trim(),
           project: project || ''
         };
+        if (srcSel.value === 'connector') {
+          payload.source = 'connector';
+          payload.connector = connSel.value;
+          payload.kind = tblKind.value || '';
+          payload.table = tblSel.value || '';
+        } else {
+          payload.source = 'matter';
+          payload.matter = matSel.value;
+        }
         api('/factory/api/views', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
@@ -372,7 +437,7 @@
       document.body.appendChild(back);
       nameIn.focus();
     }).catch(function (err) {
-      window.alert('读事项列表失败：' + (err.message || ''));
+      window.alert('读数据源失败：' + (err.message || ''));
     });
   }
 

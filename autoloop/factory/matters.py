@@ -1312,9 +1312,6 @@ def aggregate(home=None, matter: str = "", agg: str = "count", period: str = "mo
     item = _find(load(home), matter)
     if item is None:
         raise MatterError(f"没登记过事项「{matter}」", "先 matter_list 看已有事项")
-    agg = str(agg or "count").strip().lower()
-    period = str(period or "month").strip().lower()
-    group_by = str(group_by or "").strip()
     rows = _read_sheet(item)
     header = list(rows[0].keys()) if rows else [h for h in _header(_sheet_of(item)[1]) if h]
     if not date_field:
@@ -1323,6 +1320,26 @@ def aggregate(home=None, matter: str = "", agg: str = "count", period: str = "mo
         date_field = COL_DATE if COL_DATE in dates else (dates[0] if dates else "")
         if not date_field and COL_AT in header:
             date_field = COL_AT
+    got = aggregate_rows(rows, header, agg=agg, period=period, field=field,
+                         truthy=truthy, date_field=date_field, group_by=group_by)
+    out = {"ok": True, "matter": item["matter"], **got}
+    if got.get("group_by"):
+        out["buckets"] = got["points"]   # 同一份数据，换个名字更贴近「分组」的语义
+    return out
+
+
+def aggregate_rows(rows: list[dict], header: list[str], agg: str = "count",
+                   period: str = "month", field: str = "", truthy=None,
+                   date_field: str = "", group_by: str = "") -> dict:
+    """把「一行一个 dict」的表压成指标序列。台账和连接器读来的表共用这一份。
+
+    为什么不给连接器另写一份：分桶、ratio 的分母口径、「几行没日期 / 几行不是数字」
+    这些计数，一旦两处各写一遍，同一个指标在台账和飞书表上就会算出两个数。所以这里
+    只认行字典，表从哪来由调用方决定。
+    """
+    agg = str(agg or "count").strip().lower()
+    period = str(period or "month").strip().lower()
+    group_by = str(group_by or "").strip()
     if date_field and header and date_field not in header:
         raise MatterError(f"表里没有「{date_field}」这一列，没法按期统计",
                           f"现在有：{'、'.join(header)}；改一下日期列或把列加回来")
@@ -1388,13 +1405,9 @@ def aggregate(home=None, matter: str = "", agg: str = "count", period: str = "mo
         note.append(f"{skipped} 行没有可用日期，没算进去")
     if bad_value:
         note.append(f"{bad_value} 行「{field}」不是数字，跳过")
-    out = {"ok": True, "matter": item["matter"], "agg": agg, "period": period,
-           "date_field": date_field, "field": field, "group_by": group_by,
-           "points": points, "total_rows": len(rows), "skipped": skipped,
-           "note": "；".join(note)}
-    if group_by:
-        out["buckets"] = points        # 同一份数据，换个名字更贴近「分组」的语义
-    return out
+    return {"agg": agg, "period": period, "date_field": date_field, "field": field,
+            "group_by": group_by, "points": points, "total_rows": len(rows),
+            "skipped": skipped, "note": "；".join(note)}
 
 
 def _save_book(wb, path: Path) -> None:

@@ -352,6 +352,25 @@ _CANCEL: dict[tuple[str, str, str], threading.Event] = {}
 _TL = threading.local()
 
 
+def artifacts_block(pid: str) -> str:
+    """交付物纪律：成品文档落在项目 artifacts 目录，另附能点开的链接。
+
+    放在这里而不是各个阶段里：工单有六段还带复核，每段抄一遍必然漏一处；而且
+    提示词存档（_save_prompt）与实际发给 Agent 的必须是同一份，只有共用这个函数
+    才能保证页面上看到的指令就是 Agent 收到的那份。
+
+    读不出来就返回空串——交代不清交付物落在哪，比让整轮跑不起来要好。
+    """
+    pid = str(pid or "").strip()
+    if not pid:
+        return ""
+    try:
+        from . import artifacts as _art
+        return "\n".join(_art.prompt_lines(pid)) + "\n\n"
+    except Exception:  # noqa: BLE001 - artifacts 目录读不出来不该拖垮这一轮
+        return ""
+
+
 class FactoryService:
     def __init__(self, root: Path | str, agent_cfg: dict | None = None,
                  agent_name: str = "", timeout: int = 3600,
@@ -678,6 +697,7 @@ class FactoryService:
     def _save_prompt(self, pid: str, tid: str, n: int, label: str, prompt: str,
                      agent: str, cwd: str) -> None:
         """把实际发给 Agent 的提示词原样落盘，方便事后排查；失败不影响执行。"""
+        prompt = artifacts_block(pid) + prompt   # 存档要和真正发出去的一致
         try:
             folder = self.store.attempt_dir(pid, tid, n) / "prompts"
             folder.mkdir(parents=True, exist_ok=True)
@@ -1695,6 +1715,11 @@ class FactoryService:
         ref_env = getattr(_TL, "ref_env", None)
         if ref_env:
             extra_env = {**(extra_env or {}), **ref_env}
+        # 交付物纪律：这一轮产出的成品文档（报告、表格、可视化单页）要落在项目
+        # 的 artifacts 目录，不能散在工作区某个临时位置——散出去人回头就找不着了。
+        # 放在这个唯一出口而不是各个阶段里，是因为阶段有六段还带复核，每段抄一遍
+        # 必然漏；项目号挂在 _TL 上，调用点一个都不用改。
+        prompt = artifacts_block(getattr(_TL, "artifacts_pid", "")) + prompt
         if self._runner is not None:
             try:
                 res = self._runner(prompt, cwd, job_id, cancel=cancel)
@@ -3001,6 +3026,7 @@ class FactoryService:
         key = (str(self.store.root), pid, tid)
         cancel = _CANCEL.get(key) or threading.Event()
         _TL.cancel = cancel  # 本轮所有 _agent() 调用共用这一个取消开关
+        _TL.artifacts_pid = pid  # 交付物落在这个项目的 artifacts 目录下
         attempt = self.store.read_attempt(pid, tid, n) or {}
         status = "changes_requested"
         repo = str(project.get("repo") or "")
@@ -3187,6 +3213,7 @@ class FactoryService:
                      stage=auto_next, error=exc.message)
         _TL.cancel = None
         _TL.ref_block, _TL.ref_env = "", {}   # 本轮现场不能泄漏到下一张工单
+        _TL.artifacts_pid = ""                # 同上：线程池复用时不带上一个项目
         if _LIVE_RUNS.get(key) is threading.current_thread():
             _LIVE_RUNS.pop(key, None)
             _CANCEL.pop(key, None)

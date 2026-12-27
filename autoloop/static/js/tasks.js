@@ -759,7 +759,7 @@ function delivItem(x, pending, multi){
       +' · '+counts.join(' ')+'</summary>'
       +(diff.length ? '<pre class="deliv-pre">'+diffHtml+'</pre>' : '')
       +diffNote
-      +(d.diff_truncated ? '<div class="deliv-diff-note">diff 已截断，完整内容下载交付清单或打开文件查看</div>' : '')
+      +(d.diff_truncated ? '<div class="deliv-diff-note">diff 已截断，完整内容下载改动清单或打开文件查看</div>' : '')
       +'</details>'
     : '';
   return '<div class="deliv-item '+(pending?'pending':'confirm')+'">'
@@ -783,15 +783,17 @@ function delivBlock(d, jobId){
   const multi = (v.sessions || []).length > 1
     || (v.confirmed || []).some(function(x){ return Number(x.round || 1) > 1; })
     || (v.pending || []).some(function(x){ return Number(x.round || 1) > 1; });
-  const summary = '<span class="deliv-ic">D</span><span class="deliv-tt">本轮交付物</span>'
+  // 这里叫「本轮改动」而不是「交付物」：交付物是项目那一摞给人看的成品文档
+  // （报告/表格/看板页），这里是这一轮 Agent 到底动了哪些代码文件，两回事。
+  const summary = '<span class="deliv-ic">D</span><span class="deliv-tt">本轮改动</span>'
     + delivChip(c, '确认')
     + (p ? delivChip(p, '待确认', true) : '')
-    + '<span class="deliv-sum-note">只有确认交付才算本轮产物</span>'
+    + '<span class="deliv-sum-note">只有确认的才算进本轮改动</span>'
     + '<span class="deliv-arrow">▾</span>';
   let body = '';
   if(!v.available){
     body = '<div class="deliv-empty">'+esc(v.reason || '没有可读取的 iCode 会话账本')+'</div>'
-      + '<div class="deliv-foot"><b>口径</b>：0.15.3 起 iCode 任务会绑定会话并按本轮 mutation 取交付物；'
+      + '<div class="deliv-foot"><b>口径</b>：0.15.3 起 iCode 任务会绑定会话并按本轮 mutation 取改动；'
       + '没有会话或没有账本的任务不能补算。</div>';
   }else{
     const sess = (v.sessions || []).map(function(x){
@@ -800,29 +802,29 @@ function delivBlock(d, jobId){
         + (x.scope_known ? ' · 本轮 '+esc((x.scope||[]).join('→')) : ' · 未记录本轮范围');
     }).join(' · ');
     const warns = [];
-    if(!v.scope_known) warns.push('<div class="deliv-warn"><span class="mark">!</span><span>历史任务没有记录本轮起止周期，下面列出的变动只能作为线索，不能当作本轮确认交付。</span></div>');
-    if(v.truncated) warns.push('<div class="deliv-warn"><span class="mark">!</span><span>这一轮的变更检测被截断，账本可能不完整；缺失部分不会冒充成交付物。</span></div>');
+    if(!v.scope_known) warns.push('<div class="deliv-warn"><span class="mark">!</span><span>历史任务没有记录本轮起止周期，下面列出的变动只能作为线索，不能当作本轮确认改动。</span></div>');
+    if(v.truncated) warns.push('<div class="deliv-warn"><span class="mark">!</span><span>这一轮的变更检测被截断，账本可能不完整；缺失部分不会冒充成改动。</span></div>');
     const confirmedHtml = (v.confirmed || []).map(function(x){ return delivItem(x, false, multi); }).join('');
     const pendingHtml = (v.pending || []).map(function(x){ return delivItem(x, true, multi); }).join('');
     const actions = [];
     actions.push('<a class="btn sm" style="text-decoration:none" href="/api/jobs/'
-      + encodeURIComponent(jobId || '') + '/deliverables.json" download>下载交付清单</a>');
+      + encodeURIComponent(jobId || '') + '/deliverables.json" download>下载改动清单</a>');
     if(c) actions.push('<a class="btn sm" style="text-decoration:none" href="/api/jobs/'
-      + encodeURIComponent(jobId || '') + '/deliverables.zip" download>打包交付文件</a>');
+      + encodeURIComponent(jobId || '') + '/deliverables.zip" download>打包改动文件</a>');
     body = '<div class="deliv-toolbar"><div class="deliv-session">账本 '+sess+'</div>'
       + '<div class="dv-actions">'+actions.join('')+'</div></div>'
       + warns.join('')
       + (c
-          ? '<div class="deliv-sec">本轮确认交付 <span class="n">· '+c+' 个</span></div>'
+          ? '<div class="deliv-sec">本轮确认改动 <span class="n">· '+c+' 个</span></div>'
             + '<div class="deliv-list">'+confirmedHtml+'</div>'
-          : '<div class="deliv-sec">本轮确认交付 <span class="n">· 0 个</span></div>'
+          : '<div class="deliv-sec">本轮确认改动 <span class="n">· 0 个</span></div>'
             + '<div class="deliv-empty">没有通过「PROVEN + 本轮工具写入 + 最终 hash 核对」的文件。</div>')
       + (p
-          ? '<div class="deliv-sec">未归因变动 <span class="n">· '+p+' 个 · 不计入交付物，仅作线索</span></div>'
+          ? '<div class="deliv-sec">未归因变动 <span class="n">· '+p+' 个 · 不计入改动，仅作线索</span></div>'
             + '<div class="deliv-list">'+pendingHtml+'</div>'
           : '')
       + '<div class="deliv-foot"><b>确认口径</b>：只认 iCode 会话的变更账本。'
-      + '同一路径由本轮 write_file / edit_file 直接写入（PROVEN），且当前文件 hash 与执行结束时一致，才进「本轮确认交付」；'
+      + '同一路径由本轮 write_file / edit_file 直接写入（PROVEN），且当前文件 hash 与执行结束时一致，才算「本轮确认改动」；'
       + '窗口推断（ASSUMED）、历史任务无范围、执行后又被改动的，进「未归因变动」；'
       + '其他 iCode 会话写入不计入。'
       + (v.excluded ? ' 另有 '+Number(v.excluded)+' 个其他会话写入已排除。' : '')
@@ -966,7 +968,7 @@ async function viewJob(id){
       + '<div class="jd-kpi"><span>状态</span><b class="'+(shownStatus==='failed'?'bad':(shownStatus==='done'?'ok':''))+'">'+esc(({queued:'排队中',running:'运行中',waiting:'等拍板',done:'完成',failed:'失败',stopped:'已停止'})[shownStatus]||shownStatus||'')+'</b><em>'+esc(triggerTag(j).replace(/<[^>]+>/g,''))+'</em></div>'
       + '<div class="jd-kpi"><span>耗时</span><b>'+esc(durText)+'</b><em>'+esc(j.start_label||j.started||'')+'</em></div>'
       + '<div class="jd-kpi"><span>轮次</span><b>'+rounds.length+'</b><em>第 '+esc(String(j.hop||1))+' 跳</em></div>'
-      + '<div class="jd-kpi"><span>交付物</span><b>'+artifactN+'</b><em>已确认文件</em></div>'
+      + '<div class="jd-kpi"><span>本轮改动</span><b>'+artifactN+'</b><em>已确认文件</em></div>'
       + '</div>';
     const footMeta = document.getElementById('jdFootMeta');
     if(footMeta) footMeta.textContent = 'RUN '+j.id+' · ' + (document.documentElement.lang==='en' ? 'every run is archived; closing keeps the evidence' : '每一轮执行都留档，关闭不丢证据');

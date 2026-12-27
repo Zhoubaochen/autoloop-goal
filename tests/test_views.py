@@ -161,5 +161,101 @@ class ViewTest(unittest.TestCase):
             views.list_views(home=self.home)
 
 
+class ConnectorSourceTest(unittest.TestCase):
+    """看板也能读连接器里的表——聚合口径必须和台账是同一份。"""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="views-conn-"))
+        self.calls = []
+
+    def tearDown(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def _patch(self, payload=None, boom=None):
+        from autoloop import connectors as conn
+
+        def fake_call(cid, name, *args):
+            self.calls.append((cid, name) + tuple(args))
+            if boom is not None:
+                raise boom
+            return payload
+
+        self._orig = conn.plugin_call
+        conn.plugin_call = fake_call
+        self._orig_get = conn.get_connector
+        conn.get_connector = lambda cid, with_secret=False: {"id": cid, "name": "飞书表格"}
+        return conn
+
+    def _restore(self):
+        from autoloop import connectors as conn
+        conn.plugin_call = self._orig
+        conn.get_connector = self._orig_get
+
+    def test_connector_rows_aggregate_like_matter(self):
+        conn = self._patch({"columns": ["类型", "日期", "耗时(分钟)"], "rows": [
+            {"id": "r1", "cells": {"类型": "功能", "日期": "2026-11-02", "耗时(分钟)": "30"}},
+            {"id": "r2", "cells": {"类型": "修复", "日期": "2026-11-02", "耗时(分钟)": "20"}},
+            {"id": "r3", "cells": {"类型": "功能", "日期": "2026-12-01", "耗时(分钟)": "10"}},
+        ]})
+        try:
+            v = views.upsert(home=self.home, view={
+                "name": "连接器提交", "source": "connector", "connector": "fc1",
+                "kind": "sheet", "table": "需求表", "chart": "bar",
+                "agg": "count", "period": "month", "date_field": "日期"})
+            self.assertEqual(v["source"], "connector")
+            self.assertEqual(v["table"], "需求表")
+            payload = views.data(home=self.home, vid=v["id"])
+        finally:
+            self._restore()
+        self.assertEqual(payload["total"], 3)
+        self.assertEqual([p["key"] for p in payload["points"]], ["2026-11", "2026-12"])
+        self.assertEqual(payload["view"]["connector"], "fc1")
+        self.assertIn("飞书表格", payload["source_label"])
+        self.assertIn("需求表", payload["source_label"])
+        # 传下去的确实是连接器 id / kind / 表名 / 取行上限
+        self.assertEqual(self.calls[0][:4], ("fc1", "rows", "sheet", "需求表"))
+
+    def test_connector_needs_id_and_table(self):
+        with self.assertRaises(views.ViewError):
+            views.upsert(home=self.home, view={
+                "name": "x", "source": "connector", "table": "需求表"})
+        with self.assertRaises(views.ViewError):
+            views.upsert(home=self.home, view={
+                "name": "x", "source": "connector", "connector": "fc1"})
+
+    def test_connector_failure_becomes_readable_error(self):
+        from autoloop import connectors as conn
+
+        boom = conn.ConnectorError("connector_unreachable", "连不上飞书",
+                                   "检查网络或 token", 502)
+        self._patch(boom=boom)
+        try:
+            v = views.upsert(home=self.home, view={
+                "name": "x", "source": "connector", "connector": "fc1",
+                "table": "需求表", "date_field": "日期"})
+            with self.assertRaises(views.ViewError) as ctx:
+                views.data(home=self.home, vid=v["id"])
+        finally:
+            self._restore()
+        self.assertIn("连不上飞书", str(ctx.exception))
+        self.assertIn("token", ctx.exception.hint)
+
+    def test_empty_table_is_reported(self):
+        self._patch({"columns": ["日期"], "rows": []})
+        try:
+            v = views.upsert(home=self.home, view={
+                "name": "x", "source": "connector", "connector": "fc1",
+                "table": "需求表", "date_field": "日期"})
+            with self.assertRaises(views.ViewError) as ctx:
+                views.data(home=self.home, vid=v["id"])
+        finally:
+            self._restore()
+        self.assertIn("空", str(ctx.exception))
+
+    def test_unknown_source_is_rejected(self):
+        with self.assertRaises(views.ViewError):
+            views.upsert(home=self.home, view={"name": "x", "source": "sql"})
+
+
 if __name__ == "__main__":
     unittest.main()

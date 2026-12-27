@@ -29,6 +29,11 @@ SCHEMA_VERSION = 1
 
 # 图形就这四种：够表达「趋势 / 构成 / 对比 / 单值」，再多就得引入图表库了。
 CHART_KINDS = ("bar", "line", "pie", "kpi")
+# 数据源：事项台账，或者连接器里的一张表。就这两种——「让 Agent 生成 HTML」是另一条
+# 死路（生成完就是快照），所以不放进来源列表里。
+SOURCES = ("matter", "connector")
+# 连接器读表一次最多取这么多行：看板要聚合，取太少算出来的数就偏。
+CONNECTOR_ROW_LIMIT = 2000
 AGGS = ("count", "sum", "avg", "ratio")
 PERIODS = ("day", "week", "month")
 
@@ -108,13 +113,26 @@ def _norm(view: dict, existing: dict | None = None) -> dict:
         raise ViewError("看板得有个名字", "比如「git 提交节奏」")
 
     source = str(pick("source") or "matter").strip().lower()
-    if source != "matter":
-        raise ViewError(f"现在只支持 matter 这一个数据源，收到的是「{source}」",
-                        "台账类数据都走 source=matter + matter=<事项名>")
+    if source not in SOURCES:
+        raise ViewError(f"没有「{source}」这种数据源",
+                        "只能选：" + " / ".join(SOURCES)
+                        + "（matter = 事项台账，connector = 连接器里的一张表）")
 
     matter = _clip(pick("matter"), 40)
-    if not matter:
-        raise ViewError("没说要读哪张表", "先 matter_list 看有哪些事项，把名字填进 matter")
+    connector = _clip(pick("connector"), 60)
+    kind = _clip(pick("kind"), 20)
+    table = _clip(pick("table"), 120)
+    if source == "matter":
+        if not matter:
+            raise ViewError("没说要读哪张表", "先 matter_list 看有哪些事项，把名字填进 matter")
+    else:
+        # 连接器这两个字段是必填：少一个就只能报错，不能猜一个默认连接器去读别人的表
+        if not connector:
+            raise ViewError("没说要读哪个连接器",
+                            "把连接器 id 填进 connector（系统参数 → 连接器里能看到）")
+        if not table:
+            raise ViewError("没说要读连接器里的哪张表",
+                            "把表名或表格标识填进 table；kind 一般是 sheet")
 
     chart = str(pick("chart") or "bar").strip().lower()
     if chart not in CHART_KINDS:
@@ -148,6 +166,9 @@ def _norm(view: dict, existing: dict | None = None) -> dict:
         "project": _clip(pick("project"), 60),
         "source": source,
         "matter": matter,
+        "connector": connector,
+        "kind": kind,
+        "table": table,
         "chart": chart,
         "agg": agg,
         "period": period,
@@ -231,9 +252,16 @@ def ref_lines(text: str, home=None) -> list[str]:
         if vid in seen:
             continue
         seen.add(vid)
-        bits = [f"数据源 matter=「{view.get('matter') or ''}」",
-                f"图 chart={view.get('chart') or 'bar'}",
-                f"算法 agg={view.get('agg') or 'count'}"]
+        bits = [f"数据源 source={view.get('source') or 'matter'}"]
+        if str(view.get("source") or "matter") == "connector":
+            bits.append(f"连接器 connector=「{view.get('connector') or ''}」")
+            bits.append(f"表 table=「{view.get('table') or ''}」")
+            if view.get("kind"):
+                bits.append(f"类型 kind={view.get('kind')}")
+        else:
+            bits.append(f"台账 matter=「{view.get('matter') or ''}」")
+        bits += [f"图 chart={view.get('chart') or 'bar'}",
+                 f"算法 agg={view.get('agg') or 'count'}"]
         if view.get("period"):
             bits.append(f"周期 period={view.get('period')}")
         if view.get("field"):
@@ -292,15 +320,28 @@ def data(home=None, vid: str = "") -> dict:
     from . import matters as _m
 
     view = get(home, vid)
+    agg_key = str(view.get("agg") or "count")
+    label = ""
     try:
-        got = _m.aggregate(home=home,
-                           matter=str(view.get("matter") or ""),
-                           agg=str(view.get("agg") or "count"),
-                           period=str(view.get("period") or "month"),
-                           field=str(view.get("field") or ""),
-                           truthy=(str(view.get("truthy") or "").strip() or None),
-                           date_field=str(view.get("date_field") or ""),
-                           group_by=str(view.get("group_by") or ""))
+        if str(view.get("source") or "matter") == "connector":
+            rows, header, label = _connector_rows(view)
+            # 聚合口径只有一份（matters.aggregate_rows），连接器和台账算出来的是同一个数
+            got = _m.aggregate_rows(rows, header,
+                                    agg=agg_key,
+                                    period=str(view.get("period") or "month"),
+                                    field=str(view.get("field") or ""),
+                                    truthy=(str(view.get("truthy") or "").strip() or None),
+                                    date_field=str(view.get("date_field") or ""),
+                                    group_by=str(view.get("group_by") or ""))
+        else:
+            got = _m.aggregate(home=home,
+                               matter=str(view.get("matter") or ""),
+                               agg=agg_key,
+                               period=str(view.get("period") or "month"),
+                               field=str(view.get("field") or ""),
+                               truthy=(str(view.get("truthy") or "").strip() or None),
+                               date_field=str(view.get("date_field") or ""),
+                               group_by=str(view.get("group_by") or ""))
     except _m.MatterError as exc:
         raise ViewError(f"「{view.get('name')}」取不到数：{exc}",
                         getattr(exc, "hint", "")) from exc
@@ -331,5 +372,60 @@ def data(home=None, vid: str = "") -> dict:
         "total": total,
         "unit": "%" if agg == "ratio" else "",
         "note": str(got.get("note") or ""),
+        # 脚注上写「数据源：X」。连接器那张要带连接器名和表名，否则两张看板同名看不出区别
+        "source_label": label,
         "as_of": _now(),
     }
+
+
+def _connector_rows(view: dict) -> tuple[list[dict], list[str], str]:
+    """从连接器读一张表，转成「一行一个字典」，并给出脚注上显示的名字。
+
+    连接器返回的是 {columns, rows:[{id, cells}]}；cells 的键才是列名，所以这里摊平成
+    行字典，交给和台账同一套聚合函数。任何失败都翻成 ViewError——看板上要能看见
+    「哪个连接器、哪一步读不出来」，不是一张空图。
+    """
+    from .. import connectors as conn
+
+    cid = str(view.get("connector") or "")
+    kind = str(view.get("kind") or "sheet")
+    table = str(view.get("table") or "")
+    try:
+        raw = conn.plugin_call(cid, "rows", kind, table, CONNECTOR_ROW_LIMIT)
+    except conn.ConnectorError as exc:
+        raise ViewError(f"连接器读不出这张表：{exc.message}",
+                        exc.hint or "先在系统参数 → 连接器里点一次自检") from exc
+    except Exception as exc:  # noqa: BLE001 - 插件怎么炸都不能让看板直接 500
+        raise ViewError(f"连接器读表失败：{type(exc).__name__}: {exc}"[:300],
+                        "看一眼连接器是不是还能用（系统参数 → 连接器 → 自检）") from exc
+    if not isinstance(raw, dict):
+        raise ViewError("连接器没按约定返回表格", "这个连接器类型可能没实现 rows()")
+
+    rows: list[dict] = []
+    for item in raw.get("rows") or []:
+        if not isinstance(item, dict):
+            continue
+        cells = item.get("cells")
+        rows.append({str(k): v for k, v in (cells if isinstance(cells, dict) else item).items()})
+    header = [str(c) for c in (raw.get("columns") or []) if str(c).strip()]
+    if not header and rows:
+        seen: list[str] = []
+        for r in rows:
+            for k in r:
+                if k not in seen:
+                    seen.append(k)
+        header = seen
+    if not rows:
+        raise ViewError("这张表读回来是空的",
+                        "确认表名/页签对不对，或这张表本来就没数据")
+
+    name = ""
+    try:
+        name = str((conn.get_connector(cid) or {}).get("name") or cid)
+    except Exception:  # noqa: BLE001 - 名字取不到就用 id，不该因此读不出数
+        name = cid
+    # 插件自己给的 source 是人读的样子（xlsx 是「文件.xlsx / 工作表」）；没有就用 table
+    # 原样——table 是喂给 rows() 的键，可能带 :: 这种分隔符，不如插件给的好看。
+    shown = str(raw.get("source") or table)
+    return rows, header, f"{name} / {shown}"
+

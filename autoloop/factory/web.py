@@ -3199,6 +3199,67 @@ def api_views_delete(vid: str):
     return jsonify({"ok": True})
 
 
+@bp.get("/api/views/sources")
+def api_views_sources():
+    """新建看板时「读哪张表」的候选项：事项台账，或者连接器里的一张表。
+
+    连接器只列有「种」的那个——没有种类说明它没有表可读（比如只实现了 issues 的）。
+    """
+    from . import matters as _m
+    from .. import connectors as conn
+
+    matters: list[str] = []
+    try:
+        for item in _m.list_matters():
+            name = str((item or {}).get("matter") or "")
+            if name:
+                matters.append(name)
+    except Exception:  # noqa: BLE001 - 还没登记过台账就是空列表
+        matters = []
+    groups = []
+    for c in _connectors_brief():
+        kinds = [{"id": str(k.get("id") or ""), "label": str(k.get("label") or k.get("id") or "")}
+                 for k in (c.get("kinds") or []) if k.get("id")]
+        if kinds:
+            groups.append({"id": c["id"], "name": c.get("name") or c["id"], "kinds": kinds})
+    return jsonify({"ok": True, "matters": matters, "connectors": groups})
+
+
+@bp.get("/api/views/tables")
+def api_views_tables():
+    """某个连接器下能当数据源的表。
+
+    表长什么样是插件的事（xlsx 是「文件::工作表」），这里只把插件自己 `search()`
+    给的候选整理成下拉要的 value/label，不替它猜。
+    """
+    from .. import connectors as conn
+    from urllib.parse import unquote
+
+    cid = str(request.args.get("connector") or "")
+    kind = str(request.args.get("kind") or "")
+    if not cid:
+        return _error(FactoryError("connector_missing", "先选一个连接器", "", 400))
+    try:
+        items = conn.plugin_call(cid, "search", kind, "", 200)
+    except conn.ConnectorError as exc:
+        return _error(FactoryError("view_tables_failed", str(exc),
+                                   getattr(exc, "hint", ""), 400))
+    out = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        # 插件给的 key 就是「填进 rows() 的那串」原样（xlsx 是 文件::工作表），
+        # 直接用它，别在这里按 ref 的编码规则再解一遍——ref 里带 %20，人读不懂。
+        value = str(it.get("key") or "")
+        if not value:
+            bits = str(it.get("ref") or "").split(":", 3)
+            value = unquote(bits[3]) if len(bits) == 4 else ""
+        if not value:
+            continue
+        out.append({"value": value, "label": str(it.get("label") or value)})
+    return jsonify({"ok": True, "tables": out, "kind": kind})
+
+
 @bp.get("/api/views/<vid>/data")
 def api_views_data(vid: str):
     """这张看板此刻的数据。页面每次打开都读这里，所以看板永远是实时的。"""
