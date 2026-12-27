@@ -1729,14 +1729,28 @@ def api_assistant_stream():
     # 拼进 text 的后果是：资料片段里的「待办」「删掉」会被意图识别当成用户说的话，
     # 于是「这张表里有谁」被当成「我要记待办」，秒回一句跟问题无关的帮助文案。
     # 三种情况不检索：这句话命中了工厂动作白名单（要干活）、带着 @ 对象引用（对象就是来源）、只贴了图。
-    kb_ctx = {"block": "", "cards": []}
-    if len(text) >= 4 and not shots:
+    # 检索三档（payload.kb）：cite 只答有出处 / auto 有出处优先、没有就自答并标注 / off 不检索
+    kb_mode = str(payload.get("kb") or "auto").strip().lower()
+    if kb_mode not in ("cite", "auto", "off"):
+        kb_mode = "auto"
+    kb_ctx = {"block": "", "cards": [], "worth": False, "miss": True,
+              "top": 0.0, "n": 0, "route": "", "alias": [], "mode": kb_mode}
+    if kb_mode != "off" and len(text) >= 4 and not shots:
         try:
             from .assistant import detect as _detect, has_ref as _has_ref
             if not _detect(text) and not _has_ref(text):
-                kb_ctx = _kb().context(text, pid=proj)
+                kb_ctx = dict(_kb().look(text, pid=proj), mode=kb_mode)
+                _note_kb(kb_ctx, text, cid)
+                if kb_mode == "cite" and not kb_ctx.get("cards"):
+                    # 只答有出处：库里没有就不许用自己的知识补，明说查不到
+                    kb_ctx["block"] = (
+                        "【本机检索结果】已检索本机数据 / 表格 / Wiki / 代码库，没有找到与这句话"
+                        "相关的片段。【本轮规则：只答有出处】这一档不允许用你自己的知识作答。"
+                        "请直接告诉用户「知识库里没有这条」，最多补一句「可以换个说法再问」或指出"
+                        "该补哪份文档，不要编造内容。")
         except Exception:  # noqa: BLE001 - 检索挂了不该让这句话发不出去
-            kb_ctx = {"block": "", "cards": []}
+            kb_ctx = {"block": "", "cards": [], "worth": False, "miss": True,
+                      "top": 0.0, "n": 0, "route": "", "alias": [], "mode": kb_mode}
     usermid = 0
     if (text or shots) and echo:
         # 只贴了图没写字也要留一条：否则历史里看不见这句，会话标题也永远是「新会话」
@@ -1876,7 +1890,9 @@ def api_assistant_stream():
         # 这一轮垫给 Agent 的资料，也挂在这条回答下面（前端默认折起来，点开才铺卡片）
         cards = kb_ctx.get("cards") or []
         if cards:
-            box["kb"] = {"q": text, "cards": cards, "used": len(cards)}
+            box["kb"] = {"q": text, "cards": cards, "used": len(cards),
+                         "worth": bool(kb_ctx.get("worth")),
+                         "mode": kb_ctx.get("mode") or "auto"}
         if reply_to:
             box["reply"] = reply_to
         if (reply_to or cards or snap.get("objects") or snap.get("errors")):
@@ -1896,7 +1912,15 @@ def api_assistant_stream():
             q.put({"type": "done", "chat": cid, "meta": meta, "mid": saved.get("id"),
                    "dur": saved.get("dur"), "ts": saved.get("ts"),
                    "refs": snap, "reply": reply_to,
-                   "kb": ({"q": text, "cards": cards} if cards else None),
+                   "kb": ({"q": text, "cards": cards,
+                           "worth": bool(kb_ctx.get("worth")),
+                           "miss": bool(kb_ctx.get("miss")),
+                           "top": kb_ctx.get("top") or 0,
+                           "mode": kb_ctx.get("mode") or "auto"} if cards else None),
+                   "kbm": {"q": text, "mode": kb_ctx.get("mode") or "auto",
+                           "worth": bool(kb_ctx.get("worth")),
+                           "miss": bool(kb_ctx.get("miss")),
+                           "n": kb_ctx.get("n") or 0},
                    "ticket": result.get("ticket") or "", "project": result.get("project") or "",
                    "actions": acts, "refresh": bool(result.get("refresh")),
                    "_via": result.get("_via") or "", "_confirm": bool(result.get("_confirm"))})
@@ -2949,6 +2973,39 @@ def _kb():
     return current_app.extensions[key]
 
 
+def _note_kb(got: dict, text: str, cid: str) -> None:
+    """把这次检索记一笔（零点击反馈的采集端）。任何失败都不影响对话。
+
+    记两种：
+    - serve：这次检索到底带出东西没有（带了多少、最高分多少）；
+    - reask：同一段会话里，上一句问的和这句像是同一件事的另一种说法 —— 说明
+      上一句没答到点上。这是最诚实的「这次检索失败了」信号，人不用点任何按钮。
+    """
+    try:
+        from . import kb_feedback as fb
+        home = home_dir()
+        fb.log(home, {"kind": "serve", "q": text, "chat": cid,
+                      "n": int(got.get("n") or 0), "top": float(got.get("top") or 0),
+                      "route": got.get("route") or "", "mode": got.get("mode") or "auto",
+                      "alias": got.get("alias") or [], "miss": bool(got.get("miss"))})
+        rows = _chats().messages(cid, limit=4) or []
+        prev = ""
+        for r in reversed(rows):
+            if str(r.get("role") or "") == "user" and str(r.get("content") or "").strip():
+                prev = str(r.get("content") or "")
+                break
+        if prev and prev.strip() != text.strip():
+            a, b = fb.tokens(prev), fb.tokens(text)
+            if a and b:
+                inter = len(a & b) / float(min(len(a), len(b)))
+                # 0.3 以下当新问题，0.99 以上当原样重发（那不是换说法）
+                if 0.3 <= inter < 0.99:
+                    fb.log(home, {"kind": "reask", "q": text, "chat": cid,
+                                  "prev": prev, "sim": round(inter, 3)})
+    except Exception:      # noqa: BLE001
+        pass
+
+
 @bp.get("/api/kb/health")
 def api_kb_health():
     return jsonify(_tr_payload({"ok": True, "kb": _kb().health()}))
@@ -3005,6 +3062,13 @@ def api_kb_ask():
     me = _who()
     chats.append(cid, "user", q, "", by=_actor())
     got = _kb().ask(q, pid=str(payload.get("project") or ""))
+    # 从「问知识库」入口进来的失败也要收得到，不然巡检只看会话那条路
+    try:
+        _note_kb({"n": len(got.get("cards") or []), "top": 0.0,
+                  "route": got.get("route") or "", "mode": "ask",
+                  "miss": not bool(got.get("cards"))}, q, cid)
+    except Exception:      # noqa: BLE001
+        pass
     meta = chats.dumps_meta({"line": got.get("line") or "",
                              "kb": {"q": q, "cards": got.get("cards") or [],
                                     "route": got.get("route") or "",
@@ -3019,11 +3083,95 @@ def api_kb_ask():
     }))
 
 
+@bp.post("/api/kb/feedback")
+def api_kb_feedback():
+    """卡片上点「没用」。一个字都不用打字，落一行日志就走。"""
+    from . import kb_feedback as fb
+    payload = request.get_json(silent=True) or {}
+    q = str(payload.get("q") or "").strip()
+    if not q:
+        return _error(FactoryError("kb_empty", "不知道是哪一句", "带上被点没用的那句问话", 400))
+    fb.log(home_dir(), {"kind": "useless", "q": q,
+                        "chat": str(payload.get("chat") or ""),
+                        "fp": str(payload.get("fp") or ""),
+                        "why": str(payload.get("why") or "useless")[:120],
+                        "ids": payload.get("ids") or []})
+    return jsonify(_tr_payload({"ok": True}))
+
+
+@bp.get("/api/kb/actions")
+def api_kb_actions():
+    """巡检产出的待拍板动作。空列表就是「最近没问题」，页面上什么都不显示。"""
+    from . import kb_feedback as fb
+    home = home_dir()
+    if request.args.get("auto") in ("1", "true", "yes"):
+        try:
+            fb.expire(home)
+            fb.scan_if_due(home, retriever=_kb()._ensure())
+        except Exception:      # noqa: BLE001 - 巡检失败不能挡住页面
+            pass
+    items = fb.list_actions(home, status=str(request.args.get("status") or "pending"))
+    return jsonify(_tr_payload({"ok": True, "actions": items, "n": len(items)}))
+
+
+@bp.post("/api/kb/scan")
+def api_kb_scan():
+    """现在就跑一次巡检（也可给定时任务调）。不改任何东西，只产草稿。"""
+    from . import kb_feedback as fb
+    payload = request.get_json(silent=True) or {}
+    try:
+        got = fb.scan(home_dir(), retriever=_kb()._ensure(),
+                      dry=bool(payload.get("dry")))
+    except Exception as exc:      # noqa: BLE001
+        return _error(FactoryError("kb_scan_failed", "巡检没跑起来", str(exc), 500))
+    return jsonify(_tr_payload({"ok": True, **got}))
+
+
+@bp.post("/api/kb/actions/<aid>/commit")
+def api_kb_action_commit(aid: str):
+    """批准：真的落到词表 / 待办 / 评测集。"""
+    from . import kb_feedback as fb
+    payload = request.get_json(silent=True) or {}
+    try:
+        act = fb.commit_action(home_dir(), aid, by=_actor(), values=payload.get("values") or {})
+    except KeyError:
+        return _error(FactoryError("kb_action_missing", "这条已经不在待办里了", "", 404))
+    except ValueError as exc:
+        return _error(FactoryError("kb_action_done", str(exc), "", 400))
+    # 词表改了，检索要立刻用上新词，别等重启
+    try:
+        rt = _kb()._ensure()
+        if rt is not None and hasattr(rt, "reload_terms"):
+            rt.reload_terms()
+    except Exception:      # noqa: BLE001
+        pass
+    return jsonify(_tr_payload({"ok": True, "action": act}))
+
+
+@bp.post("/api/kb/actions/<aid>/drop")
+def api_kb_action_drop(aid: str):
+    """不采纳：这条不再提。"""
+    from . import kb_feedback as fb
+    try:
+        act = fb.drop_action(home_dir(), aid, by=_actor())
+    except KeyError:
+        return _error(FactoryError("kb_action_missing", "这条已经不在待办里了", "", 404))
+    return jsonify(_tr_payload({"ok": True, "action": act}))
+
+
 @bp.get("/api/kb/doc")
 def api_kb_doc():
     """点开一张卡片看全文。只读，不落库。"""
     doc_id = str(request.args.get("id") or "").strip()
-    got = _kb().doc(doc_id, q=str(request.args.get("q") or ""))
+    q = str(request.args.get("q") or "")
+    if doc_id:
+        try:
+            from . import kb_feedback as _fb
+            _fb.log(home_dir(), {"kind": "open", "q": q, "id": doc_id,
+                                 "chat": str(request.args.get("chat") or "")})
+        except Exception:      # noqa: BLE001
+            pass
+    got = _kb().doc(doc_id, q=q)
     if not got.get("ok"):
         return jsonify(_tr_payload({"ok": False, "error": got.get("error") or "取不到"})), 404
     return jsonify(_tr_payload({"ok": True, **got}))

@@ -952,6 +952,34 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
   color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto}
 /* 全文里把问到的词标出来：不标的话人得自己在一整页里找那句 */
 .kb-doc mark{background:rgba(250,204,21,.35);color:inherit;border-radius:2px;padding:0 1px}
+/* 三档里的「只答出处」：比默认更硬，视觉上也要能区分 */
+.ch-kb.kb-cite{background:rgba(31,122,77,.10);border-color:rgba(31,122,77,.5);color:#1F7A4D}
+.ch-kb.kb-cite .dot{background:#1F7A4D}
+.ch-kb .kb-lb{white-space:nowrap}
+/* 出处提示语：有依据是中性说明，没依据要看得出来 */
+.kb-note{font-size:11.5px;color:var(--faint)}
+.kb-note-miss{color:#9A5B00}
+.kb-note-miss::before{content:"⚠ ";font-size:10px}
+.kb-nope{margin-left:auto;border:none;background:none;color:var(--faint);
+  font:inherit;font-size:11px;cursor:pointer;padding:0 2px}
+.kb-nope:hover{color:#B4370F;text-decoration:underline}
+/* 检索巡检：一周一次，多数时候什么都不显示 */
+.kb-act{margin:10px auto 0;max-width:860px;border:1px solid var(--line-strong);
+  border-radius:10px;background:var(--surface);overflow:hidden}
+.kb-act-hd{display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:12.5px;
+  color:var(--ink);cursor:pointer;user-select:none}
+.kb-act-hd .n{color:#BA7517;font-weight:600}
+.kb-act-bd{border-top:1px solid var(--line);padding:2px 12px 10px}
+.kb-act-row{padding:9px 0;border-bottom:1px solid var(--line)}
+.kb-act-row:last-child{border-bottom:none}
+.kb-act-t{font-size:13px;font-weight:600;color:var(--ink);margin-bottom:2px}
+.kb-act-w{font-size:12px;color:var(--muted);line-height:1.65}
+.kb-act-b{display:flex;gap:8px;margin-top:6px}
+.kb-act-b button{border:1px solid var(--line-strong);background:none;border-radius:6px;
+  padding:2px 10px;font:inherit;font-size:12px;color:var(--muted);cursor:pointer}
+.kb-act-b button.ok{border-color:rgba(31,122,77,.5);color:#1F7A4D}
+.kb-act-b button:hover{color:var(--ink)}
+.kb-act-empty{padding:10px 0;font-size:12.5px;color:var(--faint)}
 
 /* ---- 事项表单卡：Agent 抽出结构化字段后先让人改一遍，点确认才落表 ---- */
 .mf{margin-top:10px;max-width:660px;border:1px solid var(--line);border-radius:10px;
@@ -6775,9 +6803,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!text && !PENDING.length) return;
     var shots = PENDING.slice();
     PENDING = []; renderShots(); input.value = ''; closeMent(); autoGrow(); paintRefChips(); paintHL();
-    // 知识模式是个显式开关：开着就是「只查资料、不动手」，关着就整句交给 Agent。
-    // 中间没有「猜这句是不是问句」——Agent 那条路自己也会先检索一次垫资料。
-    if (kbOn) { runKB(text); setQuote(null); return; }
+    // 知识检索三档：off 不检索 / auto（默认）有出处优先、没有就自答并标注 / cite 只答有出处。
+    // 检索永远在服务端做（一次），前端不再单独探测——以前 probe + 正文各查一遍，
+    // 两次结果还可能对不上，提示说「依据在下面」而下面空着。
+    if (kbMode !== 'off') { runTurn(text, {echo: true, images: shots, quote: S.quote, kb: kbMode}); setQuote(null); return; }
     var hit = agentMention(text);
     if (!hit.hit) { sayGroup(text, shots, S.quote); setQuote(null); return; }
     runTurn(text, {echo: true, images: shots, quote: S.quote, agent: hit.name});
@@ -6822,30 +6851,147 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 为什么单独一条路：Agent 要跑命令行、要几秒到几十秒，还可能没配好；
   // 「这东西写在哪儿」这类问题本质是检索，几百毫秒就该给答案和来源。
   var kbBtn = document.getElementById('kbBtn');
-  var kbOn = false;
-  try { kbOn = localStorage.getItem('autoloop.kb') === '1'; } catch (e) {}
-  function kbApply(on){
-    kbOn = !!on;
-    if (kbBtn) kbBtn.classList.toggle('on', kbOn);
-    try { localStorage.setItem('autoloop.kb', kbOn ? '1' : '0'); } catch (e) {}
+  // 三档：cite 只答有出处 / auto 有出处优先、没有就标明是推断 / off 不检索。
+  // 以前是一个开关：关着其实服务端照样检索（只是不显示提示），文案和行为对不上。
+  var KB_MODES = ['auto', 'cite', 'off'];
+  var KB_TEXT = {
+    auto: {zh: '知识', en: 'Knowledge',
+           tip: '有出处优先用出处；没有就由 Agent 作答并标明「未引用文档」——点一下换成「只答有出处」'},
+    cite: {zh: '只答出处', en: 'Sources only',
+           tip: '只按知识库回答；查不到就说查不到，不拿自己的知识补——点一下关掉检索'},
+    off:  {zh: '不检索', en: 'No search',
+           tip: '整句直接交给 Agent，不检索知识库——点一下恢复默认'}
+  };
+  var kbMode = 'auto';
+  try {
+    var _sv = localStorage.getItem('autoloop.kbmode');
+    if (!_sv) _sv = localStorage.getItem('autoloop.kb') === '1' ? 'auto' : 'auto';
+    if (KB_MODES.indexOf(_sv) >= 0) kbMode = _sv;
+  } catch (e) {}
+  function kbApply(mode){
+    if (KB_MODES.indexOf(mode) < 0) mode = 'auto';
+    kbMode = mode;
+    try { localStorage.setItem('autoloop.kbmode', mode); } catch (e) {}
+    var t = KB_TEXT[mode] || KB_TEXT.auto;
+    if (kbBtn) {
+      kbBtn.classList.toggle('on', mode !== 'off');
+      kbBtn.classList.toggle('kb-cite', mode === 'cite');
+      var lb = kbBtn.querySelector('.kb-lb');
+      if (lb) lb.textContent = EN ? t.en : t.zh;
+      kbBtn.title = t.tip;
+    }
     if (input) {
-      input.placeholder = kbOn
-        ? (EN ? 'Ask the knowledge base — e.g. how does the share link expire?'
-              : '问知识库，比如：分享链接是怎么作废的')
+      input.placeholder = mode === 'cite'
+        ? (EN ? 'Ask with sources only — answers must cite a document'
+              : '问知识库，只按有出处的答，比如：分享链接是怎么作废的')
+        : mode === 'auto'
+        ? (EN ? 'Say it in the room — knowledge is searched first'
+              : '在群里说一句；先查知识，查不到再由 Agent 补充')
         : (EN ? 'Say it in the room — @Agent to make it act'
               : '在群里说一句；要它动手就 @Agent');
     }
   }
-  function kbToggle(){ kbApply(!kbOn); }
+  function kbToggle(){
+    var i = KB_MODES.indexOf(kbMode);
+    kbApply(KB_MODES[(i + 1) % KB_MODES.length]);
+  }
   if (kbBtn) {
+    if (!kbBtn.querySelector('.kb-lb')) {
+      var lb0 = document.createElement('span');
+      lb0.className = 'kb-lb';
+      lb0.textContent = kbBtn.textContent.trim();
+      while (kbBtn.firstChild) kbBtn.removeChild(kbBtn.firstChild);
+      var dot0 = document.createElement('span');
+      dot0.className = 'dot';
+      kbBtn.appendChild(dot0);
+      kbBtn.appendChild(lb0);
+    }
     kbBtn.onclick = function(){
-      kbApply(!kbOn);
+      kbToggle();
       if (input) input.focus();
     };
-    if (kbOn) kbApply(true); else kbBtn.classList.remove('on');
+    kbApply(kbMode);
   }
+  // ---------- 检索巡检结果：一周一次，没事就一个字都不显示 ----------
+  // 人在会话里正常说话，系统在背后记「哪句没搜到、哪句搜到但没用」；
+  // 攒够了产三条以内的草稿，等人批。批准才落词表 / 待办 / 评测集。
+  function kbActionRow(a){
+    var row = document.createElement('div');
+    row.className = 'kb-act-row';
+    var t = document.createElement('div');
+    t.className = 'kb-act-t';
+    t.textContent = a.title || '';
+    row.appendChild(t);
+    var w = document.createElement('div');
+    w.className = 'kb-act-w';
+    w.textContent = (a.why || '') + (a.hint ? '  ' + a.hint : '');
+    row.appendChild(w);
+    var bar = document.createElement('div');
+    bar.className = 'kb-act-b';
+    var ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'ok';
+    ok.textContent = {term: (EN ? 'Add the wording' : '加进词表'),
+                      doc: (EN ? 'Add a todo' : '落成待办'),
+                      eval: (EN ? 'Add to eval set' : '进评测集')}[a.kind] || (EN ? 'Accept' : '采纳');
+    var no = document.createElement('button');
+    no.type = 'button';
+    no.textContent = EN ? 'Dismiss' : '不提这条';
+    ok.onclick = function(){
+      ok.disabled = no.disabled = true;
+      fetch('/factory/api/kb/actions/' + encodeURIComponent(a.id) + '/commit', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'
+      }).then(function(r){ return r.json(); }).then(function(j){
+        t.textContent = (EN ? 'Done · ' : '已处理 · ') + (a.title || '');
+        ok.remove(); no.remove();
+        if (!j || !j.ok) { t.textContent = (EN ? 'Failed: ' : '没成功：') + ((j && j.error) || ''); }
+      }).catch(function(){ ok.disabled = no.disabled = false; });
+    };
+    no.onclick = function(){
+      ok.disabled = no.disabled = true;
+      fetch('/factory/api/kb/actions/' + encodeURIComponent(a.id) + '/drop', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'
+      }).catch(function(){});
+      row.style.opacity = '.45';
+      t.textContent = (EN ? 'Dismissed · ' : '不提了 · ') + (a.title || '');
+    };
+    bar.appendChild(ok); bar.appendChild(no);
+    row.appendChild(bar);
+    return row;
+  }
+  function showKbActions(){
+    fetch('/factory/api/kb/actions?auto=1').then(function(r){ return r.json(); })
+      .then(function(j){
+        var list = (j && j.actions) || [];
+        var old = document.getElementById('kbActBox');
+        if (!list.length) { if (old) old.remove(); return; }
+        if (old) old.remove();
+        var box = document.createElement('div');
+        box.className = 'kb-act';
+        box.id = 'kbActBox';
+        var hd = document.createElement('div');
+        hd.className = 'kb-act-hd';
+        hd.innerHTML = '<span class="kb-caret">▸</span>'
+          + '<span>' + (EN ? 'Search did not do well on ' : '检索最近有 ')
+          + '<span class="n">' + list.length + '</span>'
+          + (EN ? ' question(s) — want to fix it?' : ' 处没答好，要顺手改掉吗？') + '</span>';
+        var bd = document.createElement('div');
+        bd.className = 'kb-act-bd';
+        bd.hidden = true;
+        list.forEach(function(a){ bd.appendChild(kbActionRow(a)); });
+        hd.onclick = function(){
+          bd.hidden = !bd.hidden;
+          hd.querySelector('.kb-caret').textContent = bd.hidden ? '▸' : '▾';
+        };
+        box.appendChild(hd); box.appendChild(bd);
+        if (thread && thread.parentNode) thread.parentNode.insertBefore(box, thread);
+      }).catch(function(){});
+  }
+
   // 页面一打开就让后端把索引和表格预热好：第一句问出来不该等一两秒
   fetch('/factory/api/kb/health').catch(function(){});
+  // 巡检一周一次；没有要批的就什么都不出现
+  try { showKbActions(); } catch (e) {}
 
   // 一张来源卡：来源徽标 + 标题 + 摘要 + 「看全文」「打开」
   // q 是这次问的那句：点「看全文」要带着它回后端，才知道该高亮哪些词
@@ -6884,6 +7030,23 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       a.textContent = EN ? 'Open' : '打开';
       ft.appendChild(a);
     }
+    // 「没用」：零成本反馈。不弹框、不问原因，点一下就算数——
+    // 这条信号只用来判断「检索给了东西但没答到点上」，不直接改排序。
+    var nope = document.createElement('button');
+    nope.type = 'button';
+    nope.className = 'kb-nope';
+    nope.textContent = EN ? 'Not it' : '没用';
+    nope.onclick = function(){
+      if (nope.disabled) return;
+      nope.disabled = true;
+      nope.textContent = EN ? 'Noted' : '已记下';
+      fetch('/factory/api/kb/feedback', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({q: q || '', chat: S.cid || '', ids: [c.id || ''], why: 'useless'})
+      }).catch(function(){});
+    };
+    ft.appendChild(nope);
     var idl = document.createElement('span');
     idl.textContent = c.id || '';
     idl.style.fontFamily = 'ui-monospace,Menlo,Consolas,monospace';
@@ -7026,29 +7189,24 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     down();
   }
 
-  // 知识模式：检索只是「多一份依据」，答案永远由 Agent 给。
-  // 命中几条也不能拿「找到 N 条 · 点卡片看全文」当回答——那不是答案，
-  // 人问「你选哪个先」这类问题只会被这句顶回去。卡片挂在回答下面当来源。
-  // 探测只决定这句要不要标「引用了知识库」。
-  function runKB(text, opts){
-    opts = opts || {};
-    var q = String(text || '').trim();
-    if (!q) return;
-    fetch('/factory/api/kb/probe', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({q: q, project: S.project || ''})
-    }).then(function(r){ return r.json(); }).then(function(p){
-      var hit = !!(p && p.ok && p.worth);
-      runTurn(text, {echo: true,
-        note: hit ? (EN ? 'Answered by the Agent with knowledge-base sources cited below.'
-                    : '由 Agent 作答 · 依据在下面的参考来源里')
-                  : (EN ? 'No direct source in the knowledge base — answered by the Agent, no document cited.'
-                        : '知识库里没有直接依据 · 由 Agent 回答（未引用文档）')});
-    }).catch(function(){
-      // 探测这一步自己挂了，就当没有依据，交给 Agent，别让人对着转圈
-      runTurn(text, {echo: true});
-    });
+  // 知识模式的提示语由服务端在同一次检索里给出（不再单独 probe）：
+  // 有依据 → 说「依据在下面」；没依据 → 说清「未引用文档」，让人一眼看出这句不是引来的。
+  function kbNoteFor(kbm){
+    if (!kbm) return '';
+    var mode = kbm.mode || 'auto';
+    if (mode === 'off') return '';
+    if (mode === 'cite') {
+      return kbm.worth
+        ? (EN ? 'Sources only · answered from the documents cited below'
+              : '只答出处 · 以下回答全部来自下面的参考来源')
+        : (EN ? 'Sources only · nothing in the knowledge base matches this'
+              : '只答出处 · 知识库里没有这条，未作答');
+    }
+    return kbm.worth
+      ? (EN ? 'Answered with knowledge-base sources cited below'
+            : '依据在下面的参考来源里')
+      : (EN ? 'No matching doc in the knowledge base — answered by the Agent without citation'
+            : '知识库里没有直接依据 · 由 Agent 回答（未引用文档）');
   }
 
   function runTurn(text, opts){
@@ -7255,6 +7413,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 attachArtifacts(node, got);
                 // 这一轮给 Agent 垫过资料的话，把来源挂在答案下面：能点回原文
                 if (ev.kb && ev.kb.cards && ev.kb.cards.length) drawKbCards(node, ev.kb);
+                // 有没有出处由服务端这一轮判定的 worth 说，前端不再自己猜
+                if (ev.kbm && ev.kbm.mode !== 'off' && !node.querySelector('.kb-note')) {
+                  var ntext = kbNoteFor(ev.kbm);
+                  if (ntext) {
+                    var ntz = document.createElement('div');
+                    ntz.className = 'meta kb-note' + (ev.kbm.worth ? '' : ' kb-note-miss');
+                    ntz.textContent = ntext;
+                    node.insertBefore(ntz, node.querySelector('.acts'));
+                  }
+                }
                 if (caret) caret.remove();
                 if (ev.mid) S.lastId = Math.max(S.lastId || 0, ev.mid);
                 down();

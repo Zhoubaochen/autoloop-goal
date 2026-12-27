@@ -14,6 +14,7 @@ from typing import Dict, List, Optional
 from .base import Hit, blend, trim_chat
 from .index import LocalIndex, build, fingerprint, replace_source, write_docs
 from .sources import ConfluenceSource, ExcelSource, GiteeSource, MockWikiSource
+from . import terms as terms_mod
 
 
 def _stamp() -> str:
@@ -88,6 +89,7 @@ class Retriever:
         self._sync_lock = threading.Lock()
         self.last_sync = 0.0
         self.last_counts: dict = {}
+        self.terms: dict | None = None   # None = 还没读盘，读一次就缓存
         if fixtures:
             fx = lambda *p: os.path.join(fixtures, *p)
             if os.path.exists(fx("excel")):
@@ -128,6 +130,14 @@ class Retriever:
         self.warm()
         if watch:
             self.start_watcher()
+
+    def reload_terms(self) -> dict:
+        """改完词表让检索立刻生效，不用重启服务。"""
+        try:
+            self.terms = terms_mod.load(self.home)
+        except Exception:      # noqa: BLE001
+            self.terms = {}
+        return self.terms
 
     def warm(self):
         """预热：openpyxl 首次导入加 xlsx 首次解析要 1~2 秒，
@@ -387,6 +397,39 @@ class Retriever:
             else:
                 self._last_live = []
 
+        # 别名扩展：词表里「用户怎么说 → 文档怎么写」那一小撮黑话。
+        # 只在确实没捞到东西时才花这笔钱，命中打 0.85 折排后面——别名的证据力
+        # 天生比原词弱一级，不该把原词的正主挤下去。
+        alias_used: List[str] = []
+        try:
+            if self.terms is None:
+                self.terms = terms_mod.load(self.home)     # 读一次就常驻；改词表后 reload_terms()
+            table = self.terms if isinstance(self.terms, dict) else {}
+            alias_used = terms_mod.lookup(table, rq)
+        except Exception:      # noqa: BLE001 - 词表读坏了不能影响检索
+            alias_used = []
+        if alias_used:
+            local_top = max([float(h.score or 0) for h in local] or [0.0])
+            if len(local) < 2 or local_top < 0.75:
+                extra: List[Hit] = []
+                seen_ids = {h.id for h in local}
+                for word in alias_used[:4]:
+                    try:
+                        rows = self.index.search(word, limit=limit, kinds=kinds, pid=pid,
+                                                 since=since, exclude_kinds=excl,
+                                                 min_cover=0.3)
+                    except Exception:      # noqa: BLE001
+                        continue
+                    for h in rows:
+                        if h.id in seen_ids:
+                            continue
+                        seen_ids.add(h.id)
+                        h.score = float(h.score or 0) * terms_mod.DEFAULT_DISCOUNT
+                        h.meta = dict(h.meta or {}, via_alias=word)
+                        extra.append(h)
+                if extra:
+                    groups.append(extra)
+
         fused = blend(groups, limit=limit, priors=ROUTE_PRIOR.get(name, {}))
 
         # 第二遍：一条强命中都没有，通常不是"库里没有"，而是用户换了说法。
@@ -422,7 +465,7 @@ class Retriever:
 
         total = round((time.perf_counter() - t0) * 1000, 1)
         return {
-            "q": q, "route": name, "hits": fused,
+            "q": q, "route": name, "hits": fused, "alias": alias_used,
             "timings": dict(timings, total=total),
             "sources": [k for k in groups if k] and sorted(set(
                 [h.source for h in fused] + (["local"] if local else []))),

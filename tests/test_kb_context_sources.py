@@ -32,14 +32,22 @@ def test_context_drops_session_hits(tmp_path, monkeypatch):
 
 
 def test_context_all_sessions_gives_nothing(tmp_path, monkeypatch):
-    """只有会话命中，就当没检索到：交给 Agent 答，别拿自己的旧话当依据。"""
+    """只有会话命中，就当没检索到：交给 Agent 答，别拿自己的旧话当依据。
+
+    也不能装作「查过了有依据」——没命中就要明说没找到，否则 Agent 会用
+    自己的知识自信作答，读的人看不出这句没有出处。
+    """
     hits = [Hit(id="chat:2", source="local", title="验收-后台回复",
                 snippet="同一句", score=0.99, meta={"kind": "chat"})]
     got = _kb(tmp_path, monkeypatch, hits).context("如果只做一个你选哪个先")
-    assert got == {"block": "", "cards": []}
+    assert got["cards"] == []
+    assert "验收-后台回复" not in got["block"]
+    assert "没有找到" in got["block"]
 
 
 def test_context_keeps_low_score_out(tmp_path, monkeypatch):
     hits = [Hit(id="wiki:p1", source="wiki", title="作废流程", snippet="epoch",
                 score=0.31, meta={})]
-    assert _kb(tmp_path, monkeypatch, hits).context("作废") == {"block": "", "cards": []}
+    got = _kb(tmp_path, monkeypatch, hits).context("作废")
+    assert got["cards"] == []
+    assert "作废流程" not in got["block"]
