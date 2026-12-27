@@ -1155,7 +1155,7 @@
           <div class="ch-docs" id="docChips"></div>
           <div class="ch-quote-bar" id="quoteBar" hidden></div>
           <textarea id="chatInput" rows="1"
-            placeholder="{{ 'Say what you want to do — create a ticket, run a goal, sync issues…' if ui_lang == 'en' else '说一句要干什么：建个工单、跑一下目标、同步 issue…' }}"></textarea>
+            placeholder="{{ 'Say it in the room — @Agent to make it act' if ui_lang == 'en' else '在群里说一句；要它动手就 @Agent' }}"></textarea>
           <div class="ch-tools">
             <div class="ch-tools-l">
               <select class="ch-proj" id="workDir"
@@ -1179,7 +1179,7 @@
             </div>
           </div>
         </div>
-        <div class="ch-hint">{{ 'Enter to send · Shift+Enter for a new line · @ to reference a goal, task or project · / for a skill' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行 · @ 引用目标 / 任务 / 项目 · / 引用 skill' }}</div>
+        <div class="ch-hint">{{ 'Enter to send · Shift+Enter for a new line · @Agent makes it act · @ to reference a goal, task or project · / for a skill' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行 · @Agent 让它动手 · 直接发是群聊 · @ 引用目标 / 任务 / 项目 · / 引用 skill' }}</div>
       </div>
 
       <div class="ch-big" id="bigEdit">
@@ -5109,6 +5109,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                   text: '@' + TOK[c.kind] + ':', keep: true,
                   alias: c.zh + ' ' + c.en + ' ' + c.kind};   // 中英文都能筛
         });
+        // @Agent 排在最前：会话里默认是群聊，只有点到它（或手打 @Agent）才让机器动手。
+        // 它插的不是对象引用，是一个「叫谁」的标记，所以 keep 不设，选完就收菜单。
+        cats.unshift({label: 'Agent', desc: EN ? 'let it act' : '让它动手', text: '@Agent',
+                      alias: 'agent 代理 助手 机器人 bot'});
         // 连接器跟目标/任务/项目并列，没有配置就不出现
         conns().forEach(function(c){
           var n = (c.kinds || []).length;
@@ -5286,6 +5290,83 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     return el;
   }
 
+  // ---------- 谁说话算叫 Agent：只有 @Agent（或 @某个 agent 的名字）才算 ----------
+  // 默认是群聊：一句「我先看下」「这个我来」不该拉起一个几十秒的命令行 Agent。
+  // @ 到别的人名只是提醒那个人，机器不掺和，但它仍然留在历史里当上下文。
+  function agentNames(){
+    var out = [];
+    if (agentSel) {
+      Array.prototype.forEach.call(agentSel.options, function(o){
+        var t = String(o.textContent || '').trim();
+        if (o.value && t) out.push(t);
+      });
+    }
+    return out;
+  }
+  function agentMention(text){
+    var re = /(^|[\s，。；：、,.;:!?（(])@([^\s，。；：、,.;:!?）)]{1,24})/g, m;
+    while ((m = re.exec(String(text || ''))) !== null) {
+      var who = String(m[2] || '').trim();
+      if (/^(agent|bot|agentic|代理|助手|机器人)$/i.test(who)) return {hit: true, name: ''};
+      var names = agentNames();
+      for (var i = 0; i < names.length; i++) {
+        if (names[i].toLowerCase() === who.toLowerCase()) return {hit: true, name: names[i]};
+      }
+    }
+    return {hit: false, name: ''};
+  }
+
+  // 群聊一句：本地先显示，再落库。不等 Agent，也不置忙。
+  function sayGroup(text, shots, quote){
+    var meObj = {id: '', role: 'user', content: text,
+                 by: (S.me && S.me.label) || ''};
+    var now = new Date();
+    function p2(n){ return (n < 10 ? '0' : '') + n; }
+    meObj.ts = now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-' + p2(now.getDate())
+             + 'T' + p2(now.getHours()) + ':' + p2(now.getMinutes()) + ':' + p2(now.getSeconds());
+    var empty = thread.querySelector('.ch-empty');
+    if (empty) thread.innerHTML = '';
+    var meta = '';
+    if (shots.length || quote) {
+      meta = JSON.stringify({
+        images: shots.length ? shots.map(function(s){ return {name: s.name, url: s.data}; }) : undefined,
+        quote: quote || undefined});
+    }
+    var el = push('me', text, meta, false, meObj);
+    S.pin = false;
+    down();
+    function retry(){
+      el.classList.add('bad');
+      el.title = EN ? 'Not saved — click to retry' : '这条没存上，点一下重发';
+      el.onclick = function(){ el.classList.remove('bad'); post(); };
+    }
+    function post(){
+      fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/messages', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text: text, quote: quote || null,
+                              images: shots.map(function(s){ return {name: s.name, data: s.data}; })})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        if (!d || !d.ok) throw new Error((d && d.error) || 'save failed');
+        if (el && d.id) el.dataset.id = String(d.id);
+        if (d.ts) { /* 时间以服务端为准，刷新后自然对上 */ }
+      }).catch(retry);
+    }
+    // 还没有会话就先把这段开出来：第一句话往往就是群聊那句
+    if (S.chat) { post(); return; }
+    fetch('/factory/api/chats', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                 body: JSON.stringify({agent: agentValue(), project: S.project || ''})})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok) throw new Error('chat create failed');
+        S.chat = d.chat.id;
+        try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
+        setHeader(d.chat);
+        loadList();
+        post();
+      }).catch(retry);
+  }
+
   function send(){
     var text = (input.value || '').trim();
     if ((!text && !PENDING.length) || S.busy) return;
@@ -5294,7 +5375,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 知识模式是个显式开关：开着就是「只查资料、不动手」，关着就整句交给 Agent。
     // 中间没有「猜这句是不是问句」——Agent 那条路自己也会先检索一次垫资料。
     if (kbOn) { runKB(text); setQuote(null); return; }
-    runTurn(text, {echo: true, images: shots, quote: S.quote});
+    var hit = agentMention(text);
+    if (!hit.hit) { sayGroup(text, shots, S.quote); setQuote(null); return; }
+    runTurn(text, {echo: true, images: shots, quote: S.quote, agent: hit.name});
     setQuote(null);
   }
 
@@ -5346,8 +5429,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       input.placeholder = kbOn
         ? (EN ? 'Ask the knowledge base — e.g. how does the share link expire?'
               : '问知识库，比如：分享链接是怎么作废的')
-        : (EN ? 'Say what you want to do — create a ticket, run a goal, sync issues…'
-              : '说一句要干什么：建个工单、跑一下目标、同步 issue…');
+        : (EN ? 'Say it in the room — @Agent to make it act'
+              : '在群里说一句；要它动手就 @Agent');
     }
   }
   function kbToggle(){ kbApply(!kbOn); }
@@ -5639,7 +5722,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({text: text, project: S.project || '', ticket: '', actor: '',
-                            agent: agentValue(), chat: S.chat || '', echo: echo,
+                            agent: (opts.agent || agentValue()), chat: S.chat || '', echo: echo,
                             turn: S.turn,
                             quote: quote || null,
                             images: shots.map(function(s){ return {name: s.name, data: s.data}; })})

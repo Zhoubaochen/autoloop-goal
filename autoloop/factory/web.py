@@ -1128,6 +1128,42 @@ def api_chat_create():
     return jsonify(_tr_payload({"ok": True, "chat": chat}))
 
 
+@bp.post("/api/chats/<cid>/messages")
+def api_chat_message(cid: str):
+    """在会话里说一句，只落库、不叫 Agent。
+
+    真实团队里大部分话是人和人说的：通知一声、补个背景、@某个同事。以前每句都进
+    Agent，一段会话就成了「人机对讲」，人跟人说话还得对着一个机器讲。这里只管存，
+    @Agent 的那句才走 /api/assistant/stream；存下来的内容仍是后续上下文的一部分
+    （history 会带上，人多时连发言人一起带上）。
+    """
+    chats = _chats()
+    if not chats.exists(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "刷新一下列表再进来", 404))
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get("text") or "").strip()
+    shots: list[dict] = []
+    for item in (payload.get("images") or [])[:6]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            shots.append(attachments.save_chat_image(
+                cid, str(item.get("data") or ""), str(item.get("name") or "")))
+        except (ValueError, OSError) as exc:
+            return _error(FactoryError("bad_image", f"这张图没存下：{exc}",
+                                       "支持 PNG / JPG / WebP / GIF / BMP，单张别超 20MB", 400))
+    if not text and not shots:
+        return _error(FactoryError("empty_message", "这句话是空的", "写点内容再发", 400))
+    if not text:
+        text = (f"（发了 {len(shots)} 张图，没写字）" if not _en()
+                else f"(sent {len(shots)} image(s), no text)")
+    quote = _quote_meta(payload.get("quote"), chats, cid)
+    meta = _meta_with(([{"name": s["name"], "url": s["url"]} for s in shots] or None), quote)
+    row = chats.append(cid, "user", text, meta, by=str(_who().get("label") or ""))
+    return jsonify(_tr_payload({"ok": True, "id": row.get("id"), "ts": row.get("ts"),
+                                "by": row.get("by")}))
+
+
 @bp.get("/api/chats/<cid>")
 def api_chat_get(cid: str):
     chats = _chats()

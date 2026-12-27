@@ -466,9 +466,22 @@ class ChatStore:
         """最近几轮，喂回提示词用。只取一问一答，动作细节不带（那是给页面看的）。"""
         if not cid:
             return []
-        rows = self.messages(cid, limit=max(2, int(turns) * 2))
-        return [{"role": r["role"], "content": r["content"]} for r in rows
+        rows = [r for r in self.messages(cid, limit=max(2, int(turns) * 2))
                 if r["role"] in ("user", "bot") and str(r["content"] or "").strip()]
+        # 一段会话里有两个以上的人在说话时，「谁说的」本身就是上下文：不标发言人，
+        # Agent 会把张三的判断当成李四的意思接着往下答。一个人自己聊不标，
+        # 免得每句前面都挂一遍自己的名字。
+        speakers = {str(r.get("by") or "") for r in rows if r["role"] == "user"}
+        speakers.discard("")
+        tagged = len(speakers) > 1
+        out = []
+        for r in rows:
+            text = str(r["content"] or "")
+            by = str(r.get("by") or "")
+            if tagged and r["role"] == "user" and by:
+                text = f"{by}：{text}"
+            out.append({"role": r["role"], "content": text})
+        return out
 
     def dumps_meta(self, meta) -> str:
         """meta 允许传 dict / list，统一存成 JSON 串；空就存空串。"""
