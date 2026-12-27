@@ -163,3 +163,36 @@ def test_page_exposes_attention_ui():
     assert "paintAttBadge" in html
     assert "S.waiting" in html
     assert "loadNotifyChats" in html
+    # 浮层按两态分组渲染；数到 0 时按钮压暗，跟「还没读到」分开
+    assert "attRows" in html and ".btn.zero" in html
+
+
+# ---------- 两态：动手 / 点头 ----------
+def test_each_waiting_status_maps_to_one_of_two_kinds(tmp_path):
+    store = _store(tmp_path)
+    for i, status in enumerate(attention.WAITING):
+        _ticket(store, f"t{i}", status)
+    items = attention.scan(store, PID)
+
+    kinds = {it["status"]: it["kind"] for it in items}
+    assert kinds["blocked"] == "act" and kinds["changes_requested"] == "act"
+    assert kinds["ready_to_merge"] == "nod" and kinds["awaiting_gate"] == "nod"
+    assert kinds["held"] == "nod"
+    # 五种状态一个不丢，且每种都带人话标签
+    assert set(kinds) == set(attention.WAITING)
+    for it in items:
+        assert it["kindText"] in ("等你动手", "等你点头")
+
+
+def test_render_groups_act_before_nod(tmp_path):
+    """要动手的排在点头前面；编号跨组连续，别出现两个 1.。"""
+    store = _store(tmp_path)
+    _ticket(store, "t1", "ready_to_merge")
+    _ticket(store, "t2", "blocked", blocked="门禁没过")
+    items = attention.scan(store, PID)
+
+    text = attention.render({"id": PID, "name": "示例项目"}, items, len(items))
+    assert text.index("等你动手") < text.index("等你点头")
+    assert "1. [卡住了] #t2" in text
+    assert "2. [门禁全绿] #t1" in text
+

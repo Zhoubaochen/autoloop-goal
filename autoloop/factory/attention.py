@@ -34,6 +34,21 @@ WAITING = {
 # 出手顺序：越靠前越该先看。合并和卡死最急，暂停最不急。
 ORDER = ["blocked", "ready_to_merge", "awaiting_gate", "changes_requested", "held"]
 
+# 界面上只让人分清两件事：「要你自己动手改」还是「就差你点一下」。
+# 五个状态词（门禁全绿/等人拍板/没过/卡住/已暂停）内部保留——文案和排序还要用——
+# 但摆到人面前时先归成两态，否则每看一眼都要重新判断「这到底要不要我干活」。
+KIND = {
+    "blocked": ("act", "等你动手"),
+    "changes_requested": ("act", "等你动手"),
+    "ready_to_merge": ("nod", "等你点头"),
+    "awaiting_gate": ("nod", "等你点头"),
+    "held": ("nod", "等你点头"),
+}
+KIND_HINT = {
+    "act": "要看内容、改口径或排查问题",
+    "nod": "东西都齐了，点一下就能往下走",
+}
+
 LEDGER = ".attention.json"
 
 
@@ -88,6 +103,7 @@ def scan(store, pid: str) -> list[dict]:
         if status not in WAITING:
             continue
         phrase, hint = WAITING[status]
+        kind, kind_text = KIND.get(status, ("act", "等你动手"))
         attempts = ticket.get("attempts") or []
         reason = ""
         if status == "blocked":
@@ -101,6 +117,9 @@ def scan(store, pid: str) -> list[dict]:
             "status": status,
             "statusText": phrase,
             "hint": hint,
+            "kind": kind,
+            "kindText": kind_text,
+            "kindHint": KIND_HINT.get(kind, ""),
             "stage": str(ticket.get("stage") or ""),
             "attempt": len(attempts) if isinstance(attempts, list) else 0,
             "gateStage": str(gate.get("stage") or ""),
@@ -136,17 +155,27 @@ def mark_pushed(store, pid: str, items: list[dict]) -> None:
 
 
 def render(project: dict, items: list[dict], total: int) -> str:
-    """拼成一条能直接读的会话消息。第一行给结论，后面逐条列。"""
+    """拼成一条能直接读的会话消息。第一行给结论，下面按两态分组逐条列。
+
+    分组不是为了少写几个字，是为了让人一眼看出「哪几件得自己看内容、哪几件点一下就行」。
+    """
     name = str(project.get("name") or project.get("id") or "")
     lines = [f"**{name} · 待你处理 {len(items)} 件**"]
-    for i, it in enumerate(items, 1):
-        head = f"{i}. [{it['statusText']}] #{it['ticket']} {it['title']}"
-        lines.append(head)
-        detail = it.get("hint") or ""
-        if it.get("reason"):
-            detail = f"{detail}：{it['reason']}"
-        if detail:
-            lines.append(f"   {detail}")
+    n = 0
+    for kind in ("act", "nod"):
+        group = [it for it in items if (it.get("kind") or "act") == kind]
+        if not group:
+            continue
+        label = group[0].get("kindText") or ("等你动手" if kind == "act" else "等你点头")
+        lines.append(f"_{label} · {KIND_HINT.get(kind, '')}_")
+        for it in group:
+            n += 1
+            lines.append(f"{n}. [{it['statusText']}] #{it['ticket']} {it['title']}")
+            detail = it.get("hint") or ""
+            if it.get("reason"):
+                detail = f"{detail}：{it['reason']}"
+            if detail:
+                lines.append(f"   {detail}")
     if len(items) < total:
         lines.append(f"（另有 {total - len(items)} 件此前已提醒过，处理完不会再出现在这里）")
     return "\n".join(lines)

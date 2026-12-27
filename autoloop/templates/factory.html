@@ -18,6 +18,8 @@
   width:min(780px,94vw);max-height:88vh;overflow:auto;
   box-shadow:0 20px 56px rgba(15,18,24,.20)}
 /* 待处理浮层同理：不固定定位就会挂在页面流最后，人得滚到底才看见，按钮还会被遮罩压住 */
+/* 数到 0 时按钮压暗：它是「看过了，确实空」的信号，不该跟「还没读」长得一样 */
+.btn.zero{color:var(--muted);opacity:.72}
 #attBox{position:fixed;z-index:91;left:50%;top:50%;transform:translate(-50%,-50%);
   width:min(620px,94vw);max-height:80vh;overflow:auto;
   box-shadow:0 20px 56px rgba(15,18,24,.20)}
@@ -561,6 +563,9 @@ const S={view:'projects',projects:[],pid:'',project:null,tickets:[],tid:'',detai
   promptOpen:false,promptRound:0,promptRounds:[],promptLabel:'',
   /* 通知 / 撤销 / 焦点归还：都不进 URL，纯前端状态 */
   seen:{},badge:0,undo:null,sheetReturn:null,outOpen:false,outRound:0,outRounds:[],outName:'',
+  /* waiting:null = 还没读到（不显示数字）；0 = 读到了、确实没有等你的事。
+     这两个状态必须分得开，不然「没有」和「没加载出来」长得一样，人会以为漏推了。 */
+  waiting:null,
   ws:[], tree:null, treeAt:0, pick:'', codeMode:'diff', codeText:'', codeNote:'',
   /* 项目页分两屏：工单（要处理的事）和看板（盯着看的数）。分开是因为工单页太长，
      看板被压在最底下等于没人看。tab 进 URL，分享给同事能直接落在看板。 */
@@ -980,7 +985,7 @@ function renderDash(){
       <button class="btn" type="button" onclick="openIssueSheet()">${T('拉取 issue','Pull issues')}</button>
       <select class="sync-scope" title="${T('同步哪个源','Which source to sync')}" onchange="setSyncScope(this.value)">${srcScopeOptions()}</select>
       <button class="btn" type="button" onclick="syncAllIssues()" ${S.syncing?'disabled':''}>${S.syncing?T('同步中…','Syncing…'):T('同步 issue','Sync issues')}</button>
-      <button class="btn" type="button" onclick="openAttention()" id="attBtn">${T('待处理','Waiting')}${S.waiting?' · '+S.waiting:''}</button>
+      <button class="btn${S.waiting===0?' zero':''}" type="button" onclick="openAttention()" id="attBtn">${T('待处理','Waiting')}${(S.waiting===null||S.waiting===undefined)?'':' · '+S.waiting}</button>
       <button class="btn" type="button" onclick="openProjForm()">${T('编辑','Edit')}</button>
       <button class="btn danger" type="button" onclick="delProject('${esc(p.id)}')">${T('删除项目','Delete')}</button>
       <button class="btn primary" type="button" onclick="openTicketForm()">${T('新建工单','New ticket')}</button>
@@ -2807,7 +2812,11 @@ function closeProjForm(){$('projForm').hidden=true;$('projMask').hidden=true;}
    数字就没了；模板里也读同一个值。 */
 function paintAttBadge(){
   const btn=$('attBtn');
-  if(btn)btn.textContent=T('待处理','Waiting')+(S.waiting?' · '+S.waiting:'');
+  if(!btn)return;
+  /* 0 要显出来并压暗：它是「看过了，确实没有」，不是「还没读」。 */
+  const known=(S.waiting!==null&&S.waiting!==undefined);
+  btn.textContent=T('待处理','Waiting')+(known?' · '+S.waiting:'');
+  btn.classList.toggle('zero',known&&Number(S.waiting)===0);
 }
 function openAttention(){
   const mask=$('attMask'),box=$('attBox');
@@ -2819,11 +2828,8 @@ function openAttention(){
     S.att=d;
     S.waiting=items.length;paintAttBadge();
     $('attTitle').textContent=T('待你处理 '+items.length+' 件','Waiting on you: '+items.length);
-    $('attList').innerHTML=items.length?items.map(it=>`<div style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #eee">
-      <span style="flex:0 0 auto;font-weight:600">${esc(it.statusText)}</span>
-      <span style="flex:1"><b>#${esc(it.ticket)}</b> ${esc(it.title)}${it.reason?`<div style="color:var(--muted);font-size:12px;margin-top:2px">${esc(it.reason)}</div>`:''}</span>
-      <span style="flex:0 0 auto;font-size:12px;color:${it.pushed?'var(--muted)':'#3370FF'}">${it.pushed?T('已提醒','Notified'):T('新','New')}</span>
-    </div>`).join(''):`<div style="color:var(--muted)">${T('没有等你动手的事了。','Nothing is waiting on you.')}</div>`;
+    $('attList').innerHTML=items.length?attRows(items)
+      :`<div style="color:var(--muted)">${T('没有等你动手的事，都清空了。','Nothing is waiting on you — all clear.')}</div>`;
     const btn=$('attPush');
     btn.disabled=!d.notifyChat;
     btn.textContent=d.notifyChat?T('推送到会话','Push to chat'):T('未配置通知会话','No chat configured');
@@ -2831,6 +2837,24 @@ function openAttention(){
   }).catch(e=>{$('attList').textContent='—';sayErr(e);});
 }
 function closeAtt(){$('attBox').hidden=true;$('attMask').hidden=true;}
+/* 五态收成两态：等你动手（要看内容或排查）、等你点头（点一下就能往下走）。
+   原来的状态短语还留着，跟在标题后面当副文案——细节不该丢，只是不该先入眼。 */
+function attRows(items){
+  const groups=[['act',T('等你动手','Your move'),T('要你看内容或排查','read it or fix it')],
+                ['nod',T('等你点头','Your call'),T('点一下就能往下走','one click to move on')]];
+  return groups.map(g=>{
+    const k=g[0],list=items.filter(it=>(it.kind||'act')===k);
+    if(!list.length)return '';
+    return `<div style="margin:6px 0 2px;font-size:12px;font-weight:600;color:var(--ink-2)">${g[1]}
+        <span style="font-weight:400;color:var(--muted)">· ${g[2]}</span></div>`
+      +list.map(it=>`<div style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #eee">
+      <span style="flex:1"><b>#${esc(it.ticket)}</b> ${esc(it.title)}
+        <span style="color:var(--muted);font-size:12px">${esc(it.statusText||'')}</span>
+        ${it.reason?`<div style="color:var(--muted);font-size:12px;margin-top:2px">${esc(it.reason)}</div>`:''}</span>
+      <span style="flex:0 0 auto;font-size:12px;color:${it.pushed?'var(--muted)':'#3370FF'}">${it.pushed?T('已提醒','Notified'):T('新','New')}</span>
+    </div>`).join('');
+  }).join('');
+}
 function pushAttention(btn){
   const done=pend(btn,T('推送中…','Pushing…'));
   api('/factory/api/projects/'+encodeURIComponent(S.pid)+'/attention/push',{method:'POST',body:'{}'})
