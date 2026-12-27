@@ -27,7 +27,7 @@ from autoloop.log import error, info, warn
 
 from ..goal_v3.store import GoalStore
 from ..goal_v3.verifier import generate_verify_script
-from . import attach, gitops, history, issues, sources
+from . import attach, gitops, history, impact, issues, sources
 from .sources.base import person_name
 from .store import FactoryStore
 
@@ -84,6 +84,8 @@ MERGE_BLOCKERS = {
     "approval_stale": ("批准绑在旧一轮上，已失效", "让复核人在最新一轮上重新批准"),
     "approval_by_author": ("作者自己批准不算", "让另一位成员批准"),
     "ticket_running": ("这一轮还在跑，不能合并", "先在页面上「强制终止」，或等这一轮结束再合并"),
+    "timeline_pending": ("这批文件的近况还没算出来，门禁这一行不能空着",
+                        "等十几秒再点一次合并（第一次要扫 git 历史，之后走缓存）"),
 }
 
 
@@ -1173,9 +1175,69 @@ class FactoryService:
                     "history": {}, "rollback": {}}
         repo = self._view_repo(project, ticket) if ticket else str(project.get("repo") or "")
         win = str(window or "").strip() or history.auto_window(rel)
-        out = history.timeline(repo, rel, window=win)
+        # 注意：history.timeline 命中缓存时返回的是同一个 dict，就地改 text 会
+        # 让每次调用都往前再拼一遍（真机验收时确实叠出了三行同样的结论）。
+        out = dict(history.timeline(repo, rel, window=win))
         out["autoWindow"] = not str(window or "").strip()
+        # 影响面只做 import 级，和 git 历史拼在同一段文本里：门禁上是一行字，
+        # 不是第二个入口。查不到就当没查到，不编。
+        try:
+            out["impact"] = impact.scan(repo, rel)
+        except Exception as exc:  # 扫描出错不该让整条时间轴崩掉
+            out["impact"] = {"ok": False, "summary": "", "error": str(exc)[:200]}
+        impact_text = (out.get("impact") or {}).get("summary") or ""
+        if impact_text:
+            out["text"] = impact_text + "\n" + (out.get("text") or "")
         return out
+
+    # ---- 时间轴的非阻塞版：冷启十几秒，不能让门禁卡和页面等它 ----
+    _TL_BUSY: dict[tuple, Any] = {}
+
+    def timeline_state(self, pid: str, tid: str = "", attempt: int = 0, window: str = "",
+                       paths: list[str] | None = None, wait: float = 0) -> dict:
+        """算过就直接给；没算过就起个后台线程，先回 pending。
+
+        wait>0 表示最多等这么多秒（合并前的门禁会等一轮，人点合并本来就是
+        有意的动作）；不要结果就 wait=0，页面和预检都走这条，先给骨架。
+        """
+        key = (pid, tid, int(attempt or 0), str(window or ""), tuple(paths or []))
+        fut = self._TL_BUSY.get(key)
+        if fut is None:
+            import concurrent.futures as _cf
+
+            # 表满先清一遍：算完的结果留着复用，但也不能无限长
+            if len(self._TL_BUSY) >= 48:
+                self._TL_BUSY.clear()
+            # 用同一个线程池，别每次请求都新建一个（会漏线程）
+            pool = getattr(self, "_TL_POOL", None)
+            if pool is None:
+                pool = _cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="tl")
+                self._TL_POOL = pool
+            fut = pool.submit(self.ticket_timeline, pid, tid, attempt, window, paths)
+            self._TL_BUSY[key] = fut
+
+        def _settle() -> dict:
+            # 算完的结果留在表里（不 pop）：预检和页面会反复问同一批文件，
+            # 每次重算一遍 git 就成了「每次都要等十几秒」。到 TTL 或表满再清。
+            try:
+                return {"ok": True, "pending": False, "result": fut.result(), "text": ""}
+            except Exception as exc:  # 算不出来就说算不出来，别回一个空对象
+                return {"ok": False, "pending": False,
+                        "result": {"ok": False, "error": str(exc)[:300],
+                                   "text": "这批文件的近况算不出来：%s" % str(exc)[:200]},
+                        "text": "这批文件的近况算不出来：%s" % str(exc)[:200]}
+
+        if fut.done():
+            return _settle()
+        if wait:
+            try:
+                fut.result(timeout=float(wait))
+            except Exception:
+                pass
+            if fut.done():
+                return _settle()
+        return {"ok": True, "pending": True, "result": None,
+                "text": "这批文件的近况还在算（冷启十几秒），算完自动出来。"}
 
     @staticmethod
     def _safe_path(raw: str) -> str:
@@ -4236,6 +4298,24 @@ class FactoryService:
             else:
                 row("human_review", "复核",
                     f"{self.actor_info(rv)['name']} 批准 · {head[:7]}")
+
+        # 8/9 两条必答项：这批文件的近况、会影响谁。都是自动填的，人只确认或改。
+        # 不能跳过——门禁上必须出现，算不出来就写「算不出来」，不写「无」。
+        # 冷启要十几秒，所以这里不等：没算完就起后台算，先给 pending 行。
+        state = self.timeline_state(pid, tid)
+        res = state.get("result") or {}
+        if state.get("pending"):
+            row("history", "这批文件的近况", state.get("text") or "正在算", False, "timeline_pending")
+            row("impact", "会影响谁", "跟着上一条一起出", False, "timeline_pending")
+        elif not res.get("ok"):
+            row("history", "这批文件的近况", str(res.get("error") or "算不出来"), False, "timeline_pending")
+            row("impact", "会影响谁", "算不出来就说算不出来，别当没有", False, "timeline_pending")
+        else:
+            hist = res.get("history") or {}
+            first = (hist.get("summary") or "").split("\n")[0] or "这批文件在窗口内没有提交记录"
+            row("history", "这批文件的近况", first)
+            imp = (res.get("impact") or {})
+            row("impact", "会影响谁", imp.get("summary") or "这段改动没有可查的 import 关系")
         return rows
 
     # ---------------- 合并 ----------------
@@ -4249,6 +4329,11 @@ class FactoryService:
                 raise _err("ticket_merged", "这条工单已经合并过了", "要改就新建一条工单", 409)
             rows = self.prechecks(pid, tid, actor)
             bad = [r for r in rows if not r["ok"] and not r["skip"]]
+            if bad and bad[0]["code"] == "timeline_pending":
+                # 合并是人的主动动作，值得等这一轮：算完再判，别让人白点一次
+                self.timeline_state(pid, tid, wait=45)
+                rows = self.prechecks(pid, tid, actor)
+                bad = [r for r in rows if not r["ok"] and not r["skip"]]
             if bad:
                 code = bad[0]["code"] or "merge_not_ready"
                 message, hint = MERGE_BLOCKERS.get(code, (bad[0]["label"] + " 未通过", ""))

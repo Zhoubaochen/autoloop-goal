@@ -77,11 +77,12 @@ def app(tmp_path, repo, monkeypatch):
     return application
 
 
-def _get(app, tid=None, query=""):
+def _get(app, tid=None, query="", wait=True):
     tid = tid or app.extensions["tid"]
     url = f"/factory/api/projects/p1/tickets/{tid}/timeline"
-    if query:
-        url += "?" + query
+    parts = [p for p in [query, "wait=1" if wait else ""] if p]
+    if parts:
+        url += "?" + "&".join(parts)
     resp = app.test_client().get(url)
     return resp.status_code, json.loads(resp.data.decode("utf-8"))
 
@@ -90,9 +91,10 @@ def test_route_returns_real_git_history(app):
     code, body = _get(app, query="paths=src/app.py")
     assert code == 200, body
     assert body["ok"] is True
-    # 首行必须是判断句，不是裸列表
-    assert body["text"].splitlines()[0].startswith("近")
-    assert "2" in body["text"].splitlines()[0] or "次" in body["text"].splitlines()[0]
+    # 首行是「会影响谁」的 import 结论，第二行才是历史——两句都在同一段文本里
+    assert body["text"].splitlines()[0].startswith("改了")
+    assert any(line.startswith("近") for line in body["text"].splitlines())
+    assert body["impact"]["ok"] is True
     # 这个仓没有 tag，回滚点只能从提交信息里的版本号来
     assert body["rollback"].get("kind") in {"tag", "version", "commit-message", "none"}
 
@@ -122,7 +124,42 @@ def test_falls_back_to_last_round_that_changed_files(app, monkeypatch):
     monkeypatch.setattr(svc.store, "list_attempts", lambda pid, tid: rows)
     out = svc.ticket_timeline("p1", app.extensions["tid"])
     assert out["paths"] == ["src/app.py"]
-    assert out["text"].splitlines()[0].startswith("近")
+    assert any(line.startswith("近") for line in out["text"].splitlines())
+
+
+def test_impact_line_not_stacked_across_calls(app):
+    """history.timeline 命中缓存时返回同一个 dict；就地拼文本会越拼越多。
+    真机验收时确实叠出过三行同样结论，这条锁住它。"""
+    svc = app.extensions["factory_service"]
+    first = svc.ticket_timeline("p1", app.extensions["tid"], paths=["src/app.py"])
+    second = svc.ticket_timeline("p1", app.extensions["tid"], paths=["src/app.py"])
+    head = first["impact"]["summary"]
+    assert second["text"].count(head) == 1
+    assert first["text"].count(head) == 1
+
+
+def test_pending_then_ready_without_blocking(app):
+    """冷启不能把页面卡十几秒：第一次问就回 pending，过一会再问给结果。"""
+    code, body = _get(app, query="paths=src/app.py", wait=False)
+    assert code == 200, body
+    assert body["ok"] is True
+    if body.get("pending"):
+        assert "还在算" in body["text"]
+        code, body2 = _get(app, query="paths=src/app.py")   # wait=1 拿结果
+        assert code == 200 and not body2.get("pending")
+        assert body2["paths"] == ["src/app.py"]
+    else:
+        assert body["paths"] == ["src/app.py"]
+
+
+def test_prechecks_carry_the_two_required_rows(app):
+    """合并前必须出现这两行：这批文件的近况、会影响谁；算不出来也不许空白。"""
+    svc = app.extensions["factory_service"]
+    rows = svc.prechecks("p1", app.extensions["tid"], "local")
+    picked = {r["key"]: r for r in rows}
+    assert "history" in picked and "impact" in picked
+    for key in ("history", "impact"):
+        assert picked[key]["value"].strip(), key
 
 
 def test_assistant_routes_timeline_questions(app):

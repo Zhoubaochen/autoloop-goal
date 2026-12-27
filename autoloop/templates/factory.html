@@ -2008,11 +2008,24 @@ function renderPromptsSheet(){
   </div></div>`;
 }
 /* 这批文件最近发生过什么：现查真 git，查完就地展开，不弹抽屉、不预建索引 */
-function loadTimeline(attempt){
+function loadTimeline(attempt, tries){
   if(S.tlBusy){return;}
+  tries=Number(tries)||0;
   S.tlBusy=true;S.tlErr=null;render();
   api(`/factory/api/projects/${encodeURIComponent(S.pid)}/tickets/${encodeURIComponent(S.tid)}/timeline?attempt=${Number(attempt)||0}`)
-  .then(d=>{S.tl=Object.assign({},d,{tid:S.tid,attempt:Number(attempt)||0});S.tlBusy=false;render();})
+  .then(d=>{
+    S.tlBusy=false;
+    if(d&&d.pending){
+      // 冷启要扫一遍 git 历史，接口立刻回 pending；先留着骨架屏，隔 2 秒再问，
+      // 最多问 15 次（约 30 秒），超了就说算不出来，不让它一直转。
+      S.tl={pending:true,tid:S.tid,attempt:Number(attempt)||0,text:d.text||''};
+      render();
+      if(tries<15){setTimeout(()=>loadTimeline(attempt,tries+1),2000);}
+      else{S.tl={text:T('算了 30 秒还没出来，点刷新再试一次','Still not ready after 30s, hit refresh')};render();}
+      return;
+    }
+    S.tl=Object.assign({},d,{tid:S.tid,attempt:Number(attempt)||0});render();
+  })
   .catch(e=>{S.tlErr=Object.assign({},e||{},{tid:S.tid});S.tlBusy=false;render();});
 }
 function openGateLog(n,check){

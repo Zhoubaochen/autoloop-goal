@@ -1262,9 +1262,17 @@ def api_ticket_timeline(pid: str, tid: str):
         attempt = 0
     raw = str(request.args.get("paths") or "").strip()
     paths = [p for p in re.split(r"[,\n;]+", raw) if p.strip()] if raw else []
-    res = _svc().ticket_timeline(pid, tid, attempt=attempt,
-                                 window=str(request.args.get("window") or ""),
-                                 paths=paths)
+    # 冷启要扫一遍 git 历史，十几秒；页面不等它，先回 pending，前端隔几秒再问一次。
+    # 传 wait=1 就同步等（CLI、调试用）。
+    wait = 45 if str(request.args.get("wait") or "") in {"1", "true"} else 0
+    state = _svc().timeline_state(pid, tid, attempt=attempt,
+                                  window=str(request.args.get("window") or ""),
+                                  paths=paths, wait=wait)
+    if state.get("pending"):
+        return jsonify(_tr_payload({"ok": True, "pending": True, "text": state.get("text") or ""}))
+    res = state.get("result") or {}
+    if not res.get("ok") and state.get("text"):
+        res = dict(res, text=state["text"])
     return jsonify(_tr_payload(res))
 
 

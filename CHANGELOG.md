@@ -1,3 +1,15 @@
+## 0.22.151 — 影响面接进必答项，冷启不再让人干等
+
+一句话：上一版时间轴只是「查得到」，这一版它变成合并前门禁上不可缺的两行——这批文件近况 + 会影响谁；冷启十几秒也不再让人盯着转圈，先出骨架再自动补上。
+
+- 新增 `factory/impact.py`：只做 import 级影响面。按行正则解析 `import` / `from … import`（含相对 import），反查「谁 import 了这个模块」；改的是包 `__init__.py` 时，引用包内任何子模块的文件都算受影响；模板另走 `render_template('x.html')` 与 `{% include %}`。输出一句话：「改了 1 个模块，仓内 4 个文件 import 了它们（4 处）：…」。
+- 为什么不用公共 `code-impact-analysis`：那套按 C/C++/Java/SQL 配规则，在纯 Python 仓上把 `from pathlib import ...` 当读表、`tech_of_ext()` 无 `.py` 分支，实测符号/引用/覆盖率全 0。它跨项目共用且有 68 项自测，改它无法验证别处没坏；所以在本仓内 fork 一个 `skills/impact-py/`（先例是 `skills/autoloop`、`skills/matter`），两套并存、口径各自写清。
+- 合并前预检（`prechecks`）新增两条必答行：`history`（这批文件的近况）与 `impact`（会影响谁），都是自动填、人只确认或改；算不出来就明写「算不出来」，不许留白也不许写「无」。这两行没算出来时合并被拦（`timeline_pending`），点合并会先等这一轮算完（最多 45 秒）再判，不让人白点。
+- 冷启不再同步等：新增 `timeline_state()`，没算过就起后台线程，先回 `pending`，页面显示骨架、每 2 秒再问一次（最多 30 秒），算完自动填上；`?wait=1` 才是同步等（CLI、调试用）。合并动作会自动等这一轮。
+- 为什么状态改用 TTL 不用 mtime 指纹：这台机器上 stat 351 个 py 文件要 1–2 秒（杀软扫描），光算指纹就比结论还贵。改成进程内 90 秒 TTL（`AUTOLOOP_IMPACT_TTL` 可调），改完代码要立刻看到新边就调 `impact.clear_cache()`。
+- 性能：影响面扫全仓冷启 1.7 秒、命中缓存 3 毫秒；时间轴冷的仍是 git 那几秒（这一步没法更快，已经只跑必要进程）。
+
+真机验收见下一条消息；测试：新增 `test_impact.py` 6 条（相对 import、包 `__init__` 改动、模板引用、坏语法不炸、缓存与 clear、非 py 不声称 import），`test_ticket_timeline.py` 扩到 9 条（新增 pending/ready 两态、预检两行必答），连同 `test_history.py` 跑 23 passed；`test_js_syntax.py` 4 passed / 9 subtests。
 ## 0.22.150 — 时间轴接进入口：会话里问得到，工单详情页点得开
 
 一句话：0.22.149 只是「接口能查」，这一版把它挂到人真正会经过的两个地方——在会话里问「这单改的文件最近改过什么」直接答，工单详情的改动文件下面多一行「这批文件最近发生过什么 → 查一下」。
