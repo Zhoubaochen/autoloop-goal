@@ -575,7 +575,9 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 .m-edit-bar button{font:inherit;font-size:12px;padding:5px 11px;border-radius:6px;
   border:1px solid var(--line-strong);background:var(--surface);cursor:pointer;color:var(--ink-2)}
 .m-edit-bar button.pri{background:var(--blue);border-color:var(--blue);color:#fff}
-.caret{display:inline-block;width:7px;height:15px;background:var(--blue);border-radius:1px;
+/* 正在打字的那根光标。类名单独起：.caret 在别处是列表/日历的折叠加号，
+   以前共用同一个类，结果每个组标题前面都挂着一根一闪一闪的蓝块。 */
+.type-caret{display:inline-block;width:7px;height:15px;background:var(--blue);border-radius:1px;
   vertical-align:-3px;margin-left:3px;animation:blink 1s steps(1,end) infinite}
 @keyframes blink{50%{opacity:0}}
 /* 进度：理解中 / Agent 正在打什么。每步一行、做完打勾，别再一行行覆盖 */
@@ -6025,7 +6027,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     el.className = 'm bot';
     el.innerHTML = '<div class="stage"><span class="dot"></span><span class="txt"></span>' +
                    '<div class="lines"></div></div>' +
-                   '<div class="body"></div><span class="caret"></span><div class="acts"></div>';
+                   '<div class="body"></div><span class="type-caret"></span><div class="acts"></div>';
     thread.appendChild(el);
     down();
     return el;
@@ -6506,7 +6508,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 带图的这一轮要先把图认得字，比纯文字慢十秒上下，先说清楚在干嘛
     if (shots.length) stageTxt.textContent = '先认出截图里的字，再交给 Agent…';
     var bodyEl = node.querySelector('.body');
-    var caret = node.querySelector('.caret');
+    var caret = node.querySelector('.type-caret');
     var got = '';
     // 这一轮的号：点「终止」时按这个号让服务端收掉 Agent 进程
     S.turn = 't' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
