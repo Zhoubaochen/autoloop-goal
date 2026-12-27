@@ -714,6 +714,16 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 /* 会话附件：一行 chip，点开按 md 看。原件不动，md 是服务端转出来的派生文件 */
 .ch-docs{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 8px}
 .ch-docs:empty{display:none}
+/* 这一句里认出来的引用：发出去之前摆在这儿。认不出来的标红——以前打错一个字，
+   它就在正文里当普通文字划过去，谁也不知道这条引用已经没了。 */
+.ch-refchips{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 8px}
+.ch-refchip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 6px 0 8px;
+  border-radius:6px;background:#EEF1F6;color:#3B4149;font-size:12px;max-width:280px}
+.ch-refchip .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-refchip .x{cursor:pointer;color:#8A9099;font-size:14px;line-height:1;padding:0 2px}
+.ch-refchip .x:hover{color:#D83931}
+.ch-refchip.bad{background:#FDECEC;color:#B7352F}
+.ch-refchip.bad .x{color:#B7352F}
 .ch-doc{display:flex;align-items:center;gap:6px;max-width:260px;padding:4px 8px;
   border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-2);
   font-size:12px;color:var(--fg);cursor:pointer;user-select:none}
@@ -1402,6 +1412,7 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
           <div class="ch-ment" id="mention"></div>
           <div class="ch-shots" id="shots"></div>
           <div class="ch-docs" id="docChips"></div>
+          <div class="ch-refchips" id="refChips" hidden></div>
           <div class="ch-quote-bar" id="quoteBar" hidden></div>
           <textarea id="chatInput" rows="1"
             placeholder="{{ 'Say it in the room — @Agent to make it act' if ui_lang == 'en' else '在群里说一句；要它动手就 @Agent' }}"></textarea>
@@ -5419,7 +5430,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 160) + 'px';
   }
-  input.addEventListener('input', function(){ autoGrow(); updateMent(); });
+  input.addEventListener('input', function(){ autoGrow(); updateMent(); paintRefChips(); });
+  // 成员表要在人开口之前就拿到：不然手打 @张三 的那条引用认不出是谁
+  loadMent(false).then(function(){ paintRefChips(); });
 
   // ---------- 展开大屏：写长段落别挤在这一条里 ----------
   // 两边共用同一份内容：边写边回写 input，所以「收起」和「发送」都不用另外取值；
@@ -5440,7 +5453,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   if (bigBtn) bigBtn.onclick = bigOpen;
   if (bigTa) {
     // 大屏里照样能 @ / 补全：菜单渲染在编辑区自己身上（#mentionBig）
-    bigTa.addEventListener('input', function(){ bigTake(); updateMent(bigTa); });
+    bigTa.addEventListener('input', function(){ bigTake(); updateMent(bigTa); paintRefChips(); });
     bigTa.addEventListener('click', function(){ updateMent(bigTa); });
     bigTa.addEventListener('blur', closeMentSoon);
     bigTa.addEventListener('keydown', function(e){
@@ -5858,12 +5871,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // ---------- @ 引用：目标 / 任务 / 项目 / 工单 ----------
   // 打 @ 就列类别，选类别接着列条目；选项目还能再下一层挑这个项目的工单。
   var mentEl = document.getElementById('mention');
-  var TOK = EN ? {goal:'goals', task:'tasks', project:'projects', ticket:'tickets', todo:'todos', chat:'chats'}
-               : {goal:'目标', task:'任务', project:'项目', ticket:'工单', todo:'待办', chat:'会话'};
+  var TOK = EN ? {member:'members', goal:'goals', task:'tasks', project:'projects', ticket:'tickets', todo:'todos', chat:'chats'}
+               : {member:'人', goal:'目标', task:'任务', project:'项目', ticket:'工单', todo:'待办', chat:'会话'};
   var TOK2KIND = {};
   Object.keys(TOK).forEach(function(k){ TOK2KIND[TOK[k]] = k; });
-  var DATAKEY = {goal:'goals', task:'tasks', project:'projects', todo:'todos', chat:'chats'};
+  var DATAKEY = {member:'members', goal:'goals', task:'tasks', project:'projects', todo:'todos', chat:'chats'};
   var CATS = [
+    // 人排第一：会话里最常 @ 的是「这句话是说给谁的」「这单派给谁」
+    {kind:'member', zh:'人', en:'People'},
     {kind:'goal', zh:'目标', en:'Goals'},
     {kind:'task', zh:'任务', en:'Tasks'},
     {kind:'project', zh:'项目', en:'Projects'},
@@ -5919,7 +5934,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var now = Date.now();
     if (MENT.data && (!force || now - (MENT.at || 0) < 3000)) return Promise.resolve(MENT.data);
     return fetch('/factory/api/chat-mentions').then(function(r){ return r.json(); })
-      .then(function(d){ MENT.data = d || {}; MENT.at = Date.now(); return MENT.data; })
+      .then(function(d){ MENT.data = d || {}; MENT.at = Date.now();
+                         try { paintRefChips(); } catch (e) {}   // 成员表到了，人名引用才认得出来
+                         return MENT.data; })
       .catch(function(){ if (!MENT.data) MENT.data = {}; return MENT.data; });
   }
   function loadSkills(){
@@ -6001,6 +6018,158 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     m = before.match(/@([^\s@:]*)$/);
     if (m) return {mode:'cat', q:m[1], start:pos - m[0].length};
     return null;
+  }
+  // ---- 人：@ 的时候直接打名字，落库还是 id ----
+  // 名字里带空格或冒号的人退回带前缀的写法（@人:zhangsan），否则那种引用当场就被切断。
+  function memberToken(m){
+    var nm = String(m.label || '').trim();
+    if (nm && !/[\s@:，。、；：！？,;!?]/.test(nm)) return '@' + nm;
+    return '@' + TOK.member + ':' + m.id;
+  }
+  function memberRow(m){
+    return {label: m.label || m.id, desc: m.desc || (EN ? 'member' : '成员'),
+            text: memberToken(m), kind: 'member', ref: 'member:' + m.id,
+            alias: String(m.id || '') + ' ' + String(m.email || '')};
+  }
+  // 最近引用：每天引同一张单的人，不该每次重打三层。只存文本和显示名，不存对象本身。
+  var RECENT_KEY = 'al.recentRefs';
+  function recentRows(){
+    var list = [];
+    try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]') || []; } catch (e) { list = []; }
+    return (Array.isArray(list) ? list : []).slice(0, 6).map(function(r){
+      return {label: r.label, desc: r.desc || '', text: r.text, kind: r.kind,
+              ref: r.ref, alias: r.alias || '', recent: true};
+    });
+  }
+  function noteRecent(row){
+    if (!row || !row.text || row.keep) return;
+    var one = {label: row.label, desc: row.desc || '', text: row.text,
+               kind: row.kind || '', ref: row.ref || '', alias: row.alias || ''};
+    var list = [];
+    try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]') || []; } catch (e) { list = []; }
+    list = [one].concat((list || []).filter(function(r){ return r && r.text !== one.text; })).slice(0, 20);
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+  // 打了字之后不再让人先选类别：人、项目、目标、待办、会话一起找。
+  // 前缀命中的排前面，其次按名字长短——短的通常就是人想选的那个。
+  function mixRows(d, q){
+    var ql = String(q || '').toLowerCase();
+    var pool = [];
+    (d.members || []).forEach(function(m){ pool.push(memberRow(m)); });
+    (d.projects || []).forEach(function(p){
+      pool.push({label: p.label, desc: (EN ? 'project · ' : '项目 · ') + (p.desc || ''),
+                 text: '@' + TOK.project + ':' + p.id + ':', keep: true,
+                 kind: 'project', alias: String(p.id || '')});
+    });
+    (d.goals || []).forEach(function(g){
+      pool.push({label: g.label, desc: (EN ? 'goal' : '目标'),
+                 text: '@' + TOK.goal + ':' + (g.label || g.id), kind: 'goal'});
+    });
+    (d.todos || []).forEach(function(t){
+      pool.push({label: t.label, desc: t.desc || (EN ? 'to-do' : '待办'),
+                 text: '@' + TOK.todo + ':' + t.id, kind: 'todo'});
+    });
+    (d.chats || []).forEach(function(c){
+      pool.push({label: c.label, desc: (EN ? 'chat' : '会话'),
+                 text: '@' + TOK.chat + ':' + c.id, kind: 'chat'});
+    });
+    var hits = [];
+    pool.forEach(function(r){
+      var lab = String(r.label || '').toLowerCase();
+      var hay = (lab + ' ' + String(r.alias || '')).toLowerCase();
+      var at = hay.indexOf(ql);
+      if (at < 0) return;
+      var rank = lab.indexOf(ql) === 0 ? 0 : (at === 0 ? 1 : 2);
+      hits.push({r: r, rank: rank, len: lab.length});
+    });
+    hits.sort(function(a, b){ return a.rank !== b.rank ? a.rank - b.rank : a.len - b.len; });
+    return hits.slice(0, 12).map(function(h){ return h.r; });
+  }
+  // ---- 这一句里认出来的引用：发出去之前摆成 chip ----
+  // 打错一个字以前就悄悄失效了，现在在这里当场标红，还能点 × 抠掉重打。
+  var refChipsEl = document.getElementById('refChips');
+  var REF_CHIPS = [], REF_SEQ = 0, REF_TIMER = 0;
+  function draftRefs(){
+    var text = (input && input.value) || '';
+    var out = [];
+    // 人：名字就在成员表里，本地认，不用等接口
+    ((MENT.data && MENT.data.members) || []).forEach(function(m){
+      var nm = String(m.label || '').trim();
+      if (!nm) return;
+      var tok = '@' + nm;
+      var at = text.indexOf(tok);
+      if (at < 0) return;
+      var nxt = text.charAt(at + tok.length);
+      if (nxt && /[A-Za-z0-9_]/.test(nxt)) return;   // 后面还接着字，是同名的另一个人
+      out.push({text: tok, label: nm, desc: EN ? 'person' : '人', ref: 'member:' + m.id});
+    });
+    // 内部对象和连接器交给后端那套规则认：正则两边各写一份迟早会漂
+    refsOf(text).forEach(function(r){
+      if (out.some(function(o){ return o.ref === r; })) return;
+      out.push({text: '@' + r, label: r, desc: '', ref: r, pending: true});
+    });
+    return out;
+  }
+  function drawRefChips(){
+    if (!refChipsEl) return;
+    refChipsEl.hidden = !REF_CHIPS.length;
+    refChipsEl.innerHTML = '';
+    REF_CHIPS.forEach(function(r){
+      var chip = document.createElement('span');
+      chip.className = 'ch-refchip' + (r.bad ? ' bad' : '');
+      chip.title = r.bad ? (EN ? 'No longer exists — remove it' : '这条引用已经找不到了，删掉它')
+                         : (r.text || '');
+      var nm = document.createElement('span');
+      nm.className = 'nm';
+      nm.textContent = '@' + (r.label || r.text);
+      var x = document.createElement('span');
+      x.className = 'x';
+      x.textContent = '×';
+      x.onclick = function(){ removeDraftRef(r.text); };
+      chip.appendChild(nm);
+      chip.appendChild(x);
+      refChipsEl.appendChild(chip);
+    });
+  }
+  function removeDraftRef(tok){
+    if (!input || !tok) return;
+    var v = input.value || '';
+    var at = v.indexOf(tok);
+    if (at < 0) return;
+    input.value = (v.slice(0, at) + v.slice(at + tok.length)).replace(/[ \t]{2,}/g, ' ');
+    input.focus();
+    autoGrow();
+    paintRefChips();
+  }
+  function paintRefChips(){
+    if (!refChipsEl) return;
+    REF_CHIPS = draftRefs();
+    drawRefChips();
+    var todo = REF_CHIPS.filter(function(r){ return r.pending; }).map(function(r){ return r.ref; });
+    if (!todo.length) return;
+    // 边打边认会把接口打满，停手 300ms 再去换名字
+    clearTimeout(REF_TIMER);
+    REF_TIMER = setTimeout(function(){
+      var seq = ++REF_SEQ;
+      resolveRefs(todo, null).then(function(d){
+        if (seq !== REF_SEQ) return;
+        var byRef = {}, bad = {};
+        ((d && d.objects) || []).forEach(function(o){
+          byRef[String(o.ref || '').replace(/^@/, '')] = o;
+        });
+        ((d && d.errors) || []).forEach(function(e){
+          bad[String(e.ref || '').replace(/^@/, '')] = true;
+        });
+        REF_CHIPS.forEach(function(r){
+          if (!r.pending) return;
+          var o = byRef[r.ref];
+          if (o && o.missing) { r.bad = true; r.desc = EN ? 'gone' : '已不在'; }
+          else if (o) { r.label = o.label || r.ref; r.desc = o.kind || r.desc; }
+          else if (bad[r.ref]) { r.label = r.ref; r.desc = EN ? 'gone' : '已不在'; r.bad = true; }
+        });
+        drawRefChips();
+      }).catch(function(){});
+    }, 300);
   }
   function showMent(rows, q, extra){
     var box = MENT.menu || mentEl;
@@ -6116,23 +6285,36 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         return;
       }
       if (t.mode === 'cat') {
+        var q = String(t.q || '').trim();
+        // 打了字就直接跨类别找。以前必须先选类别再打字，@张三 这种最常见的一句
+        // 反而要绕两层，人只记得「@ 之后找不到人」。
+        if (q) { showMent(mixRows(d, q), q, {raw:true}); return; }
+        // 空 @：最近引用的排最前，接着是几个人名，然后才是类别和连接器。
+        var rows0 = recentRows();
+        (d.members || []).slice(0, 5).forEach(function(m){ rows0.push(memberRow(m)); });
         var cats = CATS.map(function(c){
           var n = (d[DATAKEY[c.kind]] || []).length;
           return {label: catName(c.kind), desc: n ? n + (EN ? '' : ' 个') : (EN ? 'none' : '暂无'),
                   text: '@' + TOK[c.kind] + ':', keep: true,
                   alias: c.zh + ' ' + c.en + ' ' + c.kind};   // 中英文都能筛
         });
+        rows0 = rows0.concat(cats);
         // @Agent 排在最前：会话里默认是群聊，只有点到它（或手打 @Agent）才让机器动手。
         // 它插的不是对象引用，是一个「叫谁」的标记，所以 keep 不设，选完就收菜单。
-        cats.unshift({label: 'Agent', desc: EN ? 'let it act' : '让它动手', text: '@Agent',
-                      alias: 'agent 代理 助手 机器人 bot'});
+        rows0.unshift({label: 'Agent', desc: EN ? 'let it act' : '让它动手', text: '@Agent',
+                       alias: 'agent 代理 助手 机器人 bot'});
         // 连接器跟目标/任务/项目并列，没有配置就不出现
         conns().forEach(function(c){
           var n = (c.kinds || []).length;
-          cats.push({label: c.name || c.id, desc: (EN ? 'connector · ' : '连接器 · ') + n + (EN ? ' kinds' : ' 类对象'),
-                     text: '@' + c.id + ':', keep: true, alias: c.id + ' ' + (c.type || '') + ' connector 连接器'});
+          rows0.push({label: c.name || c.id, desc: (EN ? 'connector · ' : '连接器 · ') + n + (EN ? ' kinds' : ' 类对象'),
+                      text: '@' + c.id + ':', keep: true, alias: c.id + ' ' + (c.type || '') + ' connector 连接器'});
         });
-        showMent(cats, t.q, null);
+        showMent(rows0, '', null);
+        return;
+      }
+      if (t.kind === 'member') {
+        // 人插的是名字（@张三），不是 @人:zhangsan：写出来就该像在叫人。
+        showMent((d.members || []).map(memberRow), t.q, null);
         return;
       }
       var items = d[DATAKEY[t.kind]] || [];
@@ -6177,7 +6359,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     ta.selectionStart = ta.selectionEnd = caret;
     if (ta === input) autoGrow(); else bigTake();
     if (r.keep) { updateMent(ta); return; }
+    noteRecent(r);            // 记一笔：下次打 @ 它就在最前面
     closeMent();
+    paintRefChips();
   }
   // 菜单上的键：上下选、回车/Tab 落、Esc 收。true 表示这次按键归菜单处理
   function mentKeys(e){
@@ -6479,7 +6663,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 上一轮还在跑也允许发：这句话会排队等它跑完再接上，不会丢、也不会被 429 顶回来
     if (!text && !PENDING.length) return;
     var shots = PENDING.slice();
-    PENDING = []; renderShots(); input.value = ''; closeMent(); autoGrow();
+    PENDING = []; renderShots(); input.value = ''; closeMent(); autoGrow(); paintRefChips();
     // 知识模式是个显式开关：开着就是「只查资料、不动手」，关着就整句交给 Agent。
     // 中间没有「猜这句是不是问句」——Agent 那条路自己也会先检索一次垫资料。
     if (kbOn) { runKB(text); setQuote(null); return; }

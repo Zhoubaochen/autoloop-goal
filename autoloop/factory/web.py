@@ -1854,12 +1854,20 @@ def api_assistant_stream():
         try:
             from .. import connectors as _conn
             got_refs = _conn.find_refs(text) + _conn.find_refs(reply)
+            # 人没有连接器那一套：名字就在成员表里，单独扫一遍，最后并进同一份快照
+            people = _find_member_refs(text) + _find_member_refs(reply)
+            people = [r for i, r in enumerate(people) if r not in people[:i]]
             if got_refs:
                 raw = _conn.resolve_refs(list(dict.fromkeys(got_refs)))
                 snap = {"ok": True, "errors": raw.get("errors") or [],
                         "objects": [{k: o.get(k) for k in
                                      ("ref", "connector", "kind", "key", "label", "url")}
                                     for o in (raw.get("objects") or [])]}
+            if people:
+                p_ok, p_bad = _resolve_member_refs(people)
+                snap = snap or {"ok": True, "objects": [], "errors": []}
+                snap["objects"] = (snap.get("objects") or []) + p_ok
+                snap["errors"] = (snap.get("errors") or []) + p_bad
         except Exception:  # noqa: BLE001 - 取不到引用不该让这句话存不下来
             snap = {}
         # 这一句回答的是谁说、说的哪句：系统自己标，不指望模型在正文里写 @
@@ -2252,6 +2260,72 @@ def _tasks_brief() -> list[dict]:
     return out
 
 
+def _members() -> list[dict]:
+    """成员表原样读一份。@人、名字反查 id、引用解析都用它，只读不改。"""
+    try:
+        return _svc().store.load_users() or []
+    except Exception:  # noqa: BLE001 - 成员表坏了不该让会话打不开
+        return []
+
+
+def _member_rows() -> list[dict]:
+    """会话里 @人 用的清单：只给能认人的字段，邮箱用来区分同名。"""
+    out = []
+    for u in _members():
+        uid = str(u.get("id") or "").strip()
+        if not uid:
+            continue
+        out.append({"id": uid,
+                    "label": str(u.get("name") or "").strip() or uid,
+                    "desc": str(u.get("role") or ""),
+                    "email": str(u.get("email") or "")})
+    return out
+
+
+# 句子里「@张三」这种人名：只认不带空格和冒号的一段，和连接器引用的写法不撞。
+_MEMBER_TOKEN_RE = re.compile(r"@([^\s@:，。、；：！？,;!?]{1,32})")
+
+
+def _find_member_refs(text: str) -> list[str]:
+    """把 @张三 换成 member:<id>。
+
+    人名是给人打的，id 是给机器认的：落库的永远是 id。两个人同名就直接不认——
+    宁可这条引用没了，也不要指错人。
+    """
+    by_name: dict[str, list[str]] = {}
+    for u in _members():
+        nm = str(u.get("name") or "").strip()
+        uid = str(u.get("id") or "").strip()
+        if nm and uid:
+            by_name.setdefault(nm, []).append(uid)
+    out: list[str] = []
+    for m in _MEMBER_TOKEN_RE.finditer(str(text or "")):
+        ids = by_name.get(m.group(1)) or []
+        if len(ids) == 1:
+            ref = "member:" + ids[0]
+            if ref not in out:
+                out.append(ref)
+    return out
+
+
+def _resolve_member_refs(refs: list[str]) -> tuple[list[dict], list[dict]]:
+    """member:<id> → 引用对象。被删掉的成员当成错误回去，别静默变成一句空话。"""
+    users = {str(u.get("id") or ""): u for u in _members()}
+    ok: list[dict] = []
+    bad: list[dict] = []
+    for ref in refs or []:
+        raw = str(ref or "").strip()
+        uid = raw.split(":", 1)[1] if ":" in raw else ""
+        u = users.get(uid)
+        if not u:
+            bad.append({"ref": raw, "error": "member_missing",
+                        "message": "这个成员不在了"})
+            continue
+        ok.append({"ref": raw, "connector": "member", "kind": "人", "key": uid,
+                   "label": str(u.get("name") or uid), "url": ""})
+    return ok, bad
+
+
 @bp.get("/api/todos")
 def api_todos():
     """个人待办：日历右侧那栏的东西。带 start/end 就只给这个区间。"""
@@ -2492,6 +2566,7 @@ def api_chat_mentions():
                                 "todos": _todos_brief(),
                                 "projects": projects,
                                 "chats": _chats_brief(),
+                                "members": _member_rows(),
                                 "connectors": _connectors_brief()}))
 
 
@@ -2528,9 +2603,11 @@ _INTERNAL_KINDS = {
     "待办": "todo", "todos": "todo",
     # 会话也能被 @：把「上次那段里得出的结论」指过来，而不是让人翻列表再复制粘贴
     "会话": "chat", "chats": "chat", "会话记录": "chat",
+    # 人也能被 @：@张三 落到成员 id 上，派单、问「这单归谁」都靠它
+    "人": "member", "成员": "member", "members": "member",
 }
 _INTERNAL_LABEL = {"goal": "目标", "task": "任务", "project": "项目", "ticket": "工单",
-                   "todo": "待办", "chat": "会话"}
+                   "todo": "待办", "chat": "会话", "member": "人"}
 
 
 def _chat_visible(cid: str) -> dict | None:
@@ -2632,6 +2709,18 @@ def _internal_ref_object(ref: str):
                     label = str(r.get("label") or key)
                     break
             url = "/?panel=rules"
+        elif kind == "member":
+            # 人只有名字，没有自己的页面：引用的价值在「指到谁」，所以链接留空，
+            # 由会话自己决定要不要点开派单/提醒。查不到就把 missing 标出来，
+            # 别让人以为这句 @ 还指着一个活人。
+            for u in _members():
+                if str(u.get("id") or "") == key:
+                    label = str(u.get("name") or key)
+                    extra = {"member": key, "role": str(u.get("role") or "")}
+                    break
+            else:
+                extra = {"member": key, "missing": True}
+            url = ""
         elif kind == "todo":
             # 待办是自己的东西：解析出来直接落回会话页日历，并选中那一天
             found = todo_store.get_todo(key)
@@ -2654,7 +2743,8 @@ def _internal_ref_object(ref: str):
                 url = "/factory/chat"
     except Exception:  # noqa: BLE001 - 取不到就退回列表页，别把整行弄成错误
         url = {"goal": "/v3/", "task": "/?panel=rules",
-               "todo": "/factory/chat#tab=cal", "chat": "/factory/chat"}.get(kind, "/factory/")
+               "todo": "/factory/chat#tab=cal", "chat": "/factory/chat",
+               "member": ""}.get(kind, "/factory/")
     out = {"ref": raw, "connector": "internal", "kind": _INTERNAL_LABEL[kind],
            "key": key, "label": label, "url": url, "internal": True}
     out.update(extra)

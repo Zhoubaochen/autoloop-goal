@@ -87,3 +87,43 @@ def test_resolve_unknown_internal_ref_falls_back_to_list(tmp_path):
         objs = d["objects"]
         assert len(objs) == 1 and objs[0]["internal"] is True
         assert objs[0]["url"] == "/factory/"
+
+
+def test_mentions_lists_members_and_resolves_people(tmp_path):
+    """人也要能 @：候选里有成员，解析出名字，不挂链接（人没有自己的页面）。"""
+    app, svc, repo = _app(tmp_path)
+    svc.save_users([{"id": "zhangsan", "name": "张三", "role": "dev"},
+                    {"id": "lisi", "name": "李四", "role": "qa"}])
+
+    with app.test_client() as c:
+        d = c.get("/factory/api/chat-mentions").get_json()
+        people = {m["id"]: m for m in d["members"]}
+        assert people["zhangsan"]["label"] == "张三"
+        assert people["lisi"]["label"] == "李四"
+
+        r = c.post("/factory/api/chat-mentions/resolve",
+                   json={"refs": ["人:zhangsan"]}).get_json()
+        assert r["ok"] is True and r["errors"] == []
+        one = r["objects"][0]
+        assert one["label"] == "张三" and one["url"] == ""
+        # 成员不在了要标出来，不能静默变成一句「人 · ghost」
+        gone = c.post("/factory/api/chat-mentions/resolve",
+                      json={"refs": ["人:ghost"]}).get_json()
+        assert gone["objects"][0]["missing"] is True
+        assert gone["objects"][0]["url"] == ""
+
+
+def test_find_member_refs_by_name(tmp_path):
+    """手打 @张三 也要落成 member:<id>；两个人同名就不认，宁缺勿错。"""
+    app, svc, repo = _app(tmp_path)
+    from autoloop.factory.web import _find_member_refs
+
+    svc.save_users([{"id": "zhangsan", "name": "张三", "role": "dev"}])
+    with app.test_request_context("/factory/api/chat-mentions"):
+        assert _find_member_refs("这个 @张三 看一下") == ["member:zhangsan"]
+        assert _find_member_refs("没有人的一句话") == []
+
+    svc.save_users([{"id": "zhangsan", "name": "张三", "role": "dev"},
+                    {"id": "zhangsan2", "name": "张三", "role": "qa"}])
+    with app.test_request_context("/factory/api/chat-mentions"):
+        assert _find_member_refs("这个 @张三 看一下") == []
