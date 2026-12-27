@@ -167,6 +167,30 @@ def test_page_exposes_attention_ui():
     assert "attRows" in html and ".btn.zero" in html
 
 
+def test_chat_page_shows_waiting_badge():
+    """会话页也要能看见所属项目的待处理：项目页有、会话页没有，人在会话里就不知道有人在等。"""
+    html = (TPL / "chat.html").read_text(encoding="utf-8")
+    for key in ['id="attBtn"', 'id="attCount"', "/attention'", "loadAtt", "attRowsHtml"]:
+        assert key in html, key
+    # 没挂项目的会话不显示这颗按钮；0 要压暗，跟「还没读到」分开
+    assert "if (!S.project) { attBtn.hidden = true;" in html
+    assert "classList.toggle('zero'" in html
+    # 数字和项目页同源：都读 /api/projects/<pid>/attention，不另起一套判据
+    assert "/factory/api/projects/' + encodeURIComponent(pid) + '/attention'" in html
+
+
+def test_chat_list_can_group_by_project():
+    """左栏会话一多，按天翻找不回「那个项目」说过什么：要有按项目分组的排法。"""
+    html = (TPL / "chat.html").read_text(encoding="utf-8")
+    assert 'data-g="time"' in html and 'data-g="proj"' in html
+    assert "ch-pgroup" in html
+    assert "ensureProjNames" in html
+    # 未挂项目的一律收到最后，别夹在项目中间打断视线
+    assert "concat([''])" in html
+    # 选过的排法记在本地，下次进来不用再点一次
+    assert "localStorage.setItem('autoloop.chatGroup'" in html
+
+
 # ---------- 两态：动手 / 点头 ----------
 def test_each_waiting_status_maps_to_one_of_two_kinds(tmp_path):
     store = _store(tmp_path)

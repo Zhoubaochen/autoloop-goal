@@ -51,6 +51,17 @@
 .ch-hit{flex:none;font-size:10px;color:var(--blue)}
 .ch-tag{flex:none;font-size:10px;color:var(--faint);border:1px solid var(--line);
   border-radius:999px;padding:0 5px;line-height:15px}
+/* 按什么分组：时间还是项目。两段式开关，一眼看出当前是哪种排法 */
+.ch-seg{display:flex;gap:2px;background:var(--surface-2);border-radius:7px;padding:2px}
+.ch-seg button{flex:1;border:0;background:transparent;color:var(--muted);font:inherit;
+  font-size:12px;padding:4px 8px;border-radius:5px;cursor:pointer;line-height:1.6}
+.ch-seg button:hover{color:var(--ink-2)}
+.ch-seg button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(20,30,50,.08)}
+/* 项目分组头：项目名 + 这段下面有几段会话 */
+.ch-group.ch-pgroup{display:flex;align-items:center;gap:6px;color:var(--ink-2);font-weight:500}
+.ch-group.ch-pgroup .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-group.ch-pgroup .n{font-weight:400;color:var(--faint);flex:none}
+.ch-group.ch-pgroup .dot{width:6px;height:6px;border-radius:2px;background:var(--blue);opacity:.55;flex:none}
 
 /* ---- 右：对话 ---- */
 .ch-room{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface)}
@@ -132,6 +143,27 @@
 .mem-btn.on{background:var(--blue-soft);border-color:var(--blue);color:var(--ink)}
 .mem-btn .n{font-variant-numeric:tabular-nums;color:var(--faint)}
 .mem-btn.on .n{color:var(--ink-2)}
+/* 待处理：这段会话挂了哪个项目，就显示那个项目里等你的事——不用先回项目页再看一眼。
+   0 也显出来并压暗：那是「看过了，真没有」，不是「还没读」。 */
+.mem-btn.att.zero{color:var(--muted)}
+.mem-btn.att.zero .n{opacity:.65}
+.mem-btn.att.hot{border-color:#E8C27A;background:#FFFBF2;color:var(--ink)}
+.mem-btn.att.hot .n{color:#8A5A00;font-weight:600}
+.gb-menu.att-menu{padding:6px 10px 8px}
+.gb-menu.att-menu .ah{font-size:12.5px;font-weight:600;color:var(--ink);padding:5px 2px 4px}
+.gb-menu.att-menu .ag{font-size:11.5px;font-weight:600;color:var(--ink-2);margin:8px 0 2px}
+.gb-menu.att-menu .ag span{font-weight:400;color:var(--muted)}
+.gb-menu.att-menu .ar{display:flex;gap:8px;align-items:flex-start;padding:7px 2px;
+  border-bottom:1px solid var(--line);cursor:pointer;text-decoration:none;color:inherit}
+.gb-menu.att-menu .ar:last-of-type{border-bottom:0}
+.gb-menu.att-menu .ar:hover{background:var(--surface-2)}
+.gb-menu.att-menu .ar .b{flex:1;min-width:0;font-size:12.5px;line-height:1.5}
+.gb-menu.att-menu .ar .st{color:var(--muted);font-size:11.5px;margin-left:6px}
+.gb-menu.att-menu .ar .why{color:var(--muted);font-size:11.5px;margin-top:2px}
+.gb-menu.att-menu .ar .flag{flex:none;font-size:11px;color:var(--blue)}
+.gb-menu.att-menu .af{padding:8px 2px 0;font-size:11.5px}
+.gb-menu.att-menu .af a{color:var(--blue);text-decoration:none}
+.gb-menu.att-menu .af a:hover{text-decoration:underline}
 .ch-room{--dw:min(360px,86%);--aw:min(560px,92%);position:relative}
 /* 抽屉滑入时把会话主体压窄，而不是盖上去：两个动作同帧进行，眼睛能顺着「我从哪来」
    看回去；遮罩硬盖会把这层联系切断。窄屏没地方压，就退回覆盖，别把正文挤成一条 */
@@ -1051,6 +1083,13 @@
         </button>
         <input class="ch-find" id="chFind" type="search" autocomplete="off"
           placeholder="{{ 'Search chats and messages' if ui_lang == 'en' else '搜会话和正文' }}">
+        <!-- 分组方式：会话一多，按项目翻比按天翻有用；默认还是按时间，符合刚聊完就找的习惯 -->
+        <div class="ch-seg" id="chGroup" role="tablist">
+          <button type="button" data-g="time" role="tab"
+            title="{{ 'Group by when you talked' if ui_lang == 'en' else '按聊的时间分组：今天 / 昨天 / 更早' }}">{{ 'Time' if ui_lang == 'en' else '按时间' }}</button>
+          <button type="button" data-g="proj" role="tab"
+            title="{{ 'Group by the project each chat belongs to' if ui_lang == 'en' else '按会话挂的项目分组，同一个项目的会话归到一起' }}">{{ 'Project' if ui_lang == 'en' else '按项目' }}</button>
+        </div>
       </div>
       <div class="ch-list" id="chList"></div>
     </aside>
@@ -1077,6 +1116,14 @@
           </button>
         </div>
         <div class="hd-right">
+        <!-- 待处理：这段会话挂了项目，就显示那个项目里等你的事（要你动手 / 就差你点头） -->
+        <button class="mem-btn att" id="attBtn" type="button" hidden
+          title="{{ 'Tickets in this chat’s project that are waiting on you' if ui_lang == 'en' else '这段会话所属项目里等你处理的工单：要你看内容排查的、点一下就能往下走的' }}">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"
+            stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.2V4.4h10v4.8"/><path d="M3 9.2h3l.9 1.6h4.2l.9-1.6h3v4.4H3z"/></svg>
+          <span>{{ 'Waiting' if ui_lang == 'en' else '待处理' }}</span>
+          <span class="n" id="attCount">—</span>
+        </button>
         <button class="mem-btn" id="subBtn" type="button"
           title="{{ 'Automation tasks you want to see here' if ui_lang == 'en' else '订阅别的自动化任务，它有动静就在这段会话里出现' }}">
           <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"
@@ -1308,7 +1355,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   try { agentPick = localStorage.getItem('autoloop.chatAgent'); } catch (e) {}
   var S = {chat: null, busy: false, list: [], chats: [], turn: '', stopping: false, pin: false,
            project: '', quote: null,
-           q: '', counts: {active: 0, archived: 0}, archOpen: false, arcRows: []};
+           q: '', counts: {active: 0, archived: 0}, archOpen: false, arcRows: [],
+           group: 'time', att: null};
 
   function agentValue(){
     if (agentPick !== null) return agentPick;
@@ -3020,11 +3068,24 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     return EN ? 'Earlier' : '更早';
   }
   // 一条会话：标题 + （搜索时）命中提示 + 归档/移回 + 删除
-  var ARC_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
-    + 'stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5h11v8h-11z"/>'
+  var ARC_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"'
+    + ' stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5h11v8h-11z"/>'
     + '<path d="M2 3h12v2.5H2z"/><path d="M6 8.7h4"/></svg>';
-  var UNARC_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
-    + 'stroke-linecap="round" stroke-linejoin="round"><path d="M8 12V4"/><path d="M4.8 7.2L8 4l3.2 3.2"/></svg>';
+  var UNARC_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"'
+    + ' stroke-linecap="round" stroke-linejoin="round"><path d="M8 12V4"/><path d="M4.8 7.2L8 4l3.2 3.2"/></svg>';
+  // 项目名：按项目分组时用。会话表里只有 project 这个 id，名字得另取一次
+  var PROJ_NAME = {};
+  function ensureProjNames(){
+    if (Object.keys(PROJ_NAME).length) return;
+    loadProjects().then(function(list){
+      (list || []).forEach(function(p){ PROJ_NAME[p.id] = p.name || p.id; });
+      if (S.group === 'proj') renderList();      // 名字回来再重画一遍，先把 id 顶上
+    });
+  }
+  function projLabel(pid){
+    if (!pid) return EN ? 'No project' : '未挂项目';
+    return PROJ_NAME[pid] || pid;
+  }
   function itemEl(c, opts){
     opts = opts || {};
     var it = document.createElement('div');
@@ -3083,18 +3144,39 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         (EN ? 'No saved chats yet. Your first sentence starts one.' : '还没有记录，说第一句话就会存成一段对话。') + '</div>';
       return;
     }
-    var lastKey = '';
-    S.list.forEach(function(c){
-      var key = dayKeyOf(c.updated);
-      if (key !== lastKey) {
-        lastKey = key;
+    // 按项目分组：同一个项目的会话归到一起，未挂项目的单独收到最后。
+    // 组内和组间都沿用「最近说过话的在前」——S.list 已经是这个顺序，不再重排。
+    if (S.group === 'proj') {
+      ensureProjNames();
+      var order = [], byP = {};
+      S.list.forEach(function(c){
+        var k = c.project || '';
+        if (!byP[k]) { byP[k] = []; order.push(k); }
+        byP[k].push(c);
+      });
+      if (order.indexOf('') >= 0) { order = order.filter(function(k){ return k !== ''; }).concat(['']); }
+      order.forEach(function(k){
         var g = document.createElement('div');
-        g.className = 'ch-group';
-        g.textContent = groupLabel(key);
+        g.className = 'ch-group ch-pgroup';
+        g.innerHTML = '<span class="dot"></span><span class="nm">' + esc(projLabel(k)) + '</span>'
+          + ' <span class="n">· ' + byP[k].length + '</span>';
         listBox.appendChild(g);
-      }
-      listBox.appendChild(itemEl(c, {}));
-    });
+        byP[k].forEach(function(c){ listBox.appendChild(itemEl(c, {})); });
+      });
+    } else {
+      var lastKey = '';
+      S.list.forEach(function(c){
+        var key = dayKeyOf(c.updated);
+        if (key !== lastKey) {
+          lastKey = key;
+          var g = document.createElement('div');
+          g.className = 'ch-group';
+          g.textContent = groupLabel(key);
+          listBox.appendChild(g);
+        }
+        listBox.appendChild(itemEl(c, {}));
+      });
+    }
     // 归档不是删除：收起来，点一下还能展开，搜也搜得到
     var nArc = (S.counts || {}).archived || 0;
     if (nArc) {
@@ -4133,6 +4215,104 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (subPick.contains(ev.target) || (subBtn && subBtn.contains(ev.target))) return;
     closeSubMenu();
   });
+
+  // ---------- 待处理：抬头就能看到「有几件事在等我」 ----------
+  // 会话挂在一个项目上，那个项目的工单就有可能在等人：要你动手的（卡住、没过复核）、
+  // 就差你点头的（门禁全绿、等人拍板、已暂停）。以前这些只在项目页的角标上，
+  // 人在会话里说了一上午话，不看项目页就不知道有人在等他。
+  // 这里只读同一个接口，判据、指纹、账本都不另起一套——两处数字必须永远一致。
+  var attBtn = document.getElementById('attBtn');
+  var attCountEl = document.getElementById('attCount');
+  var attPop = null;
+  function closeAttPop(){
+    if (attPop && attPop.parentNode) attPop.parentNode.removeChild(attPop);
+    attPop = null;
+  }
+  function paintAtt(){
+    if (!attBtn) return;
+    if (!S.project) { attBtn.hidden = true; closeAttPop(); return; }
+    attBtn.hidden = false;
+    var d = S.att;
+    var n = (d && typeof d.total === 'number') ? d.total : null;
+    attCountEl.textContent = (n === null) ? '—' : String(n);
+    attBtn.classList.toggle('zero', n === 0);
+    attBtn.classList.toggle('hot', !!n && n > 0);
+  }
+  function loadAtt(){
+    var pid = S.project;
+    if (!pid) { S.att = null; paintAtt(); return Promise.resolve(null); }
+    return fetch('/factory/api/projects/' + encodeURIComponent(pid) + '/attention')
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (pid !== S.project) return null;   // 期间切了会话，这份结果就作废
+        S.att = (d && d.ok !== false) ? d : null;
+        paintAtt();
+        if (attPop) paintAttBox();            // 弹层开着就顺手刷新，不用重开
+        return S.att;
+      })
+      .catch(function(){ return null; });
+  }
+  function attRowsHtml(items, pid){
+    var groups = [
+      ['act', EN ? 'Your move' : '等你动手', EN ? 'read it or fix it' : '要你看内容或排查'],
+      ['nod', EN ? 'Your call' : '等你点头', EN ? 'one click to move on' : '点一下就能往下走']
+    ];
+    var out = '';
+    groups.forEach(function(g){
+      var list = items.filter(function(it){ return (it.kind || 'act') === g[0]; });
+      if (!list.length) return;
+      out += '<div class="ag">' + g[1] + ' <span>· ' + g[2] + '</span></div>';
+      list.forEach(function(it){
+        out += '<a class="ar" target="_blank" rel="noopener" href="/factory#/p/'
+          + encodeURIComponent(pid) + '/t/' + encodeURIComponent(it.ticket) + '">'
+          + '<span class="b"><b>#' + esc(it.ticket) + '</b> ' + esc(it.title || '')
+          + '<span class="st">' + esc(it.statusText || '') + '</span>'
+          + (it.reason ? '<div class="why">' + esc(it.reason) + '</div>' : '')
+          + '</span><span class="flag">' + (it.pushed ? (EN ? 'notified' : '已提醒') : (EN ? 'new' : '新')) + '</span></a>';
+      });
+    });
+    return out;
+  }
+  function paintAttBox(){
+    if (!attPop) return;
+    var d = S.att || {};
+    var items = d.items || [];
+    var pid = S.project;
+    var html = '<div class="ah">' + (EN ? 'Waiting on you · ' : '待你处理 · ')
+      + items.length + (EN ? '' : ' 件') + '</div>';
+    if (!items.length) {
+      html += '<div class="et">' + (EN ? 'Nothing is waiting on you — all clear.'
+                                       : '没有等你动手的事，都清空了。') + '</div>';
+    } else {
+      html += attRowsHtml(items, pid);
+    }
+    html += '<div class="af"><a href="/factory#/p/' + encodeURIComponent(pid)
+      + '" target="_blank" rel="noopener">'
+      + (EN ? 'Open the project board ›' : '到项目看板处理 ›') + '</a></div>';
+    attPop.innerHTML = html;
+  }
+  function openAttPop(){
+    if (attPop) { closeAttPop(); return; }
+    if (!S.project) return;
+    var r = attBtn.getBoundingClientRect();
+    attPop = document.createElement('div');
+    attPop.className = 'gb-menu att-menu';
+    attPop.style.width = '380px';
+    attPop.style.left = Math.round(Math.max(8, Math.min(r.right - 380, window.innerWidth - 396))) + 'px';
+    attPop.style.top = Math.round(r.bottom + 6) + 'px';
+    attPop.innerHTML = '<div class="et">' + (EN ? 'Loading…' : '读取中…') + '</div>';
+    document.body.appendChild(attPop);
+    loadAtt().then(function(){ paintAttBox(); });
+  }
+  if (attBtn) attBtn.onclick = function(){ openAttPop(); };
+  document.addEventListener('click', function(ev){
+    if (!attPop) return;
+    if (attPop.contains(ev.target) || (attBtn && attBtn.contains(ev.target))) return;
+    closeAttPop();
+  });
+  // 每分钟对一次数字：别人在项目页合掉一件、或后台跑挂一件，这里跟着变，人要能信这个数
+  setInterval(function(){ if (!document.hidden && S.project) loadAtt(); }, 60000);
+
   if (memBtn) memBtn.onclick = function(){
     if (!memDrawer) return;
     openMem(memDrawer.hidden || !memDrawer.classList.contains('open'));
@@ -4246,6 +4426,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var workPathEl = document.getElementById('workPath');
   function saveChatProject(pid){
     S.project = pid || '';
+    loadAtt();                 // 换算项目＝换一批待处理，角标跟着变
     if (!S.chat) return;
     fetch('/factory/api/chats/' + encodeURIComponent(S.chat), {
       method: 'PATCH', headers: {'Content-Type': 'application/json'},
@@ -4338,6 +4519,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       setHeader(d.chat);
       S.project = d.chat.project || '';
       mountWorkDir(workSel, workPathEl, S.project, saveChatProject);
+      loadAtt();                               // 这个项目有几件事在等人
       renderList();
       loadDocs();                              // 这个会话传过哪些附件
       loadDrafts();                            // 已经等着人批的草案，别等 4 秒的定时器
@@ -4360,6 +4542,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     renderEmpty();
     setHeader(null);
     mountWorkDir(workSel, workPathEl, '', saveChatProject);
+    S.att = null; loadAtt();        // 新会话没挂项目，这颗按钮先藏起来
     DOCS = []; renderDocChips();     // 新会话没有附件，别把上一段的 chip 留着
     renderGoalBar(null);             // 新会话也还没钉目标
     renderList();
@@ -4387,6 +4570,33 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       if (ev.key === 'Enter') { if (findTimer) clearTimeout(findTimer); findNow(); }
       if (ev.key === 'Escape') { findEl.value = ''; S.q = ''; loadList(); }
     });
+  }
+
+  // ---------- 分组方式：按时间 / 按项目 ----------
+  // 记在本地：人挑过一次"按项目"，下次进来还是按项目，不用每次再点。
+  var segEl = document.getElementById('chGroup');
+  try {
+    var savedGroup = localStorage.getItem('autoloop.chatGroup');
+    if (savedGroup === 'proj' || savedGroup === 'time') S.group = savedGroup;
+  } catch (e) {}
+  function paintSeg(){
+    if (!segEl) return;
+    Array.prototype.forEach.call(segEl.querySelectorAll('button'), function(b){
+      b.classList.toggle('on', (b.getAttribute('data-g') || 'time') === S.group);
+    });
+  }
+  if (segEl) {
+    segEl.addEventListener('click', function(ev){
+      var b = ev.target.closest ? ev.target.closest('button[data-g]') : null;
+      if (!b) return;
+      var g = b.getAttribute('data-g') || 'time';
+      if (g === S.group) return;
+      S.group = g;
+      try { localStorage.setItem('autoloop.chatGroup', g); } catch (e) {}
+      paintSeg();
+      renderList();
+    });
+    paintSeg();
   }
 
   // ---------- 改标题 ----------
@@ -5927,6 +6137,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 打开页面：接着上次那段对话
   var last = null;
   try { last = localStorage.getItem('autoloop.chat'); } catch (e) {}
+  paintAtt();                      // 还没开任何会话时，待处理那颗按钮不该露出来
   loadList().then(function(rows){
     if (!rows || !rows.length) { renderEmpty(); setHeader(null); return; }
     var pick = null;
