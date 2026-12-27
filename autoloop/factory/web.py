@@ -1751,6 +1751,10 @@ def api_assistant_stream():
     def emit(kind: str, data: dict) -> None:
         item = {"type": kind}
         item.update(data or {})
+        if kind == "running":
+            # 排到位置、真开始跑了才登记「这一段正在跑」：早登记会把正在跑的那一轮顶掉，
+            # 人切走再回来看到的就成了排队中的那条，而不是真在干活的那条
+            live.start(cid, turn=turn, by=by_name, ip=_ip(), agent=agent)
         if kind == "stage":
             # 进度也要落到内存里：人切走再回来，得能看见「还在读工单」而不是一片空白
             live.stage(cid, str((data or {}).get("text") or ""))
@@ -1777,7 +1781,10 @@ def api_assistant_stream():
                                 refresh=bool(payload.get("refresh")),
                                 images=[s["path"] for s in shots],
                                 session_id=sess["id"],
-                                context=str(kb_ctx.get("block") or ""))
+                                context=str(kb_ctx.get("block") or ""),
+                                cancel=cancel,
+                                mode=str(payload.get("mode") or "queue"),
+                                turn=turn)
                 sid = session_state.captured() or sess["id"]
                 if sid and sid != sess["id"]:
                     chats.set_session(cid, sid, agent or sess["agent"])
@@ -1866,8 +1873,8 @@ def api_assistant_stream():
             drop_turn()
             q.put(None)
 
-    # 先登记「这一段正在跑」：页面切走再回来，靠这条把后台这一轮接上
-    live.start(cid, turn=turn, by=by_name, ip=_ip(), agent=agent)
+    # 「这一段正在跑」的登记放在 emit("running") 那一下：排队中的这条先不算在跑，
+    # 否则同一段会话里两条流会互相把对方的运行态顶掉
     threading.Thread(target=work, daemon=True).start()
 
     def gen():
@@ -1897,6 +1904,24 @@ def api_assistant_stop():
         return jsonify({"ok": True, "running": False})
     ev.set()
     return jsonify({"ok": True, "running": True})
+
+
+@bp.post("/api/assistant/preempt")
+def api_assistant_preempt():
+    """「立即执行」：把正在跑的那一轮停掉，让刚发的这句马上接上。
+
+    带上的 turn 是「我自己这一句」的号：排队那条刚好已经上位在跑时，要停的其实是
+    前一轮，不是自己——所以 skip_turn 得传进去，否则点快一点就把自己那句掐了。
+    不带 turn 也说停（另一个标签页在跑、这边不知道它的号），保持老行为。
+    停完不在这里等——Agent 收进程要几秒，排在后面的那句会自己等到槽位空出来。
+    """
+    from .assistant import cancel_running, running
+
+    payload = request.get_json(silent=True) or {}
+    actor = _actor()
+    was = running(actor)
+    did = cancel_running(actor, skip_turn=str(payload.get("turn") or "")) if was else False
+    return jsonify({"ok": True, "cancelled": did, "running": was})
 
 
 @bp.get("/api/chat-agents")

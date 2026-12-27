@@ -1,3 +1,23 @@
+## 0.22.153 — 「立即执行」不再误伤自己，群聊那句不再显示两遍
+
+一句话：0.22.152 在真机上点快了会把自己刚发的那句停掉，这一版把「要停的是前一轮」和「我已经上位了」分开；顺带修掉群聊消息三秒后重复出现一条的老问题。
+
+- 「立即执行」带上自己这一轮的 `turn`（`chat.html` → `POST /api/assistant/preempt` → `assistant.cancel_running(skip_turn=…)`）。真机验收时点下去那一刻排队那句已经接上了，`cancel_running` 不看号就把持槽的自己停掉，界面上看起来就是「我说的话被系统吃了」。现在槽位里记着当前在跑那轮的 turn，与请求带来的号一致就不动手（`_CHAT_TURN`）。
+- 「立即执行」按钮点一次就失效（文案变「正在接管…」），连点不会再发第二次请求。
+- 群聊那句（不带 `@Agent`）发完 3 秒会多出一条一模一样的：`sayGroup` 落库后没推 `S.lastId`，`syncTick` 把它当新消息又插了一遍。现在落库即推游标，`appendNew` 也按 `data-id` 去重——同一条不会在页面上出现两次。
+- 测试：`test_factory_assistant.py` 加一条「点立即执行时不掐自己那一轮」，与排队、驳回、终止三条一起 43 passed；相邻四个文件 102 passed，仅剩 HEAD 上本就失败的 `test_handle_emits_stage_and_passes_history`。
+## 0.22.152 — 会话里可以连着说：排队接续，或者把前一句停掉立刻上
+
+一句话：上一句还在跑时再发一句，不再被 429 顶回来——默认排在它后面等（位次推到页面上），急着要结果的点「立即执行」，前一轮被停掉，这句马上顶上。
+
+- 后端把「在跑就拒」换成排队槽位（`assistant._chat_slot`）：同一个人的第二句话进队等上一轮放槽，位次变化时通过 `emit("queued", {position})` 推给页面，最多两秒一刷。串行保持不变——机器上始终只起一个 Agent 进程，不会因为能排队就一起卡死。
+- 新增 `POST /api/assistant/preempt`：「立即执行」只举正在跑那一轮的取消开关（`cancel_running`），不按 turn 号找——同一个人可能在另一个标签页里跑着一轮，页面这边根本不知道它的 turn。停完不在接口里等，排队的那句自己等到槽位空出来。
+- 排队期间人点「终止」：排到了也不再白跑一轮，直接按 `chat_cancelled` 收场。
+- 页面：跑着也允许再发一句。每条流各带自己的 `turn` 号，不再共用一个 `S.turn`，两条流同时开着也不会互相顶掉；按钮的样子只看「真在跑的那一轮」，只有排队的在等时按钮仍是「发送」。排队那条显示「排队中 · 第 N 位」和一个「立即执行」。
+- 运行态登记推迟到真拿到槽位那一下（`emit("running")`）：排队中的那条不再抢「这一段正在跑」的记录，切走再回来看到的是真在干活的那轮。
+- 顺手简化：`_ask_guarded` / `_task_guarded` 里各自的 429 锁去掉，串行统一收到 `handle` 那一层，两处不再各有一套。
+
+测试：`test_factory_assistant.py` 三条旧的并发用例换成新语义——「第二句排队而不是被拒」（含位次回推）、「立即执行举的是在跑那轮的取消开关」、「排队时被终止排到了也不跑」，连同 `test_factory_chat_sessions.py`、`test_todo_chat.py`、`test_factory_cancel.py` 跑 101 passed；`test_js_syntax.py` 4 passed / 9 subtests。`test_factory_chat_agents.py` 两条、`test_factory_chat_sessions.py::test_handle_emits_stage_and_passes_history` 一条在 HEAD 上就是失败的（找的是旧函数名 `streamAssistant(` 和老 `_ask_guarded` 签名），与本版无关。
 ## 0.22.151 — 影响面接进必答项，冷启不再让人干等
 
 一句话：上一版时间轴只是「查得到」，这一版它变成合并前门禁上不可缺的两行——这批文件近况 + 会影响谁；冷启十几秒也不再让人盯着转圈，先出骨架再自动补上。

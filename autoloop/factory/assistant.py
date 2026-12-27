@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -718,9 +719,102 @@ def _fix_project_id(svc: FactoryService, plan: dict, raw: str, pid: str,
 
 
 # 一句话一次：同一个人连着发十句会让十个命令行 Agent 一起起进程，机器直接卡死。
-# 这里只挡「还在理解中」的重复请求，不排队，回一句人话让他等。
-_CHAT_GUARD = threading.Lock()
-_CHAT_BUSY: set[str] = set()
+# 以前的做法是「在跑就拒」（429），人被打断一次就得把话重打一遍，还得自己记着说到哪了。
+# 现在改成排队：后来的那句留在队里等前一句跑完再上，排队期间把位次推给页面；
+# 急着要结果的点「立即执行」，那一下先把前一轮停掉（cancel_running），这句再上位。
+# 两种都是「同一个人串行」，区别只在于要不要等前一句。
+_CHAT_COND = threading.Condition()
+_CHAT_RUN: dict[str, threading.Event] = {}   # actor -> 正在跑那一轮的取消开关
+_CHAT_TURN: dict[str, str] = {}              # actor -> 正在跑那一轮的 turn 号
+_CHAT_WAIT: dict[str, list[object]] = {}     # actor -> 排队令牌（先来先跑）
+
+
+def _slot_key(actor: str) -> str:
+    return actor or "local"
+
+
+def running(actor: str = "") -> bool:
+    """这个人现在有没有一轮在真正跑（排队的不算）。"""
+    with _CHAT_COND:
+        return _slot_key(actor) in _CHAT_RUN
+
+
+def cancel_running(actor: str = "", skip_turn: str = "") -> bool:
+    """把这个人正在跑的那一轮停掉——页面上的「立即执行」走这里。
+
+    只举旗不等待：Agent 收进程要几百毫秒到几秒，排队的那句会自己等槽位空出来。
+
+    skip_turn 是「我自己这一轮」的 turn 号：页面点「立即执行」时，如果那一刻我已经
+    上位在跑了（排队那条刚好接上），要停的其实是「前一轮」，不是我自己。少了这个判断，
+    点快一点就把自己刚发的那句停掉，界面上看起来就是「我说的话被系统吃了」。
+    """
+    with _CHAT_COND:
+        key = _slot_key(actor)
+        ev = _CHAT_RUN.get(key)
+        cur = _CHAT_TURN.get(key, "")
+    if ev is None:
+        return False
+    if skip_turn and cur and cur == skip_turn:
+        return False
+    ev.set()
+    return True
+
+
+@contextlib.contextmanager
+def _chat_slot(actor: str = "", cancel: threading.Event | None = None, on_wait=None,
+               on_go=None, turn: str = ""):
+    """占一个「这个人在跑」的槽位；占不到就排队，并把位次推给页面。
+
+    on_wait(pos) 在位次变化时回调一次（pos 从 1 数起），页面据此显示「排队中 · 第 2 位」。
+    on_go() 在真拿到槽位时回调一次：这一刻起才是在跑，不是排队。
+    cancel 是这一轮的取消开关，挂进槽位后别人的「立即执行」才停得掉它。
+    turn 是这一轮的轮次号：页面点「立即执行」时带上自己那句的号，好让系统分清
+    「要停的是前一轮」还是「我已经上位了、别停自己」。
+    """
+    key = _slot_key(actor)
+    token = object()
+    with _CHAT_COND:
+        queue_list = _CHAT_WAIT.setdefault(key, [])
+        queue_list.append(token)
+        told = None
+        while True:
+            busy = key in _CHAT_RUN
+            ahead = 0
+            for t in queue_list:
+                if t is token:
+                    break
+                ahead += 1
+            pos = ahead + (1 if busy else 0) + 1
+            if not busy and ahead == 0:
+                break
+            if on_wait and pos != told:
+                told = pos
+                try:
+                    on_wait(pos)
+                except Exception:  # noqa: BLE001 - 位次推不出去不影响排队本身
+                    pass
+            # 等两秒再看一眼：持有者可能退出、也可能被「立即执行」停掉
+            _CHAT_COND.wait(2.0)
+        queue_list.remove(token)
+        if not queue_list:
+            _CHAT_WAIT.pop(key, None)
+        _CHAT_RUN[key] = cancel or threading.Event()
+        if turn:
+            _CHAT_TURN[key] = turn
+        else:
+            _CHAT_TURN.pop(key, None)
+    if on_go:
+        try:
+            on_go()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        yield
+    finally:
+        with _CHAT_COND:
+            _CHAT_RUN.pop(key, None)
+            _CHAT_TURN.pop(key, None)
+            _CHAT_COND.notify_all()
 
 
 def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
@@ -728,33 +822,66 @@ def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
                  history: list[dict] | None = None, emit=None,
                  refresh: bool = False, images: list[str] | None = None,
                  cid: str = "") -> dict:
-    """同一个人的 Agent 调用串行：重复请求直接拒绝，不排队堆进程。
+    """问一次 Agent。串行不在这里管了——整个「一句话」在 handle 那层占槽位（_chat_slot），
+    所以这里只管把 Agent 吐的行推给页面。
 
     cid 是这段会话的 id：会话里挂的 md 记忆要按它取，所以一路带下去。
     """
-    actor_key = actor or "local"
-    with _CHAT_GUARD:
-        if actor_key in _CHAT_BUSY:
-            raise FactoryError("chat_busy", "上一句还在让 Agent 理解",
-                               "等它回完再发；连着发只会一起卡住这台机器", 429)
-        _CHAT_BUSY.add(actor_key)
     # Agent 吐一行就推一行：界面上能看到它正在读现场、正在想，而不是干等
     on_line = (lambda line: emit("log", {"line": line})) if emit else None
-    try:
-        return ask_agent(svc, raw, pid, ticket_id, actor,
-                         correction=correction, agent=agent,
-                         history=history, on_line=on_line, refresh=refresh,
-                         images=images, cid=cid)
-    finally:
-        with _CHAT_GUARD:
-            _CHAT_BUSY.discard(actor_key)
+    return ask_agent(svc, raw, pid, ticket_id, actor,
+                     correction=correction, agent=agent,
+                     history=history, on_line=on_line, refresh=refresh,
+                     images=images, cid=cid)
 
 
 def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
            use_agent: bool = False, ticket_id: str = "", agent: str = "",
            history: list[dict] | None = None, emit=None, scope: str = "",
            refresh: bool = False, images: list[str] | None = None,
-           session_id: str = "", context: str = "") -> dict:
+           session_id: str = "", context: str = "", cancel=None,
+           mode: str = "queue", turn: str = "") -> dict:
+    """一句话操作的总入口：先占槽位（排队或直接上），再进 _handle_impl。
+
+    mode="queue"（默认）时，同一个人的第二句话排在上一句后面等，不报错也不丢；
+    排队期间通过 emit("queued", {position}) 把位次推给页面。
+    mode="now" 时先把正在跑的那一轮停掉（cancel_running），再排到最前面。
+    cancel 是这一轮的取消开关：挂进槽位后，页面点「立即执行」才停得掉它。
+    turn 是这一轮的轮次号，交给槽位：判断「立即执行」要停的是前一轮还是自己。
+    """
+    if str(mode or "") == "now":
+        cancel_running(actor, skip_turn=turn)
+
+    def on_wait(pos: int) -> None:
+        if emit:
+            try:
+                emit("queued", {"position": pos})
+            except Exception:  # noqa: BLE001 - 推不动位次不影响排队
+                pass
+
+    def on_go() -> None:
+        if emit:
+            try:
+                emit("running", {})
+            except Exception:  # noqa: BLE001
+                pass
+
+    with _chat_slot(actor, cancel=cancel, on_wait=on_wait, on_go=on_go, turn=turn):
+        # 排队期间人点了「终止」：别等排到了再白跑一轮，直接当成取消
+        if cancel is not None and getattr(cancel, "is_set", None) and cancel.is_set():
+            raise FactoryError("chat_cancelled", "这一句在排队时被终止了",
+                               "还想问就重发一次", 499)
+        return _handle_impl(svc, text, pid=pid, actor=actor, use_agent=use_agent,
+                            ticket_id=ticket_id, agent=agent, history=history, emit=emit,
+                            scope=scope, refresh=refresh, images=images,
+                            session_id=session_id, context=context)
+
+
+def _handle_impl(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
+                 use_agent: bool = False, ticket_id: str = "", agent: str = "",
+                 history: list[dict] | None = None, emit=None, scope: str = "",
+                 refresh: bool = False, images: list[str] | None = None,
+                 session_id: str = "", context: str = "") -> dict:
     """执行一句话，返回 {reply, actions, ticket, refresh}。
 
     默认走 Agent：把这句话连同「页面上有什么、工单现在什么状态」一起交给配置的
@@ -2189,20 +2316,11 @@ def run_task(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
 def _task_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str, actor: str,
                   agent: str = "", history: list[dict] | None = None, emit=None,
                   images: list[str] | None = None, cid: str = "") -> dict:
-    """同一句锁：真干活比「认动作」更贵，更不能连点几次同时起进程。"""
-    actor_key = actor or "local"
-    with _CHAT_GUARD:
-        if actor_key in _CHAT_BUSY:
-            raise FactoryError("chat_busy", "上一句还在跑",
-                               "等它跑完再发；连着发只会一起卡住这台机器", 429)
-        _CHAT_BUSY.add(actor_key)
+    """真干活的那一路。串行同样不在这里管：整句话在 handle 那层已经占了槽位，
+    所以「连点几次同时起进程」从上面就挡住了，这里只管把行推给页面。"""
     on_line = (lambda line: emit("log", {"line": line})) if emit else None
-    try:
-        return run_task(svc, raw, pid, ticket_id, actor, agent=agent, cid=cid,
-                        history=history, on_line=on_line, images=images)
-    finally:
-        with _CHAT_GUARD:
-            _CHAT_BUSY.discard(actor_key)
+    return run_task(svc, raw, pid, ticket_id, actor, agent=agent, cid=cid,
+                    history=history, on_line=on_line, images=images)
 
 
 def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",

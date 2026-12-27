@@ -311,30 +311,111 @@ def test_unknown_project_name_says_not_found(tmp_path):
     assert "p1" in e.value.hint
 
 
-def test_concurrent_chat_is_rejected_not_queued(tmp_path):
-    """连着发第二句时 Agent 还在理解：直接拒绝并说清原因，不叠着起进程把机器卡死。"""
+def test_second_sentence_queues_instead_of_rejected(tmp_path):
+    """上一句还在跑时再发一句：排在后面等，不报错也不丢，跑完自动接上。
+
+    以前这里是 429 chat_busy：人被打断一次就得重打一遍，还得自己记着说到哪。
+    """
     started = threading.Event()
+    seen = []
 
     def runner(prompt, cwd, job_id, cancel=None):
+        seen.append(prompt)
         started.set()
-        time.sleep(1.0)
+        time.sleep(0.5)
         return {"ok": True, "output": '{"action":"status","project":"p1","reply":"查过了"}'}
 
     svc = _svc(tmp_path, runner)
     got = {}
+    notes = []
 
     def first():
         got["first"] = handle(svc, "看看状态", "p1", use_agent=True)
 
     t = threading.Thread(target=first)
     t.start()
-    started.wait(2)
+    assert started.wait(3)
+    # 第二句不该抛 chat_busy，而是排队等；位次要能推给页面
+    got["second"] = handle(svc, "再看看一次状态", "p1", use_agent=True,
+                           emit=lambda k, d: notes.append((k, d)))
+    t.join(10)
+    assert got["first"]["reply"] and got["second"]["reply"]
+    # 两句是串着跑的，没有叠在一起起进程
+    assert len(seen) == 2
+    assert any(k == "queued" and int(d.get("position") or 0) >= 2 for k, d in notes)
+
+
+def test_preempt_stops_the_turn_in_flight(tmp_path):
+    """「立即执行」：把正在跑的那一轮停掉（举 cancel 旗），后来的那句再上位。"""
+    from autoloop.factory import assistant as A
+
+    started = threading.Event()
+    ev = threading.Event()
+    ok = {}
+
+    def runner(prompt, cwd, job_id, cancel=None):
+        started.set()
+        time.sleep(0.6)
+        return {"ok": True, "output": '{"action":"status","project":"p1","reply":"查过了"}'}
+
+    svc = _svc(tmp_path, runner)
+
+    def run_first():
+        ok["first"] = handle(svc, "看看状态", "p1", use_agent=True, cancel=ev)
+
+    t = threading.Thread(target=run_first)
+    t.start()
+    assert started.wait(3)
+    assert A.running("local") is True
+    assert A.cancel_running("local") is True
+    assert ev.is_set(), "立即执行要举的是正在跑那一轮的取消开关"
+    assert A.cancel_running("nobody") is False, "没人在跑时不该乱举旗"
+    t.join(10)
+
+
+def test_preempt_spares_the_turn_already_running(tmp_path):
+    """点「立即执行」时那句可能已经上位在跑：这时候要停的是前一轮，不是自己。"""
+    from autoloop.factory import assistant as A
+
+    started = threading.Event()
+    ev = threading.Event()
+
+    def runner(prompt, cwd, job_id, cancel=None):
+        started.set()
+        time.sleep(0.6)
+        return {"ok": True, "output": '{"action":"status","project":"p1","reply":"查过了"}'}
+
+    svc = _svc(tmp_path, runner)
+    t = threading.Thread(target=lambda: handle(svc, "看看状态", "p1", use_agent=True,
+                                               cancel=ev, turn="t9"))
+    t.start()
+    assert started.wait(3)
+    assert A.cancel_running("local", skip_turn="t9") is False, "别把自己这一轮掐掉"
+    assert not ev.is_set()
+    assert A.cancel_running("local", skip_turn="t1") is True, "要停的是别人那一轮"
+    assert ev.is_set()
+    t.join(10)
+
+
+def test_cancel_while_queued_does_not_run(tmp_path):
+    """排队期间人点了终止：排到了也别白跑一轮，直接当取消。"""
+    started = threading.Event()
+
+    def runner(prompt, cwd, job_id, cancel=None):
+        started.set()
+        time.sleep(0.4)
+        return {"ok": True, "output": '{"action":"status","project":"p1","reply":"查过了"}'}
+
+    svc = _svc(tmp_path, runner)
+    t = threading.Thread(target=lambda: handle(svc, "看看状态", "p1", use_agent=True))
+    t.start()
+    assert started.wait(3)
+    gone = threading.Event()
+    gone.set()
     with pytest.raises(FactoryError) as e:
-        handle(svc, "再看看一次状态", "p1", use_agent=True)
-    assert e.value.code == "chat_busy"
-    assert e.value.status == 429
-    t.join()
-    assert got["first"]["reply"]
+        handle(svc, "这句不要了", "p1", use_agent=True, cancel=gone)
+    assert e.value.code == "chat_cancelled"
+    t.join(10)
 
 
 def test_prompt_templates_are_actionable():

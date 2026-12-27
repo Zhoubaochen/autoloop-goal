@@ -1538,7 +1538,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var roomSub = document.getElementById('roomSub');
   var agentPick = null;
   try { agentPick = localStorage.getItem('autoloop.chatAgent'); } catch (e) {}
-  var S = {chat: null, busy: false, list: [], chats: [], turn: '', stopping: false, pin: false,
+  // runTurns：真在跑的轮次号（后端推 running 才加），排队中的不算；
+  // busyN：在跑 + 排队的条数，只用来判断「页面上还有几件事没回来」。
+  var S = {chat: null, busy: false, busyN: 0, runTurns: [], list: [], chats: [], turn: '',
+           stopping: false, pin: false,
            project: '', quote: null,
            q: '', counts: {active: 0, archived: 0}, archOpen: false, arcRows: [],
            group: 'time', att: null};
@@ -4986,6 +4989,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
   function appendNew(msgs){
     (msgs || []).forEach(function(m){
+      // 这条已经在页面上了（刚发出去、或者上一轮同步插过）：别再插一遍。
+      // 少了这一句，群聊那句发完 3 秒会被 syncTick 当「新消息」再插一条，看着像说了两遍。
+      if (m.id && thread.querySelector('.m[data-id="' + m.id + '"]')) return;
       var el = m.role === 'user'
         ? push('me', m.content, m.meta || '', false, m)
         : push('bot', m.content, m.meta || '', false, m);
@@ -6228,42 +6234,66 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     e.preventDefault();
     send();
   });
-  btn.onclick = function(){ if (S.busy) return stopTurn(); send(); };
+  // 按钮：有真在跑的一轮就变「终止」，否则就是发送（排队中的那些不算，能继续说）
+  btn.onclick = function(){ if ((S.runTurns || []).length) return stopTurn(); send(); };
 
   var ICON_SEND = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.4M3.6 7.8 8 3.4l4.4 4.4"/></svg>';
   var ICON_STOP = '<svg viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>';
 
+  // 按钮的样子只看「有没有一轮真的在跑」：排队中的那句不算，因为那时候没东西可停，
+  // 按钮应该还是「发送」，人能继续说下一句。
+  function paintSend(){
+    var running = (S.runTurns || []).length > 0;
+    btn.disabled = running && S.stopping;
+    btn.classList.toggle('stop', running);
+    btn.innerHTML = running ? ICON_STOP : ICON_SEND;
+    btn.title = running ? (EN ? 'Stop this turn' : '终止这一轮')
+                        : (EN ? 'Send (Enter)' : '发送（Enter）');
+  }
+
+  // 在跑的轮次按人计数：切页面前后、排着队的一起算，最后一条收尾才把 busy 放掉
   function setBusy(v){
-    S.busy = v;
-    btn.disabled = v && S.stopping;
-    btn.classList.toggle('stop', !!v);
-    btn.innerHTML = v ? ICON_STOP : ICON_SEND;
-    btn.title = v ? (EN ? 'Stop this turn' : '终止这一轮')
-                  : (EN ? 'Send (Enter)' : '发送（Enter）');
+    S.busyN = Math.max(0, (S.busyN || 0) + (v ? 1 : -1));
+    S.busy = S.busyN > 0;
+    paintSend();
   }
 
   // 终止正在跑的这一轮：开关举起来后 Agent 进程会被收掉，页面等 stopped 事件收尾
   function stopTurn(){
-    if (!S.busy || S.stopping) return;
+    var rv = (S.runTurns || []);
+    // 排队中的那几句还没开始跑，停它们没有意义（停了也只是白占着队）；只停真在跑的那轮
+    if (!rv.length) return;
+    if (S.stopping) return;
     S.stopping = true;
     btn.disabled = true;
     // 收进程要一两秒：当场给一句状态，别让人对着不动的按钮等
-    var bots = thread.querySelectorAll('.m.bot');
-    var cur = bots.length ? bots[bots.length - 1] : null;
+    var botEls = thread.querySelectorAll('.m.bot');
+    var cur = botEls.length ? botEls[botEls.length - 1] : null;
     var st = cur ? cur.querySelector('.stage') : null;
     if (st && !st.classList.contains('hide')) {
-      st.querySelector('.txt').textContent = EN ? 'Stopping…' : '正在终止…';
+      var t = st.querySelector('.txt');
+      if (t) t.textContent = EN ? 'Stopping…' : '正在终止…';
       down(false);
     }
-    var turn = S.turn;
+    var turn = rv[rv.length - 1];
     fetch('/factory/api/assistant/stop', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({turn: turn || ''})
     }).catch(function(){}).then(function(){
       // 后端十秒还没收干净（Agent 卡在系统调用里）就把等待还回去，别让按钮一直灰着
-      setTimeout(function(){ S.stopping = false; btn.disabled = false; }, 10000);
+      setTimeout(function(){ S.stopping = false; paintSend(); }, 10000);
     });
+  }
+
+  // 「立即执行」：把正在跑的那一轮停掉，我刚发的这句马上顶上
+  // 立即执行：停掉前一轮，让这句接上。带上自己这轮的号——排队那条刚好已经上位在跑时，
+  // 后端据此不把自己掐掉（见 assistant.cancel_running 的 skip_turn）。
+  function preempt(turn){
+    fetch('/factory/api/assistant/preempt', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({turn: turn || ''})
+    }).catch(function(){});
   }
 
   // ---------- 发送（SSE 流式） ----------
@@ -6413,6 +6443,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       }).then(function(r){ return r.json(); }).then(function(d){
         if (!d || !d.ok) throw new Error((d && d.error) || 'save failed');
         if (el && d.id) el.dataset.id = String(d.id);
+        // 这条已经落库了：把游标推过去，否则 3 秒后的 syncTick 又把它当新消息插一遍
+        if (d.id) S.lastId = Math.max(S.lastId || 0, Number(d.id) || 0);
         if (d.ts) { /* 时间以服务端为准，刷新后自然对上 */ }
       }).catch(retry);
     }
@@ -6433,7 +6465,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 
   function send(){
     var text = (input.value || '').trim();
-    if ((!text && !PENDING.length) || S.busy) return;
+    // 上一轮还在跑也允许发：这句话会排队等它跑完再接上，不会丢、也不会被 429 顶回来
+    if (!text && !PENDING.length) return;
     var shots = PENDING.slice();
     PENDING = []; renderShots(); input.value = ''; closeMent(); autoGrow();
     // 知识模式是个显式开关：开着就是「只查资料、不动手」，关着就整句交给 Agent。
@@ -6694,7 +6727,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function runKB(text, opts){
     opts = opts || {};
     var q = String(text || '').trim();
-    if (!q || S.busy) return;
+    if (!q) return;
     fetch('/factory/api/kb/probe', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -6716,7 +6749,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     opts = opts || {};
     var shots = opts.images || [];
     var quote = opts.quote || null;
-    if ((!text && !shots.length) || S.busy) return;
+    // 同上：跑着也允许再发一句，排队由后端管；这里只挡住真正的空话
+    if (!text && !shots.length) return;
     var echo = opts.echo !== false;
     var empty = thread.querySelector('.ch-empty');
     if (empty) thread.innerHTML = '';
@@ -6755,9 +6789,39 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var bodyEl = node.querySelector('.body');
     var caret = node.querySelector('.type-caret');
     var got = '';
-    // 这一轮的号：点「终止」时按这个号让服务端收掉 Agent 进程
-    S.turn = 't' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    // 这一轮的号：点「终止」时按这个号让服务端收掉 Agent 进程。
+    // 每条流各带一个号，同时开两轮也不会互相顶掉。
+    var myTurn = 't' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    S.turn = myTurn;
     S.stopping = false;
+    // 排队中 / 已经在跑：前者还没开始，后者是拿到槽位了（后端推 running 才加进来）
+    function queueNote(pos){
+      stageEl.classList.remove('hide');
+      stageTxt.textContent = (EN ? 'Queued · #' + pos : '排队中 · 第 ' + pos + ' 位')
+        + (EN ? ' — starts when the current turn ends' : ' · 当前这轮跑完自动接上');
+      if (!node.querySelector('.q-now')) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'q-now';
+        b.textContent = EN ? 'Run now' : '立即执行';
+        b.style.cssText = 'margin-left:8px;padding:1px 8px;font-size:12px;border-radius:6px;'
+                        + 'border:1px solid #d9dce3;background:#fff;color:#3370ff;cursor:pointer;';
+        b.onclick = function(){
+          // 点一次就够：连点会把自己的那句也停掉，按钮当场变成「接管中」并失效
+          b.disabled = true;
+          b.textContent = EN ? 'Taking over…' : '正在接管…';
+          b.style.color = '#8a9099';
+          b.style.cursor = 'default';
+          preempt(myTurn);
+        };
+        stageEl.appendChild(b);
+      }
+      down(false);
+    }
+    function clearNote(){
+      var b = node.querySelector('.q-now');
+      if (b) b.remove();
+    }
 
     function fill(t){
       stageEl.classList.add('hide');
@@ -6788,7 +6852,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({text: text, project: S.project || '', ticket: '', actor: '',
                             agent: (opts.agent || agentValue()), chat: S.chat || '', echo: echo,
-                            turn: S.turn,
+                            turn: myTurn,
                             quote: quote || null,
                             images: shots.map(function(s){ return {name: s.name, data: s.data}; })})
     }).then(function(res){
@@ -6829,6 +6893,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 loadList().then(function(rows){
                   for (var k = 0; k < rows.length; k++) if (rows[k].id === S.chat) setHeader(rows[k]);
                 });
+                return;
+              }
+              if (ev.type === 'queued') { queueNote(ev.position || 1); return; }
+              if (ev.type === 'running') {
+                // 拿到槽位了：从这一刻才算在跑，排队提示收掉
+                clearNote();
+                S.runTurns = S.runTurns || [];
+                if (S.runTurns.indexOf(myTurn) < 0) S.runTurns.push(myTurn);
+                paintSend();
                 return;
               }
               if (ev.type === 'stage') { stageTxt.textContent = ev.text || ''; down(false); return; }
@@ -6892,8 +6965,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     }).then(function(){
       if (caret && caret.parentNode) caret.remove();
       if (stageEl && !stageEl.classList.contains('hide') && !got) stageEl.classList.add('hide');
+      // 只清自己这一条：同时开着两轮时，先结束的那条不能把别人正在用的状态抹掉
+      var i = (S.runTurns || []).indexOf(myTurn);
+      if (i >= 0) S.runTurns.splice(i, 1);
+      if (S.turn === myTurn) S.turn = '';
       S.stopping = false;
-      S.turn = '';
       setBusy(false);
     });
   }
