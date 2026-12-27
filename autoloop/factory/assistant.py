@@ -46,7 +46,12 @@ def _brief_reason(exc: BaseException) -> str:
 
 # 认动作：先认动词，动作之间互不吞并（顺序就是优先级）
 _ACTS = [
-    # 个人待办排在最前：它和工单共用「删」「完成」「看看」这些动词，
+    # 时间轴要排在工单动作前面：「最近改过什么」「上一个能用的版本」会被
+    # status 的「看看」和 run 的「跑一轮」抢先认掉，落成查状态就答非所问了
+    ("timeline", r"(?:最近|近\s*\d+\s*天|这段时间).{0,12}(?:改过|动过|变更|谁动|谁改|出过什么)"
+                 r"|上一个(?:稳定|能用|正常)(?:的)?(?:版本|回滚点)|回滚点|退回到?哪个版本"
+                 r"|(?:这条|这批|这些|这个|这段|这几个)(?:路径|文件|改动).{0,10}(?:历史|发生过什么|时间轴)"),
+    # 个人待办排在工单动作前面：它和工单共用「删」「完成」「看看」这些动词，
     # 排在 delete/status 后面就会被抢成「删工单」「查工单状态」。
     ("todo_done", r"(?:待办|提醒|这条事).{0,8}(?:完成|做完|办完|勾掉|打勾|划掉|好了)"
                   r"|(?:完成|勾掉|划掉|办完|做完了?).{0,8}(?:待办|提醒)"),
@@ -1350,6 +1355,34 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
 
     project_pid = _pick_project(svc, pid, args, raw)
 
+    if act == "timeline":
+        # 合并前看「这条改动碰的路径最近出过什么事」，出事故看「上一个能用的版本是哪版」，
+        # 问的是同一件事：这批文件的时间轴。查的是真 git，不预建索引也别指望快。
+        want_tid = str(args.get("ticket") or args.get("id") or args.get("tid")
+                       or ticket_id or "").strip()
+        paths = [str(p) for p in (args.get("paths") or []) if str(p).strip()]
+        if not want_tid and not paths:
+            return {"reply": _l(
+                "说清是哪张单，或者直接给我几个文件路径，我才知道要追溯哪几条线。",
+                "Tell me which ticket, or give me the file paths, so I know what to trace."),
+                "actions": [{"op": "timeline", "ok": False}], "refresh": False}
+        try:
+            res = svc.ticket_timeline(project_pid, want_tid,
+                                      window=str(args.get("window") or "").strip(),
+                                      paths=paths)
+        except FactoryError as exc:
+            return {"reply": _l(f"追不了：{exc.message}" + (f"\n{exc.hint}" if exc.hint else ""),
+                               f"Cannot trace: {exc.message}"),
+                    "actions": [{"op": "timeline", "ok": False}], "refresh": False}
+        head = ""
+        if res.get("paths"):
+            head = _l(f"这 {len(res['paths'])} 个文件：\n", f"These {len(res['paths'])} files:\n")
+        return {"reply": head + str(res.get("text") or ""),
+                "actions": [{"op": "timeline", "ok": True,
+                             "paths": res.get("paths") or [],
+                             "window": res.get("window") or ""}],
+                "refresh": False}
+
     if act == "create":
         title = str(args.get("title") or "").strip()
         brief = str(args.get("brief") or "").strip()
@@ -1483,7 +1516,7 @@ def _exec(svc: FactoryService, act: str, raw: str, args: dict, pid: str,
 
 
 _PLAN_ACTIONS = {
-    "status", "create", "run", "cancel", "pause", "resume", "delete",
+    "status", "timeline", "create", "run", "cancel", "pause", "resume", "delete",
     "approve", "reject", "note", "rewind", "merge",
     "issues_pull", "issues_sync", "source_add", "none", "projects_list",
     "goal_list", "goal_create", "goal_run", "goal_verify", "goal_approve",
@@ -1608,6 +1641,9 @@ def _run_chain(svc: FactoryService, res: dict, steps: list[dict], raw: str, pid:
 
 _ACTION_DOC = """括号里是这个动作要填的字段（都平铺在顶层）：
 - status：查工单状态/进度/有哪些在跑/卡在哪（无）
+- timeline：这批改动碰的文件「最近出过什么事、上一个能用的版本是哪个」，
+  合并前和出事故时都问它。查的是真 git，不建索引（project, ticket 可省,
+  paths 数组可省——省了就用这张单最近一轮真改过的文件, window 填 7/30/90/all 可省）
 - projects_list：问有几个项目/有哪些项目/项目清单（无）
 - create：建工单（project, title, brief, acceptance 数组）
 - run：真的跑一轮/开工/重跑，要花 Agent 成本（project, ticket, resume 布尔）

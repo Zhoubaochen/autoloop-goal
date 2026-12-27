@@ -125,7 +125,28 @@ def test_falls_back_to_last_round_that_changed_files(app, monkeypatch):
     assert out["text"].splitlines()[0].startswith("近")
 
 
-def test_ticket_without_changes_says_so(app):
+def test_assistant_routes_timeline_questions(app):
+    """会话里问「最近改过什么」必须落到 timeline，不能被查状态/跑一轮抢走。"""
+    from autoloop.factory.assistant import detect, handle
+    for text in ("这单改的文件最近改过什么",
+                 "上一个能用的版本是哪个",
+                 "这段路径的历史是什么样的"):
+        assert detect(text) == "timeline", text
+    svc = app.extensions["factory_service"]
+    out = handle(svc, "这段文件最近改过什么",
+                 pid="p1", actor="local", ticket_id=app.extensions["tid"])
+    reply = str(out.get("reply") or "")
+    # 这张单没跑过轮次：说清没得追，而不是报错或胡编
+    assert "没有可追溯的路径" in reply or "追不了" in reply
+
+
+def test_assistant_timeline_with_paths(app):
+    from autoloop.factory.assistant import _exec
+    out = _exec(app.extensions["factory_service"], "timeline",
+                "src/app.py 最近改过什么", {"paths": ["src/app.py"]},
+                "p1", "local")
+    assert "近" in str(out.get("reply") or "")
+
     code, body = _get(app)
     assert code == 200, body
     assert body["paths"] == []

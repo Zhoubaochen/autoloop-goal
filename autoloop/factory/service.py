@@ -1135,7 +1135,13 @@ class FactoryService:
         except Exception:  # noqa: BLE001
             return []
         if attempt:
-            rows = [r for r in rows if _int(r.get("attempt")) == attempt]
+            # 指定了轮次就优先那一轮；那一轮没动文件（合并轮、方案轮）就退回全单，
+            # 否则「第 11 轮合并」这种最常被点开的轮次永远查不出东西
+            picked = [r for r in rows if _int(r.get("attempt")) == attempt]
+            files = [str(p) for r in picked for p in (r.get("changes") or [])
+                     if isinstance(p, str)]
+            if files:
+                return files
         for row in reversed(rows):
             files = [str(p) for p in (row.get("changes") or []) if isinstance(p, str)]
             if files:
