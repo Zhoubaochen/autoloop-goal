@@ -1729,28 +1729,21 @@ def api_assistant_stream():
     # 拼进 text 的后果是：资料片段里的「待办」「删掉」会被意图识别当成用户说的话，
     # 于是「这张表里有谁」被当成「我要记待办」，秒回一句跟问题无关的帮助文案。
     # 三种情况不检索：这句话命中了工厂动作白名单（要干活）、带着 @ 对象引用（对象就是来源）、只贴了图。
-    # 检索三档（payload.kb）：cite 只答有出处 / auto 有出处优先、没有就自答并标注 / off 不检索
-    kb_mode = str(payload.get("kb") or "auto").strip().lower()
-    if kb_mode not in ("cite", "auto", "off"):
-        kb_mode = "auto"
+    # 检索没有开关：每句话都查一次。有出处就把片段垫给 Agent、并在回答下标出来；
+    # 没出处就明确告诉它「查过了、没有」，让它照答但标明是自己的推断。
+    # 曾经做成「只答出处 / 有出处优先 / 不检索」三档，但这不是需要人每次决定的选项——
+    # 留一个开关只会让人猜该开还是该关。
     kb_ctx = {"block": "", "cards": [], "worth": False, "miss": True,
-              "top": 0.0, "n": 0, "route": "", "alias": [], "mode": kb_mode}
-    if kb_mode != "off" and len(text) >= 4 and not shots:
+              "top": 0.0, "n": 0, "route": "", "alias": []}
+    if len(text) >= 4 and not shots:
         try:
             from .assistant import detect as _detect, has_ref as _has_ref
             if not _detect(text) and not _has_ref(text):
-                kb_ctx = dict(_kb().look(text, pid=proj), mode=kb_mode)
+                kb_ctx = _kb().look(text, pid=proj)
                 _note_kb(kb_ctx, text, cid)
-                if kb_mode == "cite" and not kb_ctx.get("cards"):
-                    # 只答有出处：库里没有就不许用自己的知识补，明说查不到
-                    kb_ctx["block"] = (
-                        "【本机检索结果】已检索本机数据 / 表格 / Wiki / 代码库，没有找到与这句话"
-                        "相关的片段。【本轮规则：只答有出处】这一档不允许用你自己的知识作答。"
-                        "请直接告诉用户「知识库里没有这条」，最多补一句「可以换个说法再问」或指出"
-                        "该补哪份文档，不要编造内容。")
         except Exception:  # noqa: BLE001 - 检索挂了不该让这句话发不出去
             kb_ctx = {"block": "", "cards": [], "worth": False, "miss": True,
-                      "top": 0.0, "n": 0, "route": "", "alias": [], "mode": kb_mode}
+                      "top": 0.0, "n": 0, "route": "", "alias": []}
     usermid = 0
     if (text or shots) and echo:
         # 只贴了图没写字也要留一条：否则历史里看不见这句，会话标题也永远是「新会话」
@@ -1891,8 +1884,7 @@ def api_assistant_stream():
         cards = kb_ctx.get("cards") or []
         if cards:
             box["kb"] = {"q": text, "cards": cards, "used": len(cards),
-                         "worth": bool(kb_ctx.get("worth")),
-                         "mode": kb_ctx.get("mode") or "auto"}
+                         "worth": bool(kb_ctx.get("worth"))}
         if reply_to:
             box["reply"] = reply_to
         if (reply_to or cards or snap.get("objects") or snap.get("errors")):
@@ -1915,9 +1907,8 @@ def api_assistant_stream():
                    "kb": ({"q": text, "cards": cards,
                            "worth": bool(kb_ctx.get("worth")),
                            "miss": bool(kb_ctx.get("miss")),
-                           "top": kb_ctx.get("top") or 0,
-                           "mode": kb_ctx.get("mode") or "auto"} if cards else None),
-                   "kbm": {"q": text, "mode": kb_ctx.get("mode") or "auto",
+                           "top": kb_ctx.get("top") or 0} if cards else None),
+                   "kbm": {"q": text,
                            "worth": bool(kb_ctx.get("worth")),
                            "miss": bool(kb_ctx.get("miss")),
                            "n": kb_ctx.get("n") or 0},
@@ -2986,7 +2977,7 @@ def _note_kb(got: dict, text: str, cid: str) -> None:
         home = home_dir()
         fb.log(home, {"kind": "serve", "q": text, "chat": cid,
                       "n": int(got.get("n") or 0), "top": float(got.get("top") or 0),
-                      "route": got.get("route") or "", "mode": got.get("mode") or "auto",
+                      "route": got.get("route") or "",
                       "alias": got.get("alias") or [], "miss": bool(got.get("miss")),
                       "ids": (got.get("ids") or [])[:8]})
         rows = _chats().messages(cid, limit=4) or []

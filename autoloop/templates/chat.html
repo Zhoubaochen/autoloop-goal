@@ -952,10 +952,6 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
   color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto}
 /* 全文里把问到的词标出来：不标的话人得自己在一整页里找那句 */
 .kb-doc mark{background:rgba(250,204,21,.35);color:inherit;border-radius:2px;padding:0 1px}
-/* 三档里的「只答出处」：比默认更硬，视觉上也要能区分 */
-.ch-kb.kb-cite{background:rgba(31,122,77,.10);border-color:rgba(31,122,77,.5);color:#1F7A4D}
-.ch-kb.kb-cite .dot{background:#1F7A4D}
-.ch-kb .kb-lb{white-space:nowrap}
 /* 出处提示语：有依据是中性说明，没依据要看得出来 */
 .kb-note{font-size:11.5px;color:var(--faint)}
 .kb-note-miss{color:#9A5B00}
@@ -1457,7 +1453,7 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
           <div class="ch-edit">
             <div class="ch-hl" id="hl" aria-hidden="true"></div>
             <textarea id="chatInput" rows="1"
-              placeholder="{{ 'Say it in the room — @Agent to make it act' if ui_lang == 'en' else '在群里说一句；要它动手就 @Agent' }}"></textarea>
+              placeholder="{{ 'Say it in the room — docs are searched first, then the agent fills in' if ui_lang == 'en' else '在群里说一句；先查资料，查不到再由 Agent 补充' }}"></textarea>
           </div>
           <div class="ch-tools">
             <div class="ch-tools-l">
@@ -1465,8 +1461,6 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
                 title="{{ 'Which project folder the agent works in this chat' if ui_lang == 'en' else '这段会话里 Agent 在哪个项目目录里干活' }}"></select>
               <span class="ch-path" id="workPath"></span>
               <select id="chatAgent" title="{{ 'Which agent understands the sentence' if ui_lang == 'en' else '这句话交给谁来理解' }}"></select>
-              <button class="ch-kb" id="kbBtn" type="button"
-                title="{{ 'Search knowledge instead of asking the agent' if ui_lang == 'en' else '不交给 Agent，直接查知识（本地 + 表格 + Wiki + 代码）' }}"><span class="dot"></span>{{ 'Knowledge' if ui_lang == 'en' else '知识' }}</button>
               <button class="ch-kb" id="docBtn" type="button"
                 title="{{ 'Attach a file to this chat — Office files are converted to Markdown, the original is kept' if ui_lang == 'en' else '给这段会话传附件：doc/x、ppt/x、xlsx 自动转 md，原件不动' }}"><span class="dot"></span>{{ 'Attach' if ui_lang == 'en' else '附件' }}</button>
               <input type="file" id="docInput" multiple hidden>
@@ -6803,10 +6797,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!text && !PENDING.length) return;
     var shots = PENDING.slice();
     PENDING = []; renderShots(); input.value = ''; closeMent(); autoGrow(); paintRefChips(); paintHL();
-    // 知识检索三档：off 不检索 / auto（默认）有出处优先、没有就自答并标注 / cite 只答有出处。
-    // 检索永远在服务端做（一次），前端不再单独探测——以前 probe + 正文各查一遍，
-    // 两次结果还可能对不上，提示说「依据在下面」而下面空着。
-    if (kbMode !== 'off') { runTurn(text, {echo: true, images: shots, quote: S.quote, kb: kbMode}); setQuote(null); return; }
+    // 每句话都在服务端检索一次（有出处就引、没有就标明没依据再由 Agent 补充）。
+    // 前端不再单独 probe，也没有开关——以前 probe + 正文各查一遍，两次结果还可能对不上。
+    runTurn(text, {echo: true, images: shots, quote: S.quote});
+    setQuote(null);
+    return;
     var hit = agentMention(text);
     if (!hit.hit) { sayGroup(text, shots, S.quote); setQuote(null); return; }
     runTurn(text, {echo: true, images: shots, quote: S.quote, agent: hit.name});
@@ -6847,71 +6842,12 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     el.appendChild(row);
   }
 
-  // ---------- 知识检索模式：不走 Agent，直接查本地 + 表格 + Wiki + 代码 ----------
-  // 为什么单独一条路：Agent 要跑命令行、要几秒到几十秒，还可能没配好；
-  // 「这东西写在哪儿」这类问题本质是检索，几百毫秒就该给答案和来源。
-  var kbBtn = document.getElementById('kbBtn');
-  // 三档：cite 只答有出处 / auto 有出处优先、没有就标明是推断 / off 不检索。
-  // 以前是一个开关：关着其实服务端照样检索（只是不显示提示），文案和行为对不上。
-  var KB_MODES = ['auto', 'cite', 'off'];
-  var KB_TEXT = {
-    auto: {zh: '知识', en: 'Knowledge',
-           tip: '有出处优先用出处；没有就由 Agent 作答并标明「未引用文档」——点一下换成「只答有出处」'},
-    cite: {zh: '只答出处', en: 'Sources only',
-           tip: '只按知识库回答；查不到就说查不到，不拿自己的知识补——点一下关掉检索'},
-    off:  {zh: '不检索', en: 'No search',
-           tip: '整句直接交给 Agent，不检索知识库——点一下恢复默认'}
-  };
-  var kbMode = 'auto';
-  try {
-    var _sv = localStorage.getItem('autoloop.kbmode');
-    if (!_sv) _sv = localStorage.getItem('autoloop.kb') === '1' ? 'auto' : 'auto';
-    if (KB_MODES.indexOf(_sv) >= 0) kbMode = _sv;
-  } catch (e) {}
-  function kbApply(mode){
-    if (KB_MODES.indexOf(mode) < 0) mode = 'auto';
-    kbMode = mode;
-    try { localStorage.setItem('autoloop.kbmode', mode); } catch (e) {}
-    var t = KB_TEXT[mode] || KB_TEXT.auto;
-    if (kbBtn) {
-      kbBtn.classList.toggle('on', mode !== 'off');
-      kbBtn.classList.toggle('kb-cite', mode === 'cite');
-      var lb = kbBtn.querySelector('.kb-lb');
-      if (lb) lb.textContent = EN ? t.en : t.zh;
-      kbBtn.title = t.tip;
-    }
-    if (input) {
-      input.placeholder = mode === 'cite'
-        ? (EN ? 'Ask with sources only — answers must cite a document'
-              : '问知识库，只按有出处的答，比如：分享链接是怎么作废的')
-        : mode === 'auto'
-        ? (EN ? 'Say it in the room — knowledge is searched first'
-              : '在群里说一句；先查知识，查不到再由 Agent 补充')
-        : (EN ? 'Say it in the room — @Agent to make it act'
-              : '在群里说一句；要它动手就 @Agent');
-    }
-  }
-  function kbToggle(){
-    var i = KB_MODES.indexOf(kbMode);
-    kbApply(KB_MODES[(i + 1) % KB_MODES.length]);
-  }
-  if (kbBtn) {
-    if (!kbBtn.querySelector('.kb-lb')) {
-      var lb0 = document.createElement('span');
-      lb0.className = 'kb-lb';
-      lb0.textContent = kbBtn.textContent.trim();
-      while (kbBtn.firstChild) kbBtn.removeChild(kbBtn.firstChild);
-      var dot0 = document.createElement('span');
-      dot0.className = 'dot';
-      kbBtn.appendChild(dot0);
-      kbBtn.appendChild(lb0);
-    }
-    kbBtn.onclick = function(){
-      kbToggle();
-      if (input) input.focus();
-    };
-    kbApply(kbMode);
-  }
+  // ---------- 知识检索：没有开关，每句话都查 ----------
+  // 以前这里有个「知识」按钮，后来变成三档（只答出处 / 知识 / 不检索）。
+  // 那三档是我想多了：查不到怎么办、要不要允许 Agent 用自己的知识补，
+  // 这不是一个需要人每次决定的选项——系统本来就该先查，查到就引、查不到就说没查到
+  // 再让 Agent 补充并标明。留一个开关只会让人猜「我该开还是关」。
+  // 现在固定：每条消息服务端都检索一次，有没有出处在回答下面标出来。
   // ---------- 检索巡检结果：一周一次，没事就一个字都不显示 ----------
   // 人在会话里正常说话，系统在背后记「哪句没搜到、哪句搜到但没用」；
   // 攒够了产三条以内的草稿，等人批。批准才落词表 / 待办 / 评测集。
@@ -7279,15 +7215,6 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 有依据 → 说「依据在下面」；没依据 → 说清「未引用文档」，让人一眼看出这句不是引来的。
   function kbNoteFor(kbm){
     if (!kbm) return '';
-    var mode = kbm.mode || 'auto';
-    if (mode === 'off') return '';
-    if (mode === 'cite') {
-      return kbm.worth
-        ? (EN ? 'Sources only · answered from the documents cited below'
-              : '只答出处 · 以下回答全部来自下面的参考来源')
-        : (EN ? 'Sources only · nothing in the knowledge base matches this'
-              : '只答出处 · 知识库里没有这条，未作答');
-    }
     return kbm.worth
       ? (EN ? 'Answered with knowledge-base sources cited below'
             : '依据在下面的参考来源里')
@@ -7500,7 +7427,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 // 这一轮给 Agent 垫过资料的话，把来源挂在答案下面：能点回原文
                 if (ev.kb && ev.kb.cards && ev.kb.cards.length) drawKbCards(node, ev.kb);
                 // 有没有出处由服务端这一轮判定的 worth 说，前端不再自己猜
-                if (ev.kbm && ev.kbm.mode !== 'off' && !node.querySelector('.kb-note')) {
+                if (ev.kbm && !node.querySelector('.kb-note')) {
                   var ntext = kbNoteFor(ev.kbm);
                   if (ntext) {
                     var ntz = document.createElement('div');
