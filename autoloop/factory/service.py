@@ -27,7 +27,7 @@ from autoloop.log import error, info, warn
 
 from ..goal_v3.store import GoalStore
 from ..goal_v3.verifier import generate_verify_script
-from . import attach, gitops, issues, sources
+from . import attach, gitops, history, issues, sources
 from .sources.base import person_name
 from .store import FactoryStore
 
@@ -1123,6 +1123,53 @@ class FactoryService:
             return repo
         raise _err("repo_missing", "仓库不可用，看不了代码",
                    "先在详情页点「复制」把工作副本建出来", 404)
+
+    def _ticket_changed_files(self, pid: str, tid: str, attempt: int = 0) -> list[str]:
+        """这张单真改过哪些文件：从最近一轮往回找第一个有改动的轮次。
+
+        不能只看最后一轮——后面几轮常常是「方案设计」「门禁」这类没动代码的轮次，
+        changes 是空的，照着最后一轮取会得出「这张单没改过文件」的错误结论。
+        """
+        try:
+            rows = self.store.list_attempts(pid, tid) or []
+        except Exception:  # noqa: BLE001
+            return []
+        if attempt:
+            rows = [r for r in rows if _int(r.get("attempt")) == attempt]
+        for row in reversed(rows):
+            files = [str(p) for p in (row.get("changes") or []) if isinstance(p, str)]
+            if files:
+                return files
+        return []
+
+    def ticket_timeline(self, pid: str, tid: str = "", attempt: int = 0,
+                        window: str = "", paths: list[str] | None = None) -> dict:
+        """这条工单碰的路径的近况：最近改过什么、上一个稳定点在哪。
+
+        合并前看它、出事故看它，都是同一份计算——不预建索引，现查 git。
+        没传 paths 时取最近一轮真改过的文件；一轮都没有就直说没得追。
+        """
+        project = self.store.load_project(pid)
+        if not project:
+            raise _err("project_missing", "项目不存在", "刷新列表", 404)
+        ticket = None
+        if tid:
+            ticket = self.store.load_ticket(pid, tid)
+            if not ticket:
+                raise _err("ticket_missing", "工单不存在", "刷新列表", 404)
+        rel = [str(p) for p in (paths or []) if str(p).strip()]
+        if not rel and ticket:
+            rel = self._ticket_changed_files(pid, tid, attempt)
+        rel = history.normalize_paths(rel)
+        if not rel:
+            return {"ok": True, "repo": "", "paths": [], "window": window or "30",
+                    "autoWindow": False, "text": "这张单还没改过文件，没有可追溯的路径。",
+                    "history": {}, "rollback": {}}
+        repo = self._view_repo(project, ticket) if ticket else str(project.get("repo") or "")
+        win = str(window or "").strip() or history.auto_window(rel)
+        out = history.timeline(repo, rel, window=win)
+        out["autoWindow"] = not str(window or "").strip()
+        return out
 
     @staticmethod
     def _safe_path(raw: str) -> str:

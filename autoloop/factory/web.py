@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import secrets
 import threading
 import time
@@ -1246,6 +1247,25 @@ def api_chat_get(cid: str):
     return jsonify(_tr_payload({"ok": True, "chat": chat, "messages": chats.messages(cid),
                                 "goal": _goal_card(chat.get("goal_id")),
                                 "live": live.get(cid), "me": _who()}))
+
+
+@bp.get("/api/projects/<pid>/tickets/<tid>/timeline")
+def api_ticket_timeline(pid: str, tid: str):
+    """这批改动碰的路径近 N 天发生过什么、上一个稳定版本是哪个。
+
+    合并前和事故时是同一个接口：不传 window 就按路径是不是契约层自动定，
+    传了 7/30/90/all 就按传的来（人临时想往回翻）。
+    """
+    try:
+        attempt = max(0, int(request.args.get("attempt") or 0))
+    except (TypeError, ValueError):
+        attempt = 0
+    raw = str(request.args.get("paths") or "").strip()
+    paths = [p for p in re.split(r"[,\n;]+", raw) if p.strip()] if raw else []
+    res = _svc().ticket_timeline(pid, tid, attempt=attempt,
+                                 window=str(request.args.get("window") or ""),
+                                 paths=paths)
+    return jsonify(_tr_payload(res))
 
 
 @bp.get("/api/chats/<cid>/peek")
