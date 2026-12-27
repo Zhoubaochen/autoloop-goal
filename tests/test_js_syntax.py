@@ -48,3 +48,20 @@ class TestEnglishDictionary(unittest.TestCase):
         bad = [l.strip()[:60] for l in text.splitlines()
                if l.strip().startswith("'") and "  " in l.strip().split("':")[0]]
         self.assertEqual(bad, [])
+
+
+class TestChatTemplateOrder(unittest.TestCase):
+    """页面脚本是「先跑再问」的写法：顶层一旦用到后面才赋值的变量，
+    整段脚本当场死掉，页面看着还在、其实一个按钮都不响应。
+    0.22.156 的 @引用 就踩过这个坑（MENT 声明在第 5900 行，第 5500 行就用了）。"""
+
+    TEXT = (ROOT / "autoloop" / "templates" / "chat.html").read_text(encoding="utf-8")
+
+    def test_ment_declared_before_first_use(self):
+        decl = self.TEXT.index("var MENT = {")
+        first_use = self.TEXT.index("loadMent(false)")
+        self.assertLess(decl, first_use,
+                        "MENT 的初始化必须排在第一次使用之前，否则整段页面脚本会死掉")
+
+    def test_ment_declared_once(self):
+        self.assertEqual(self.TEXT.count("var MENT = {"), 1)

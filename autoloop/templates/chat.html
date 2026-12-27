@@ -652,6 +652,16 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 .ch-box textarea{display:block;width:100%;border:0;outline:none;resize:none;font:inherit;font-size:14px;
   line-height:1.6;color:var(--ink);background:transparent;min-height:24px;max-height:160px;padding:2px 0 4px}
 .ch-box textarea::placeholder{color:var(--faint)}
+/* 输入框上的高亮层：跟 textarea 同一套字号行高，一个字一个字对齐。
+   textarea 的正文是透明的，人看见的是这一层——所以引用能变成蓝字，位置却还是原生光标。 */
+.ch-edit{position:relative}
+.ch-hl{position:absolute;inset:0;pointer-events:none;overflow:hidden;white-space:pre-wrap;
+  word-break:break-word;font:inherit;font-size:14px;line-height:1.6;padding:2px 0 4px;color:var(--ink)}
+.ch-hl .rf{color:#2B6CD4}
+.ch-box textarea{color:transparent;caret-color:var(--ink)}
+/* 输入法组字和划选的时候把字露出来：那两种状态下浏览器自己画字，透明的字会看不见 */
+.ch-box textarea.raw{color:var(--ink)}
+.ch-box.raw .ch-hl{visibility:hidden}
 .ch-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px}
 .ch-tools-l{display:flex;align-items:center;gap:8px;min-width:0}
 /* 工作目录：选的是「Agent 在哪个项目的目录里干活」，路径放旁边但只占一行，长了点开看全 */
@@ -1414,8 +1424,13 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
           <div class="ch-docs" id="docChips"></div>
           <div class="ch-refchips" id="refChips" hidden></div>
           <div class="ch-quote-bar" id="quoteBar" hidden></div>
-          <textarea id="chatInput" rows="1"
-            placeholder="{{ 'Say it in the room — @Agent to make it act' if ui_lang == 'en' else '在群里说一句；要它动手就 @Agent' }}"></textarea>
+          <!-- 输入框上面那层是同一段文字的副本：textarea 里的字本身是透明的，
+               真正看见的是这一层。这样引用部分能染成蓝的，还能点。 -->
+          <div class="ch-edit">
+            <div class="ch-hl" id="hl" aria-hidden="true"></div>
+            <textarea id="chatInput" rows="1"
+              placeholder="{{ 'Say it in the room — @Agent to make it act' if ui_lang == 'en' else '在群里说一句；要它动手就 @Agent' }}"></textarea>
+          </div>
           <div class="ch-tools">
             <div class="ch-tools-l">
               <select class="ch-proj" id="workDir"
@@ -1541,6 +1556,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   var thread = document.getElementById('thread');
   var scroller = document.getElementById('scroller');
   var input = document.getElementById('chatInput');
+  // 补全状态必须在这里就位：下面几千行里「先问成员表」那一步就会用到它，
+  // 声明留在原处的话那一步拿到的是 undefined，整段脚本会当场死掉。
+  var MENT = {data:null, at:0, tickets:{}, views:{}, rows:[], idx:0, start:0, open:false, proj:'',
+              objects:{}, hints:{}, hint:'', timer:0, replace:null,
+              ta:null, menu:null};      // 当前在哪个输入框上补全（小输入框 / 大屏）
   var btn = document.getElementById('sendBtn');
   var agentSel = document.getElementById('chatAgent');
   var listBox = document.getElementById('chList');
@@ -5430,9 +5450,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 160) + 'px';
   }
-  input.addEventListener('input', function(){ autoGrow(); updateMent(); paintRefChips(); });
+  input.addEventListener('input', function(){ autoGrow(); updateMent(); paintRefChips(); paintHL(); });
   // 成员表要在人开口之前就拿到：不然手打 @张三 的那条引用认不出是谁
-  loadMent(false).then(function(){ paintRefChips(); });
+  loadMent(false).then(function(){ paintRefChips(); paintHL(); });
 
   // ---------- 展开大屏：写长段落别挤在这一条里 ----------
   // 两边共用同一份内容：边写边回写 input，所以「收起」和「发送」都不用另外取值；
@@ -5886,9 +5906,6 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 会话也能 @：把「上次那段里得出的结论」指过来，展开就地看几眼，不用翻列表
     {kind:'chat', zh:'会话', en:'Chats'}
   ];
-  var MENT = {data:null, at:0, tickets:{}, views:{}, rows:[], idx:0, start:0, open:false, proj:'',
-              objects:{}, hints:{}, hint:'', timer:0,
-              ta:null, menu:null};      // 当前在哪个输入框上补全（小输入框 / 大屏）
   var mentBigEl = document.getElementById('mentionBig');
   function menuOf(ta){ return ta === bigTa ? mentBigEl : mentEl; }
 
@@ -6171,6 +6188,92 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       }).catch(function(){});
     }, 300);
   }
+  // ---- 引用在正文里染蓝：看见的是这一层，光标和选区还是原生 textarea 的 ----
+  var hlEl = document.getElementById('hl');
+  var boxEl = document.querySelector('.ch-box');
+  function refRanges(text){
+    var out = [];
+    // 内部对象与连接器：带冒号的整段
+    var re = /@[A-Za-z0-9_\u4e00-\u9fa5-]+:[^\s@，。、；！？,;!?]+/g, m;
+    while ((m = re.exec(text))) out.push([m.index, m.index + m[0].length]);
+    // 人名和 @Agent：只在成员表里有的才算，别把随便一句 @ 当引用
+    var names = ['Agent'];
+    ((MENT.data && MENT.data.members) || []).forEach(function(mm){
+      var nm = String(mm.label || '').trim();
+      if (nm) names.push(nm);
+    });
+    names.forEach(function(nm){
+      var tok = '@' + nm, at = text.indexOf(tok);
+      while (at >= 0) {
+        var nxt = text.charAt(at + tok.length);
+        if (!nxt || !/[A-Za-z0-9_]/.test(nxt)) out.push([at, at + tok.length]);
+        at = text.indexOf(tok, at + 1);
+      }
+    });
+    out.sort(function(x, y){ return x[0] - y[0]; });
+    var merged = [];
+    out.forEach(function(r){
+      var last = merged[merged.length - 1];
+      if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+      else merged.push([r[0], r[1]]);
+    });
+    return merged;
+  }
+  function escHl(t){
+    return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function paintHL(){
+    if (!hlEl || !input) return;
+    var v = input.value || '';
+    var html = '', at = 0;
+    refRanges(v).forEach(function(r){
+      html += escHl(v.slice(at, r[0])) + '<span class="rf">' + escHl(v.slice(r[0], r[1])) + '</span>';
+      at = r[1];
+    });
+    // 末尾补一个空格：换行时光标比文字高半行的那种错位就是缺这个
+    hlEl.innerHTML = html + escHl(v.slice(at)) + '<span> </span>';
+    hlEl.scrollTop = input.scrollTop;
+  }
+  // 光标落在哪一段引用里：用来「点一下就改它」
+  function tokenSpan(ta, pos){
+    var v = (ta && ta.value) || '', start = -1;
+    for (var i = pos - 1; i >= 0; i--) {
+      var ch = v.charAt(i);
+      if (ch === '@') { start = i; break; }
+      if (/\s/.test(ch)) return null;
+    }
+    if (start < 0) return null;
+    var end = pos;
+    while (end < v.length && !/\s/.test(v.charAt(end))) end++;
+    if (end === start + 1) return null;      // 只打了个 @，还没引用任何东西
+    return {start: start, end: end};
+  }
+  if (input) {
+    input.addEventListener('scroll', function(){ if (hlEl) hlEl.scrollTop = input.scrollTop; });
+    // 输入法组字时浏览器自己画字，透明的字看不见：这一段交还给 textarea
+    input.addEventListener('compositionstart', function(){ if (boxEl) boxEl.classList.add('raw'); });
+    input.addEventListener('compositionend', function(){
+      if (boxEl) boxEl.classList.remove('raw');
+      paintHL();
+    });
+    // 划选同理：选中的字得看得见，所以这一瞬间把高亮层让开
+    document.addEventListener('selectionchange', function(){
+      if (!boxEl || document.activeElement !== input) return;
+      var sel = input.selectionStart !== input.selectionEnd;
+      boxEl.classList.toggle('raw', sel);
+      if (!sel) paintHL();
+    });
+    // 点一下引用那段＝要改它：记下整段范围，菜单按这段已打的内容重新弹出来
+    input.addEventListener('click', function(){
+      var span = tokenSpan(input, input.selectionStart);
+      if (!span) return;
+      MENT.replace = span;
+      // 光标落到这段引用的末尾：接着打字是改这一整段，退格是从尾巴上删，
+      // 候选按剩下的字重新筛一遍。点中间不动光标的话，退一个字就只剩个 @，什么也筛不出来。
+      try { input.setSelectionRange(span.end, span.end); } catch (e) {}
+      updateMent();
+    });
+  }
   function showMent(rows, q, extra){
     var box = MENT.menu || mentEl;
     var ql = String(q || '').toLowerCase();
@@ -6349,8 +6452,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!r) return;
     var ta = MENT.ta || input;
     var pos = ta.selectionStart;
+    // 点进来改的那段：整段替换，不然会留下「@李四三」这种半截
+    var endAt = pos;
+    if (MENT.replace && MENT.replace.start === MENT.start
+        && ta.value.slice(MENT.replace.start, MENT.replace.end).charAt(0) === '@') {
+      endAt = MENT.replace.end;
+    }
+    MENT.replace = null;
     var head = ta.value.slice(0, MENT.start);
-    var tail = ta.value.slice(pos);
+    var tail = ta.value.slice(endAt);
     // 选完补一个空格：不然接着打正文会和引用黏在一起，变成取不到的对象
     var text = r.text + (r.keep || / $/.test(r.text) ? '' : ' ');
     ta.value = head + text + tail;
@@ -6362,6 +6472,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     noteRecent(r);            // 记一笔：下次打 @ 它就在最前面
     closeMent();
     paintRefChips();
+    paintHL();
   }
   // 菜单上的键：上下选、回车/Tab 落、Esc 收。true 表示这次按键归菜单处理
   function mentKeys(e){
@@ -6663,7 +6774,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 上一轮还在跑也允许发：这句话会排队等它跑完再接上，不会丢、也不会被 429 顶回来
     if (!text && !PENDING.length) return;
     var shots = PENDING.slice();
-    PENDING = []; renderShots(); input.value = ''; closeMent(); autoGrow(); paintRefChips();
+    PENDING = []; renderShots(); input.value = ''; closeMent(); autoGrow(); paintRefChips(); paintHL();
     // 知识模式是个显式开关：开着就是「只查资料、不动手」，关着就整句交给 Agent。
     // 中间没有「猜这句是不是问句」——Agent 那条路自己也会先检索一次垫资料。
     if (kbOn) { runKB(text); setQuote(null); return; }
