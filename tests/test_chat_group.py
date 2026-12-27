@@ -81,3 +81,39 @@ def test_group_message_unknown_chat_is_404(env):
     client, _ = env
     r = client.post("/factory/api/chats/nope/messages", json={"text": "在吗"})
     assert r.status_code == 404
+
+
+# ---------- 回答标「回的是谁、哪句」 ----------
+def test_reply_meta_points_at_the_question(env):
+    _, st = env
+    chat = st.create()
+    st.append(chat["id"], "user", "这单先挂起", by="小王")
+    mid = st.append(chat["id"], "user", "我来跟这句", by="小李")["id"]
+    r = W._reply_meta(st, chat["id"], mid)
+    assert r["id"] == mid and r["by"] == "小李" and r["text"] == "我来跟这句"
+    assert r["auto"] is True, "得跟人手引用的区分开"
+
+
+def test_reply_meta_falls_back_to_last_human_line(env):
+    _, st = env
+    chat = st.create()
+    st.append(chat["id"], "user", "第一句", by="小王")
+    mid = st.append(chat["id"], "user", "最后一句", by="小李")["id"]
+    # 没给 mid（编辑重发这类不重复落库的路径）：认最后一句人话
+    r = W._reply_meta(st, chat["id"], 0)
+    assert r["id"] == mid and r["text"] == "最后一句"
+
+
+def test_reply_meta_uses_manual_quote(env):
+    _, st = env
+    chat = st.create()
+    a = st.append(chat["id"], "user", "最早那句", by="小王")["id"]
+    st.append(chat["id"], "user", "后来那句", by="小李")
+    r = W._reply_meta(st, chat["id"], 0, {"id": a, "by": "小王", "text": "最早那句"})
+    assert r["id"] == a and r["by"] == "小王"
+
+
+def test_reply_meta_empty_when_nobody_asked(env):
+    _, st = env
+    chat = st.create()
+    assert W._reply_meta(st, chat["id"], 0) is None

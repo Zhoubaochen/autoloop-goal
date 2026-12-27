@@ -643,6 +643,10 @@
 .m .ch-quote:hover{border-left-color:var(--blue,#3370FF)}
 .m .ch-quote b{font-size:11.5px;font-weight:600;color:var(--muted)}
 .m .ch-quote span{font-size:12px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 系统标的「回复 @某人」：左边一道蓝、名字用蓝，跟人手引用的灰块区分开，
+   一眼能看出这句是机器在答谁，而不是谁又引用了谁 */
+.m .ch-quote.auto{border-left-color:var(--blue,#3370FF);background:rgba(51,112,255,.045)}
+.m .ch-quote.auto b{color:var(--blue,#3370FF)}
 .m.flash{animation:chflash 1.1s ease-out}
 @keyframes chflash{0%{background:rgba(51,112,255,.14)}100%{background:transparent}}
 .m .ch-pics img{max-width:220px;max-height:180px;width:auto;object-fit:contain;background:var(--surface-2);display:block}
@@ -2061,10 +2065,13 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 引用块：贴在消息正文上面，点一下跳回被引用的那条
   function quoteBlock(q){
     var box = document.createElement('div');
-    box.className = 'ch-quote';
+    box.className = 'ch-quote' + (q.auto ? ' auto' : '');
     box.title = EN ? 'Jump to the quoted message' : '跳回被引用的那条';
     var b = document.createElement('b');
-    b.textContent = q.by || (EN ? 'previous message' : '上一条');
+    // 系统标出来的「这句回的是谁」：写成「回复 @小周」，人一眼知道在答哪句、答谁。
+    // 人手动引用的仍只显示发言人名，别硬加「回复」，那是两回事。
+    if (q.auto) b.textContent = (EN ? 'Replying to @' : '回复 @') + (q.by || (EN ? 'you' : '你'));
+    else b.textContent = q.by || (EN ? 'previous message' : '上一条');
     var s = document.createElement('span');
     s.textContent = q.text || '';
     box.appendChild(b); box.appendChild(s);
@@ -2089,19 +2096,21 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 老消息是纯字符串，按原样当小字用。
   function parseMeta(s){
     var t = String(s == null ? '' : s).trim();
-    if (!t || t.charAt(0) !== '{') return {line: t, refs: null, images: null, quote: null, kb: null};
+    if (!t || t.charAt(0) !== '{') return {line: t, refs: null, images: null, quote: null, reply: null, kb: null};
     try {
       var o = JSON.parse(t);
       if (o && typeof o === 'object') {
         return {line: String(o.line || ''), refs: o.refs || null,
                 images: Array.isArray(o.images) ? o.images : null,
                 quote: o.quote && o.quote.text ? o.quote : null,
+                // 系统标出来的「这句回的是谁、回的哪句」：模型不写 @ 也照样看得出来
+                reply: o.reply && o.reply.text ? o.reply : null,
                 kb: o.kb && Array.isArray(o.kb.cards) ? o.kb : null,
                 // 自动化任务写进会话的那条消息：等拍板 / 已跑完 / 失败，靠它画成卡而不是一段文字
                 automation: o.automation && typeof o.automation === 'object' ? o.automation : null};
       }
     } catch (e) {}
-    return {line: t, refs: null, images: null, quote: null, kb: null};
+    return {line: t, refs: null, images: null, quote: null, reply: null, kb: null};
   }
   // 消息里带的图：本机刚发的用 dataURL 先显示，刷新后换成服务端的图片地址
   function attachPics(el, imgs){
@@ -2148,8 +2157,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     renderRefCards(el, text, pm.refs);
     if (pm.automation) drawAutoCard(el, pm.automation);
     if (pm.kb) drawKbCards(el, pm.kb);
-    // 引用块贴在正文上方：先看到「我说的是哪句」，再读这句话本身
-    if (pm.quote) el.querySelector('.body').insertAdjacentElement('beforebegin', quoteBlock(pm.quote));
+    // 引用块贴在正文上方：先看到「我说的是哪句」，再读这句话本身。
+    // 回答自带的「回复 @谁」优先——那是系统标的，说明这句是冲着哪句话去的；
+    // 人手动引用的那条仍按原样显示，两者同时存在时不叠两层，取更准的那个。
+    var quoted = pm.reply || pm.quote;
+    if (quoted) el.querySelector('.body').insertAdjacentElement('beforebegin', quoteBlock(quoted));
     return el;
   }
   // 时间戳：今天只给时分，早于今天就带上月日，跨年再带上年
@@ -5790,6 +5802,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
               }
               if (ev.type === 'done') {
                 paintBody(node, got || (EN ? '(no reply)' : '（没有回复）'));
+                // 标上「回的是谁、哪句」：刷新后从 meta 里读，这一轮从事件里读，两处一致
+                if (ev.reply && ev.reply.text && !node.querySelector('.ch-quote')) {
+                  node.insertBefore(quoteBlock(ev.reply), node.firstChild);
+                }
                 var _meta = cleanMeta(ev.meta);
                 if (_meta) {
                   var m = document.createElement('div');

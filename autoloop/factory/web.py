@@ -988,6 +988,40 @@ def _meta_with(images: list | None = None, quote: dict | None = None) -> str:
     return json.dumps(box, ensure_ascii=False) if box else ""
 
 
+def _reply_meta(chats, cid: str, mid: int = 0, quote: dict | None = None) -> dict | None:
+    """这条回答「冲着哪句话去的」：记下 id、谁问的、问的原话。
+
+    多人挤在同一段会话里，光看回答根本分不清在答谁——文字里没有名字，时间顺序也
+    可能被打断。所以不靠模型自己在正文里写 @，由系统在落库时把「谁问的、问的哪句」
+    记下来：模型可以忘，记录不会。优先认这一轮实际落库的那条 user 消息；没有（编辑
+    重发这类不重复落库的路径）就认用户手动引用的那条；再没有就取会话里最后一句人话。
+    """
+    source = None
+    try:
+        if mid:
+            source = chats.message(cid, int(mid))
+        if not source and quote and quote.get("id"):
+            source = chats.message(cid, int(quote["id"]))
+        if not source:
+            for row in reversed(chats.messages(cid, limit=20)):
+                if row.get("role") == "user":
+                    source = row
+                    break
+    except Exception:  # noqa: BLE001 - 标不上发言人也不该让这句回答存不下来
+        return None
+    if not source:
+        return None
+    text = " ".join(str(source.get("content") or "").split())
+    if not text:
+        text = " ".join(str((quote or {}).get("text") or "").split())
+    if not text:
+        return None
+    out = {"id": int(source.get("id") or 0),
+           "by": str(source.get("by") or (quote or {}).get("by") or "").strip()[:40],
+           "text": text[:160], "auto": True}
+    return out if (out["id"] or out["by"]) else None
+
+
 def _chats() -> ChatStore:
     key = "factory_chats"
     if key not in current_app.extensions:
@@ -1702,13 +1736,19 @@ def api_assistant_stream():
                                     for o in (raw.get("objects") or [])]}
         except Exception:  # noqa: BLE001 - 取不到引用不该让这句话存不下来
             snap = {}
-        saved_meta = (chats.dumps_meta({"line": meta, "refs": snap})
-                      if (snap.get("objects") or snap.get("errors")) else meta)
+        # 这一句回答的是谁说、说的哪句：系统自己标，不指望模型在正文里写 @
+        reply_to = _reply_meta(chats, cid, usermid, quote)
+        box: dict = {"line": meta, "refs": snap}
         # 这一轮垫给 Agent 的资料，也挂在这条回答下面（前端默认折起来，点开才铺卡片）
         cards = kb_ctx.get("cards") or []
         if cards:
-            saved_meta = chats.dumps_meta({"line": meta, "refs": snap,
-                                           "kb": {"q": text, "cards": cards, "used": len(cards)}})
+            box["kb"] = {"q": text, "cards": cards, "used": len(cards)}
+        if reply_to:
+            box["reply"] = reply_to
+        if (reply_to or cards or snap.get("objects") or snap.get("errors")):
+            saved_meta = chats.dumps_meta(box)
+        else:
+            saved_meta = meta
         dur = round(time.time() - started, 2)
         saved = chats.append(cid, "bot", reply, saved_meta, dur=dur)
         # 一块一块往下发：跟真的逐字生成一样的观感，且失败时前面已经发出去的还在
@@ -1721,7 +1761,7 @@ def api_assistant_stream():
                 time.sleep(0.02)
             q.put({"type": "done", "chat": cid, "meta": meta, "mid": saved.get("id"),
                    "dur": saved.get("dur"), "ts": saved.get("ts"),
-                   "refs": snap,
+                   "refs": snap, "reply": reply_to,
                    "kb": ({"q": text, "cards": cards} if cards else None),
                    "ticket": result.get("ticket") or "", "project": result.get("project") or "",
                    "actions": acts, "refresh": bool(result.get("refresh")),
