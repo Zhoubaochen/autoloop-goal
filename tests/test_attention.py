@@ -191,6 +191,22 @@ def test_chat_list_can_group_by_project():
     assert "localStorage.setItem('autoloop.chatGroup'" in html
 
 
+def test_group_heads_can_fold_and_rail_can_collapse():
+    """一屏放不下时，整组不看比逐条翻过去快；左栏本身也要能整个收起来让给正文。"""
+    html = (TPL / "chat.html").read_text(encoding="utf-8")
+    # 组头可点：带折叠态、带条数，收起后仍知道里面有几条
+    assert "function groupHead(" in html and "ch-foldable" in html
+    assert "autoloop.chFold" in html, "收起状态要记住"
+    assert "toggleFold" in html and "folded(" in html
+    # 按项目、按日期两种分组都要能收，键分开记，别互相串
+    assert "'p:' + (k || '_none')" in html
+    assert "'t:' + key" in html
+    # 左栏整体收起 + 正文里留个把手，否则收了找不回来
+    assert 'id="chRailMin"' in html and 'id="chRailOpen"' in html
+    assert "autoloop.railOff" in html
+    assert ".sr-mask[hidden]{display:none}" in html, "浮层关不掉的老问题别复现"
+
+
 # ---------- 两态：动手 / 点头 ----------
 def test_each_waiting_status_maps_to_one_of_two_kinds(tmp_path):
     store = _store(tmp_path)

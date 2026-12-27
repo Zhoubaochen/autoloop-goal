@@ -14,7 +14,9 @@
 .ch-app{flex:1;min-height:0;display:grid;grid-template-columns:244px minmax(0,1fr)}
 
 /* ---- 左：会话列表 ---- */
-.ch-rail{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--surface)}
+/* 两栏各自钉在固定的格子上：左栏收起时用 display:none 拿掉，如果不钉列，
+   正文会顶到第一格（0 宽）里去，整页挤成一条竖线 */
+.ch-rail{grid-column:1;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--surface)}
 .ch-rail-hd{padding:14px 14px 10px;display:flex;flex-direction:column;gap:10px}
 .ch-new{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;padding:9px 10px;
   border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);cursor:pointer;
@@ -118,8 +120,33 @@
 .ch-group.ch-pgroup .n{font-weight:400;color:var(--faint);flex:none}
 .ch-group.ch-pgroup .dot{width:6px;height:6px;border-radius:2px;background:var(--blue);opacity:.55;flex:none}
 
+/* 组头可点：会话多了以后，「上个月那批」和「别的项目那批」都是整组不看，收起比翻过去快 */
+.ch-group.ch-foldable{display:flex;align-items:center;gap:6px;cursor:pointer;border-radius:6px;user-select:none}
+.ch-group.ch-foldable:hover{color:var(--ink-2);background:var(--surface-2)}
+.ch-group.ch-foldable .caret{flex:none;width:9px;font-size:9px;line-height:1;opacity:.75}
+.ch-group.ch-foldable.folded .caret{opacity:.95}
+
+/* 左栏整体收起：写长内容时把 244px 让给正文，回来一点就开 */
+.ch-hd-row{display:flex;gap:6px;align-items:center}
+.ch-hd-row .ch-seg{flex:1;min-width:0}
+.ch-rail-min{flex:none;width:26px;height:26px;display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--line);background:var(--surface);border-radius:7px;color:var(--muted);
+  cursor:pointer;padding:0}
+.ch-rail-min:hover{background:var(--surface-2);border-color:var(--line-strong);color:var(--ink)}
+.ch-rail-min svg{width:13px;height:13px}
+body.ch-rail-off .ch-app{grid-template-columns:0 minmax(0,1fr)}
+body.ch-rail-off .ch-rail{display:none}
+.ch-rail-open{display:none;position:absolute;left:6px;top:8px;z-index:6;width:24px;height:24px;
+  align-items:center;justify-content:center;border:1px solid var(--line);background:var(--surface);
+  border-radius:6px;color:var(--muted);cursor:pointer;padding:0}
+.ch-rail-open:hover{background:var(--surface-2);border-color:var(--line-strong);color:var(--ink)}
+.ch-rail-open svg{width:13px;height:13px}
+body.ch-rail-off .ch-rail-open{display:flex}
+/* 收起后那颗把手会压在标题上，标题往右让一点，别叠在一起 */
+body.ch-rail-off .ch-room-hd{padding-left:34px}
+
 /* ---- 右：对话 ---- */
-.ch-room{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface)}
+.ch-room{grid-column:2;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface)}
 .ch-room-hd{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:12px 20px;border-bottom:1px solid var(--line)}
 .ch-room-hd .tt{min-width:0}
@@ -1101,7 +1128,10 @@
 
 @media (max-width:900px){
   .ch-app{grid-template-columns:1fr}
+  /* 窄屏只剩一列：两栏都回到第 1 列，否则正文会被挤到不存在的第 2 列去 */
+  .ch-rail,.ch-room{grid-column:1}
   .ch-rail{display:none}
+  body.ch-rail-off .ch-app{grid-template-columns:1fr}
   .ch-thread,.ch-composer{padding-left:14px;padding-right:14px}
   .ch-sugs{grid-template-columns:1fr}
   .ch-empty{padding-top:6vh}
@@ -1143,18 +1173,33 @@
           <span>{{ 'Search chats and messages' if ui_lang == 'en' else '搜会话、工单、目标…' }}</span>
           <kbd>{{ 'Ctrl K' if ui_lang == 'en' else 'Ctrl K' }}</kbd>
         </button>
-        <!-- 分组方式：会话一多，按项目翻比按天翻有用；默认还是按时间，符合刚聊完就找的习惯 -->
-        <div class="ch-seg" id="chGroup" role="tablist">
-          <button type="button" data-g="time" role="tab"
-            title="{{ 'Group by when you talked' if ui_lang == 'en' else '按聊的时间分组：今天 / 昨天 / 更早' }}">{{ 'Time' if ui_lang == 'en' else '按时间' }}</button>
-          <button type="button" data-g="proj" role="tab"
-            title="{{ 'Group by the project each chat belongs to' if ui_lang == 'en' else '按会话挂的项目分组，同一个项目的会话归到一起' }}">{{ 'Project' if ui_lang == 'en' else '按项目' }}</button>
+        <div class="ch-hd-row">
+            <!-- 分组方式：会话一多，按项目翻比按天翻有用；默认还是按时间，符合刚聊完就找的习惯 -->
+            <div class="ch-seg" id="chGroup" role="tablist">
+              <button type="button" data-g="time" role="tab"
+                title="{{ 'Group by when you talked' if ui_lang == 'en' else '按聊的时间分组：今天 / 昨天 / 更早' }}">{{ 'Time' if ui_lang == 'en' else '按时间' }}</button>
+              <button type="button" data-g="proj" role="tab"
+                title="{{ 'Group by the project each chat belongs to' if ui_lang == 'en' else '按会话挂的项目分组，同一个项目的会话归到一起' }}">{{ 'Project' if ui_lang == 'en' else '按项目' }}</button>
+            </div>
+            <button class="ch-rail-min" id="chRailMin" type="button"
+              title="{{ 'Collapse the chat list' if ui_lang == 'en' else '收起会话列表，把这一栏让给正文' }}"
+              aria-label="{{ 'Collapse the chat list' if ui_lang == 'en' else '收起会话列表' }}">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 3.6 5.4 8l4.4 4.4"/></svg>
+            </button>
         </div>
       </div>
       <div class="ch-list" id="chList"></div>
     </aside>
 
     <section class="ch-room">
+      <!-- 左栏收起后留一个把手：不然收了就找不回来 -->
+      <button class="ch-rail-open" id="chRailOpen" type="button"
+        title="{{ 'Show the chat list' if ui_lang == 'en' else '展开会话列表' }}"
+        aria-label="{{ 'Show the chat list' if ui_lang == 'en' else '展开会话列表' }}">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"
+          stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.6 10.6 8l-4.4 4.4"/></svg>
+      </button>
       <header class="ch-room-hd">
         <div class="tt">
           <div class="tt-wrap">
@@ -3181,6 +3226,30 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       });
     }).catch(function(){});
   }
+  // 组头可收：一屏放不下的时候，「上个月那批」「别的项目那批」通常是整组不看的。
+  // 收起状态记在本地，下次进来还是收着的；组头永远显示条数，收起也知道里面有几条。
+  var FOLD_KEY = 'autoloop.chFold';
+  var FOLD = [];
+  try { FOLD = JSON.parse(localStorage.getItem(FOLD_KEY) || '[]') || []; } catch (e) { FOLD = []; }
+  function folded(k){ return FOLD.indexOf(k) >= 0; }
+  function toggleFold(k){
+    var i = FOLD.indexOf(k);
+    if (i >= 0) FOLD.splice(i, 1); else FOLD.push(k);
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify(FOLD)); } catch (e) {}
+    renderList();
+  }
+  // cls 用来带项目组那套小圆点样式；key 是折叠记的键（项目 / 日期各自一格）
+  function groupHead(key, cls, html, count){
+    var g = document.createElement('div');
+    g.className = 'ch-group ch-foldable' + (cls ? ' ' + cls : '') + (folded(key) ? ' folded' : '');
+    g.innerHTML = '<span class="caret">' + (folded(key) ? '▸' : '▾') + '</span>' + html
+      + ' <span class="n">· ' + count + '</span>';
+    g.title = folded(key) ? (EN ? 'Expand this group' : '展开这一组')
+                          : (EN ? 'Collapse this group' : '收起这一组');
+    g.onclick = function(){ toggleFold(key); };
+    return g;
+  }
+
   function renderList(){
     listBox.innerHTML = '';
     // 搜索态：标题命中 + 正文命中一起给，不分天分组（结果本来就不多）
@@ -3216,25 +3285,25 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       });
       if (order.indexOf('') >= 0) { order = order.filter(function(k){ return k !== ''; }).concat(['']); }
       order.forEach(function(k){
-        var g = document.createElement('div');
-        g.className = 'ch-group ch-pgroup';
-        g.innerHTML = '<span class="dot"></span><span class="nm">' + esc(projLabel(k)) + '</span>'
-          + ' <span class="n">· ' + byP[k].length + '</span>';
-        listBox.appendChild(g);
+        var key = 'p:' + (k || '_none');
+        listBox.appendChild(groupHead(key, 'ch-pgroup',
+          '<span class="dot"></span><span class="nm">' + esc(projLabel(k)) + '</span>', byP[k].length));
+        if (folded(key)) return;
         byP[k].forEach(function(c){ listBox.appendChild(itemEl(c, {})); });
       });
     } else {
-      var lastKey = '';
+      // 按天分组：先按组收齐再画，才能给组头一个条数
+      var orderT = [], byT = {};
       S.list.forEach(function(c){
         var key = dayKeyOf(c.updated);
-        if (key !== lastKey) {
-          lastKey = key;
-          var g = document.createElement('div');
-          g.className = 'ch-group';
-          g.textContent = groupLabel(key);
-          listBox.appendChild(g);
-        }
-        listBox.appendChild(itemEl(c, {}));
+        if (!byT[key]) { byT[key] = []; orderT.push(key); }
+        byT[key].push(c);
+      });
+      orderT.forEach(function(key){
+        var fk = 't:' + key;
+        listBox.appendChild(groupHead(fk, '', esc(groupLabel(key)), byT[key].length));
+        if (folded(fk)) return;
+        byT[key].forEach(function(c){ listBox.appendChild(itemEl(c, {})); });
       });
     }
     // 归档不是删除：收起来，点一下还能展开，搜也搜得到
@@ -4868,6 +4937,24 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     });
     paintSeg();
   }
+
+  // ---------- 左栏收起 ----------
+  // 写长内容时 244px 很值钱；收起来记在本地，下次进来还是收着的，正文那边留个把手点一下就回来。
+  var railMinBtn = document.getElementById('chRailMin');
+  var railOpenBtn = document.getElementById('chRailOpen');
+  function paintRail(){
+    var off = false;
+    try { off = localStorage.getItem('autoloop.railOff') === '1'; } catch (e) {}
+    document.body.classList.toggle('ch-rail-off', off);
+    return off;
+  }
+  function setRail(off){
+    try { localStorage.setItem('autoloop.railOff', off ? '1' : '0'); } catch (e) {}
+    document.body.classList.toggle('ch-rail-off', !!off);
+  }
+  if (railMinBtn) railMinBtn.onclick = function(){ setRail(true); };
+  if (railOpenBtn) railOpenBtn.onclick = function(){ setRail(false); };
+  paintRail();
 
   // ---------- 改标题 ----------
   var titleBtn = document.getElementById('titleEdit');
