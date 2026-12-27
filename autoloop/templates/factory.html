@@ -2570,8 +2570,12 @@ function openProject(pid,then){
   S.tab='tickets';S.boardsN=null;
   api('/factory/api/projects/'+encodeURIComponent(pid)).then(d=>{
     S.project=d.project;S.tickets=d.project.tickets||[];S.metrics=d.metrics||null;S.loading.projects=false;
+    /* 待处理件数跟项目详情一起回来，这里必须一并接住：首屏走的是这条路，
+       漏了就要等下一次轮询才有数字，人第一眼看到的按钮是空的。 */
+    S.waiting=d.waiting||0;
     syncHash();render();
     trackStatus(S.tickets);
+    paintAttBadge();
     loadBoardsCount();
     if(typeof then==='function')then();
   }).catch(e=>sayErr(e));}
