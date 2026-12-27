@@ -832,14 +832,41 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
   border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);cursor:pointer}
 .ch-sref-btn:hover{color:var(--blue,#3370FF);border-color:#9DBCF5}
 .ch-sref-body{display:none;margin:4px 0 8px 0;padding:8px 10px;border:1px solid var(--line);
-  border-radius:9px;background:var(--surface-2);max-height:320px;overflow:auto}
+  border-radius:9px;background:var(--surface-2);max-height:min(520px,62vh);overflow:auto}
 .ch-sref.open .ch-sref-body{display:block}
-.ch-sref-msg{font-size:12px;line-height:1.7;color:var(--muted);padding:3px 0;
-  border-top:1px dashed var(--line);white-space:pre-wrap;word-break:break-word}
-.ch-sref-msg:first-child{border-top:0}
-.ch-sref-msg b{font-weight:500;color:var(--faint);margin-right:6px;font-size:11px}
-.ch-sref-msg.bot{color:var(--ink-2)}
 .ch-sref-note{font-size:11px;color:var(--faint);padding:2px 0 4px}
+/* 展开后看到的是「一段被嵌进来的对话」：左边一条竖线标出层级，人的话靠右、
+   Agent 的话靠左，各带气泡——读法跟主会话一致，但整体小一号，一眼知道这是引用的 */
+.ch-sref-thread{display:flex;flex-direction:column;gap:7px;padding:2px 0 2px 9px;
+  border-left:2px solid var(--line-strong)}
+.smsg{display:flex;flex-direction:column;gap:2px;max-width:94%}
+.smsg .swho{font-size:10.5px;color:var(--faint);padding:0 2px}
+.smsg .sbub{font-size:12px;line-height:1.68;color:var(--ink-2);padding:6px 10px;
+  border-radius:10px;background:var(--surface);border:1px solid var(--line);
+  white-space:pre-wrap;word-break:break-word}
+.smsg.me{align-self:flex-end;align-items:flex-end}
+.smsg.me .sbub{background:rgba(51,112,255,.06);border-color:rgba(51,112,255,.16);color:var(--ink)}
+.smsg.bot .sbub{border-top-left-radius:3px}
+.smsg.me .sbub{border-top-right-radius:3px}
+/* 引用里的 Agent 发言按 md 渲染，但字号跟着缩一号，不抢主会话的视觉权重 */
+.smsg .sbub.md{white-space:normal}
+.smsg .sbub.md>*:first-child{margin-top:0}
+.smsg .sbub.md>*:last-child{margin-bottom:0}
+.smsg .sbub.md p{margin:0 0 6px}
+.smsg .sbub.md ul,.smsg .sbub.md ol{margin:0 0 6px;padding-left:18px}
+.smsg .sbub.md li{margin:1px 0}
+.smsg .sbub.md h1,.smsg .sbub.md h2,.smsg .sbub.md h3,.smsg .sbub.md h4,
+.smsg .sbub.md h5,.smsg .sbub.md h6{font-size:12.8px;margin:6px 0 4px;font-weight:600;color:var(--ink)}
+.smsg .sbub.md code{font-family:"Fragment Mono",ui-monospace,monospace;font-size:11.4px;
+  background:rgba(17,17,17,.05);padding:1px 4px;border-radius:4px}
+.smsg .sbub.md pre{margin:6px 0;padding:8px 10px;background:#1E1F22;border-radius:7px;
+  overflow:auto;font-size:11.4px;line-height:1.6}
+.smsg .sbub.md pre code{background:none;color:#E6E6E6;padding:0}
+.smsg .sbub.md table{border-collapse:collapse;display:block;overflow-x:auto;font-size:11.4px;margin:6px 0}
+.smsg .sbub.md th,.smsg .sbub.md td{border:1px solid var(--line-strong);padding:3px 6px;text-align:left}
+.smsg .sbub.md th{background:rgba(17,17,17,.04);font-weight:600}
+.smsg .sbub.md blockquote{margin:6px 0;padding-left:8px;border-left:2px solid var(--line-strong);color:var(--muted)}
+.smsg .sbub.md a{color:var(--blue,#3370FF);text-decoration:none;border-bottom:1px solid rgba(51,112,255,.3)}
 /* 正文里那个 @引用 本身变成链接：点一下新标签打开，样式上只是「能点的字」，不抢戏 */
 .body .m-ref{color:inherit;text-decoration:underline;text-decoration-color:var(--line-strong);
   text-decoration-thickness:1px;text-underline-offset:2px;cursor:pointer}
@@ -3145,15 +3172,31 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       again.onclick = function(){ pull(); };
       note.appendChild(again);
       body.appendChild(note);
+      // 一条条按对话摆：我的话靠右、Agent 的话靠左并按 md 渲染。
+      // 长度不收着——引用的价值就在正文，砍成一行摘要等于白引
+      var thread = document.createElement('div');
+      thread.className = 'ch-sref-thread';
       (d.messages || []).forEach(function(m){
-        var p = document.createElement('div');
-        p.className = 'ch-sref-msg' + (m.role === 'bot' ? ' bot' : '');
-        var b = document.createElement('b');
-        b.textContent = m.role === 'bot' ? 'Agent' : (m.by || (EN ? 'me' : '我'));
-        p.appendChild(b);
-        p.appendChild(document.createTextNode(m.text || ''));
-        body.appendChild(p);
+        var mine = m.role !== 'bot';
+        var one = document.createElement('div');
+        one.className = 'smsg ' + (mine ? 'me' : 'bot');
+        var who = document.createElement('div');
+        who.className = 'swho';
+        who.textContent = mine ? (m.by || (EN ? 'me' : '我')) : 'Agent';
+        var bub = document.createElement('div');
+        if (mine) {
+          bub.className = 'sbub';
+          bub.textContent = m.text || '';
+        } else {
+          bub.className = 'sbub md';
+          bub.innerHTML = mdRender(m.text || '');
+          if (typeof mfMount === 'function') mfMount(bub);
+        }
+        one.appendChild(who);
+        one.appendChild(bub);
+        thread.appendChild(one);
       });
+      body.appendChild(thread);
       if (!(d.messages || []).length) {
         var emp = document.createElement('div');
         emp.className = 'ch-sref-note';
@@ -5738,7 +5781,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 会话也能 @：把「上次那段里得出的结论」指过来，展开就地看几眼，不用翻列表
     {kind:'chat', zh:'会话', en:'Chats'}
   ];
-  var MENT = {data:null, tickets:{}, views:{}, rows:[], idx:0, start:0, open:false, proj:'',
+  var MENT = {data:null, at:0, tickets:{}, views:{}, rows:[], idx:0, start:0, open:false, proj:'',
               objects:{}, hints:{}, hint:'', timer:0,
               ta:null, menu:null};      // 当前在哪个输入框上补全（小输入框 / 大屏）
   var mentBigEl = document.getElementById('mentionBig');
@@ -5779,11 +5822,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     for (var i = 0; i < ks.length; i++) if (ks[i].id === kind) return ks[i].label;
     return kind;
   }
-  function loadMent(){
-    if (MENT.data) return Promise.resolve(MENT.data);
+  function loadMent(force){
+    // force=true 就重拉：@ 菜单是「我现在想引什么」，刚建的会话必须立刻能选到，
+    // 不能等下次刷新页面。但同一个菜单里每敲一个字都重拉没意义，3 秒内的重复请求
+    // 直接用上一次的结果。resolveRefs 那边仍走纯缓存，一句话不该打两遍接口。
+    var now = Date.now();
+    if (MENT.data && (!force || now - (MENT.at || 0) < 3000)) return Promise.resolve(MENT.data);
     return fetch('/factory/api/chat-mentions').then(function(r){ return r.json(); })
-      .then(function(d){ MENT.data = d || {}; return MENT.data; })
-      .catch(function(){ MENT.data = {}; return MENT.data; });
+      .then(function(d){ MENT.data = d || {}; MENT.at = Date.now(); return MENT.data; })
+      .catch(function(){ if (!MENT.data) MENT.data = {}; return MENT.data; });
   }
   function loadSkills(){
     return fetch('/factory/api/skills').then(function(r){ return r.json(); })
@@ -5942,7 +5989,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       });
       return;
     }
-    loadMent().then(function(d){
+    // 每一层菜单都重拉一次清单：刚建好的会话/项目/目标当场就能选到。
+    // 只在 @ 菜单里这么干；连接器第三层（citem）还有自己的 200ms 防抖与缓存。
+    loadMent(true).then(function(d){
       if (t.mode === 'ckind') {
         // 第二层：这个连接器能引用哪几类对象
         var c = connOf(t.conn);

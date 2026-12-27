@@ -48,6 +48,25 @@ class ChatRefTest(unittest.TestCase):
         self.assertNotIn("setInterval", seg)
         self.assertNotIn("setTimeout", seg)
 
+    def test_quoted_thread_renders_as_dialog(self):
+        # 引用来的那段要按对话摆：人说右、Agent 说左，Agent 的话按 md 渲染。
+        # 平铺成一行文字会让人分不清谁说的，也没法看表格和列表。
+        seg = self.html.split("function sessionRefLine")[1].split("function badRefLine")[0]
+        self.assertIn("ch-sref-thread", seg)
+        self.assertIn("'smsg ' + (mine ? 'me' : 'bot')", seg)
+        self.assertIn("mdRender(m.text", seg)
+        self.assertIn(".ch-sref-thread{", self.html)
+        self.assertIn(".smsg.me{align-self:flex-end", self.html)
+
+    def test_mention_menu_reloads_each_time(self):
+        # 刚建的会话要当场能 @ 到：菜单打开时重拉清单，而不是整页只拉一次。
+        # 但同一个菜单里每敲一个字都打接口没必要，3 秒内复用上一次。
+        self.assertIn("function loadMent(force)", self.html)
+        self.assertIn("loadMent(true).then", self.html)
+        seg = self.html.split("function loadMent(force)")[1].split("function ")[0]
+        self.assertIn("< 3000", seg)
+        self.assertIn("MENT.at = Date.now()", seg)
+
 
 if __name__ == "__main__":
     unittest.main()
