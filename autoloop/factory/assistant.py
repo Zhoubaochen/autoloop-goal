@@ -130,9 +130,23 @@ def _norm(text: str) -> str:
 _AT_REF = re.compile(r"@[^\s@:]{1,40}:[^\s@]+")
 
 
+# @Agent / @助手 / @机器人，说的是「这句话交给谁动手」，不是对象名。
+# 以前只有前端认这个触发词，原话里的 @Agent 照原样发到后端；后端从「人话里提到但不是 id 的词」
+# 猜项目名时就把 Agent 当成了项目，回一句「没找到叫「Agent」的项目」——触发词被当成对象。
+_AGENT_CALL = re.compile(
+    r"@\s*(?:agent|bot|agentic|代理|助手|机器人)(?=$|[\s，。；：、,.;:!?）)]+)", re.I)
+# 任何 @ 提到的人/agent（@张三、@icode）：它们都不是项目名，猜名字前先抹掉
+_AT_WHO = re.compile(r"@[^\s@]{1,32}")
+
+
+def strip_agent_call(text: str) -> str:
+    """抹掉「叫谁动手」的触发词，剩下的才是真正的指令内容。"""
+    return _AGENT_CALL.sub(" ", str(text or ""))
+
+
 def _plain(text: str) -> str:
-    """去掉 @ 引用后的人话，用来认动作；整句只有引用时返回空串（交给 Agent 判断）。"""
-    s = str(text or "")
+    """去掉 @ 引用和 @Agent 触发词后的人话，用来认动作；整句只有引用时返回空串（交给 Agent 判断）。"""
+    s = strip_agent_call(text)
     try:
         from .. import connectors as _conn
         s = _conn.strip_refs(s)   # 先按引用语法精确剥（带空格的文件名也能整段剥掉）
@@ -142,9 +156,10 @@ def _plain(text: str) -> str:
 
 
 def has_ref(text: str) -> bool:
-    """这句话里带不带 @ 引用（带引用就别再拿关键词猜意图、也别再检索会话当资料）。"""
-    s = str(text or "")
-    return bool(s) and _plain(s) != _norm(s)
+    """这句话里带不带 @ 引用（带引用就别再拿关键词猜意图、也别再检索会话当资料）。
+    只 @ 了谁来动手不算引用：那是在喊 Agent，不是在指对象。"""
+    s = strip_agent_call(text)
+    return bool(s.strip()) and _plain(s) != _norm(s)
 
 
 # ---------------- 提示词注入防护 ----------------
@@ -327,7 +342,8 @@ _NOISE_WORDS = {
 def _named_thing(text: str, known: list[str]) -> str:
     """从一句话里挑出「人提到但不是已知 id」的那个词，只用来把报错写准，不参与选项目。
     先把已知 id 和动词虚词抹掉，再从剩下的片段里挑第一个像名字的。"""
-    t = text or ""
+    t = strip_agent_call(text or "")
+    t = _AT_WHO.sub(" ", t)   # @张三 / @icode 是喊人，不是对象名
     # 「给导出功能建个工单」里的「给…建」是在说做什么，不是在说项目名：先整段抹掉
     t = re.sub(r"给.{1,12}?(建|做|加|提|开|新增)", " ", t)
     for w in sorted(known, key=len, reverse=True):
