@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS messages (
   meta    TEXT,
   ts      TEXT,
   dur     REAL,
-  by      TEXT
+  by      TEXT,
+  pin     INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_msg_chat ON messages(chat_id, id);
 """
@@ -85,6 +86,10 @@ class ChatStore:
             self._conn.execute("ALTER TABLE messages ADD COLUMN dur REAL")
         if "by" not in cols:
             self._conn.execute("ALTER TABLE messages ADD COLUMN by TEXT")
+        # pin：这句被用户钉住了。钉住的话每一轮都原样带给 Agent，不参与历史压缩，
+        # 也不受「只留最近 N 轮」影响——人明确说过「这句必须记着」。
+        if "pin" not in cols:
+            self._conn.execute("ALTER TABLE messages ADD COLUMN pin INTEGER DEFAULT 0")
         # project：这段会话把 Agent 的干活的目录绑在哪个工厂项目上；空＝用默认工作区
         ccols = {r["name"] for r in self._conn.execute("PRAGMA table_info(chats)")}
         if "project" not in ccols:
@@ -478,7 +483,7 @@ class ChatStore:
                 "ts": ts, "dur": sec, "by": writer}
 
     def messages(self, cid: str, limit: int = 0, after: int = 0) -> list[dict]:
-        cols = "id,role,content,meta,ts,dur,by"
+        cols = "id,role,content,meta,ts,dur,by,pin"
         where = "FROM messages WHERE chat_id=?"
         args: list = [str(cid or "")]
         if after:
@@ -521,7 +526,7 @@ class ChatStore:
     def message(self, cid: str, mid: int) -> dict | None:
         with self._lock:
             row = self._conn.execute(
-                "SELECT id,role,content,meta,ts,dur,by FROM messages WHERE chat_id=? AND id=?",
+                "SELECT id,role,content,meta,ts,dur,by,pin FROM messages WHERE chat_id=? AND id=?",
                 (str(cid or ""), int(mid))).fetchone()
         return dict(row) if row else None
 
@@ -554,12 +559,34 @@ class ChatStore:
             self._conn.commit()
         return int(cur.rowcount or 0)
 
-    def history(self, cid: str, turns: int = HISTORY_TURNS) -> list[dict]:
+    def set_pin(self, cid: str, mid: int, on: bool = True) -> dict | None:
+        """把一句钉住 / 取消钉住。钉住的话每轮都会原样带进提示词，不被历史压缩吃掉。"""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE messages SET pin=? WHERE chat_id=? AND id=?",
+                (1 if on else 0, str(cid or ""), int(mid)))
+            self._conn.commit()
+        return self.message(cid, mid) if cur.rowcount else None
+
+    def pinned(self, cid: str) -> list[dict]:
+        """这段会话里被钉住的话：按原顺序，谁说的、说的什么。"""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id,role,content,by,ts,pin FROM messages "
+                "WHERE chat_id=? AND COALESCE(pin,0)<>0 ORDER BY id",
+                (str(cid or ""),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def history(self, cid: str, turns: int = HISTORY_TURNS,
+                skip_ids: set | None = None) -> list[dict]:
         """最近几轮，喂回提示词用。只取一问一答，动作细节不带（那是给页面看的）。"""
         if not cid:
             return []
+        # 钉住的那几句单独装一段给 Agent，这里排掉，免得同一句话在提示词里出现两遍
+        skip = {int(x) for x in (skip_ids or set())}
         rows = [r for r in self.messages(cid, limit=max(2, int(turns) * 2))
-                if r["role"] in ("user", "bot") and str(r["content"] or "").strip()]
+                if r["role"] in ("user", "bot") and str(r["content"] or "").strip()
+                and int(r.get("id") or 0) not in skip]
         # 一段会话里有两个以上的人在说话时，「谁说的」本身就是上下文：不标发言人，
         # Agent 会把张三的判断当成李四的意思接着往下答。一个人自己聊不标，
         # 免得每句前面都挂一遍自己的名字。

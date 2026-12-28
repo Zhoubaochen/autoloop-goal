@@ -34,6 +34,24 @@ h1{font-size:23px;line-height:1.35;margin:14px 0 8px;font-weight:650}
 .stats .k{font-size:11.5px;color:#8a919c}
 .stats .v{font-size:20px;font-weight:650;margin-top:2px;font-variant-numeric:tabular-nums}
 .brief{white-space:pre-wrap;margin:0}
+/* 说明和验收条目常常是 Agent 起草的 md：按结构渲染，别再原样摊开 ** 和 | 表 */
+.brief.md{white-space:normal}
+.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{font-size:15px;margin:14px 0 6px}
+.md h1{font-size:17px}
+.md h2{font-size:16px}
+.md p{margin:0 0 8px}
+.md ul,.md ol{margin:0 0 8px;padding-left:22px}
+.md li{margin:2px 0}
+.md code{background:#f2f3f5;border-radius:4px;padding:1px 4px;
+  font:12.5px ui-monospace,SFMono-Regular,Consolas,monospace}
+.md pre{background:#f7f8fa;border:1px solid #e5e6eb;border-radius:8px;padding:10px 12px;
+  overflow:auto;margin:0 0 8px}
+.md pre code{background:none;padding:0}
+.md blockquote{margin:0 0 8px;padding:2px 0 2px 10px;border-left:3px solid #dcdfe6;color:#4e5969}
+.md table{border-collapse:collapse;margin:0 0 8px;font-size:13px}
+.md th,.md td{border:1px solid #e5e6eb;padding:5px 9px;text-align:left;vertical-align:top}
+.md th{background:#f7f8fa;font-weight:600}
+.md a{color:#2f6bff}
 ol.acc{margin:10px 0 0;padding-left:22px}
 ol.acc li{margin:5px 0}
 .chk{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-top:1px dashed #f0f1f3}
@@ -67,6 +85,7 @@ pre.diff i.d{color:#b4232a;background:#fdf3f4}
   h1{font-size:20px}
 }
 </style>
+{% include "_md.html" %}
 </head>
 <body>
 {% if gone %}
@@ -104,9 +123,9 @@ pre.diff i.d{color:#b4232a;background:#fdf3f4}
   <div class="card">
     <div class="hd">说明 {% if ticket.acceptance %}<span class="n">{{ ticket.acceptance|length }} 条验收</span>{% endif %}</div>
     <div class="bd">
-      {% if ticket.brief %}<p class="brief">{{ ticket.brief }}</p>{% endif %}
+      {% if ticket.brief %}<p class="brief md" data-md="1">{{ ticket.brief }}</p>{% endif %}
       {% if ticket.acceptance %}
-        <ol class="acc">{% for a in ticket.acceptance %}<li>{{ a }}</li>{% endfor %}</ol>
+        <ol class="acc">{% for a in ticket.acceptance %}<li class="md" data-md="1">{{ a }}</li>{% endfor %}</ol>
       {% endif %}
     </div>
   </div>
@@ -159,5 +178,22 @@ pre.diff i.d{color:#b4232a;background:#fdf3f4}
   </div>
 </div>
 {% endif %}
+<script>
+// 说明和验收条目按 md 渲染：Agent 起草时常带 **加粗**、列表、表格、代码块。
+// 只有确实像 md 才动它——人写的一句普通话不该被重新解释掉换行。
+(function(){
+  function looksMd(t){
+    return /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```)/.test(t) ||
+           /(\*\*[^*]+\*\*|`[^`]+`|~~[^~]+~~|\[[^\]]+\]\([^)]+\))/.test(t);
+  }
+  var nodes = document.querySelectorAll('[data-md="1"]');
+  Array.prototype.forEach.call(nodes, function(el){
+    var text = el.textContent || '';
+    if (!text.trim() || !looksMd(text)) return;
+    var html = (typeof window.mdRender === 'function') ? window.mdRender(text) : '';
+    if (html) el.innerHTML = html;
+  });
+})();
+</script>
 </body>
 </html>

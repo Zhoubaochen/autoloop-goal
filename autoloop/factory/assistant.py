@@ -869,7 +869,7 @@ def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
                  actor: str, correction: str = "", agent: str = "",
                  history: list[dict] | None = None, emit=None,
                  refresh: bool = False, images: list[str] | None = None,
-                 cid: str = "") -> dict:
+                 cid: str = "", pins: list[dict] | None = None) -> dict:
     """问一次 Agent。串行不在这里管了——整个「一句话」在 handle 那层占槽位（_chat_slot），
     所以这里只管把 Agent 吐的行推给页面。
 
@@ -877,7 +877,7 @@ def _ask_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str,
     """
     # Agent 吐一行就推一行：界面上能看到它正在读现场、正在想，而不是干等
     on_line = (lambda line: emit("log", {"line": line})) if emit else None
-    return ask_agent(svc, raw, pid, ticket_id, actor,
+    return ask_agent(svc, raw, pid, ticket_id, actor, pins=pins,
                      correction=correction, agent=agent,
                      history=history, on_line=on_line, refresh=refresh,
                      images=images, cid=cid)
@@ -888,7 +888,8 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
            history: list[dict] | None = None, emit=None, scope: str = "",
            refresh: bool = False, images: list[str] | None = None,
            session_id: str = "", context: str = "", cancel=None,
-           mode: str = "queue", turn: str = "", actors=None) -> dict:
+           mode: str = "queue", turn: str = "", actors=None,
+           pins: list[dict] | None = None) -> dict:
     """一句话操作的总入口：先占槽位（排队或直接上），再进 _handle_impl。
 
     mode="queue"（默认）时，同一个人的第二句话排在上一句后面等，不报错也不丢；
@@ -922,14 +923,16 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
         return _handle_impl(svc, text, pid=pid, actor=actor, use_agent=use_agent,
                             ticket_id=ticket_id, agent=agent, history=history, emit=emit,
                             scope=scope, refresh=refresh, images=images,
-                            session_id=session_id, context=context, actors=actors)
+                            session_id=session_id, context=context, actors=actors,
+                            pins=pins)
 
 
 def _handle_impl(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                  use_agent: bool = False, ticket_id: str = "", agent: str = "",
                  history: list[dict] | None = None, emit=None, scope: str = "",
                  refresh: bool = False, images: list[str] | None = None,
-                 session_id: str = "", context: str = "", actors=None) -> dict:
+                 session_id: str = "", context: str = "", actors=None,
+                 pins: list[dict] | None = None) -> dict:
     """执行一句话，返回 {reply, actions, ticket, refresh}。
 
     默认走 Agent：把这句话连同「页面上有什么、工单现在什么状态」一起交给配置的
@@ -1053,7 +1056,7 @@ def _handle_impl(svc: FactoryService, text: str, pid: str = "", actor: str = "lo
         try:
             plan = _ask_guarded(svc, prompt, pid, ticket_id, actor, agent=agent,
                                 history=history, emit=emit, refresh=refresh,
-                                images=imgs, cid=scope)
+                                images=imgs, cid=scope, pins=pins)
         except FactoryError as exc:
             if exc.code == "chat_busy":  # 上一次还在理解，这句不排队，直接告诉人
                 raise
@@ -1080,7 +1083,7 @@ def _handle_impl(svc: FactoryService, text: str, pid: str = "", actor: str = "lo
                                     correction=f"动作「{act}」不存在，action 只能是："
                                                + "、".join(sorted(_PLAN_ACTIONS)),
                                     agent=agent, history=history, emit=emit,
-                                    images=imgs, cid=scope)
+                                    images=imgs, cid=scope, pins=pins)
                 act = str(plan.get("action") or "")
             except FactoryError as exc:
                 if exc.code == "chat_busy":
@@ -1113,7 +1116,7 @@ def _handle_impl(svc: FactoryService, text: str, pid: str = "", actor: str = "lo
             if said:
                 say(said)
             say(_l("这件事我直接去做，可能要点时间…", "Doing it — this may take a while…"))
-            res = _task_guarded(svc, prompt, pid, ticket_id or "", actor, agent=agent,
+            res = _task_guarded(svc, prompt, pid, ticket_id or "", actor, agent=agent, pins=pins,
                                 history=history, emit=emit, images=imgs, cid=scope)
             res["_via"] = "agent"
             return res
@@ -1963,7 +1966,31 @@ def _context(svc: FactoryService, pid: str, tid: str) -> str:
     return "\n".join(lines) or "（还没有任何项目）"
 
 
-def _prompt(text: str, ctx: str, history: list[dict] | None = None) -> str:
+def _pins_block(pins: list[dict] | None, en: bool = False) -> str:
+    """用户钉住的话：整段原样带进提示词，不做截断、不参与历史压缩。
+
+    人手动钉一句，就是在说「这条不能忘」。所以这里不做摘要、不按轮次裁，
+    放在【用户原话】后面、对话历史前面——位置比历史更靠前，模型更不容易漏。
+    """
+    rows = [p for p in (pins or []) if str(p.get("content") or "").strip()]
+    if not rows:
+        return ""
+    lines = []
+    for p in rows:
+        who = ("我" if str(p.get("role") or "") == "user"
+               else str(p.get("by") or ("助手" if not en else "agent")))
+        said = str(p.get("content") or "").strip()
+        lines.append(f"- {who}：{said}")
+    if en:
+        head = ("【Pinned by the user】These must never be dropped or summarized — "
+                "the user pinned them on purpose:\n<<<\n")
+    else:
+        head = "【用户钉住的话】（人手动钉的，必须一直记着，别压缩、别改写）\n<<<\n"
+    return head + "\n".join(lines) + "\n>>>\n\n"
+
+
+def _prompt(text: str, ctx: str, history: list[dict] | None = None,
+            pins: list[dict] | None = None) -> str:
     told_inner = ""
     turns = [h for h in (history or []) if str(h.get("content") or "").strip()]
     if turns:
@@ -1985,6 +2012,7 @@ def _prompt(text: str, ctx: str, history: list[dict] | None = None) -> str:
         "【用户原话】\n<<<\n"
         f"{text}\n"
         ">>>\n\n"
+        + _pins_block(pins, en=en)
         + (f"【对话历史】（只是背景，用来理解「这个」「它」指什么）\n<<<\n{told_inner}\n>>>\n\n"
            if told_inner else "")
         + "【系统现场】（由本机真实数据生成）\n<<<\n" + ctx + "\n>>>\n\n"
@@ -2308,7 +2336,7 @@ def _task_cwd(svc: FactoryService, pid: str) -> str:
 
 
 def _task_prompt(text: str, ctx: str, history: list[dict] | None = None,
-                 cwd: str = "") -> str:
+                 cwd: str = "", pins: list[dict] | None = None) -> str:
     """真干活用的提示词：不要求 JSON，只要求把这件事做完。
 
     和 _prompt 的区别就一句话：那边让它「认动作」，这边让它「干活」。约束交给 Agent
@@ -2321,6 +2349,7 @@ def _task_prompt(text: str, ctx: str, history: list[dict] | None = None,
     return (
         "你是这台机器上的工程助手。用户让你把一件事真做完，不是让你解释怎么做。\n\n"
         "【用户原话】\n<<<\n" + text + "\n>>>\n\n"
+        + _pins_block(pins)
         + ("【前面聊过】（只用来理解「这个」「继续」指什么）\n<<<\n" + "\n".join(said) + "\n>>>\n\n"
            if said else "")
         + "【现场】（本机真实数据，可能只是背景）\n<<<\n" + ctx + "\n>>>\n\n"
@@ -2340,7 +2369,7 @@ def _task_prompt(text: str, ctx: str, history: list[dict] | None = None,
 def run_task(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
              actor: str = "local", agent: str = "", history: list[dict] | None = None,
              on_line=None, timeout: int = 0, images: list[str] | None = None,
-             cid: str = "") -> dict:
+             cid: str = "", pins: list[dict] | None = None) -> dict:
     """让 Agent 在项目仓库里把这件事做完，把它的总结当回复。
 
     和 ask_agent 最大的区别：这里**不解析 JSON**、**不限制一步一个动作**，约束交给
@@ -2348,7 +2377,7 @@ def run_task(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
     """
     ctx, env = _gather_ctx(svc, text, pid, ticket_id, images=images, actor=actor, cid=cid)
     cwd = _task_cwd(svc, pid)
-    prompt = _task_prompt(text, ctx, history=history, cwd=cwd)
+    prompt = _task_prompt(text, ctx, history=history, cwd=cwd, pins=pins)
     scratch = Path(tempfile.gettempdir()) / "autoloop-chat"
     scratch.mkdir(parents=True, exist_ok=True)
     job = scratch / "task.txt"
@@ -2373,12 +2402,13 @@ def run_task(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
 
 def _task_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str, actor: str,
                   agent: str = "", history: list[dict] | None = None, emit=None,
-                  images: list[str] | None = None, cid: str = "") -> dict:
+                  images: list[str] | None = None, cid: str = "",
+                  pins: list[dict] | None = None) -> dict:
     """真干活的那一路。串行同样不在这里管：整句话在 handle 那层已经占了槽位，
     所以「连点几次同时起进程」从上面就挡住了，这里只管把行推给页面。"""
     on_line = (lambda line: emit("log", {"line": line})) if emit else None
     return run_task(svc, raw, pid, ticket_id, actor, agent=agent, cid=cid,
-                    history=history, on_line=on_line, images=images)
+                    history=history, on_line=on_line, images=images, pins=pins)
 
 
 def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
@@ -2386,7 +2416,7 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
               agent: str = "", history: list[dict] | None = None,
               on_line=None, refresh: bool = False,
               images: list[str] | None = None, session_id: str = "",
-              cid: str = "") -> dict:
+              cid: str = "", pins: list[dict] | None = None) -> dict:
     """把这一句交给「对话用 Agent」，拿回 {action,...} 计划；Agent 不在就把异常抛出去。
 
     管工厂的动作一律回到本模块的白名单执行；真要动手做事（改代码、跑命令、写文件）
@@ -2405,7 +2435,7 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
     ctx, conn_env = _gather_ctx(svc, text, pid, ticket_id, refresh=refresh,
                                 images=images, actor=actor, cid=cid)
     tainted = _context_tainted(svc)
-    prompt = _prompt(text, ctx, history=history)
+    prompt = _prompt(text, ctx, history=history, pins=pins)
     if correction:
         prompt += "\n\n上一次的回复不合格：" + correction + "\n请只按上面的格式重发一次 JSON。"
     # 聊天 Agent 在一个空目录里跑，别让它翻仓库、翻工单文件：这里只要一句判断

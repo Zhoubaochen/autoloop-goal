@@ -783,6 +783,31 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 .ch-goalbar .gb-x{border:0;background:none;color:var(--faint);font-size:13px;line-height:1;
   cursor:pointer;padding:0 2px;border-radius:3px}
 .ch-goalbar .gb-x:hover{background:rgba(17,24,39,.06);color:var(--ink)}
+/* 钉住的话：默认折成一行，只报条数；点开才铺开逐条看 */
+.ch-pinbar{margin-top:5px;max-width:100%}
+.ch-pinbar[hidden]{display:none}
+.ch-pinbar .pb-head{display:flex;align-items:center;gap:6px;max-width:100%;padding:1px 2px;
+  border:0;background:none;font:inherit;font-size:12px;color:var(--muted,#6b7280);cursor:pointer}
+.ch-pinbar .pb-head:hover{color:var(--ink)}
+.ch-pinbar .pb-ico{font-size:11px;opacity:.75}
+.ch-pinbar .pb-n{font-weight:600;color:var(--ink)}
+.ch-pinbar .pb-hint{color:var(--faint,#9ca3af)}
+.ch-pinbar .pb-arw{font-size:10px;color:var(--faint,#9ca3af);transition:transform .12s}
+.ch-pinbar.open .pb-arw{transform:rotate(180deg)}
+.ch-pinbar .pb-list{margin:5px 0 0;padding:6px 8px;background:var(--surface-2,#f7f8fa);
+  border:1px solid var(--line,#e5e6eb);border-radius:8px;display:flex;flex-direction:column;gap:4px;
+  max-height:180px;overflow:auto}
+.ch-pinbar .pb-row{display:flex;gap:7px;align-items:baseline;font-size:12px;line-height:1.5}
+.ch-pinbar .pb-row .who{color:var(--muted,#6b7280);white-space:nowrap}
+.ch-pinbar .pb-row .txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;cursor:pointer}
+.ch-pinbar .pb-row .txt:hover{text-decoration:underline}
+.ch-pinbar .pb-row .off{border:0;background:none;color:var(--faint,#9ca3af);cursor:pointer;
+  font-size:12px;padding:0 3px;line-height:1}
+.ch-pinbar .pb-row .off:hover{color:#b42318}
+/* 消息上的钉住标记 */
+.m .pinmark{font-size:10.5px;color:#8a6d3b;background:#fff7e6;border:1px solid #f5dfae;
+  border-radius:8px;padding:0 5px;margin-left:6px;white-space:nowrap}
 .gb-add{margin-top:5px;border:1px dashed var(--line,#e3e8ef);background:none;color:var(--muted);
   font-size:11px;padding:1px 7px;border-radius:9px;cursor:pointer;line-height:1.6}
 .gb-add:hover{color:var(--blue,#3370FF);border-color:var(--blue,#3370FF)}
@@ -1392,6 +1417,17 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
           <button class="gb-add" id="goalBarAdd" type="button" hidden>
             {{ '+ Pin a goal' if ui_lang == 'en' else '＋ 钉个目标' }}
           </button>
+          <!-- 钉住的话：人手动钉的那几句，每轮都带给 Agent、不参与历史压缩。
+               一条以上就折起来，标题只报条数，点开才铺开看。 -->
+          <div class="ch-pinbar" id="pinBar" hidden>
+            <button class="pb-head" id="pinBarHead" type="button" aria-expanded="false">
+              <span class="pb-ico" aria-hidden="true">📌</span>
+              <span class="pb-n" id="pinBarN"></span>
+              <span class="pb-hint" id="pinBarHint"></span>
+              <span class="pb-arw" aria-hidden="true">▾</span>
+            </button>
+            <div class="pb-list" id="pinList" hidden></div>
+          </div>
         </div>
         <div class="hd-right">
         <!-- 待处理：这段会话挂了项目，就显示那个项目里等你的事（要你动手 / 就差你点头） -->
@@ -1698,7 +1734,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
            stopping: false, pin: false,
            project: '', quote: null,
            q: '', counts: {active: 0, archived: 0}, archOpen: false, arcRows: [],
-           group: 'time', att: null};
+           group: 'time', att: null, pins: {} };
 
   function agentValue(){
     if (agentPick !== null) return agentPick;
@@ -2258,6 +2294,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     box.appendChild(actBtn('branch',
       EN ? 'Start a sub-chat from this message' : '从这里发起子会话（新会话自动引用这段）',
       function(){ startSubChat(el); }));
+    // 钉住：这句每轮都要带给 Agent，历史压缩不许把它吃掉
+    if (el.dataset.id) {
+      var isPin = !!(S.pins && S.pins[el.dataset.id]);
+      box.appendChild(actBtn(isPin ? 'unpin' : 'pin',
+        isPin ? (EN ? 'Unpin — it can be compressed again' : '取消钉住（又会被历史压缩）')
+              : (EN ? 'Pin it — always sent to the agent, never compressed'
+                    : '钉住这句：每轮都带给 Agent，不被上下文压缩掉'),
+        function(){ togglePin(el); }));
+    }
     if (el.dataset.role === 'me') {
       box.appendChild(actBtn('resend',
         EN ? 'Put it back in the box and send again' : '把这句话放回输入框再发一次',
@@ -2283,6 +2328,114 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         EN ? 'This answer is wrong — say what is right' : '这条答得不对，纠正它（记成记忆，下轮就带上）',
         function(){ editFix(el); }));
     }
+  }
+  // ---------- 钉住某句话 ----------
+  // 上下文压缩是系统在猜「哪句还重要」，钉住是人明确说「这句必须留着」。
+  // 钉住的话不参与历史压缩、不受「只留最近 N 轮」影响，每轮都原样带给 Agent。
+  var pinBar = document.getElementById('pinBar');
+  var pinBarHead = document.getElementById('pinBarHead');
+  var pinBarN = document.getElementById('pinBarN');
+  var pinBarHint = document.getElementById('pinBarHint');
+  var pinList = document.getElementById('pinList');
+  function rememberPin(m, el){
+    if (!S.pins) S.pins = {};
+    S.pins[String(m.id)] = {id: m.id, role: m.role || '',
+                            by: String(m.by || ''),
+                            content: String(m.content == null ? '' : m.content)};
+    if (el) markPin(el, true);
+  }
+  function markPin(el, on){
+    var old = el.querySelector('.pinmark');
+    if (!on) { if (old) old.remove(); return; }
+    if (old) return;
+    var tag = document.createElement('span');
+    tag.className = 'pinmark';
+    tag.textContent = EN ? 'pinned' : '已钉住';
+    tag.title = EN ? 'Always sent to the agent, never compressed'
+                   : '这句每轮都会带给 Agent，不会被上下文压缩掉';
+    var who = el.querySelector('.who');
+    (who || el.querySelector('.body') || el).appendChild(tag);
+  }
+  function pinListRows(){
+    var map = S.pins || {};
+    return Object.keys(map).map(function(k){ return map[k]; })
+      .sort(function(a, b){ return Number(a.id) - Number(b.id); });
+  }
+  function renderPinBar(){
+    if (!pinBar) return;
+    var rows = pinListRows();
+    pinBar.hidden = !rows.length;
+    if (!rows.length) {
+      pinBar.classList.remove('open');
+      if (pinList) { pinList.hidden = true; pinList.innerHTML = ''; }
+      if (pinBarHead) pinBarHead.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    if (pinBarN) pinBarN.textContent = EN ? (rows.length + ' pinned')
+                                          : ('钉住 ' + rows.length + ' 句');
+    if (pinBarHint) pinBarHint.textContent =
+      EN ? 'always sent · click to unfold' : '每轮都带给 Agent · 点开看';
+    if (!pinList) return;
+    pinList.innerHTML = '';
+    rows.forEach(function(p){
+      var row = document.createElement('div');
+      row.className = 'pb-row';
+      var who = document.createElement('span');
+      who.className = 'who';
+      who.textContent = (p.role === 'user')
+        ? (p.by || (EN ? 'me' : '我')) : 'Agent';
+      var txt = document.createElement('span');
+      txt.className = 'txt';
+      txt.textContent = String(p.content || '').replace(/\s+/g, ' ');
+      txt.title = EN ? 'Jump to this message' : '跳到这条消息';
+      txt.onclick = function(){
+        var el = thread.querySelector('[data-id="' + String(p.id) + '"]');
+        if (el) flashMsg(p.id);
+      };
+      var off = document.createElement('button');
+      off.type = 'button';
+      off.className = 'off';
+      off.textContent = '✕';
+      off.title = EN ? 'Unpin' : '取消钉住';
+      off.onclick = function(){ setPin(p.id, false); };
+      row.appendChild(who); row.appendChild(txt); row.appendChild(off);
+      pinList.appendChild(row);
+    });
+  }
+  if (pinBarHead) {
+    pinBarHead.addEventListener('click', function(){
+      var open = !pinBar.classList.contains('open');
+      pinBar.classList.toggle('open', open);
+      if (pinList) pinList.hidden = !open;
+      pinBarHead.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+  }
+  function setPin(mid, on){
+    if (!S.chat || !mid) return;
+    fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/messages/'
+          + encodeURIComponent(mid) + '/pin', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({on: !!on})
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (!d || !d.ok) throw new Error('pin failed');
+      var el = thread.querySelector('[data-id="' + String(mid) + '"]');
+      if (on) {
+        rememberPin(d.message || {id: mid}, el);
+      } else {
+        if (S.pins) delete S.pins[String(mid)];
+        if (el) markPin(el, false);
+      }
+      if (el) attachActs(el, d.message || {id: mid, role: el.dataset.role === 'me' ? 'user' : 'bot'});
+      renderPinBar();
+    }).catch(function(){
+      toast(EN ? 'Could not change the pin — try again' : '钉住没改成，再点一下');
+    });
+  }
+  function togglePin(el){
+    var mid = el && el.dataset.id;
+    if (!mid) { toast(EN ? 'Save this message first' : '这条还没存上，等它存好再钉'); return; }
+    var isPin = !!(S.pins && S.pins[String(mid)]);
+    setPin(mid, !isPin);
   }
   // ---------- 从这里发起子会话 ----------
   // 新会话记下 parent（后端存一条指针），输入框预置 @会话:<这段>：父子关系不是容器，
@@ -5206,13 +5359,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       thread.innerHTML = '';
       draftSeen = {};                          // 换会话：上一个会话处理过的草案不必记住
       var lastId = 0;
+      S.pins = {};
       (d.messages || []).forEach(function(m){
         var el = m.role === 'user'
           ? push('me', m.content, m.meta || '', false, m)
           : push('bot', m.content, m.meta || '', false, m);
         if (el && m.id) el.dataset.id = String(m.id);
         if (m.id && m.id > lastId) lastId = m.id;
+        if (m.id && Number(m.pin)) rememberPin(m, el);
       });
+      renderPinBar();
       S.lastId = lastId;
       if (d.me) paintMe(d.me);
       if (d.live) showLive(d.live);            // 后台还在跑：先把已经生成的那段接上
@@ -5256,6 +5412,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     S.att = null; loadAtt();        // 新会话没挂项目，这颗按钮先藏起来
     DOCS = []; renderDocChips();     // 新会话没有附件，别把上一段的 chip 留着
     renderGoalBar(null);             // 新会话也还没钉目标
+    S.pins = {}; renderPinBar();     // 上一段的钉住的话不能跟着串到新会话
     renderList();
     input.focus();
   }
@@ -6995,6 +7152,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         if (el && d.id) el.dataset.id = String(d.id);
         // 闭包里那个 meObj 也得跟着补上：操作条上的「编辑」拿的是它
         if (d.id) meObj.id = d.id;
+        // id 到手了才谈得上钉这句：把操作条重挂一遍，钉住按钮才有据可依
+        if (d.id && el) attachActs(el, meObj);
         // 这条已经落库了：把游标推过去，否则 3 秒后的 syncTick 又把它当新消息插一遍
         if (d.id) S.lastId = Math.max(S.lastId || 0, Number(d.id) || 0);
         if (d.ts) { /* 时间以服务端为准，刷新后自然对上 */ }
@@ -7625,7 +7784,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                   meObj.id = ev.mid;
                   S.lastId = Math.max(S.lastId || 0, ev.mid);
                   var meEl = thread.querySelectorAll('.m.me');
-                  if (meEl.length) meEl[meEl.length - 1].dataset.id = String(ev.mid);
+                  if (meEl.length) {
+                    var meLast = meEl[meEl.length - 1];
+                    meLast.dataset.id = String(ev.mid);
+                    attachActs(meLast, meObj);   // 有了 id，钉住按钮才出得来
+                  }
                 }
                 try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
                 // 地址栏当场换成这一段：第一句发完就刷新，也还落在这段会话上，

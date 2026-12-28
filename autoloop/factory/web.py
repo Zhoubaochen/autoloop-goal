@@ -1777,6 +1777,22 @@ def api_chat_message_edit(cid: str, mid: int):
     return jsonify(_tr_payload({"ok": True, "message": row}))
 
 
+@bp.post("/api/chats/<cid>/messages/<int:mid>/pin")
+def api_chat_pin(cid: str, mid: int):
+    """钉住 / 取消钉住一句话。
+
+    钉住的意思是「这句每轮都必须带给 Agent」，所以它不进历史压缩、也不受
+    「只留最近 N 轮」影响：压缩是猜的，钉是人明确说的。
+    """
+    payload = request.get_json(silent=True) or {}
+    on = payload.get("on", True) is not False
+    row = _chats().set_pin(cid, mid, on)
+    if not row:
+        return _error(FactoryError("message_unknown", "没有这条消息", "刷新一下试试", 404))
+    return jsonify(_tr_payload({"ok": True, "message": row,
+                                "pinned": [p.get("id") for p in _chats().pinned(cid)]}))
+
+
 @bp.post("/api/chats/<cid>/truncate")
 def api_chat_truncate(cid: str):
     """从某条消息往后截断：重新生成回答、编辑后重发都先走这一步。"""
@@ -1857,7 +1873,10 @@ def api_assistant_stream():
         chats.set_project(cid, proj)
     else:
         proj = str((chats.get(cid) or {}).get("project") or "")
-    history = chats.history(cid)
+    # 用户钉住的话：单独取一份交给 Agent，确保每轮都在，不被历史压缩吃掉。
+    # 同时从 history 里排掉，免得同一句话在提示词里出现两遍。
+    pins = chats.pinned(cid)
+    history = chats.history(cid, skip_ids={p.get("id") for p in pins} if pins else None)
     # 粘贴的图片：先落盘再说话。Agent 收不到图（命令行 Agent 的提示词是纯文本），
     # 所以图存成文件，把路径写进这一轮的现场，让它自己去读。
     shots: list[dict] = []
@@ -1990,7 +2009,7 @@ def api_assistant_stream():
                                 context=str(kb_ctx.get("block") or ""),
                                 cancel=cancel,
                                 mode=str(payload.get("mode") or "queue"),
-                                turn=turn, actors=names)
+                                turn=turn, actors=names, pins=pins)
                 sid = session_state.captured() or sess["id"]
                 if sid and sid != sess["id"]:
                     chats.set_session(cid, sid, agent or sess["agent"])
