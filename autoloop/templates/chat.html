@@ -6453,6 +6453,21 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     box.classList.remove('on');
     box.innerHTML = '';
   }
+  // 一条「具体对象」行：@ 菜单第一层就要能直接选，不必先点类别再展开。
+  // 各类型的插入写法沿用选类别之后那一层，保持两条路径写出来的 token 一模一样。
+  function refRow(kind, it, badge){
+    var tokKey = (kind === 'todo' || kind === 'chat') ? String(it.id || '') : (it.label || it.id);
+    var row = {label: it.label || it.id, desc: it.desc || it.status || '',
+               text: '@' + TOK[kind] + ':' + tokKey,
+               alias: String(it.id || '')};
+    if (badge) row.k = badge;
+    if (kind === 'project') {          // 项目选完接着列它的工单/看板
+      row.text = '@' + TOK.project + ':' + it.id + ':';
+      row.keep = true;
+      row.desc = it.id;
+    }
+    return row;
+  }
   function updateMent(ta){
     ta = ta || input;
     MENT.ta = ta;
@@ -6522,17 +6537,53 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       }
       if (t.mode === 'cat') {
         var q = String(t.q || '').trim();
-        // 打了字就直接跨类别找。以前必须先选类别再打字，@张三 这种最常见的一句
-        // 反而要绕两层，人只记得「@ 之后找不到人」。
-        if (q) { showMent(mixRows(d, q), q, {raw:true}); return; }
-        // 空 @：最近引用的排最前，接着是几个人名，然后才是类别和连接器。
+        var ql = q.toLowerCase();
+        if (q) {
+          // 打的是类别名（@项目、@待办、@项…）：直接把这一类里的东西摆出来，
+          // 不再让你先选一次类别。以前 @项 什么都不出，看着就像坏了。
+          var byCat = CATS.filter(function(c){
+            return (catName(c.kind) + ' ' + c.zh + ' ' + c.en + ' ' + c.kind).toLowerCase().indexOf(ql) >= 0;
+          });
+          if (byCat.length) {
+            var byCatRows = [];
+            byCat.forEach(function(c){
+              (d[DATAKEY[c.kind]] || []).slice(0, 12).forEach(function(it){
+                byCatRows.push(refRow(c.kind, it, catName(c.kind)));
+              });
+            });
+            if (byCatRows.length) { showMent(byCatRows, '', {raw:true}); return; }
+          }
+          // 打的不是类别名，就跨类别找人/项目/目标/待办/会话
+          var mixed = mixRows(d, q);
+          if (mixed.length) { showMent(mixed, q, {raw:true}); return; }
+          showMent([], '', {hint: EN ? ('Nothing matched "' + q + '"; try another word or just @')
+                                       : ('没有匹配「' + q + '」的；换个字试试，或者只打 @ 看全部')});
+          return;
+        }
+        // 空 @：最近引用的排最前，接着是几个人名，然后每类直接摆出前几条具体对象——
+        // @ 完立刻能选，不必再点一次类别。条目多的类别给一行「还有 N 个」进去翻。
         var rows0 = recentRows();
         (d.members || []).slice(0, 5).forEach(function(m){ rows0.push(memberRow(m)); });
-        var cats = CATS.map(function(c){
-          var n = (d[DATAKEY[c.kind]] || []).length;
-          return {label: catName(c.kind), desc: n ? n + (EN ? '' : ' 个') : (EN ? 'none' : '暂无'),
-                  text: '@' + TOK[c.kind] + ':', keep: true,
-                  alias: c.zh + ' ' + c.en + ' ' + c.kind};   // 中英文都能筛
+        var PREVIEW = 3;
+        var cats = [];
+        CATS.forEach(function(c){
+          var items = d[DATAKEY[c.kind]] || [];
+          if (c.kind === 'member') return;            // 人名上面已经列了
+          if (!items.length) {
+            cats.push({label: catName(c.kind), desc: EN ? 'none' : '暂无',
+                       text: '@' + TOK[c.kind] + ':', keep: true,
+                       alias: c.zh + ' ' + c.en + ' ' + c.kind});
+            return;
+          }
+          items.slice(0, PREVIEW).forEach(function(it){
+            cats.push(refRow(c.kind, it, catName(c.kind)));
+          });
+          if (items.length > PREVIEW) {
+            cats.push({label: (EN ? 'All ' + items.length + ' ' + catName(c.kind).toLowerCase()
+                                  : '还有 ' + (items.length - PREVIEW) + ' 个' + catName(c.kind)),
+                       desc: EN ? 'browse all' : '展开全部 ' + items.length + ' 个',
+                       text: '@' + TOK[c.kind] + ':', keep: true});
+          }
         });
         rows0 = rows0.concat(cats);
         // @Agent 排在最前：会话里默认是群聊，只有点到它（或手打 @Agent）才让机器动手。
