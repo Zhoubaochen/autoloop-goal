@@ -809,7 +809,10 @@ def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
     规则助手……），每个都记一遍必然漏，而且只有这一层能同时看到提示词和回执。
     """
     t0 = time.time()
-    agent = str((agent_cfg or {}).get("name") or (agent_cfg or {}).get("use") or "agent")
+    # 审计里要写清「谁在干」：opencode/icode 这类配置只有 adapter/use，没有 name 字段，
+    # 只看 name 会全落成笼统的 "agent"，翻审计时分不出是哪家。
+    _cfg = agent_cfg or {}
+    agent = str(_cfg.get("adapter") or _cfg.get("name") or _cfg.get("use") or "agent")
     try:
         r = _run_agent(agent_cfg, prompt, cwd=cwd, extra_env=extra_env, timeout=timeout,
                        job_id=job_id, allow_repair=allow_repair, agent_type=agent_type,

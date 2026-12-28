@@ -145,6 +145,16 @@ class RunAgentAuditTest(unittest.TestCase):
         self.assertIn("没发现问题", d["reply"])
         self.assertTrue(d["ok"])
 
+    def test_records_real_agent_name_from_adapter(self):
+        """opencode / icode 的配置里没有 name，只有 adapter/use：审计要写 opencode，不能全写 "agent"。"""
+        cfg = {"adapter": "opencode", "use": "opencode", "timeout": 30,
+               "command": [sys.executable, "-c", "print('ok')"]}
+        r = A.run_agent(cfg, "看一下", allow_repair=False)
+        self.assertTrue(r.ok)
+        d = json.loads(self.lg.query(kind="agent")[0]["extra"])
+        self.assertEqual(d["agent"], "opencode")
+        self.assertIn("opencode", self.lg.query(kind="agent")[0]["target"])
+
     def test_run_agent_records_failure(self):
         cfg = {"name": "坏Agent", "use": "command", "timeout": 30,
                "command": [sys.executable, "-c",

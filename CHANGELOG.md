@@ -1,3 +1,11 @@
+## 0.22.172 — 审计里的「调 Agent」写清是哪家 Agent
+
+一句话：以前审计只写「agent」，翻记录分不出是 opencode 还是 icode；现在按 adapter → name → use 取真实名字。
+
+- `agent.run_agent`：opencode / icode 的配置里只有 `adapter` / `use`，没有 `name`，原来只看 `name` 全落成笼统的 "agent"
+- 优先级定为 `adapter` → `name` → `use`：opencode 记 "opencode"、icode 记 "icode"，自建 command 型带 name 的照旧记 name
+- 新增测试：adapter 型配置记成 opencode，target 里也带 opencode（`tests/test_audit_agent.py` 共 10 条）
+
 ## 0.22.171 — @Agent 的三种写法都按预期走
 
 一句话：只喊一声 `@Agent` 不会被当成指令去跑、`@Agent帮我看看`（不打空格）在页面里也算叫 Agent、@ 到的人不再被当成对象名。
