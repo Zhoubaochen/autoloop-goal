@@ -14,6 +14,8 @@ TYPE = {
     "host": "kdocs.cn",
     "baseUrl": "https://www.kdocs.cn",
     "auth": "token",
+    # 同目录的 SKILL.md：写操作得先在 AirScript 脚本里加 action，手册里写了怎么加
+    "skill": "wps",
     "tokenHint": "AirScript 脚本令牌（脚本页「生成 API 令牌」）；内网把地址改成 https://kdocs.corp.com",
     "kinds": [
         {"id": "t", "label": "数据表"},

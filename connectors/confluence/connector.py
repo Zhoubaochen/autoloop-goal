@@ -20,6 +20,9 @@ TYPE = {
     "host": "",
     "baseUrl": "https://wiki.example.com",
     "auth": "password",
+    # 同目录的 SKILL.md：@ 到页面时，这本手册连同凭据环境变量一起交给 Agent
+    # （连接器只读，改正文/加评论靠手册里的 curl）
+    "skill": "confluence",
     "tokenHint": "内网 Confluence 用账号密码（不是 API Token）；建议给只读账号",
     "kinds": [
         {"id": "p", "label": "页面"},
