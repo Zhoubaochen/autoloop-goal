@@ -1657,14 +1657,21 @@ def api_chat_rename(cid: str):
 
 @bp.delete("/api/chats/<cid>")
 def api_chat_delete(cid: str):
-    ok = _chats().delete(cid)
-    # 会话删了，它贴过的图片也别留在盘上
-    if ok:
-        try:
-            attachments.clear_chat_images(cid)
-        except Exception:  # noqa: BLE001 - 清不掉不影响删会话本身
-            pass
-    return jsonify(_tr_payload({"ok": bool(ok)}))
+    """会话不再支持删除，只能归档。
+
+    多人共用一台机器时，「删除」删掉的是所有人能翻到的那份历史，而且不可逆；
+    一个手滑就没了，还没法追。想让它从列表里消失用归档就够了——归档随时能移回来。
+    接口留着只是为了给旧页面/旧脚本一句人话，不是留着让人删。
+    """
+    if not _chat_visible(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "", 404))
+    log_info("factory", "有人尝试删除会话，已拦下", cid=cid)
+    return _error(FactoryError(
+        "chat_no_delete",
+        "会话不能删",
+        "不想看到它就归档，归档随时能移回列表",
+        403,
+    ))
 
 
 @bp.get("/api/chat-files/<cid>/<path:name>")

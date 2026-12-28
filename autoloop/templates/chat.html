@@ -30,10 +30,8 @@
 .ch-item:hover{background:var(--surface-2);color:var(--ink)}
 .ch-item.on{background:var(--blue-soft);color:var(--ink);font-weight:500}
 .ch-item .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ch-del{flex:0 0 auto;width:20px;height:20px;line-height:18px;text-align:center;border-radius:4px;
-  color:var(--faint);font-size:15px;opacity:0}
-.ch-item:hover .ch-del{opacity:1}
-.ch-del:hover{background:#FDEEEE;color:#C0322B}
+/* 会话没有「删除」了：多人共用一台机器，删掉的是所有人能看到的那份历史，找不回来。
+   不想看见它就归档，归档能移回来。 */
 .ch-rail-empty{font-size:12.5px;color:var(--muted);padding:12px 10px;line-height:1.8}
 /* 搜会话：从一格输入框改成一个入口。真正搜的地方是中间那块面板——244px 宽塞不下
    命中片段，光看标题也不知道它为什么被搜出来。 */
@@ -3758,13 +3756,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       + SHARE_ICON + '</span>'
       + '<span class="ch-arc" title="' + (opts.arc ? (EN ? 'Move back to list' : '移回列表')
                                                      : (EN ? 'Archive' : '归档')) + '">'
-      + (opts.arc ? UNARC_ICON : ARC_ICON) + '</span>'
-      + '<span class="ch-del" title="' + (EN ? 'Delete' : '删除') + '">×</span>';
+      + (opts.arc ? UNARC_ICON : ARC_ICON) + '</span>';
     it.onclick = function(ev){
       var t = ev.target;
       if (t.closest && t.closest('.ch-arc')) { setArchived(c.id, !opts.arc); return; }
       if (t.closest && t.closest('.ch-share')) { shareChat(c.id, it); return; }
-      if (t.classList && t.classList.contains('ch-del')) { delChat(c.id); return; }
       openChat(c.id);
     };
     return it;
@@ -3962,13 +3958,6 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       renderList();
       return S.arcRows;
     }).catch(function(){});
-  }
-  function delChat(id){
-    if (!confirm(EN ? 'Delete this chat? The messages go with it.' : '删掉这段对话？里面的消息一起没。')) return;
-    fetch('/factory/api/chats/' + encodeURIComponent(id), {method: 'DELETE'}).then(function(){
-      if (S.chat === id) { S.chat = null; renderEmpty(); setHeader(null); }
-      loadList();
-    });
   }
   function setHeader(chat){
     roomTitle.textContent = chat ? (chat.title || (EN ? 'Untitled' : '未命名'))
