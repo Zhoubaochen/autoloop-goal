@@ -159,16 +159,24 @@ class ChatStore:
         return bool(row)
 
     def list(self, actor: str = "", limit: int = 50, q: str = "",
-             project=None, archived=None) -> list[dict]:
+             project=None, archived=None, actors=None) -> list[dict]:
         """列会话：默认最近 N 段，可按关键词、项目、归档状态筛。
 
         archived：None＝两边都要（搜索时就是这么用），False＝只要活跃的，True＝只要归档的。
         q 会在标题和消息正文里找。命中正文的会话从标题上看不出来，所以带一个 hit
         告诉页面「这条是因为正文里有这句话才被搜出来的」，否则人会以为搜错了。
+
+        actors：一次认多个归属名。人的署名会变（默认 local → IP 昵称 → 换令牌），
+        严格等值过滤会让「昨天还是我的」会话第二天从列表里消失——数据还在库里，
+        只是被自己筛掉了。传一组名字就不会出现这种事。
         """
         where: list[str] = []
         args: list = []
-        if actor:
+        names = [str(x) for x in (actors or []) if str(x or "").strip()]
+        if names:
+            where.append("c.actor IN (" + ",".join("?" * len(names)) + ")")
+            args.extend(names)
+        elif actor:
             where.append("c.actor=?")
             args.append(actor)
         if archived is True:
@@ -200,10 +208,15 @@ class ChatStore:
             rows = self._conn.execute(sql, tuple(params)).fetchall()
         return [dict(r) for r in rows]
 
-    def counts(self, actor: str = "") -> dict:
+    def counts(self, actor: str = "", actors=None) -> dict:
         """活跃 / 已归档各多少段：侧栏那个「已归档 · N」和空列表提示都要用。"""
-        where = " WHERE actor=?" if actor else ""
-        args: tuple = (actor,) if actor else ()
+        names = [str(x) for x in (actors or []) if str(x or "").strip()]
+        if names:
+            where = " WHERE actor IN (" + ",".join("?" * len(names)) + ")"
+            args: tuple = tuple(names)
+        else:
+            where = " WHERE actor=?" if actor else ""
+            args = (actor,) if actor else ()
         with self._lock:
             rows = self._conn.execute(
                 "SELECT CASE WHEN COALESCE(archived_at,'')='' THEN 'active' ELSE 'archived' END AS k,"

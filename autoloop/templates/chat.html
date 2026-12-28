@@ -6280,6 +6280,16 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       chip.appendChild(x);
       refChipsEl.appendChild(chip);
     });
+    // 有引用、但没 @Agent：这一句只是群聊里带个上下文，不会拉起 Agent。
+    // 以前这件事只能靠人踩坑学会，现在当场说一句。
+    if (REF_CHIPS.length && !agentMention((input && input.value) || '').hit) {
+      var tip = document.createElement('span');
+      tip.className = 'ch-reftip';
+      tip.style.cssText = 'margin-left:6px;font-size:12px;color:#8a9099;';
+      tip.textContent = EN ? 'Reference only — add @Agent to make it act'
+                           : '只是引用 · 要 Agent 动手请加 @Agent';
+      refChipsEl.appendChild(tip);
+    }
   }
   function removeDraftRef(tok){
     if (!input || !tok) return;
@@ -7438,6 +7448,29 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       stageEl.classList.remove('hide');
       stageTxt.textContent = (EN ? 'Queued · #' + pos : '排队中 · 第 ' + pos + ' 位')
         + (EN ? ' — starts when the current turn ends' : ' · 当前这轮跑完自动接上');
+      if (!node.querySelector('.q-cancel')) {
+        var cx = document.createElement('button');
+        cx.type = 'button';
+        cx.className = 'q-cancel';
+        cx.textContent = EN ? 'Cancel' : '取消';
+        cx.style.cssText = 'margin-left:6px;padding:1px 8px;font-size:12px;border-radius:6px;'
+                         + 'border:1px solid #d9dce3;background:#fff;color:#8a9099;cursor:pointer;';
+        cx.onclick = function(){
+          // 排队中撤掉：后端在等槽位的循环里看到取消就退出，不会白跑一轮
+          if (cx.disabled) return;
+          cx.disabled = true;
+          cx.textContent = EN ? 'Cancelling…' : '正在取消…';
+          fetch('/factory/api/assistant/stop', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({turn: myTurn || ''})
+          }).catch(function(){});
+          setTimeout(function(){
+            if (!cx.parentNode) return;
+            cx.textContent = EN ? 'Cancelling…' : '正在取消…';
+          }, 3000);
+        };
+        stageEl.appendChild(cx);
+      }
       if (!node.querySelector('.q-now')) {
         var b = document.createElement('button');
         b.type = 'button';
@@ -7460,6 +7493,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     function clearNote(){
       var b = node.querySelector('.q-now');
       if (b) b.remove();
+      var c = node.querySelector('.q-cancel');
+      if (c) c.remove();          // 已经上位在跑了，撤不掉了，留个死按钮只会让人反复点
     }
 
     function fill(t){
@@ -7528,6 +7563,12 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                   if (meEl.length) meEl[meEl.length - 1].dataset.id = String(ev.mid);
                 }
                 try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
+                // 地址栏当场换成这一段：第一句发完就刷新，也还落在这段会话上，
+                // 不用靠 localStorage 兜（换个窗口打开链接的就什么都没了）
+                if (!(location.hash || '').match(/^#\/c\/[^/]+$/)) {
+                  try { history.replaceState(null, '', '#/c/' + encodeURIComponent(S.chat)); }
+                  catch (e) {}
+                }
                 renderGoalBar(null);          // 新会话落地了，「钉个目标」的入口该出来了
                 loadList().then(function(rows){
                   for (var k = 0; k < rows.length; k++) if (rows[k].id === S.chat) setHeader(rows[k]);

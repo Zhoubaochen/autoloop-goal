@@ -117,6 +117,29 @@ def _ip() -> str:
     return str(request.remote_addr or "").strip()
 
 
+def _actors() -> list[str]:
+    """会话列表看得见谁：我现在叫什么 + 本机历史默认名。
+
+    以前严格按「当前这个名字」等值过滤。名字一变（默认从 local 换成 IP 昵称、
+    人把昵称改了、换了令牌持有人），昨天还是自己的会话今天就从列表里消失，
+    看着像「发完一刷就没了」——其实数据一直在 chat.sqlite3 里，只是被自己筛掉。
+    所以按「这个人认过的名字」取：当前名字 + local（老版本的默认归属）。
+
+    认领 local 只在「没有凭据、就是本机这台机器」时生效：这时 local 和 IP 昵称
+    本来就是同一个人先后用过的两个叫法。带令牌 / 会话票进来的是多人的场合，
+    各看各的、互不认领，@会话 也不会因此变成越权读别人的会话。
+    """
+    out: list[str] = []
+    cur = _actor()
+    if cur:
+        out.append(cur)
+    who = request.environ.get("al_who") or {}
+    if str(who.get("src") or "") not in ("token", "local-key", "session"):
+        if "local" not in out:
+            out.append("local")
+    return out
+
+
 def _identities() -> IdentityStore:
     key = "factory_identities"
     if key not in current_app.extensions:
@@ -961,7 +984,8 @@ def api_assistant():
         result = handle(_svc(), payload.get("text") or "",
                         payload.get("project") or "", actor=_actor(),
                         use_agent=use_agent, ticket_id=payload.get("ticket") or "",
-                        agent=agent, scope=str(payload.get("chat") or ""))
+                        agent=agent, scope=str(payload.get("chat") or ""),
+                        actors=_actors())
     except Exception as exc:  # noqa: BLE001
         return _error(exc)
     return jsonify(_tr_payload({"ok": True, **result}))
@@ -1155,10 +1179,11 @@ def api_chats():
         archived = None if q else False
     else:
         archived = raw_arc not in ("0", "false", "no")
-    rows = chats.list(actor=_actor(), q=q, project=project, archived=archived,
+    names = _actors()
+    rows = chats.list(actors=names, q=q, project=project, archived=archived,
                       limit=80 if q else 50)
     return jsonify(_tr_payload({"ok": True, "chats": rows, "q": q,
-                                "counts": chats.counts(actor=_actor())}))
+                                "counts": chats.counts(actors=names)}))
 
 
 @bp.get("/api/search")
@@ -1188,7 +1213,7 @@ def api_chat_archive(cid: str):
     on = bool(payload.get("on", True))
     chats.set_archived(cid, on)
     return jsonify(_tr_payload({"ok": True, "archived": on, "chat": chats.get(cid),
-                                "counts": chats.counts(actor=_actor())}))
+                                "counts": chats.counts(actors=_actors())}))
 
 
 @bp.post("/api/chats")
@@ -1683,6 +1708,7 @@ def api_assistant_stream():
     import os
 
     from ..agent import AgentCancelled
+    from . import assistant as _assistant
     from .assistant import handle, remember_pick
 
     payload = request.get_json(silent=True) or {}
@@ -1753,6 +1779,8 @@ def api_assistant_stream():
         usermid = chats.append(cid, "user", body_text, meta, by=by_name).get("id") or 0
 
     actor = _actor()
+    # 归属名要在请求线程里算好：下面这段跑在后台线程，那儿没有 request 上下文
+    names = _actors()
     env_rules = os.environ.get("AUTOLOOP_ASSISTANT_RULES", "") in {"1", "true", "yes"}
     picked = payload.get("agent", None)
     if picked is None:
@@ -1814,10 +1842,20 @@ def api_assistant_stream():
                                 context=str(kb_ctx.get("block") or ""),
                                 cancel=cancel,
                                 mode=str(payload.get("mode") or "queue"),
-                                turn=turn)
+                                turn=turn, actors=names)
                 sid = session_state.captured() or sess["id"]
                 if sid and sid != sess["id"]:
                     chats.set_session(cid, sid, agent or sess["agent"])
+        except _assistant.QueuedCancelled:
+            # 排队里就被撤了：这一轮一个字都没生成，历史里写清「没跑」，别写成「已终止」
+            msg = ("已取消，这条还没轮到就撤了，没有动过 Agent。"
+                   if not _en() else "Cancelled before it started - the agent never ran.")
+            stopped = chats.append(cid, "bot", msg, "", dur=round(time.time() - started, 2))
+            q.put({"type": "stopped", "message": msg, "mid": stopped.get("id"),
+                   "ts": stopped.get("ts"), "dur": stopped.get("dur"), "queued": True})
+            drop_turn()
+            q.put(None)
+            return
         except AgentCancelled as exc:
             # 人点了终止：这轮不算回答，历史里只留一句「已终止」
             msg = "已终止这一轮。" + ("" if exc.confirmed else "（Agent 进程可能还没退干净）")
@@ -2234,7 +2272,7 @@ def _chats_brief() -> list[dict]:
     跟左栏列表同一个判据（actor + 未归档优先），所以「这里能 @ 的」就是「左栏看得到的」。
     """
     try:
-        rows = _chats().list(actor=_actor(), limit=30, archived=None)
+        rows = _chats().list(actors=_actors(), limit=30, archived=None)
     except Exception:  # noqa: BLE001
         return []
     out = []
@@ -2630,7 +2668,7 @@ def _chat_visible(cid: str) -> dict | None:
     want = str(cid or "").strip()
     if not want:
         return None
-    for row in _chats().list(actor=_actor(), limit=500, archived=None) or []:
+    for row in _chats().list(actors=_actors(), limit=500, archived=None) or []:
         if str(row.get("id") or "") == want:
             return row
     return None

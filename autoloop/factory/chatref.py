@@ -39,9 +39,16 @@ def _store():
     return ChatStore(Path(home_dir()) / "chat.sqlite3")
 
 
-def _visible(store, cid: str, actor: str) -> dict | None:
-    """跟左栏列表同一个判据：@ 引用不能变成越权读别人的会话。"""
-    for row in store.list(actor=actor, limit=500, archived=None) or []:
+def _visible(store, cid: str, actor: str, actors=None) -> dict | None:
+    """跟左栏列表同一个判据：@ 引用不能变成越权读别人的会话。
+
+    名字要放宽成「这个人认过的名字」：署名会变（local → IP 昵称），
+    只按当前名字找会让自己的旧会话既列不出也 @ 不到。
+    """
+    names = [str(x) for x in (actors or []) if str(x or "").strip()]
+    if not names and str(actor or "").strip():
+        names = [str(actor)]
+    for row in store.list(actors=names, limit=500, archived=None) or []:
         if str(row.get("id") or "") == cid:
             return row
     return None
@@ -55,7 +62,7 @@ def _one_line(s: str, limit: int = 0) -> str:
 
 
 def context_lines(text: str, actor: str = "", limit_msgs: int = MAX_MSGS,
-                  budget: int = BUDGET) -> list[str]:
+                  budget: int = BUDGET, actors=None) -> list[str]:
     """返回要拼进提示词的几行；没有会话引用就返回空列表。"""
     ids = chat_ids_in(text)[:MAX_CHATS]
     if not ids:
@@ -70,7 +77,7 @@ def context_lines(text: str, actor: str = "", limit_msgs: int = MAX_MSGS,
     lines: list[str] = []
     used = 0
     for cid in ids:
-        row = _visible(store, cid, actor)
+        row = _visible(store, cid, actor, actors=actors)
         if not row:
             lines.append(f"- @会话:{cid} 打不开（不是你名下的会话或已被删掉），"
                          "要引用它的内容就先跟用户确认。")

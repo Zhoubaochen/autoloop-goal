@@ -729,6 +729,15 @@ _CHAT_TURN: dict[str, str] = {}              # actor -> 正在跑那一轮的 tu
 _CHAT_WAIT: dict[str, list[object]] = {}     # actor -> 排队令牌（先来先跑）
 
 
+class QueuedCancelled(Exception):
+    """排队还没轮到就被撤了：这一轮压根没跑。
+
+    要跟 AgentCancelled 分开：那个是「跑到一半被打断」，历史里该留一句痕迹、
+    Agent 进程可能还在退；这个连槽位都没拿到，没跑过任何东西，不能混成一句
+    「已终止」让人以为 Agent 干了活又被停。
+    """
+
+
 def _slot_key(actor: str) -> str:
     return actor or "local"
 
@@ -778,6 +787,15 @@ def _chat_slot(actor: str = "", cancel: threading.Event | None = None, on_wait=N
         queue_list.append(token)
         told = None
         while True:
+            # 排队期间也能被撤：点「取消」就是把这一轮的取消开关举起来。
+            # 早先这里只看槽位空不空，人点了取消得等前一轮跑完才知道「其实不跑了」，
+            # 看上去就是排队中的那句根本停不掉。
+            if cancel is not None and cancel.is_set():
+                queue_list.remove(token)
+                if not queue_list:
+                    _CHAT_WAIT.pop(key, None)
+                _CHAT_COND.notify_all()
+                raise QueuedCancelled()
             busy = key in _CHAT_RUN
             ahead = 0
             for t in queue_list:
@@ -840,7 +858,7 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
            history: list[dict] | None = None, emit=None, scope: str = "",
            refresh: bool = False, images: list[str] | None = None,
            session_id: str = "", context: str = "", cancel=None,
-           mode: str = "queue", turn: str = "") -> dict:
+           mode: str = "queue", turn: str = "", actors=None) -> dict:
     """一句话操作的总入口：先占槽位（排队或直接上），再进 _handle_impl。
 
     mode="queue"（默认）时，同一个人的第二句话排在上一句后面等，不报错也不丢；
@@ -867,21 +885,21 @@ def handle(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                 pass
 
     with _chat_slot(actor, cancel=cancel, on_wait=on_wait, on_go=on_go, turn=turn):
-        # 排队期间人点了「终止」：别等排到了再白跑一轮，直接当成取消
+        # 排队期间人点了「取消」：别等排到了再白跑一轮，直接当成取消。
+        # 主路径在 _chat_slot 的等待循环里就抛了，这里是「刚好在拿到槽位那一瞬间被撤」的兜底。
         if cancel is not None and getattr(cancel, "is_set", None) and cancel.is_set():
-            raise FactoryError("chat_cancelled", "这一句在排队时被终止了",
-                               "还想问就重发一次", 499)
+            raise QueuedCancelled()
         return _handle_impl(svc, text, pid=pid, actor=actor, use_agent=use_agent,
                             ticket_id=ticket_id, agent=agent, history=history, emit=emit,
                             scope=scope, refresh=refresh, images=images,
-                            session_id=session_id, context=context)
+                            session_id=session_id, context=context, actors=actors)
 
 
 def _handle_impl(svc: FactoryService, text: str, pid: str = "", actor: str = "local",
                  use_agent: bool = False, ticket_id: str = "", agent: str = "",
                  history: list[dict] | None = None, emit=None, scope: str = "",
                  refresh: bool = False, images: list[str] | None = None,
-                 session_id: str = "", context: str = "") -> dict:
+                 session_id: str = "", context: str = "", actors=None) -> dict:
     """执行一句话，返回 {reply, actions, ticket, refresh}。
 
     默认走 Agent：把这句话连同「页面上有什么、工单现在什么状态」一起交给配置的
@@ -2133,7 +2151,7 @@ def _gather_ctx(svc: FactoryService, text: str, pid: str = "", ticket_id: str = 
     # 只给 id 和链接的话，「总结一下这段」它没读过，只能编。
     try:
         from . import chatref as _cr
-        chat_lines = _cr.context_lines(text, actor=actor)
+        chat_lines = _cr.context_lines(text, actor=actor, actors=actors)
         if chat_lines:
             ctx = ctx + "\n" + "\n".join(chat_lines)
     except Exception:  # noqa: BLE001 - 会话读不出来不该让这句话失败
