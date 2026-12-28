@@ -133,8 +133,10 @@ _AT_REF = re.compile(r"@[^\s@:]{1,40}:[^\s@]+")
 # @Agent / @助手 / @机器人，说的是「这句话交给谁动手」，不是对象名。
 # 以前只有前端认这个触发词，原话里的 @Agent 照原样发到后端；后端从「人话里提到但不是 id 的词」
 # 猜项目名时就把 Agent 当成了项目，回一句「没找到叫「Agent」的项目」——触发词被当成对象。
+# 后面紧接中文也算（「@Agent帮我看看」），中文前不打空格是常态；英文名字要整词算完，
+# 不能把「@agentic」当成「@agent」剥掉半截。
 _AGENT_CALL = re.compile(
-    r"@\s*(?:agent|bot|agentic|代理|助手|机器人)(?=$|[\s，。；：、,.;:!?）)]+)", re.I)
+    r"@\s*(?:agentic|agent|bot|代理|助手|机器人)(?=$|[^A-Za-z0-9_])", re.I)
 # 任何 @ 提到的人/agent（@张三、@icode）：它们都不是项目名，猜名字前先抹掉
 _AT_WHO = re.compile(r"@[^\s@]{1,32}")
 
@@ -962,6 +964,16 @@ def _handle_impl(svc: FactoryService, text: str, pid: str = "", actor: str = "lo
                                "比如：" + _EXAMPLES[0])
     # 认动作用「去掉引用的人话」：表名/文件名/标题里的词不该被当成指令
     plain = _plain(raw)
+    # 只喊了一声「@Agent」、后面一个字没有：别真去起一个 agent 进程（它会读一个空指令，
+    # 回来一句「这句没接住」，白等十几秒）。直接问一句要干什么。
+    if not plain and _AGENT_CALL.search(raw):
+        return {"reply": _l(
+            "叫了 Agent，但没说让它干什么。\n"
+            "在 @Agent 后面接着说事就行，比如「@Agent 现在有哪些在跑、哪些卡住了」\n"
+            "「@Agent 记个待办：明天下午三点交周报」。",
+            "You called the agent but didn't say what to do. "
+            'Add the task after @Agent, e.g. "@Agent what is running and what is blocked".'),
+            "actions": [], "refresh": False, "_via": "agent_noop"}
     # 检索到的资料片段只垫给 Agent 看，不参与「这句话想干什么」：
     # 片段是从会话/文档里抠的，天然带「待办」「删掉」这类词，一旦混进意图识别，
     # 问「这张表里有什么」就会被当成「我要记待办」，秒回一句和问题无关的话。

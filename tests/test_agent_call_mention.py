@@ -63,3 +63,18 @@ def test_mentioned_person_is_not_project_name(svc, monkeypatch):
     with pytest.raises(FactoryError) as ei2:
         A._find_project(svc, "", "把 shopweb 这单跑一轮")
     assert ei2.value.code == "project_not_found" and "shopweb" in ei2.value.message
+
+
+def test_agent_trigger_glued_to_chinese(svc):
+    """「@Agent帮我看看」不打空格也要算叫 Agent，且不把 Agent 当对象名。"""
+    assert A._plain("@Agent帮我看看这单") == "帮我看看这单"
+    assert A._plain("@助手记个待办：明天下午三点交周报") == "记个待办：明天下午三点交周报"
+    # 英文 agent 名要整词算：@agentic 是另一个触发词，别把 @agent 剥掉半截
+    assert A._plain("@agentic 模式") == "模式"
+
+
+def test_bare_agent_call_does_not_start_agent(svc):
+    """只喊了一声 @Agent、没说做什么：问一句要干什么，别真起一个 agent 进程。"""
+    res = A.handle(svc, "@Agent")
+    assert res.get("_via") == "agent_noop"
+    assert "在 @Agent 后面接着说事" in res["reply"]
