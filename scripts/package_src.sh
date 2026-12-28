@@ -13,8 +13,13 @@ NAME="autoloop-goal-$VER-src"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
+# 顶层 knowledge/ 是造出来的假数据（goldset、假 wiki 页、假 gitee 仓），不进包；
+# 但 autoloop/factory/knowledge/ 是检索代码，必须留。
+# 注意：写 `/knowledge` 而不是 `knowledge`——不带斜杠会连代码包一起排掉，
+# 打出来的包 import 就炸（2026-12-28 踩过，别再踩）。
 rsync -a "$ROOT/" "$TMP/$NAME/" \
   --include='__*.py' --exclude='_*.py' \
+  --exclude='/knowledge' \
   --exclude .venv --exclude .git --exclude __pycache__ --exclude .pytest_cache \
   --exclude design-audit --exclude state --exclude logs --exclude backups --exclude docs \
   --exclude '*.pyc' --exclude '*.zip' --exclude '*.png' --exclude '*.jpg' \
@@ -27,6 +32,18 @@ for must in autoloop/__init__.py autoloop/__main__.py VERSION; do
 done
 grep -q "__version__ = \"$VER\"" "$TMP/$NAME/autoloop/__init__.py" \
   || { echo "__init__.py 里的版本号不是 $VER" >&2; exit 1; }
+
+# 两条门禁，都是真踩过的：
+# 1) 假数据不能进包，否则安装后被索引进库，Agent 会把假 wiki 当公司文档引用
+test ! -e "$TMP/$NAME/knowledge" \
+  || { echo "包内不应包含顶层 knowledge/（那是造数 fixtures）" >&2; exit 1; }
+# 2) 检索代码必须在包里，缺了解压就 ImportError
+for must in autoloop/factory/knowledge/__init__.py \
+            autoloop/factory/knowledge/retrieve.py \
+            autoloop/factory/knowledge/index.py \
+            autoloop/factory/knowledge/terms.py; do
+  test -e "$TMP/$NAME/$must" || { echo "包内缺少 $must（排除规则误伤代码包）" >&2; exit 1; }
+done
 
 (cd "$TMP" && zip -qr "$OUT/$NAME.zip" "$NAME")
 echo "$OUT/$NAME.zip"
