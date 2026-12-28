@@ -118,6 +118,19 @@ def _ip() -> str:
     return str(request.remote_addr or "").strip()
 
 
+def _ip_quiet() -> str:
+    """在后台线程里取 IP：没有请求上下文时给空串，不抛。
+
+    后台线程（这一轮的 work()）活在没有 request 的环境里，直接调 _ip() 会抛
+    RuntimeError；一旦抛在 work() 开头，后面的 q.put(None) 就永远走不到，
+    页面就会一直转圈。所以要么在请求里先取好，要么这里有兜底。
+    """
+    try:
+        return _ip()
+    except Exception:  # noqa: BLE001 - 取不到就是空，不影响这一轮
+        return ""
+
+
 def _actors() -> list[str]:
     """会话列表看得见谁：我现在叫什么 + 本机历史默认名。
 
@@ -1830,6 +1843,9 @@ def api_assistant_stream():
 
     payload = request.get_json(silent=True) or {}
     text = str(payload.get("text") or "").strip()
+    # 这一轮是从哪个 IP 来的：必须在请求里先取好。下面起的是后台线程，
+    # 线程里没有 request，回头再调 _ip() 会直接抛（曾经把整条流卡死）
+    client_ip = _ip()
     chats = _chats()
     cid = str(payload.get("chat") or "").strip()
     if not (cid and chats.exists(cid)):
@@ -1929,7 +1945,7 @@ def api_assistant_stream():
         if kind == "running":
             # 排到位置、真开始跑了才登记「这一段正在跑」：早登记会把正在跑的那一轮顶掉，
             # 人切走再回来看到的就成了排队中的那条，而不是真在干活的那条
-            live.start(cid, turn=turn, by=by_name, ip=_ip(), agent=agent)
+            live.start(cid, turn=turn, by=by_name, ip=client_ip, agent=agent)
         if kind == "stage":
             # 进度也要落到内存里：人切走再回来，得能看见「还在读工单」而不是一片空白
             live.stage(cid, str((data or {}).get("text") or ""))
@@ -1945,7 +1961,13 @@ def api_assistant_stream():
     def work() -> None:
         # 「这一轮是谁、在哪段会话、从哪个 IP 来的」先挂到线程上下文里：下面几层的
         # 调 Agent 会拿它写审计，一路传参会漏，而且改一次要动六七个签名。
-        audit.tag(cid=cid, actor=actor, ip=_ip(), via="chat", turn=turn)
+        # 打标签本身绝不能让这一轮挂掉：挂在这儿，下面 _work 就不会跑，
+        # q.put(None) 也走不到，页面永远转圈。
+        try:
+            audit.tag(cid=cid, actor=actor, ip=client_ip or _ip_quiet(),
+                      via="chat", turn=turn)
+        except Exception:  # noqa: BLE001
+            pass
         try:
             _work()
         finally:
