@@ -6957,6 +6957,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         if (!d || !d.ok) throw new Error('chat create failed');
         S.chat = d.chat.id;
         try { localStorage.setItem('autoloop.chat', S.chat); } catch (e) {}
+        // 群聊这句一样要把会话写进地址栏，否则刷新/复制链接回不到这段
+        if (!(location.hash || '').match(/^#\/c\/[^/]+$/)) {
+          history.replaceState(null, '', '#/c/' + encodeURIComponent(S.chat));
+        }
         setHeader(d.chat);
         loadList();
         post();
@@ -6969,11 +6973,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!text && !PENDING.length) return;
     var shots = PENDING.slice();
     PENDING = []; renderShots(); input.value = ''; closeMent(); autoGrow(); paintRefChips(); paintHL();
-    // 每句话都在服务端检索一次（有出处就引、没有就标明没依据再由 Agent 补充）。
-    // 前端不再单独 probe，也没有开关——以前 probe + 正文各查一遍，两次结果还可能对不上。
-    runTurn(text, {echo: true, images: shots, quote: S.quote});
-    setQuote(null);
-    return;
+    // 谁来接手这句话：只有 @Agent（或 @助手 / 下拉里选的 agent）才真的让 agent 动手。
+    // @目标 / @项目 / @工单 / @会话 / @人 只是引用和上下文，普通发言只作为群聊上下文留存。
+    // 之前这里有个 return 挡在判定前面，导致每句话都无差别进 agent——已去掉。
     var hit = agentMention(text);
     if (!hit.hit) { sayGroup(text, shots, S.quote); setQuote(null); return; }
     runTurn(text, {echo: true, images: shots, quote: S.quote, agent: hit.name});
