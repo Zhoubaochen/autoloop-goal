@@ -3587,7 +3587,19 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 
   // ---------- 编辑一句话：改完从这儿往后重发 ----------
   function editMessage(el, m){
-    if (S.busy || !m || !m.id) return;
+    // 早先这里是 `if (S.busy || !m.id) return;`：闭包里那个 m 是消息发出去那一刻的对象，
+    // 刚发的群聊消息（sayGroup）落库后只回填了 el.dataset.id，没回填 m.id，于是点「编辑」
+    // 一路静默返回——看着就是按钮没反应。id 一律以 DOM 上的为准，两头都没有才提示。
+    if (S.busy) {
+      toast(EN ? 'A turn is still running — edit after it finishes'
+               : '这一轮还在跑，等它结束再改');
+      return;
+    }
+    var mid = parseInt(el.dataset.id || ((m && m.id) || 0), 10) || 0;
+    if (!mid) {
+      toast(EN ? 'Not saved yet — try again in a moment' : '这条还没存上，等它存好再改');
+      return;
+    }
     var body = el.querySelector('.body');
     if (!body || body.querySelector('.m-edit')) return;
     var original = m.content || bodyText(el);
@@ -3622,14 +3634,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       if (!v) { restore(); return; }
       if (v === original) { restore(); return; }
       saveBtn.disabled = true;
-      fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/messages/' + m.id, {
+      fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/messages/' + mid, {
         method: 'PATCH', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({content: v})
       }).then(function(r){ return r.json(); }).then(function(d){
         if (!d.ok) throw new Error(d.message || 'edit failed');
         return fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/truncate', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({after: m.id})
+          body: JSON.stringify({after: mid})
         });
       }).then(function(){
         // 后面那些回答已经作废，DOM 里也别留着
@@ -3639,9 +3651,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         m.content = v;
         if (acts) acts.style.display = '';
         runTurn(v, {echo: false});
-      }).catch(function(){
+      }).catch(function(e){
+        // 别只是悄悄还原：人点了按钮，成或不成得有个交代
         saveBtn.disabled = false;
         restore();
+        toast((EN ? 'Edit not saved: ' : '这句没改成功：') + ((e && e.message) || ''));
       });
     }
     cancel.onclick = restore;
@@ -7092,6 +7106,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       }).then(function(r){ return r.json(); }).then(function(d){
         if (!d || !d.ok) throw new Error((d && d.error) || 'save failed');
         if (el && d.id) el.dataset.id = String(d.id);
+        // 闭包里那个 meObj 也得跟着补上：操作条上的「编辑」拿的是它
+        if (d.id) meObj.id = d.id;
         // 这条已经落库了：把游标推过去，否则 3 秒后的 syncTick 又把它当新消息插一遍
         if (d.id) S.lastId = Math.max(S.lastId || 0, Number(d.id) || 0);
         if (d.ts) { /* 时间以服务端为准，刷新后自然对上 */ }
