@@ -5051,12 +5051,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // ---------- 工作目录：这段会话的 Agent 在哪个项目目录里干活 ----------
   // 默认「工作区」（数据目录下的 workspace）；选了工厂项目就用那个项目的仓库目录。
   // 会话页和工厂页共用同一份下拉逻辑，所以挂在这里、由两边调用。
-  var PROJECTS = null;
+  var PROJECTS = null, PROJ_LIST = null;
   function loadProjects(){
     if (!PROJECTS) {
       PROJECTS = fetch('/factory/api/projects').then(function(r){ return r.json(); })
-        .then(function(d){ return (d && d.projects) || []; })
-        .catch(function(){ PROJECTS = null; return []; });
+        .then(function(d){
+          PROJ_LIST = (d && d.projects) || [];
+          return PROJ_LIST;
+        })
+        .catch(function(){ PROJECTS = null; PROJ_LIST = null; return []; });
     }
     return PROJECTS;
   }
@@ -5072,7 +5075,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         pathEl.title = hit ? (hit.repo || '') : '';
       });
     }
-    loadProjects().then(function(list){
+    function render(list){
       sel.innerHTML = '';
       var o0 = document.createElement('option');
       o0.value = '';
@@ -5085,11 +5088,32 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         o.title = p.repo || '';
         sel.appendChild(o);
       });
+      // 一个项目都没有时给一句人话，别让人以为是自己点错了
+      if (!list.length) {
+        var oe = document.createElement('option');
+        oe.value = '';
+        oe.disabled = true;
+        oe.textContent = EN ? '(no project yet — create one in Software Factory)'
+                            : '（还没有项目，先在软件工厂建一个）';
+        sel.appendChild(oe);
+      }
       // 项目被删了就退回「工作区」，别显示一个已经不存在的绑定
       var hit = (current && list.some(function(p){ return p.id === current; })) ? current : '';
       sel.value = hit;
       paintPath();
-    });
+    }
+    // 项目列表取过一次就不再等接口：切会话时下拉不会再闪一下「正在读取」
+    if (PROJ_LIST) { render(PROJ_LIST); }
+    else {
+      // 第一次进页面要等一次接口，先把「正在取」写上去，空白下拉看着就像坏了
+      sel.innerHTML = '';
+      var lo = document.createElement('option');
+      lo.value = '';
+      lo.disabled = true;
+      lo.textContent = EN ? 'Loading projects…' : '正在读取项目…';
+      sel.appendChild(lo);
+      loadProjects().then(render);
+    }
     sel.onchange = function(){
       paintPath();
       save(sel.value || '');
@@ -7558,6 +7582,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       if (mh) deep = mh[1];
     }
   } catch (e) {}
+  // 下拉先无条件挂上。以前只在 openChat / newChat 里挂：进页面时如果列表是空的
+  // （新装、换身份、最后那段会话打不开），下拉就一直是空的——点开没有选项，看着就是「选不了」。
+  mountWorkDir(workSel, workPathEl, S.project || '', saveChatProject);
   paintAtt();                      // 还没开任何会话时，待处理那颗按钮不该露出来
   loadList().then(function(rows){
     if (deep) { openChat(deep); return; }
