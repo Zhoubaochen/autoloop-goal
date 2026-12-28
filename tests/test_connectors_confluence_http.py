@@ -77,7 +77,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not hit:
                 return self._send({"message": "space not found"}, 404)
             return self._send(hit)
-        if path == "/rest/api/content/search":
+        # 数据中心版（cloud=False）的 cql 走 /rest/api/search，云版才是 /rest/api/content/search
+        if path in ("/rest/api/search", "/rest/api/content/search"):
             cql = (query.get("cql") or [""])[0]
             rows = list(PAGES.values())
             if 'space="' in cql:
@@ -137,7 +138,9 @@ def test_probe_walks_all_four_steps(home, fake):
     # 探测顺手把可见空间回给界面，点一下就能填成默认空间
     assert [o["key"] for o in by["auth"]["options"]] == ["DEV", "OPS"]
     assert by["space"]["ok"] is True and "研发空间" in by["space"]["detail"]
-    assert by["object"]["ok"] is True and "2 个页面" in by["object"]["detail"]
+    # 第四步按默认空间 DEV 数页面，OPS 的「发布流程」不应混进来
+    assert by["object"]["ok"] is True and "1 个页面" in by["object"]["detail"]
+    assert "接入规范" in by["object"]["detail"]
 
 
 def test_requests_hit_rest_api_with_basic_auth(home, fake):
@@ -145,7 +148,9 @@ def test_requests_hit_rest_api_with_basic_auth(home, fake):
     item = _conn(fake)
     c.search_objects(item["id"], "p", "接入", 10)
     paths = [p for _m, p, _a in seen]
-    assert "/rest/api/content/search" in paths
+    # 数据中心版走 /rest/api/search；云版才是 content/search。两个都算对，但不能一个都没有
+    assert any(p in ("/rest/api/search", "/rest/api/content/search") for p in paths)
+    assert all(p.startswith("/rest/api/") for p in paths), paths
     basic = [a for _m, _p, a in seen if a.startswith("Basic ")]
     assert basic and all(a == basic[0] for a in basic), "认证头应当每次都是同一个 Basic"
 

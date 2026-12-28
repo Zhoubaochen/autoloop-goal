@@ -1,3 +1,13 @@
+## 0.22.168 — Confluence / WPS 连接器带上操作手册
+
+一句话：这两个连接器以前只有代码、没有说明书，Agent 读到页面/表格也不知道能干什么、怎么改；现在各自带一本手册，@ 到对象时随凭据一起交给 Agent。
+
+- `connectors/confluence/SKILL.md`：引用写法（`@wiki:p:123456`、`@wiki:s:DEV`、按标题找）、四种读法（正文/大纲/分页/表格）、凭据环境变量、REST v1 打样 curl、写操作（加评论、改正文要先取 version 再 +1）、四条动手纪律、错误码对照
+- `connectors/wps/SKILL.md`：`@<id>:t:订单表` 引用、AirScript `sync_task` 直接打样、两层返回值怎么拆（外层 `data.result` 是字符串，里层还有一层 `{code,msg,data}`）、写操作要先在脚本里加 action 分支、错误码对照
+- 两个插件类型都加了 `skill` 字段，实例不填 skill 也能回落到类型默认值
+- 新增 `tests/test_connectors_confluence_http.py`：起真 HTTP 服务扮演数据中心版 Confluence（强制 Basic 认证），7 条用例验请求真的打到 `/rest/api/...`、按标题/按 id 搜、跨空间报错要说清是哪个空间、表格能读成行列、错密码是认证错不是崩
+- 顺手校正：数据中心版的 cql 走 `/rest/api/search`（不是云版的 `/rest/api/content/search`），测试两种都认
+
 ## 0.22.167 — 会话不能删了，只能归档
 
 一句话：删掉的是所有人能翻到的那份历史，一个手滑就没了，所以把「删除」整个拿掉了，不想看见就归档，归档能移回来。
