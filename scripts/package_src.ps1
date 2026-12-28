@@ -30,8 +30,15 @@ $picked = @(
 foreach ($d in $dirs) {
   $src = Join-Path $Root $d
   if (-not (Test-Path $src)) { continue }
-  robocopy $src (Join-Path $dest $d) /E /XD __pycache__ .pytest_cache /XF *.pyc /NFL /NDL /NJH /NJS /NP | Out-Null
+  robocopy $src (Join-Path $dest $d) /E /XD __pycache__ .pytest_cache /XF *.pyc README.md test_*.py *_test.py /NFL /NDL /NJH /NJS /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "复制 $d 失败（exit=$LASTEXITCODE）" }
+}
+# 模板骨架里的 test_connector.py 要留：SKILL.md 让人复制 _template 时靠它做离线自测
+$tplTest = Join-Path $Root "connectors\_template\test_connector.py"
+if (Test-Path $tplTest) {
+  $tplDest = Join-Path $dest "connectors\_template"
+  New-Item -ItemType Directory -Force -Path $tplDest | Out-Null
+  Copy-Item $tplTest (Join-Path $tplDest "test_connector.py") -Force
 }
 foreach ($f in $files) {
   $p = Join-Path $Root $f
@@ -63,10 +70,16 @@ $leaked = @()
 foreach ($bad in @(
   "tests", "docs", "examples", "tools", "deploy", "knowledge",
   "CHANGELOG.md", "README.md", "README.en.md", "AGENTS.md", "RELEASE.md",
+  "connectors\README.md", "connectors\xlsx\test_connector.py",
   "defects.csv", "verify_check.py", "verify_reading.py",
   "scripts\check.py", "scripts\make_fixtures.py", "scripts\package_src.sh")) {
   if (Test-Path (Join-Path $dest $bad)) { $leaked += $bad }
 }
+
+# 兜底：包里除了 connectors\_template 的自测骨架，不许有 test_*.py / *_test.py
+Get-ChildItem $dest -Recurse -File -Include test_*.py,*_test.py,conftest.py -ErrorAction SilentlyContinue |
+  Where-Object { $_.FullName -notmatch '\\connectors\\_template\\' } |
+  ForEach-Object { $leaked += $_.FullName.Substring($dest.Length + 1) }
 
 $initTxt = Get-Content (Join-Path $dest "autoloop\__init__.py") -Raw
 if ($initTxt -notmatch "__version__ = `"$([regex]::Escape($ver))`"") { $missing += "__init__.py 版本号不是 $ver" }

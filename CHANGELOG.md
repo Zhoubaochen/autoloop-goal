@@ -7,6 +7,7 @@
 - 一个项目都没有时补一条灰字「（还没有项目，先在软件工厂建一个）」，分清「没有」和「坏了」。
 - 项目列表取过一次就记住，切会话时下拉不再闪一下读取态。
 - 下拉宽度 150px → 200px：以前「目录：autoloop 界面（软件工厂）」只露出半句，选完看不出选上了没；窗口窄到 1100px 以下先把右侧绝对路径藏掉，留项目名。
+- 打包脚本收紧：`connectors/README.md`、`connectors/xlsx/test_connector.py` 不再进包（后者是测试），并加兜底门禁——包里除 `connectors/_template/test_connector.py`（SKILL.md 让人复制骨架时要用）外，出现任何 `test_*.py` / `*_test.py` / `conftest.py` 直接打包失败。
 
 ## 0.22.161 — 待办能改每一个字段
 
