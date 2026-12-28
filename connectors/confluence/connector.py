@@ -8,6 +8,10 @@
     @wiki:s:DEV:p:123456      指定空间里的这一页
     @wiki:s:DEV               空间本身
     @wiki:p:发布流程           按标题找（默认空间）
+
+默认空间是必填项：页面只在空间里搜。没填空间就只剩「全站按标题搜」，
+Confluence 的 CQL 对中文标题按词切分，经常搜不到；而且全站搜慢、容易撞无关页面。
+所以保存连接器时就拦住，不让人带着半配的连接器去用。
 """
 
 import html as _html
@@ -30,7 +34,11 @@ TYPE = {
     ],
     "fields": {
         "baseUrl": {"label": "站点地址", "placeholder": "https://wiki.corp.example.com"},
-        "defaultRepo": {"label": "默认空间", "placeholder": "SPACE"},
+        # 空间必填：见文件头。requiredHint 会在保存失败时原样显示给人看。
+        "defaultRepo": {"label": "默认空间", "placeholder": "SPACE（例 DEV）",
+                        "required": True,
+                        "requiredHint": "页面只在空间里搜；不填就只能全站搜，中文标题容易搜不到，"
+                                        "@ 菜单也列不出页面。填一个空间 key，例如 DEV"},
         "user": {"label": "用户名", "placeholder": "域账号，例如 zhangsan"},
         "token": {"label": "密码", "placeholder": "留空表示不改"},
     },
@@ -302,7 +310,10 @@ def probe(ctx):
 
     space = ctx.default_repo
     if not space:
-        step("space", "空间", None, "没填默认空间")
+        # 必填项没填：这里给 False 而不是 None，探测结果才能一眼看出「还差一步」，
+        # 不然界面上是「未执行」，看着像探测没跑完
+        step("space", "空间", False,
+             "没填默认空间：页面只在空间里搜，不填就只能全站搜（慢且中文标题常搜不到）")
         step("object", "页面", None, "未执行")
         return steps
     t0 = time.time()
@@ -330,6 +341,38 @@ def probe(ctx):
     return steps
 
 
+def _fold(text) -> str:
+    """标题比对用的归一化：去所有空白、转小写。
+
+    中文标题里常见「接入 规范」这种夹空格写法，人搜「接入规范」不该搜不到。
+    """
+    return re.sub(r"\s+", "", str(text or "")).lower()
+
+
+def title_hits(title, q) -> bool:
+    """标题模糊匹配：按空格/逗号切开，每个词都要出现在标题里（顺序不限）。
+
+    比 CQL 的 `title ~` 宽：CQL 是全文分词匹配，中文标题常被切成词，
+    搜「发布流程」在「发布流程规范」里能中，但在「规范-发布流程」里就不一定。
+    这里退回纯子串，宁可多给几条，也别让人以为「没有这个页面」。
+    """
+    t = _fold(title)
+    parts = [p for p in re.split(r"[\s,，、]+", str(q or "")) if p]
+    if not parts:
+        return False
+    return all(_fold(p) in t for p in parts)
+
+
+def _space_pages(ctx, cl, space: str, limit: int):
+    """按空间取页面清单。
+
+    CQL 搜不到时靠这份清单在本地做子串匹配——所以取的量要比 limit 大得多，
+    上限放在 500（再大的空间该用 CQL，本地扫全量会慢）。
+    """
+    return _rows(_guard(ctx, lambda: _take(cl.get_all_pages_from_space(
+        space, limit=limit, expand="space,version,version.by"), limit)))
+
+
 def search(ctx, kind, q, limit=20):
     cl = _client(ctx)
     qs = str(q or "").strip()
@@ -355,17 +398,24 @@ def search(ctx, kind, q, limit=20):
             row = None
         if row:
             return [_page_ref(ctx, row, space)]
+    # 空间必填：不做全站搜。全站搜既慢（几百个空间一起扫）又容易撞到别的团队的同名页面，
+    # 而且中文标题在 CQL 里按词切，命中率本来就差。
+    if not space:
+        raise ctx.error("connector_need_repo", "这个连接器还没填默认空间",
+                        "到「系统参数 → 连接器」把默认空间填上（例如 DEV）："
+                        "页面只在空间里搜，全站搜又慢又不准", 400)
     if qs:
-        cql = "type=page and title ~ \"%s\"" % qs.replace('"', "")
-        if space:
-            cql += ' and space="%s"' % space
+        # 1) 先让 Confluence 按标题搜（快，能命中几千页的空间）
+        cql = 'type=page and space="%s" and title ~ "%s"' % (space, qs.replace('"', ""))
         rows = _rows(_guard(ctx, cl.cql, cql, limit=limit, expand="space,version,version.by"))
-    else:
-        if not space:
-            raise ctx.error("connector_need_repo", "还没定在哪个空间里找",
-                            "在连接器里填默认空间，或按 空间/页面标题 写全")
-        rows = _guard(ctx, lambda: _take(cl.get_all_pages_from_space(
-            space, limit=limit, expand="space,version,version.by"), limit))
+        if rows:
+            return [_page_ref(ctx, r, space) for r in rows][:limit]
+        # 2) CQL 没中不要直接报「没有」：拉一份空间页面清单本地做子串匹配，
+        #    中文标题、中间夹空格、词序不同的情况靠这一步兜住
+        pages = _space_pages(ctx, cl, space, max(limit * 20, 200))
+        hits = [r for r in pages if title_hits(r.get("title"), qs)]
+        return [_page_ref(ctx, r, space) for r in hits][:limit]
+    rows = _space_pages(ctx, cl, space, limit)
     return [_page_ref(ctx, r, space) for r in rows][:limit]
 
 
@@ -379,10 +429,11 @@ def explain(ctx, kind, q, error=None):
     if not ctx.user or not ctx.token:
         return "这个连接器还没填账号密码，先去「系统参数 → 连接器」补上"
     if not space:
-        return ("没设默认空间：只能按标题全站搜，数字页面 id 必须写成 "
-                f"@{ctx.id}:p:页面id 直接引用（不会进这个菜单）")
-    return (f"只在默认空间 {space} 里按标题搜：页面在别的空间就搜不到；"
-            f"知道页面 id 可直接写 @{ctx.id}:p:页面id，"
+        return ("这个连接器还没填默认空间：页面只在空间里搜，去「系统参数 → 连接器」"
+                "把空间填上再引用；知道页面 id 也可以直接写 "
+                f"@{ctx.id}:p:页面id 或 @{ctx.id}:s:空间:p:页面id")
+    return (f"只在默认空间 {space} 里按标题找：先把 Confluence 的标题搜一遍，没中再把"
+            f"整个空间的页面标题拉下来做子串匹配。页面在别的空间就搜不到，"
             f"跨空间写 @{ctx.id}:s:其它空间:p:页面id；"
             f"也可能是这个账号没有 {space} 的读权限")
 

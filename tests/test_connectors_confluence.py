@@ -204,12 +204,59 @@ def test_missing_page_and_empty_space(home, monkeypatch):
         c.resolve_ref(f"{item['id']}:p:999")
     assert err.value.code == "connector_not_found"
 
-    no_space = c.save_connector({"name": "无空间", "type": "confluence",
-                                 "baseUrl": "https://wiki.corp.example.com",
-                                 "user": "u", "token": "p"})
+    # 空间必填：不填当场拦在保存这一步，别让人带着半配的连接器去 @ 菜单里试
     with pytest.raises(c.ConnectorError) as err:
-        c.search_objects(no_space["id"], "p", "", 5)
+        c.save_connector({"name": "无空间", "type": "confluence",
+                          "baseUrl": "https://wiki.corp.example.com",
+                          "user": "u", "token": "p"})
+    assert err.value.code == "connector_field_required"
+    assert "默认空间" in err.value.message
+    assert "空间" in err.value.hint
+
+    # 老配置被手工改空（或历史遗留没空间）时，搜索也不许退化成全站搜
+    cfg = c.get_connector(item["id"], with_secret=True)
+    secret = cfg.pop("_secret")
+    cfg["defaultRepo"] = ""
+    with pytest.raises(c.ConnectorError) as err:
+        _cf().search(c.PluginCtx(cfg, secret), "p", "接入", 5)
     assert err.value.code == "connector_need_repo"
+
+
+def test_probe_flags_missing_space_as_failed(home, monkeypatch):
+    """空间没填要给 ok=False（不是 None）：探测结论里「还差一步」要看得出来。"""
+    fake = FakeConfluence()
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: fake)
+    item = _save()
+    cfg = c.get_connector(item["id"], with_secret=True)
+    secret = cfg.pop("_secret")
+    cfg["defaultRepo"] = ""
+    steps = _cf().probe(c.PluginCtx(cfg, secret))
+    by = {s["key"]: s for s in steps}
+    assert by["space"]["ok"] is False
+    assert "默认空间" in by["space"]["detail"]
+
+
+def test_title_search_falls_back_to_substring(home, monkeypatch):
+    """CQL 的 title ~ 对中文按词切，词序不同/夹空格常搜不到；要退到本地子串匹配。"""
+    odd = {"id": "301", "title": "规范-发布流程", "space": {"key": "DEV"},
+           "version": {"number": 2, "when": "2026-12-20T10:00:00.000+08:00"}}
+    fake = FakeConfluence(pages=PAGES + [odd])
+    monkeypatch.setattr(_cf(), "_client", lambda ctx: fake)
+    item = _save()
+
+    # 两个词分开写：CQL 里 "发布 流程" 不是原标题的子串（命中 0 条），
+    # 本地按「每个词都出现」算，两条都该出来
+    hit = c.search_objects(item["id"], "p", "发布 流程", 10)
+    assert [r["key"] for r in hit] == ["102", "301"]
+    # 连写但词序和标题相反：子串匹配也不该硬凑
+    assert [r["key"] for r in c.search_objects(item["id"], "p", "流程发布", 10)] == []
+
+
+def test_title_hits_ignores_spaces_and_case():
+    cf = _cf()
+    assert cf.title_hits("Access  Control", "access control") is True
+    assert cf.title_hits("接入 规范 v2", "接入规范") is True
+    assert cf.title_hits("发布流程", "发布 规范") is False
 
 
 def test_long_body_is_truncated(home, monkeypatch):
@@ -285,10 +332,17 @@ def test_search_by_page_id_hits_get_page_by_id(home, monkeypatch):
     """菜单里输页面 id 时要按 id 查：标题检索搜不到纯数字。"""
     fake = FakeConfluence()
     monkeypatch.setattr(_cf(), "_client", lambda ctx: fake)
-    item = _save(defaultRepo="")
+    item = _save()
     rows = c.search_objects(item["id"], "p", "102", 5)
     assert [r["key"] for r in rows] == ["102"]
     assert fake.calls[-1][0] == "get_page_by_id"
+
+    # 按 id 是全局的：连接器没配空间也照样查得到（空间只约束「按标题搜」）
+    cfg = c.get_connector(item["id"], with_secret=True)
+    secret = cfg.pop("_secret")
+    cfg["defaultRepo"] = ""
+    rows = _cf().search(c.PluginCtx(cfg, secret), "p", "102", 5)
+    assert [r["key"] for r in rows] == ["102"]
 
 
 def test_search_hint_says_where_it_looked(home, monkeypatch):
@@ -300,18 +354,23 @@ def test_search_hint_says_where_it_looked(home, monkeypatch):
     hint = c.search_hint(item["id"], "p", "zzz")
     assert "DEV" in hint and "别的空间" in hint
 
-    # 没设默认空间：说清数字 id 只能直接写引用
-    bare = _save(name="没默认空间", defaultRepo="")
-    assert "默认空间" in c.search_hint(bare["id"], "p", "")
+    # 没设默认空间（老配置）：说清页面只在空间里搜，并给直接写 id 的退路
+    cfg = c.get_connector(item["id"], with_secret=True)
+    secret = cfg.pop("_secret")
+    cfg["defaultRepo"] = ""
+    hint = _cf().explain(c.PluginCtx(cfg, secret), "p", "")
+    assert "默认空间" in hint and ":p:" in hint
 
 
 def test_search_hint_falls_back_to_config(home):
     """插件没写 explain 的那种：至少把「没填地址 / 没填口令」指出来。"""
     item = c.save_connector({"name": "空址", "type": "confluence",
+                             "defaultRepo": "DEV",
                              "user": "u", "token": "p"})
     assert "地址" in c.search_hint(item["id"], "p", "x")
     no_pwd = c.save_connector({"name": "空口令", "type": "confluence",
-                               "baseUrl": "https://w.example.com", "user": "u"})
+                               "baseUrl": "https://w.example.com",
+                               "defaultRepo": "DEV", "user": "u"})
     assert "口令" in c.search_hint(no_pwd["id"], "p", "x")
 
 

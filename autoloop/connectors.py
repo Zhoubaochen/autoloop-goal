@@ -1169,6 +1169,25 @@ def get_connector(cid: str, with_secret: bool = False) -> dict:
     return _public(cfg)
 
 
+def _require_fields(typ: str, name: str, meta: dict, cfg: dict) -> None:
+    """插件声明 fields.<键>.required 的，保存时就拦住。
+
+    为什么在保存时拦而不是用到时才报：连接器配一半也能存下来，等到 @ 菜单
+    或待办源去用，才抛一句「还没填」——那时人早忘了自己配过这个东西。
+    token 不看这里：它落 secret.json，留空表示「不改原密码」。
+    """
+    for key, spec in (meta.get("fields") or {}).items():
+        if not isinstance(spec, dict) or not spec.get("required") or key == "token":
+            continue
+        if str(cfg.get(key) or "").strip():
+            continue
+        label = str(spec.get("label") or key)
+        hint = str(spec.get("requiredHint") or "").strip() \
+            or f"{name} 是 {typ} 连接器，{label}必须填上再保存"
+        raise ConnectorError("connector_field_required",
+                             f"{name}：{label}没填", hint, 400)
+
+
 def save_connector(payload: dict, cid: str = "") -> dict:
     """新建（cid 为空）或局部更新。令牌只在显式给了非空串时才覆盖。"""
     payload = dict(payload or {})
@@ -1216,6 +1235,7 @@ def save_connector(payload: dict, cid: str = "") -> dict:
     }
     if existing.get("lastProbe"):
         cfg["lastProbe"] = existing["lastProbe"]
+    _require_fields(typ, name, meta, cfg)
     _write_json(_cfg_path(cid), cfg)
     token = payload.get("token")
     if isinstance(token, str) and token.strip():

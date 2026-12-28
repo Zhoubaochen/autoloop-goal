@@ -1,3 +1,14 @@
+## 0.22.173 — Confluence 连接器：空间必填、标题模糊匹配
+
+一句话：连接器配置时「默认空间」变成必填；按标题搜先走 Confluence，搜不到再拉整个空间的页面标题做子串匹配。
+
+- `connectors.confluence` 的 `TYPE.fields.defaultRepo` 标成 `required`（带 `requiredHint`）
+- `connectors._require_fields()`：保存连接器时按插件声明的 required 拦住（`connector_field_required`）；`token` 不参与（它落 secret.json，留空表示不改原密码）
+- `connectors.confluence.search()`：不再有「全站搜」这条路——没填空间直接报 `connector_need_repo` 并说清怎么填；按页面 id 查仍然不受空间限制
+- 标题匹配加兜底：CQL `title ~` 没命中时，拉该空间页面清单（上限 500）用 `title_hits()` 本地匹配（去空白、忽略大小写、多个词都要出现），中文标题、词序不同、中间夹空格都能搜到
+- `explain()` 与 `probe()` 的文案跟着改：没填空间时探测结论给 `ok=False`（不再是「未执行」），并说明为什么必须在空间里搜
+- 系统参数 → 连接器：必填字段的标签带 `*`
+- 测试：新增「空间必填拦保存」「探测把缺空间标失败」「CQL 空时走子串兜底」「title_hits 归一化」四条；`test_connectors_confluence.py` 24 条、连接器相关 8 个文件 103 条全绿
 ## 0.22.172 — 审计里的「调 Agent」写清是哪家 Agent
 
 一句话：以前审计只写「agent」，翻记录分不出是 opencode 还是 icode；现在按 adapter → name → use 取真实名字。
@@ -5516,6 +5527,7 @@ README 里明确写着「Windows 部署（v0.4.0 起支持）」。这一版把�
 - 各版本代码：本机 `agent-autoloop-py`（0.1.0）、`agent-autoloop-py-v0.4.3`（0.4.3）、`agent-autoloop-py-v0.5.1/`（内容为 0.5.2）；云端 `agent-autoloop-py/`（0.4.3）、`agent-autoloop-py-v0.5.2/`（0.5.2）。
 - 访问控制细节：`SECURITY-AUDIT-0.4.8.md` 的「〇、处理状态」表（每项修在哪个版本）+ `security.py` / `sessions.py` / `ratelimit.py` / `visits.py` 的常量。
 - 交付前回归：`bash tests/run_all.sh`（单元 + 14 项冒烟，含真等 cron 到点、真 kill -9 重启）。
+
 
 
 

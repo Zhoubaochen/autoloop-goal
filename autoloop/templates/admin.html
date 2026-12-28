@@ -1115,7 +1115,9 @@ function connTypeFields(typeId) {
   const help = base.help || f.baseUrlHelp || '';
   $('connBaseHelp').textContent = help;
   $('connBaseHelp').hidden = !help;
-  if ($('connRepoLabel')) $('connRepoLabel').textContent = repo.label || '默认仓库';
+  // 插件声明 required 的字段加星号：不填后端会拦住保存，界面得先把话说在前面
+  if ($('connRepoLabel')) $('connRepoLabel').textContent =
+    (repo.label || '默认仓库') + (repo.required ? ' *' : '');
   $('connRepo').placeholder = repo.placeholder || 'owner/repo';
   $('connRepoRow').style.display = repo.hidden ? 'none' : '';
   $('connUserRow').style.display = user.hidden || !f.user ? 'none' : '';
