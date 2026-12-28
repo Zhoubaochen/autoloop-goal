@@ -7053,23 +7053,34 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 触发词是定长的（Agent / 助手 / 机器人），后面直接接中文是常态（「@Agent帮我看看这单」）：
   // 早先按「@ 后面整段当一个人的名字」去比对，这种写法认不出来，于是当成普通群聊发言——
   // 同一句话在页面里发不动、直接调接口却能动，行为和预期不一致。先单独认触发词，再比 agent 名。
-  var AGENT_TRIGGER = /(^|[\s，。；：、,.;:!?（(])@\s*(agentic|agent|bot|代理|助手|机器人)(?=$|[^A-Za-z0-9_])/i;
+  // 位置也不再限制：以前要求 @ 前面是行首/空格/标点，于是「看下@Agent这单」被当成群聊，
+  // 非得把 @Agent 摆在句首它才动手。现在只看 @ 前面是不是英文字母数字（挡掉 a@agent.com 这种地址），
+  // 中文、标点、行首、句子中间都算喊了它。
+  var AGENT_HEAD = '(^|[^A-Za-z0-9_.\\-])';          // 允许的前置边界
+  var AGENT_WORD = '@\\s*(?:agentic|agent|bot|代理|助手|机器人)(?=$|[^A-Za-z0-9_])';
+  var AGENT_TRIGGER = new RegExp(AGENT_HEAD + AGENT_WORD, 'i');
+  var AGENT_TRIGGER_ALL = new RegExp(AGENT_HEAD + AGENT_WORD, 'gi');
   function agentMention(text){
     var s = String(text || '');
     if (AGENT_TRIGGER.test(s)) return {hit: true, name: ''};
-    var re = /(^|[\s，。；：、,.;:!?（(])@([^\s，。；：、,.;:!?）)]{1,24})/g, m;
-    while ((m = re.exec(s)) !== null) {
-      var who = String(m[2] || '').trim();
-      var names = agentNames();
-      for (var i = 0; i < names.length; i++) {
-        if (names[i].toLowerCase() === who.toLowerCase()) return {hit: true, name: names[i]};
+    // 具体 agent 名按已知名字逐个试，不再「把 @ 后面整段当一个人的名字」：
+    // 那样「我想@opencode看看」会把「opencode看看」整个当名字，永远比不上。
+    var names = agentNames();
+    for (var i = 0; i < names.length; i++) {
+      var nm = String(names[i] || '');
+      if (!nm) continue;
+      var safe = nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(AGENT_HEAD + '@\\s*' + safe + '(?=$|[^A-Za-z0-9_])', 'i').test(s)) {
+        return {hit: true, name: nm};
       }
     }
     return {hit: false, name: ''};
   }
   // 只喊了一声 @Agent、后面一个字没有：直接提示，不发请求（服务端也会拦，这里省一轮往返）
   function agentBare(text){
-    var rest = String(text || '').replace(AGENT_TRIGGER, ' ').replace(/[\s，。；：、,.;:!?]/g, '');
+    // 保留边界那一个字符（$1）：整段替换会把 @Agent 前面那个字一起吃掉，
+    // 「看下@Agent」就会因为少了个「下」被误判成光喊人。
+    var rest = String(text || '').replace(AGENT_TRIGGER_ALL, '$1').replace(/[\s，。；：、,.;:!?]/g, '');
     return !rest;
   }
 

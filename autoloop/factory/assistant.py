@@ -135,8 +135,10 @@ _AT_REF = re.compile(r"@[^\s@:]{1,40}:[^\s@]+")
 # 猜项目名时就把 Agent 当成了项目，回一句「没找到叫「Agent」的项目」——触发词被当成对象。
 # 后面紧接中文也算（「@Agent帮我看看」），中文前不打空格是常态；英文名字要整词算完，
 # 不能把「@agentic」当成「@agent」剥掉半截。
+# 位置不限制（「看下@Agent这单」也是叫它），但要挡住邮箱/域名里的 a@agent.com：
+# 要求 @ 前面不是英文字母数字下划线和点横。
 _AGENT_CALL = re.compile(
-    r"@\s*(?:agentic|agent|bot|代理|助手|机器人)(?=$|[^A-Za-z0-9_])", re.I)
+    r"(?<![A-Za-z0-9_.\-])@\s*(?:agentic|agent|bot|代理|助手|机器人)(?=$|[^A-Za-z0-9_])", re.I)
 # 任何 @ 提到的人/agent（@张三、@icode）：它们都不是项目名，猜名字前先抹掉
 _AT_WHO = re.compile(r"@[^\s@]{1,32}")
 

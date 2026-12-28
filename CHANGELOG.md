@@ -1,3 +1,13 @@
+## 0.22.175 — @Agent 出现在句子中间也算喊 agent
+
+一句话：以前只有句首 @Agent 才会叫 agent，写成「帮我看下@Agent这单卡在哪」会被当普通群聊发出去；现在句子里任何位置的 @Agent 都触发 agent。
+
+- 前端 `chat.html`：触发词拆成 `AGENT_HEAD`（前面不能是英文字母/数字/下划线/点/横）＋ `AGENT_WORD` 拼接，中文、标点、行首都能当前边界；`agentMention()` 分流不再要求 @ 在句首
+- `agentMention()` 里「@具体 agent 名」分支重写：原来把 @ 后面一整段当名字（`我想@opencode看看` → 名字 `opencode看看`），现在遍历已知 agent 名逐个整词匹配
+- `agentBare()` 用 `AGENT_TRIGGER_ALL` 替换时保留边界那一个字符（`$1`），否则「看下@Agent」会把前面的汉字一起吃掉、被误判成“光喊人不带话”
+- 后端 `assistant.py` 的 `_AGENT_CALL` 保持与位置无关，补上前界断言：`a@agent.com`、`x@agentic.io` 这类邮箱域名不会被剥成 `a@.com`
+- 验证：从 `chat.html` 抽真码跑 16 条触发词用例全过（句中/句尾/紧贴中文/@助手/@机器人/@具体名 都 hit，邮箱与 `shopweb` 不 hit）；headless Chrome 端到端发「帮我看下@Agent这单卡在哪」，会话里多了 bot 轮次（走 agent 而非群聊）；`test_js_syntax` + `test_agent_call_mention` + `test_nav_chat` 22 passed
+
 ## 0.22.174 — 会话里「编辑并重发」对刚发的消息不生效
 
 一句话：不带 @Agent 的普通发言发出去后，点这条消息的「编辑」再「保存并重发」没有任何反应；现在能改能重跑，失败也会说话。
