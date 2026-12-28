@@ -1,3 +1,14 @@
+## 0.22.176 — 不用再记着打 @Agent；分享页正文按 md 渲染
+
+一句话：默认发出去就交给 Agent（输入框旁边多了个「交给 Agent / 只发会话」的开关），忘了打 @ 也有人接；分享出去的会话页不再把 `**加粗**`、表格、代码块原样摊着。
+
+- 去向开关：输入框左侧新增胶囊按钮，默认「交给 Agent」，点一下切「只发会话」，选择记在本机（`localStorage.autoloop.route`），换会话不用重选；按钮 title 和输入框下的提示都写清当前去向
+- `send()` 分流改成看这个开关：开关为「交给 Agent」时，不打 @ 也直接走 `runTurn`（`@Agent` 变成可选的点名强调）；切成「只发会话」才走 `sayGroup`；`@目标 / @项目 / @工单` 仍只是引用，不改变去向
+- 只打了 `@Agent` 没带事的情况仍单独提示，不长篇空跑
+- md 渲染抽成 `templates/_md.html`，会话页和分享页 include 同一份（原来只有会话页内联一份，分享页拿不到，正文全是裸 `**` 和 `|`）
+- 分享页（`share_chat.html`）：正文按 md 渲染，补齐表格/代码块/引用/列表/链接的样式；自己发的那句只在确实像 md 时才渲染，不重新解释原话里的 `#` 和 `*`
+- 验证：headless Chrome 真实页面 —— 不打 @ 发一句，会话里直接起 bot 轮次；开关切换后 `localStorage` 从 `agent` 变 `group` 再切回；分享页 `.bubble` 里 `table/strong/pre/blockquote` 都在、表格 3 行；会话页 md 渲染未回退（table/strong/pre 各 1）；`test_js_syntax` + `test_agent_call_mention` 12 passed / 9 subtests
+
 ## 0.22.175 — @Agent 出现在句子中间也算喊 agent
 
 一句话：以前只有句首 @Agent 才会叫 agent，写成「帮我看下@Agent这单卡在哪」会被当普通群聊发出去；现在句子里任何位置的 @Agent 都触发 agent。

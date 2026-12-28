@@ -1,0 +1,173 @@
+{# 会话页与会话分享页共用的小 md 渲染。
+   以前只写在 chat.html 里，分享页拿不到，正文里的 **加粗**、表格、代码块就原样露出来了。
+   抽成一份，两边都 include，免得两份正则各写一遍、渲染结果对不上。 #}
+<script>
+(function(){
+  // ---------- 自己写的小 md 解析 + 白名单清洗（不引外网库，离线也要能跑） ----------
+  var MD_KEEP = {P:1,BR:1,H1:1,H2:1,H3:1,H4:1,H5:1,H6:1,UL:1,OL:1,LI:1,PRE:1,CODE:1,
+                 BLOCKQUOTE:1,HR:1,TABLE:1,THEAD:1,TBODY:1,TR:1,TH:1,TD:1,A:1,IMG:1,
+                 STRONG:1,EM:1,B:1,I:1,U:1,S:1,DEL:1,SPAN:1,KBD:1,MARK:1,SUB:1,SUP:1,
+                 DIV:1,DETAILS:1,SUMMARY:1,DL:1,DT:1,DD:1};
+  var MD_DROP = {SCRIPT:1,STYLE:1,IFRAME:1,OBJECT:1,EMBED:1,LINK:1,META:1,FORM:1,INPUT:1,
+                 BUTTON:1,SELECT:1,TEXTAREA:1,VIDEO:1,AUDIO:1,SOURCE:1,BASE:1,TEMPLATE:1,
+                 NOSCRIPT:1,CANVAS:1,SVG:1,MATH:1};
+  function mdEsc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function mdSafeUrl(v){
+    var s = String(v || '').trim().toLowerCase();
+    if (!s) return false;
+    if (s.indexOf('javascript:') === 0 || s.indexOf('vbscript:') === 0) return false;
+    if (s.indexOf('data:') === 0 && s.indexOf('data:image/') !== 0) return false;
+    return true;
+  }
+  function mdSanitize(html){
+    var doc;
+    try { doc = new DOMParser().parseFromString('<div id="__md">' + html + '</div>', 'text/html'); }
+    catch (e) { return mdEsc(html); }
+    var root = doc.getElementById('__md');
+    if (!root) return '';
+    (function walk(node){
+      var kids = Array.prototype.slice.call(node.childNodes);
+      kids.forEach(function(n){
+        if (n.nodeType === 8) { node.removeChild(n); return; }          // 注释丢掉
+        if (n.nodeType !== 1) return;
+        var tag = n.tagName;
+        if (MD_DROP[tag]) { node.removeChild(n); return; }
+        if (!MD_KEEP[tag]) {                                            // 不认识的标签只留文字
+          while (n.firstChild) node.insertBefore(n.firstChild, n);
+          node.removeChild(n);
+          return;
+        }
+        Array.prototype.slice.call(n.attributes).forEach(function(a){
+          var name = a.name.toLowerCase();
+          if (name.indexOf('on') === 0 || name === 'style' || name === 'class' ||
+              name === 'srcset' || name === 'id') { n.removeAttribute(a.name); return; }
+          if ((name === 'href' || name === 'src') && !mdSafeUrl(a.value)) n.removeAttribute(a.name);
+        });
+        if (tag === 'A') { n.setAttribute('target', '_blank'); n.setAttribute('rel', 'noreferrer'); }
+        walk(n);
+      });
+    })(root);
+    return root.innerHTML;
+  }
+  function mdInline(s){
+    // 行内代码先抽出来，免得里面的 * _ ` 被当成强调
+    var codes = [];
+    s = String(s == null ? '' : s).replace(/`([^`]+)`/g, function(_, c){
+      codes.push(c);
+      return '\u0001' + (codes.length - 1) + '\u0001';
+    });
+    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function(_, alt, url){
+      return '<img alt="' + mdEsc(alt) + '" src="' + mdEsc(url) + '">';
+    });
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function(_, t, url){
+      return '<a href="' + mdEsc(url) + '" target="_blank" rel="noreferrer">' + mdEsc(t) + '</a>';
+    });
+    // 裸链接：中文和全角标点必须当边界，否则会把后面那串中文一起吞进 href。
+    s = s.replace(/(^|[\s(（])(https?:\/\/[^\s<>()（）"'，。、；：！？《》「」【】\u4e00-\u9fff\u3000-\u303f\uff00-\uffef\u2026]+)/g,
+      function(_, p, u){
+        u = u.replace(/[.,;:!?'"”’]+$/, '');
+        if (!u || u === 'http://' || u === 'https://') return p + u;
+        return p + '<a href="' + mdEsc(u) + '" target="_blank" rel="noreferrer">' + mdEsc(u) + '</a>';
+      });
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+    s = s.replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
+    s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+    s = s.replace(/\u0001(\d+)\u0001/g, function(_, i){
+      return '<code>' + mdEsc(codes[+i]) + '</code>';
+    });
+    return s;
+  }
+  function mdTable(head, rows){
+    function cells(line){
+      var t = String(line).trim().replace(/^\|/, '').replace(/\|$/, '');
+      return t.split('|').map(function(c){ return c.trim(); });
+    }
+    var h = cells(head).map(function(c){ return '<th>' + mdInline(c) + '</th>'; }).join('');
+    var body = rows.map(function(r){
+      return '<tr>' + cells(r).map(function(c){ return '<td>' + mdInline(c) + '</td>'; }).join('') + '</tr>';
+    }).join('');
+    return '<table><thead><tr>' + h + '</tr></thead><tbody>' + body + '</tbody></table>';
+  }
+  function mdBlocks(src){
+    var lines = String(src == null ? '' : src).replace(/\r\n?/g, '\n').split('\n');
+    var out = [], i = 0, m, m2, line;
+    function isBlockStart(s){
+      return /^\s*(```|#{1,6}\s|>|\||([-*+]|\d+[.)])\s)/.test(s) ||
+             /^\s{0,3}(---+|\*\*\*+|___+)\s*$/.test(s);
+    }
+    while (i < lines.length) {
+      line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      m = line.match(/^\s*```+\s*([A-Za-z0-9_+#.-]*)\s*$/);
+      if (m) {
+        var lang = m[1], buf = [];
+        i++;
+        while (i < lines.length && !/^\s*```+\s*$/.test(lines[i])) { buf.push(lines[i]); i++; }
+        i++;
+        out.push('<pre' + (lang ? ' data-lang="' + mdEsc(lang) + '"' : '') + '><code>' +
+                 mdEsc(buf.join('\n')) + '</code></pre>');
+        continue;
+      }
+      if (/^\s{0,3}(---+|\*\*\*+|___+)\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+      m = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
+      if (m) {
+        var lv = m[1].length;
+        out.push('<h' + lv + '>' + mdInline(m[2].replace(/\s+#+\s*$/, '')) + '</h' + lv + '>');
+        i++;
+        continue;
+      }
+      if (/^\s{0,3}>/.test(line)) {
+        var quote = [];
+        while (i < lines.length && /^\s{0,3}>/.test(lines[i])) {
+          quote.push(lines[i].replace(/^\s{0,3}>\s?/, ''));
+          i++;
+        }
+        out.push('<blockquote>' + mdBlocks(quote.join('\n')) + '</blockquote>');
+        continue;
+      }
+      if (/^\s*\|/.test(line) && i + 1 < lines.length &&
+          /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(lines[i + 1]) && lines[i + 1].indexOf('-') >= 0) {
+        var head = line, rows = [];
+        i += 2;
+        while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(lines[i]); i++; }
+        out.push(mdTable(head, rows));
+        continue;
+      }
+      m = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+      if (m) {
+        var ordered = /\d/.test(m[1]), items = [];
+        // 列表被代码块截断后，Agent 常常接着从「3.」往下写；照原编号续上。
+        var first = ordered ? parseInt(m[1], 10) || 1 : 0;
+        while (i < lines.length && (m2 = lines[i].match(/^\s*([-*+]|\d+[.)])\s+(.*)$/))) {
+          items.push('<li>' + mdInline(m2[2]) + '</li>');
+          i++;
+        }
+        var open = ordered ? (first > 1 ? '<ol start="' + first + '">' : '<ol>') : '<ul>';
+        out.push(open + items.join('') + (ordered ? '</ol>' : '</ul>'));
+        continue;
+      }
+      var para = [];
+      while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) {
+        para.push(mdInline(lines[i].trim()));
+        i++;
+      }
+      if (!para.length) { para.push(mdInline(line.trim())); i++; }   // 兜底，别在这儿转圈
+      out.push('<p>' + para.join('<br>') + '</p>');
+    }
+    return out.join('');
+  }
+  // 解析失败绝不能让一条消息把整页弄挂：出错就退回纯文本
+  function mdRender(src){
+    try { return mdSanitize(mdBlocks(src)); }
+    catch (e) { return mdEsc(src); }
+  }
+  window.mdSafeUrl = mdSafeUrl;
+  window.mdSanitize = mdSanitize;
+  window.mdInline = mdInline;
+  window.mdTable = mdTable;
+  window.mdBlocks = mdBlocks;
+  window.mdRender = mdRender;
+  window.__mdRender = mdRender;   // 给自动化验收留的口子，老名字保留
+})();
+</script>

@@ -1313,6 +1313,7 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 }
 
 </style>
+{% include "_md.html" %}
 </head>
 <body class="rail-mini">
 <div class="layout">
@@ -1512,6 +1513,8 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
               <button class="ch-kb" id="docBtn" type="button"
                 title="{{ 'Attach a file to this chat — Office files are converted to Markdown, the original is kept' if ui_lang == 'en' else '给这段会话传附件：doc/x、ppt/x、xlsx 自动转 md，原件不动' }}"><span class="dot"></span>{{ 'Attach' if ui_lang == 'en' else '附件' }}</button>
               <input type="file" id="docInput" multiple hidden>
+              <button class="ch-kb" id="routeBtn" type="button"
+                title="{{ 'Who gets this sentence — click to switch' if ui_lang == 'en' else '这句话发给谁：点一下切换（发给 Agent 时不用打 @）' }}"></button>
             </div>
             <div class="ch-tools-r">
               <button class="ch-expand" id="expandBtn" type="button"
@@ -1524,7 +1527,7 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
             </div>
           </div>
         </div>
-        <div class="ch-hint">{{ 'Enter to send · Shift+Enter for a new line · @Agent makes it act · @ to reference a goal, task or project · / for a skill' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行 · @Agent 让它动手 · 直接发是群聊 · @ 引用目标 / 任务 / 项目 · / 引用 skill' }}</div>
+        <div class="ch-hint">{{ 'Enter to send · Shift+Enter for a new line · goes to the agent by default · click "chat only" to just leave a note · @ to reference a goal, task or project · / for a skill' if ui_lang == 'en' else 'Enter 发送 · Shift+Enter 换行 · 默认交给 Agent，不用打 @ · 点「只发会话」就只是留句话 · @ 引用目标 / 任务 / 项目 · / 引用 skill' }}</div>
       </div>
 
       <div class="ch-big" id="bigEdit">
@@ -1721,170 +1724,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
 
   function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
-  // ---------- 回答渲染成富文本：自己写的小 md 解析 + 白名单清洗 ----------
-  // 不引外网库（离线也要能跑）。解析完交给 DOMParser 洗一遍：危险标签删掉，
-  // on* / style / class 一律剥掉，只留结构，样式全靠 chat.html 里的 .body.md 规则。
-  var MD_KEEP = {P:1,BR:1,H1:1,H2:1,H3:1,H4:1,H5:1,H6:1,UL:1,OL:1,LI:1,PRE:1,CODE:1,
-                 BLOCKQUOTE:1,HR:1,TABLE:1,THEAD:1,TBODY:1,TR:1,TH:1,TD:1,A:1,IMG:1,
-                 STRONG:1,EM:1,B:1,I:1,U:1,S:1,DEL:1,SPAN:1,KBD:1,MARK:1,SUB:1,SUP:1,
-                 DIV:1,DETAILS:1,SUMMARY:1,DL:1,DT:1,DD:1};
-  var MD_DROP = {SCRIPT:1,STYLE:1,IFRAME:1,OBJECT:1,EMBED:1,LINK:1,META:1,FORM:1,INPUT:1,
-                 BUTTON:1,SELECT:1,TEXTAREA:1,VIDEO:1,AUDIO:1,SOURCE:1,BASE:1,TEMPLATE:1,
-                 NOSCRIPT:1,CANVAS:1,SVG:1,MATH:1};
-  function mdSafeUrl(v){
-    var s = String(v || '').trim().toLowerCase();
-    if (!s) return false;
-    if (s.indexOf('javascript:') === 0 || s.indexOf('vbscript:') === 0) return false;
-    if (s.indexOf('data:') === 0 && s.indexOf('data:image/') !== 0) return false;
-    return true;
-  }
-  function mdSanitize(html){
-    var doc;
-    try { doc = new DOMParser().parseFromString('<div id="__md">' + html + '</div>', 'text/html'); }
-    catch (e) { return esc(html); }
-    var root = doc.getElementById('__md');
-    if (!root) return '';
-    (function walk(node){
-      var kids = Array.prototype.slice.call(node.childNodes);
-      kids.forEach(function(n){
-        if (n.nodeType === 8) { node.removeChild(n); return; }          // 注释丢掉
-        if (n.nodeType !== 1) return;
-        var tag = n.tagName;
-        if (MD_DROP[tag]) { node.removeChild(n); return; }
-        if (!MD_KEEP[tag]) {                                            // 不认识的标签只留文字
-          while (n.firstChild) node.insertBefore(n.firstChild, n);
-          node.removeChild(n);
-          return;
-        }
-        Array.prototype.slice.call(n.attributes).forEach(function(a){
-          var name = a.name.toLowerCase();
-          if (name.indexOf('on') === 0 || name === 'style' || name === 'class' ||
-              name === 'srcset' || name === 'id') { n.removeAttribute(a.name); return; }
-          if ((name === 'href' || name === 'src') && !mdSafeUrl(a.value)) n.removeAttribute(a.name);
-        });
-        if (tag === 'A') { n.setAttribute('target', '_blank'); n.setAttribute('rel', 'noreferrer'); }
-        walk(n);
-      });
-    })(root);
-    return root.innerHTML;
-  }
-  function mdInline(s){
-    // 行内代码先抽出来，免得里面的 * _ ` 被当成强调
-    var codes = [];
-    s = String(s == null ? '' : s).replace(/`([^`]+)`/g, function(_, c){
-      codes.push(c);
-      return '\u0001' + (codes.length - 1) + '\u0001';
-    });
-    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function(_, alt, url){
-      return '<img alt="' + esc(alt) + '" src="' + esc(url) + '">';
-    });
-    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function(_, t, url){
-      return '<a href="' + esc(url) + '" target="_blank" rel="noreferrer">' + esc(t) + '</a>';
-    });
-    // 裸链接：中文和全角标点必须当边界。以前用 [^\s<>()]+ 会把后面那串中文一起吞进 href，
-    // 点开就是 404。这里把 CJK、全角标点、引号和常见尾标点都排除，再削掉结尾的 . , ; 等。
-    s = s.replace(/(^|[\s(（])(https?:\/\/[^\s<>()（）"'，。、；：！？《》「」【】\u4e00-\u9fff\u3000-\u303f\uff00-\uffef\u2026]+)/g,
-      function(_, p, u){
-        u = u.replace(/[.,;:!?'"”’]+$/, '');
-        if (!u || u === 'http://' || u === 'https://') return p + u;
-        return p + '<a href="' + esc(u) + '" target="_blank" rel="noreferrer">' + esc(u) + '</a>';
-      });
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
-    s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-    s = s.replace(/\u0001(\d+)\u0001/g, function(_, i){
-      return '<code>' + esc(codes[+i]) + '</code>';
-    });
-    return s;
-  }
-  function mdTable(head, rows){
-    function cells(line){
-      var t = String(line).trim().replace(/^\|/, '').replace(/\|$/, '');
-      return t.split('|').map(function(c){ return c.trim(); });
-    }
-    var h = cells(head).map(function(c){ return '<th>' + mdInline(c) + '</th>'; }).join('');
-    var body = rows.map(function(r){
-      return '<tr>' + cells(r).map(function(c){ return '<td>' + mdInline(c) + '</td>'; }).join('') + '</tr>';
-    }).join('');
-    return '<table><thead><tr>' + h + '</tr></thead><tbody>' + body + '</tbody></table>';
-  }
-  function mdBlocks(src){
-    var lines = String(src == null ? '' : src).replace(/\r\n?/g, '\n').split('\n');
-    var out = [], i = 0, m, m2, line;
-    function isBlockStart(s){
-      return /^\s*(```|#{1,6}\s|>|\||([-*+]|\d+[.)])\s)/.test(s) ||
-             /^\s{0,3}(---+|\*\*\*+|___+)\s*$/.test(s);
-    }
-    while (i < lines.length) {
-      line = lines[i];
-      if (!line.trim()) { i++; continue; }
-      m = line.match(/^\s*```+\s*([A-Za-z0-9_+#.-]*)\s*$/);
-      if (m) {
-        var lang = m[1], buf = [];
-        i++;
-        while (i < lines.length && !/^\s*```+\s*$/.test(lines[i])) { buf.push(lines[i]); i++; }
-        i++;
-        out.push('<pre' + (lang ? ' data-lang="' + esc(lang) + '"' : '') + '><code>' +
-                 esc(buf.join('\n')) + '</code></pre>');
-        continue;
-      }
-      if (/^\s{0,3}(---+|\*\*\*+|___+)\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
-      m = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
-      if (m) {
-        var lv = m[1].length;
-        out.push('<h' + lv + '>' + mdInline(m[2].replace(/\s+#+\s*$/, '')) + '</h' + lv + '>');
-        i++;
-        continue;
-      }
-      if (/^\s{0,3}>/.test(line)) {
-        var quote = [];
-        while (i < lines.length && /^\s{0,3}>/.test(lines[i])) {
-          quote.push(lines[i].replace(/^\s{0,3}>\s?/, ''));
-          i++;
-        }
-        out.push('<blockquote>' + mdBlocks(quote.join('\n')) + '</blockquote>');
-        continue;
-      }
-      if (/^\s*\|/.test(line) && i + 1 < lines.length &&
-          /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(lines[i + 1]) && lines[i + 1].indexOf('-') >= 0) {
-        var head = line, rows = [];
-        i += 2;
-        while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(lines[i]); i++; }
-        out.push(mdTable(head, rows));
-        continue;
-      }
-      m = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
-      if (m) {
-        var ordered = /\d/.test(m[1]), items = [];
-        // 列表被代码块截断后，Agent 常常接着从「3.」往下写；照原编号续上，
-        // 不然每段都从 1 开始，读起来像重复了三遍第一步。
-        var first = ordered ? parseInt(m[1], 10) || 1 : 0;
-        while (i < lines.length && (m2 = lines[i].match(/^\s*([-*+]|\d+[.)])\s+(.*)$/))) {
-          items.push('<li>' + mdInline(m2[2]) + '</li>');
-          i++;
-        }
-        var open = ordered ? (first > 1 ? '<ol start="' + first + '">' : '<ol>') : '<ul>';
-        out.push(open + items.join('') + (ordered ? '</ol>' : '</ul>'));
-        continue;
-      }
-      var para = [];
-      while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) {
-        para.push(mdInline(lines[i].trim()));
-        i++;
-      }
-      if (!para.length) { para.push(mdInline(line.trim())); i++; }   // 兜底，别在这儿转圈
-      out.push('<p>' + para.join('<br>') + '</p>');
-    }
-    return out.join('');
-  }
-  // 解析失败绝不能让一条消息把整页弄挂：出错就退回纯文本
-  function mdRender(src){
-    try { return mdSanitize(mdBlocks(src)); }
-    catch (e) { return esc(src); }
-  }
-  // 给自动化验收留个口子（渲染链路的一致性就这么验，别另写一份正则）
-  window.__mdRender = mdRender;
+  // 小 md 解析与白名单清洗已抽到 _md.html（分享页也要用同一份），本页在 <head> 里 include
   window.__mfMount = function(root){ mfMount(root); };   // 同理：表单卡的渲染也照验一遍
   // ---- 事项表单：Agent 抽出「事项 + 字段值」后输出 ```matter-form 代码块，
   // 这里把它换成真的表单。人改完点确认才落表——Agent 不直接写，写错一句就多一行脏数据。
@@ -7084,6 +6924,42 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     return !rest;
   }
 
+  // ---------- 这句话发给谁：默认交给 Agent，想只留一句话就切过去 ----------
+  // 以前默认群聊、必须打 @Agent 才动手，结果就是一忙就忘了 @，话发出去没人接。
+  // 现在默认走 Agent，@ 变成可选的强调；只在「只想留个记录 / 多人闲聊」时才切成群聊。
+  // 选择记在本机 localStorage，同一个人的偏好不用每段会话重新选一遍。
+  var routeBtn = document.getElementById('routeBtn');
+  var routeMode = 'agent';
+  try { var _r = localStorage.getItem('autoloop.route'); if (_r === 'group' || _r === 'agent') routeMode = _r; } catch (e) {}
+  function paintRoute(){
+    if (!routeBtn) return;
+    var toAgent = routeMode === 'agent';
+    routeBtn.classList.toggle('on', toAgent);
+    routeBtn.textContent = '';
+    var dot = document.createElement('span');
+    dot.className = 'dot';
+    routeBtn.appendChild(dot);
+    routeBtn.appendChild(document.createTextNode(
+      EN ? (toAgent ? 'To agent' : 'Chat only') : (toAgent ? '交给 Agent' : '只发会话')));
+    routeBtn.title = EN
+      ? (toAgent ? 'Sentences go to the agent — no @ needed. Click to just leave a note.'
+                 : 'Sentences only stay in the chat. Click to hand them to the agent.')
+      : (toAgent ? '发出去就交给 Agent，不用打 @；点一下改成只留话' : '只当群聊留着，不叫 Agent；点一下改成交给 Agent');
+  }
+  paintRoute();
+  if (routeBtn) {
+    routeBtn.addEventListener('click', function(){
+      routeMode = routeMode === 'agent' ? 'group' : 'agent';
+      try { localStorage.setItem('autoloop.route', routeMode); } catch (e) {}
+      paintRoute();
+      toast(routeMode === 'agent'
+        ? (EN ? 'Now goes to the agent — no @ needed.' : '现在发出去就交给 Agent，不用打 @。')
+        : (EN ? 'Now only stays in the chat — the agent will not be woken.'
+              : '现在发出去只留在会话里，不叫 Agent。'));
+      if (input) input.focus();
+    });
+  }
+
   // 群聊一句：本地先显示，再落库。不等 Agent，也不置忙。
   function sayGroup(text, shots, quote){
     var meObj = {id: '', role: 'user', content: text,
@@ -7149,18 +7025,22 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (!text && !PENDING.length) return;
     var shots = PENDING.slice();
     PENDING = []; renderShots(); input.value = ''; closeMent(); autoGrow(); paintRefChips(); paintHL();
-    // 谁来接手这句话：只有 @Agent（或 @助手 / 下拉里选的 agent）才真的让 agent 动手。
-    // @目标 / @项目 / @工单 / @会话 / @人 只是引用和上下文，普通发言只作为群聊上下文留存。
-    // 之前这里有个 return 挡在判定前面，导致每句话都无差别进 agent——已去掉。
+    // 谁来接手这句话：默认就是 Agent（走上面那个「交给 Agent」开关），@Agent 只是显式点名；
+    // 切成「只发会话」才当群聊留着——@目标 / @项目 / @工单 仍然只是引用，不改变去向。
     var hit = agentMention(text);
-    if (!hit.hit) { sayGroup(text, shots, S.quote); setQuote(null); return; }
-    if (!PENDING.length && agentBare(text)) {
+    if (hit.hit && agentBare(text)) {
       sayGroup(text, shots, S.quote);
       setQuote(null);
       toast(EN ? 'Add the task after @Agent, e.g. "@Agent what is running".'
                : '在 @Agent 后面接着说事，比如「@Agent 现在有哪些在跑」。');
       return;
     }
+    if (!hit.hit && routeMode === 'group') {
+      sayGroup(text, shots, S.quote);
+      setQuote(null);
+      return;
+    }
+    // 没打 @ 也照走 agent：routeMode 为 agent 时把名字留空，交给默认 agent
     runTurn(text, {echo: true, images: shots, quote: S.quote, agent: hit.name});
     setQuote(null);
   }
