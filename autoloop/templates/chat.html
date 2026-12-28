@@ -665,11 +665,14 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 .ch-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px}
 .ch-tools-l{display:flex;align-items:center;gap:8px;min-width:0}
 /* 工作目录：选的是「Agent 在哪个项目的目录里干活」，路径放旁边但只占一行，长了点开看全 */
-.ch-tools .ch-proj{max-width:150px;border-radius:6px;padding:3px 4px}
+/* 150px 连「目录：autoloop 界面（软件工厂）」都放不下，只看见半句，选完像没选上 */
+.ch-tools .ch-proj{max-width:200px;border-radius:6px;padding:3px 4px}
 .ch-tools .ch-proj:hover{background:var(--surface-2)}
 .ch-path{font-family:"Fragment Mono",monospace;font-size:11.5px;color:var(--faint);
   max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   direction:rtl;text-align:left}
+/* 窄了就先舍路径：项目名比绝对路径有用 */
+@media (max-width:1100px){ .ch-path{display:none} }
 .ch-tools select{border:0;background:transparent;font:inherit;font-size:12.5px;color:var(--muted);
   cursor:pointer;padding:3px 2px;max-width:220px}
 .ch-tools select:focus{outline:none;color:var(--ink)}
