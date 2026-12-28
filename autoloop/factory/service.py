@@ -1706,6 +1706,12 @@ class FactoryService:
     def _agent(self, prompt: str, cwd: str, job_id: str, agent: str = "",
                timeout: int = 0, on_line=None, extra_env: dict | None = None,
                session_id: str = "", with_memory: bool = True) -> dict:
+        # 这一轮挂的是哪张工单/哪次执行：审计里「调 Agent」那条要能对回到具体对象
+        from .. import audit
+        _tags = {"job": job_id}
+        if "via" not in audit.tags_now():
+            _tags["via"] = "factory"
+        audit.tag(**_tags)
         cancel = getattr(_TL, "cancel", None)
         # 工单说明/验收条件里 @ 的外部对象、点的 skill：这一轮开跑前展开一次，
         # 后续每个阶段的 Agent 调用都带着同一份现场（同一轮里对象不该漂）。

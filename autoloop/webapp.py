@@ -800,6 +800,8 @@ def create_app(source) -> Flask:
     # 审计：谁从哪个 IP、动了什么东西。出事时这是唯一能回查的东西，所以写盘、不留内存
     audit_log = audit.AuditLog(home_dir() / "audit.sqlite3")
     app.extensions["al_audit"] = audit_log
+    # Agent 层离 web 很远，给它一个模块级入口：调 Agent 时自己把请求/响应记进来
+    audit.bind(audit_log)
     # 按 IP 起的昵称：审计和会话共用一份，别开两个库各写各的
     identities = identity_store.IdentityStore(home_dir() / "chat-identities.sqlite3")
     app.extensions["al_identities"] = identities

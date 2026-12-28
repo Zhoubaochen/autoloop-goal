@@ -597,6 +597,12 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
 .ln b{display:inline-block;width:13px;color:#12B76A;font-weight:400}
 .ln.on b{color:var(--blue)}
 .stage.hide{display:none}
+/* 后台还在跑的那一条（切走再回来接上的）：进度行常驻，秒数每秒自己走 */
+.m.live .stage{color:var(--ink-2)}
+.m.live .stage .txt{font-weight:600}
+.stage .secs{font-size:12px;color:var(--muted);background:var(--surface-2);
+  border-radius:9px;padding:0 7px;line-height:18px;font-variant-numeric:tabular-nums}
+.m.live .body{opacity:.92}
 /* 答完把过程收成一行：看了几步、多久；点开才是明细 */
 .steps{border:0;background:none;padding:0;margin:5px 0 0;font:inherit;font-size:12px;
   color:var(--muted);cursor:pointer}
@@ -5215,24 +5221,83 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 补回来，所以刷新/切页都不会再丢回答。
   var syncTimer = null;
   var liveNode = null;
+  var liveInfo = null;          // 服务端报上来的那一轮（谁、到了哪一步、已经吐了多少字）
+  var liveTick = null;          // 每秒自己走一次的秒表：不靠轮询也能看出还在动
+  var liveStartMs = 0;
   function stopLive(){
+    if (liveTick) { clearInterval(liveTick); liveTick = null; }
+    liveInfo = null;
+    liveStartMs = 0;
     if (liveNode && liveNode.parentNode) liveNode.parentNode.removeChild(liveNode);
     liveNode = null;
   }
+  function liveSecs(){
+    if (!liveStartMs) return 0;
+    return Math.max(0, Math.round((Date.now() - liveStartMs) / 1000));
+  }
+  function liveClock(n){
+    if (n < 60) return n + (EN ? 's' : ' 秒');
+    var m = Math.floor(n / 60), s = n % 60;
+    return EN ? (m + 'm ' + s + 's') : (m + ' 分 ' + s + ' 秒');
+  }
+  function paintLive(){
+    if (!liveNode || !liveInfo) return;
+    var st = liveNode.querySelector('.stage');
+    var tx = st ? st.querySelector('.txt') : null;
+    if (st) st.classList.remove('hide');       // 已经吐字了也不藏：这行就是「还在跑」的证据
+    var doing = String(liveInfo.stage || '').trim();
+    var who = String(liveInfo.agent || '').trim();
+    var head = who
+      ? (EN ? who + ' is replying' : who + ' 正在响应')
+      : (EN ? 'Agent is replying' : 'Agent 正在响应');
+    if (tx) tx.textContent = doing ? (head + ' · ' + doing) : head;
+    var el = liveNode.querySelector('.stage .secs');
+    if (!el && st) {
+      el = document.createElement('span');
+      el.className = 'secs';
+      var lines = st.querySelector('.lines');
+      if (lines) st.insertBefore(el, lines); else st.appendChild(el);
+    }
+    if (el) {
+      el.textContent = liveClock(liveSecs());
+      el.title = EN ? 'Still running. Leave this page and come back — it picks up here.'
+                    : '还在跑：离开这个页面再回来，这里接得上。';
+    }
+    var body = liveNode.querySelector('.body');
+    if (body && liveInfo.text) {
+      body.classList.remove('md');
+      body.textContent = liveInfo.text;
+    }
+    down(false);
+  }
   function showLive(lv){
-    if (!lv || lv.status === 'done' || !(lv.text || lv.stage)) { return; }
+    // 以前这里要求「有 stage 或有正文」才画，于是刚开跑那几秒什么都没有——人切走再
+    // 回来，看到的就是一段空白会话，以为活儿丢了。现在只要服务端说还在跑就画一条。
+    if (!lv || lv.status === 'done') { return; }
     if (S.busy) return;                       // 自己这一轮正流着，别插一条重复的
     if (!liveNode) {
       liveNode = botNode();
       liveNode.classList.add('live');
     }
-    var st = liveNode.querySelector('.stage');
-    var tx = liveNode.querySelector('.stage .txt');
-    if (tx) tx.textContent = lv.stage || (EN ? 'Working…' : '正在处理…');
-    if (st && lv.text) st.classList.add('hide');
-    var body = liveNode.querySelector('.body');
-    if (body && lv.text) { body.classList.remove('md'); body.textContent = lv.text; }
-    down(false);
+    liveInfo = lv;
+    if (!liveStartMs) liveStartMs = Date.now() - Math.round((Number(lv.elapsed) || 0) * 1000);
+    paintLive();
+    if (!liveTick) liveTick = setInterval(paintLive, 1000);
+  }
+  // 后台那一轮结束了（live 没了）但落库的消息还没被同步到：整段重取一次，
+  // 否则页面就停在上一次的半截正文上，看着像「没在跑也没答完」。
+  function catchUp(){
+    if (!S.chat) return;
+    var cid = S.chat;
+    fetch('/factory/api/chats/' + encodeURIComponent(cid)).then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok || cid !== S.chat) return;
+        var lastId = S.lastId || 0;
+        (d.messages || []).forEach(function(m){ if (m.id && m.id > lastId) lastId = m.id; });
+        appendNew(d.messages || []);
+        S.lastId = lastId;
+        loadDrafts();
+      }).catch(function(){});
   }
   function appendNew(msgs){
     (msgs || []).forEach(function(m){
@@ -5259,7 +5324,9 @@ window.__UI_LANG = {{ ui_lang|tojson }};
           loadDrafts();                       // agent 刚答完这一轮，草案多半也是刚写的
         }
         if (d.last && d.last > (S.lastId || 0)) S.lastId = d.last;
-        if (d.live) showLive(d.live); else stopLive();
+        if (d.live) showLive(d.live);
+        else if (liveNode) { stopLive(); catchUp(); }   // 刚跑完：把最后那条补上
+        else stopLive();
       }).catch(function(){});
   }
   function startSync(){

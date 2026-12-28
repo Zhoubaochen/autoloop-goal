@@ -16,6 +16,7 @@ from flask import (Blueprint, Response, current_app, jsonify, make_response,
 
 from autoloop import __version__
 from autoloop import attachments
+from autoloop import audit
 from autoloop import authkey
 from autoloop import i18n
 from autoloop.config import home_dir, load_json, load_rules, save_config_value
@@ -1942,6 +1943,15 @@ def api_assistant_stream():
                 _CHAT_CANCEL.pop(turn, None)
 
     def work() -> None:
+        # 「这一轮是谁、在哪段会话、从哪个 IP 来的」先挂到线程上下文里：下面几层的
+        # 调 Agent 会拿它写审计，一路传参会漏，而且改一次要动六七个签名。
+        audit.tag(cid=cid, actor=actor, ip=_ip(), via="chat", turn=turn)
+        try:
+            _work()
+        finally:
+            audit.clear_tags()
+
+    def _work() -> None:
         # 这一轮从进来到出答案用了多久：历史里要能看到当时花了多长时间
         started = time.time()
         # Agent 那层认的是线程局部的取消开关，这里挂上，终止才收得掉进程

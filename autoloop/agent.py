@@ -802,6 +802,50 @@ def run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
               session_id: str = "", capture_session: bool = False,
               on_process=None, on_line=None,
               with_memory: bool = True) -> Receipt:
+    """调一次 Agent，并把「请求 / 响应」记进审计。
+
+    真正的实现在 `_run_agent`：这一层只做两件事——计时、落一条审计。放在这里
+    而不是各个调用方，是因为调 Agent 的入口有五六个（会话、工单、自动化任务、
+    规则助手……），每个都记一遍必然漏，而且只有这一层能同时看到提示词和回执。
+    """
+    t0 = time.time()
+    agent = str((agent_cfg or {}).get("name") or (agent_cfg or {}).get("use") or "agent")
+    try:
+        r = _run_agent(agent_cfg, prompt, cwd=cwd, extra_env=extra_env, timeout=timeout,
+                       job_id=job_id, allow_repair=allow_repair, agent_type=agent_type,
+                       cancel=cancel, session_id=session_id,
+                       capture_session=capture_session, on_process=on_process,
+                       on_line=on_line, with_memory=with_memory)
+    except BaseException as exc:  # noqa: BLE001 - 先记账，再照原样抛出去
+        from . import audit
+        audit.record_agent(agent=agent, job=job_id, ok=False,
+                           ms=int((time.time() - t0) * 1000),
+                           prompt=prompt, reply="", cwd=cwd,
+                           error=f"{type(exc).__name__}: {exc}")
+        raise
+    try:
+        from . import audit
+        audit.record_agent(agent=agent, job=job_id,
+                           ok=bool(getattr(r, "ok", False)),
+                           ms=int((time.time() - t0) * 1000),
+                           prompt=prompt,
+                           reply=str(getattr(r, "output", "") or
+                                     getattr(r, "reply", "") or ""),
+                           error=str(getattr(r, "error", "") or ""),
+                           session=str(getattr(r, "session_id", "") or ""), cwd=cwd)
+    except Exception:  # noqa: BLE001 - 审计不该影响一轮回答
+        pass
+    return r
+
+
+def _run_agent(agent_cfg: dict, prompt: str, cwd: str = "",
+              extra_env: dict | None = None, timeout: int = DEFAULT_AGENT_TIMEOUT,
+              job_id: str = "", allow_repair: bool = True,
+              agent_type: str = "",
+              cancel: threading.Event | None = None,
+              session_id: str = "", capture_session: bool = False,
+              on_process=None, on_line=None,
+              with_memory: bool = True) -> Receipt:
     """运行一次命令行 Agent，返回回执。
 
     结构化结果有三条路：回执文件（最稳）→ 协议块 → 格式修复轮。
