@@ -1,74 +1,102 @@
-<#
-.SYNOPSIS
-  打源码 zip（Windows 版，与 scripts/package_src.sh 同规则、同断言）。
-
-.DESCRIPTION
-  只在 Windows 上分发时才需要这个：bash 版依赖 rsync，本机没有。
-
-  两条门禁是踩过的坑，别删：
-  1) 顶层 knowledge\ 是造数 fixtures（假 wiki 页、假 gitee 仓），不进包。
-     它一旦被装进运行包，会被索引进 knowledge.sqlite3，Agent 就把假文档
-     当公司 wiki 引用（2026-12-28 实际发生过）。
-  2) autoloop\factory\knowledge\ 是检索**代码**，必须留。按目录名排除
-     (`/XD knowledge`) 会把它一起排掉，包解压就 ImportError。
-     所以这里排除的是绝对路径 $Root\knowledge，不是名字。
-
-.EXAMPLE
-  powershell -File scripts\package_src.ps1
-  powershell -File scripts\package_src.ps1 -Root C:\path\to\repo -Out D:\dist
-#>
-param(
-  [string]$Root = (Split-Path -Parent $PSScriptRoot),
+﻿param(
+  [string]$Root = "",
   [string]$Out  = ""
 )
 $ErrorActionPreference = "Stop"
+# PowerShell 5.1 里 $PSScriptRoot 在 param 默认值中取不到，只能放到函数体里算
+if (-not $Root) {
+  $here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+  $Root = Split-Path -Parent $here
+}
 if (-not $Out) { $Out = $Root }
 
 $ver  = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
-$name = "autoloop-goal-$ver-src"
+$name = "autoloop-goal-$ver"
 $tmp  = Join-Path $env:TEMP ("pack-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 $dest = Join-Path $tmp $name
+New-Item -ItemType Directory -Force -Path $dest | Out-Null
 
-# 绝对路径排除顶层 fixtures：写成名字会把代码包也排掉
-$exclDirs = @(
-  (Join-Path $Root ".git"), (Join-Path $Root ".venv"),
-  (Join-Path $Root "knowledge"), (Join-Path $Root "state"),
-  (Join-Path $Root "logs"), (Join-Path $Root "backups"),
-  (Join-Path $Root "design-audit"), (Join-Path $Root "docs")
+# ---- 白名单：只有跑起来要用的东西 ----
+# 目录：程序本体、内置连接器定义（connectors.py 里 BUILTIN_DIR 指它）、随包 skill
+$dirs  = @("autoloop", "connectors", "skills")
+# 顶层文件：启动脚本与依赶清单
+$files = @("autoloop.ps1", "autoloop.bat", "autoloop.sh", "requirements.txt", "VERSION", "LICENSE")
+# 子目录只取指定文件：CLI 入口 + 安装/升级链
+$picked = @(
+  @{ dir = "bin";     items = @("agent-autoloop", "agent-autoloop.cmd") },
+  @{ dir = "scripts"; items = @("install.ps1", "install.sh", "upgrade.ps1", "upgrade.sh", "bootstrap_home.py") }
 )
-$roboArgs = @($Root, $dest, "/E", "/XD") + $exclDirs + @(
-  "/XF", "*.pyc", "*.zip", "*.log", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.mp4", "*.webp",
-  "home.path", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"
-)
-robocopy @roboArgs | Out-Null
-if ($LASTEXITCODE -ge 8) { throw "robocopy 失败（exit=$LASTEXITCODE）" }
 
-$fail = @()
-if (-not (Test-Path (Join-Path $dest "autoloop\__init__.py")))      { $fail += "autoloop\__init__.py" }
-if (-not (Test-Path (Join-Path $dest "autoloop\__main__.py")))      { $fail += "autoloop\__main__.py" }
-if (-not (Test-Path (Join-Path $dest "VERSION")))                   { $fail += "VERSION" }
-if (Test-Path (Join-Path $dest "knowledge"))                        { $fail += "包内不该有顶层 knowledge\（造数 fixtures）" }
-foreach ($f in @("__init__.py", "retrieve.py", "index.py", "terms.py")) {
-  if (-not (Test-Path (Join-Path $dest "autoloop\factory\knowledge\$f"))) {
-    $fail += "autoloop\factory\knowledge\$f（排除规则误伤代码包）"
+foreach ($d in $dirs) {
+  $src = Join-Path $Root $d
+  if (-not (Test-Path $src)) { continue }
+  robocopy $src (Join-Path $dest $d) /E /XD __pycache__ .pytest_cache /XF *.pyc /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "复制 $d 失败（exit=$LASTEXITCODE）" }
+}
+foreach ($f in $files) {
+  $p = Join-Path $Root $f
+  if (Test-Path $p) { Copy-Item $p (Join-Path $dest $f) -Force }
+}
+foreach ($p in $picked) {
+  $sub = Join-Path $dest $p.dir
+  New-Item -ItemType Directory -Force -Path $sub | Out-Null
+  foreach ($i in $p.items) {
+    $src = Join-Path (Join-Path $Root $p.dir) $i
+    if (Test-Path $src) { Copy-Item $src (Join-Path $sub $i) -Force }
   }
 }
-$initTxt = Get-Content (Join-Path $dest "autoloop\__init__.py") -Raw
-if ($initTxt -notmatch "__version__ = `"$([regex]::Escape($ver))`"") {
-  $fail += "__init__.py 版本号不是 $ver"
+
+# ---- 门禁 ----
+$missing = @()
+foreach ($need in @(
+  "autoloop\__init__.py", "autoloop\__main__.py", "autoloop\templates\chat.html",
+  "autoloop\factory\kb.py", "autoloop\factory\knowledge\retrieve.py",
+  "autoloop\factory\knowledge\index.py", "autoloop\factory\knowledge\terms.py",
+  "connectors", "skills\autoloop\SKILL.md",
+  "autoloop.ps1", "autoloop.bat", "requirements.txt", "VERSION",
+  "bin\agent-autoloop.cmd", "scripts\install.ps1", "scripts\bootstrap_home.py"
+)) {
+  if (-not (Test-Path (Join-Path $dest $need))) { $missing += $need }
 }
-if ($fail.Count) {
+# 这些东西一个都不该进包
+$leaked = @()
+foreach ($bad in @(
+  "tests", "docs", "examples", "tools", "deploy", "knowledge",
+  "CHANGELOG.md", "README.md", "README.en.md", "AGENTS.md", "RELEASE.md",
+  "defects.csv", "verify_check.py", "verify_reading.py",
+  "scripts\check.py", "scripts\make_fixtures.py", "scripts\package_src.sh")) {
+  if (Test-Path (Join-Path $dest $bad)) { $leaked += $bad }
+}
+
+$initTxt = Get-Content (Join-Path $dest "autoloop\__init__.py") -Raw
+if ($initTxt -notmatch "__version__ = `"$([regex]::Escape($ver))`"") { $missing += "__init__.py 版本号不是 $ver" }
+
+if ($missing.Count -or $leaked.Count) {
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-  throw ("打包校验没过：" + ($fail -join "；"))
+  $msg = @()
+  if ($missing.Count) { $msg += "缺少：" + ($missing -join "、") }
+  if ($leaked.Count)  { $msg += "添进了垃不该有的：" + ($leaked -join "、") }
+  throw ("打包校验没�/�。为" + ($msg -join "；"))
 }
 
 $zip = Join-Path $Out "$name.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path $dest -DestinationPath $zip -CompressionLevel Optimal
+# 不用 Compress-Archive：PowerShell 5.1 写出来的 entry 名改的是反斜杠，
+# 在 Linux/macOS 上与解压会变成一串带 "\" 的文件名。予本自己写，路径统一成 "/"。
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$z{= [IO.File]::Open($zip, [IO.FileMode]::Create)
+$arch = New-Object IO.Compression.ZipArchive($zs, [IO.Compression.ZipArchiveMode]::Create)
+Get-ChildItem $dest -Recurse -File | ForEach-Object {
+  $rel = $name + "/" + $_.FullName.Substring($dest.Length + 1).Replace("\", "/")
+  [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arch, $_.FullName, $rel, [IO.Compression.CompressionLevel]::Optimal)
+}
+$arch.Dispose()
+$zs.Dispose()
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $z = [IO.Compression.ZipFile]::OpenRead($zip)
-$count = $z.Entries.Count
+$files = $z.Entries.Count
 $z.Dispose()
-"{0}（{1} 项，{2} MB）" -f $zip, $count, [math]::Round((Get-Item $zip).Length / 1MB, 2)
+"$zip（{0} 项，{1} MB）" -f $files, [math]::Round((Get-Item $zip).Length / 1MB, 2)
