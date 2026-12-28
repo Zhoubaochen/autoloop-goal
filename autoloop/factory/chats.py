@@ -135,6 +135,14 @@ class ChatStore:
             "CREATE TABLE IF NOT EXISTS chat_subs("
             "chat_id TEXT NOT NULL, rule TEXT NOT NULL, ts TEXT,"
             " PRIMARY KEY(chat_id, rule))")
+        # chat_share：这段会话「分享出去只读看」的那条随机串。
+        # 单独一张表而不是给 chats 加列：分享是可开关的动作，撤下来就该彻底没痕迹，
+        # 删一行比擦一个字段干净；slug 建唯一索引，撞了也是数据库挡。
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS chat_share("
+            "chat_id TEXT PRIMARY KEY, slug TEXT UNIQUE, at TEXT)")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_share_slug ON chat_share(slug)")
 
     # ---------- 会话 ----------
     def create(self, title: str = "", agent: str = "", actor: str = "local",
@@ -394,9 +402,55 @@ class ChatStore:
         with self._lock:
             self._conn.execute("DELETE FROM messages WHERE chat_id=?", (str(cid or ""),))
             self._conn.execute("DELETE FROM chat_subs WHERE chat_id=?", (str(cid or ""),))
+            # 会话删了，分享链接也必须一起失效，否则分享页还能翻到内容
+            self._conn.execute("DELETE FROM chat_share WHERE chat_id=?", (str(cid or ""),))
             cur = self._conn.execute("DELETE FROM chats WHERE id=?", (str(cid or ""),))
             self._conn.commit()
         return bool(cur.rowcount)
+
+    # ---------- 只读分享 ----------
+    def share(self, cid: str) -> dict:
+        """这段会话现在有没有分享链接。"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT slug, at FROM chat_share WHERE chat_id=?", (str(cid or ""),)).fetchone()
+        if not row:
+            return {"on": False, "slug": "", "at": ""}
+        return {"on": True, "slug": str(row["slug"] or ""), "at": str(row["at"] or "")}
+
+    def share_on(self, cid: str, slug: str) -> dict:
+        """开通分享。已经开过就原样返回——同一个问题点两次不该换链接。"""
+        old = self.share(cid)
+        if old["on"]:
+            return old
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO chat_share (chat_id, slug, at) VALUES (?,?,?)",
+                (str(cid or ""), str(slug or ""), _now()))
+            self._conn.commit()
+        return self.share(cid)
+
+    def share_off(self, cid: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM chat_share WHERE chat_id=?",
+                                     (str(cid or ""),))
+            self._conn.commit()
+        return bool(cur.rowcount)
+
+    def by_slug(self, slug: str) -> str:
+        """按分享串反查会话 id；查不到/已撤下都是空串。"""
+        if not str(slug or ""):
+            return ""
+        with self._lock:
+            row = self._conn.execute("SELECT chat_id FROM chat_share WHERE slug=?",
+                                     (str(slug or ""),)).fetchone()
+        return str(row["chat_id"] or "") if row else ""
+
+    def shared_map(self) -> dict:
+        """{会话 id: slug}：整表读一遍就够，列表一屏最多几十条。"""
+        with self._lock:
+            rows = self._conn.execute("SELECT chat_id, slug FROM chat_share").fetchall()
+        return {str(r["chat_id"]): str(r["slug"] or "") for r in rows}
 
     # ---------- 消息 ----------
     def append(self, cid: str, role: str, content: str, meta: str = "",

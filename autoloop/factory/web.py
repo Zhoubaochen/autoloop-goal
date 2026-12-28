@@ -519,6 +519,57 @@ def share_page(slug: str):
     return resp
 
 
+def _chat_share_payload(slug: str) -> dict:
+    """按分享串拼出只读页要的东西：标题、谁在说、时间、每一句。
+
+    只读页不带输入框、不带动作按钮，也不需要登录：链接本身就是凭据。
+    谁能看由「谁把链接发出去了」决定，系统只负责撤下即失效。
+    """
+    slug = str(slug or "").strip()
+    if not slug:
+        raise FactoryError("share_missing", "分享链接不完整", "让对方把整条链接发过来", 404)
+    chats = _chats()
+    cid = chats.by_slug(slug)
+    chat = chats.get(cid) if cid else None
+    if not chat:
+        # 撤下、删会话、链接写错，都走这一条：不区分，免得凭链接探会话在不在
+        raise FactoryError("share_gone", "这个分享已经撤下了",
+                           "让发起的人再点一次「分享」拿新链接", 404)
+    rows = chats.messages(cid) or []
+    out = []
+    for m in rows:
+        role = str(m.get("role") or "")
+        # 只读页不展示「动作 / 引用卡」这类结构化块，正文照原样保留
+        out.append({"role": role, "by": str(m.get("by") or ""),
+                    "ts": str(m.get("ts") or ""),
+                    "dur": m.get("dur") or 0,
+                    "text": str(m.get("content") or "")})
+    return {"chat": {"id": cid, "title": str(chat.get("title") or ""),
+                     "actor": str(chat.get("actor") or ""),
+                     "created": str(chat.get("created") or ""),
+                     "updated": str(chat.get("updated") or "")},
+            "messages": out, "count": len(out)}
+
+
+@share_bp.get("/s/c/<slug>")
+def share_chat_page(slug: str):
+    """会话只读分享页：单页、无输入框、无动作按钮。撤下或删掉会话都是 404。"""
+    try:
+        payload = _chat_share_payload(slug)
+        body = render_template("share_chat.html", gone=False, **payload)
+        code = 200
+    except FactoryError as exc:
+        body = render_template("share_chat.html", gone=True, message=exc.message,
+                               hint=exc.hint, chat={}, messages=[], count=0)
+        code = exc.status if exc.status in (404, 410) else 404
+    resp = make_response(body, code)
+    # 分享链接不进搜索引擎、不进缓存：撤掉之后不该还被人翻出来
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
 @bp.get("/api/projects/<pid>/artifacts")
 def api_artifacts(pid: str):
     """这个项目里 Agent 产出的交付文档（html / md / 表格 / 图片）。"""
@@ -1182,6 +1233,10 @@ def api_chats():
     names = _actors()
     rows = chats.list(actors=names, q=q, project=project, archived=archived,
                       limit=80 if q else 50)
+    # 开着只读分享的会话在列表里留个记号：不然「分享过哪段」只能一段段点开看
+    shared = chats.shared_map()
+    for c in rows:
+        c["share"] = bool(shared.get(str(c.get("id") or "")))
     return jsonify(_tr_payload({"ok": True, "chats": rows, "q": q,
                                 "counts": chats.counts(actors=names)}))
 
@@ -1214,6 +1269,60 @@ def api_chat_archive(cid: str):
     chats.set_archived(cid, on)
     return jsonify(_tr_payload({"ok": True, "archived": on, "chat": chats.get(cid),
                                 "counts": chats.counts(actors=_actors())}))
+
+
+def _chat_share_state(cid: str) -> dict:
+    """这段会话的只读分享状态：开没开、链接是什么、别人现在能不能连到本机。
+
+    跟工单分享的区别：工单分享在只听本机时干脆不给链接（拿到也打不开）；
+    会话分享把链接照样给出来，同时用 loopback 标一句「现在别人打不开」，
+    否则人点「复制链接」什么也没复制到，不知道是没开还是没网。
+    """
+    info = _chats().share(cid)
+    state = _lan_state()
+    url = ""
+    if info["on"]:
+        base = ""
+        fn = current_app.extensions.get("al_link_base")
+        if callable(fn):
+            try:
+                base = str(fn() or "").rstrip("/")
+            except Exception:             # 算地址失败就退回当前请求的 host
+                base = ""
+        base = base or request.host_url.rstrip("/")
+        url = f"{base}/s/c/{info['slug']}"
+    return {"on": bool(info["on"]), "slug": info["slug"], "at": info["at"],
+            "url": url, "loopback": state["loopback"], "lan": state["lan"],
+            "port": state["port"]}
+
+
+@bp.get("/api/chats/<cid>/share")
+def api_chat_share_get(cid: str):
+    """这段会话分享出去没有。列表项右侧那个小链接图标靠它。"""
+    if not _chat_visible(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能已被删掉", 404))
+    return jsonify(_tr_payload({"ok": True, **_chat_share_state(cid)}))
+
+
+@bp.post("/api/chats/<cid>/share")
+def api_chat_share_on(cid: str):
+    """开通只读分享（或取回已有的那条链接）。点两次不会换链接。"""
+    if not _chat_visible(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能已被删掉", 404))
+    chats = _chats()
+    chats.share_on(cid, secrets.token_urlsafe(9))
+    state = _chat_share_state(cid)
+    log_info("factory", "生成了会话分享链接", chat=str(cid), url=state.get("url", ""))
+    return jsonify(_tr_payload({"ok": True, **state}))
+
+
+@bp.delete("/api/chats/<cid>/share")
+def api_chat_share_off(cid: str):
+    """撤下分享：旧链接立刻 404。"""
+    if not _chat_visible(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能已被删掉", 404))
+    _chats().share_off(cid)
+    return jsonify(_tr_payload({"ok": True, "on": False, "url": "", "slug": "", "at": ""}))
 
 
 @bp.post("/api/chats")

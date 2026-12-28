@@ -101,6 +101,13 @@
 .ch-arc svg{width:13px;height:13px}
 .ch-item:hover .ch-arc{opacity:1}
 .ch-arc:hover{background:var(--surface);color:var(--ink)}
+/* 分享：悬停才出来，已经分享出去的那条一直亮着，不用点开才知道发过 */
+.ch-share{flex:0 0 auto;width:20px;height:20px;display:flex;align-items:center;justify-content:center;
+  border-radius:4px;color:var(--faint);opacity:0}
+.ch-share svg{width:13px;height:13px}
+.ch-item:hover .ch-share{opacity:1}
+.ch-share:hover{background:var(--surface);color:var(--ink)}
+.ch-share.on{opacity:1;color:var(--blue)}
 .ch-item.arc .t{color:var(--muted)}
 .ch-arc-hd{cursor:pointer;user-select:none;display:flex;align-items:center;gap:5px}
 .ch-arc-hd:hover{color:var(--ink-2)}
@@ -3717,6 +3724,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     + '<path d="M2 3h12v2.5H2z"/><path d="M6 8.7h4"/></svg>';
   var UNARC_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"'
     + ' stroke-linecap="round" stroke-linejoin="round"><path d="M8 12V4"/><path d="M4.8 7.2L8 4l3.2 3.2"/></svg>';
+  // 分享：一段链子。点一下就把只读链接拷到剪贴板，对方打开只能看不能说话
+  var SHARE_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"'
+    + ' stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 9.4l2.8-2.8"/>'
+    + '<path d="M7.1 4.9l1-1a2.6 2.6 0 013.7 3.7l-1 1"/>'
+    + '<path d="M8.9 11.1l-1 1a2.6 2.6 0 01-3.7-3.7l1-1"/></svg>';
   // 项目名：按项目分组时用。会话表里只有 project 这个 id，名字得另取一次
   var PROJ_NAME = {};
   function ensureProjNames(){
@@ -3740,6 +3752,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (opts.tag && opts.arc) mid += '<span class="ch-tag">' + (EN ? 'Archived' : '已归档') + '</span>';
     if (opts.hit === 'content') mid += '<span class="ch-hit">' + (EN ? 'in text' : '正文') + '</span>';
     it.innerHTML = '<span class="t">' + esc(c.title || (EN ? 'Untitled' : '未命名')) + '</span>' + mid
+      + '<span class="ch-share' + (c.share ? ' on' : '') + '" title="'
+      + (c.share ? (EN ? 'Shared · copy the read-only link' : '已分享 · 点一下复制只读链接')
+                 : (EN ? 'Share a read-only link' : '分享只读链接')) + '">'
+      + SHARE_ICON + '</span>'
       + '<span class="ch-arc" title="' + (opts.arc ? (EN ? 'Move back to list' : '移回列表')
                                                      : (EN ? 'Archive' : '归档')) + '">'
       + (opts.arc ? UNARC_ICON : ARC_ICON) + '</span>'
@@ -3747,10 +3763,77 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     it.onclick = function(ev){
       var t = ev.target;
       if (t.closest && t.closest('.ch-arc')) { setArchived(c.id, !opts.arc); return; }
+      if (t.closest && t.closest('.ch-share')) { shareChat(c.id, it); return; }
       if (t.classList && t.classList.contains('ch-del')) { delChat(c.id); return; }
       openChat(c.id);
     };
     return it;
+  }
+  // 分享一段会话：开通（幂等）→ 把只读链接拷走。
+  // 只监听本机时链接拷出来对方也打不开，这句要当场说清楚，不能让人以为发出去了。
+  function copyPlain(text){
+    function fallback(){
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed'; ta.style.top = '-1000px'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(fallback);
+    } else fallback();
+  }
+  function toastAction(msg, label, fn){
+    var t = document.createElement('div');
+    t.className = 'ch-toast';
+    t.appendChild(document.createTextNode(msg));
+    if (label && fn) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = 'margin-left:10px;border:1px solid var(--line-strong);background:transparent;'
+        + 'color:inherit;border-radius:999px;padding:1px 9px;font:inherit;font-size:12px;cursor:pointer';
+      b.onclick = function(){ if (t.parentNode) t.parentNode.removeChild(t); fn(); };
+      t.appendChild(b);
+    }
+    document.body.appendChild(t);
+    setTimeout(function(){ if (t.parentNode) t.parentNode.removeChild(t); }, 6200);
+  }
+  function shareChat(id, el){
+    fetch('/factory/api/chats/' + encodeURIComponent(id) + '/share', {method: 'POST'})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok) { toast((EN ? 'Share failed: ' : '分享没成：') + ((d && d.error) || '')); return; }
+        if (d.url) copyPlain(d.url);
+        if (el) {
+          var ic = el.querySelector('.ch-share');
+          if (ic) { ic.classList.add('on'); ic.title = EN ? 'Shared · copy again' : '已分享 · 点一下复制只读链接'; }
+        }
+        if (d.loopback) {
+          toastAction(EN ? 'Link copied, but this machine listens on localhost only — others cannot open it. Turn on LAN access in Settings.'
+                         : '链接已复制，但现在只监听本机，别人打不开——在「系统参数」里开内网访问',
+                      EN ? 'Revoke' : '取消分享', function(){ unshareChat(id); });
+        } else {
+          toastAction(EN ? 'Read-only link copied — they can read, not talk.'
+                         : '只读链接已复制，对方打开只能看、不能说话',
+                      EN ? 'Revoke' : '取消分享', function(){ unshareChat(id); });
+        }
+        S.shares = S.shares || {};
+        S.shares[id] = true;
+      })
+      .catch(function(){ toast(EN ? 'Share failed' : '分享没成，再点一次'); });
+  }
+  function unshareChat(id){
+    fetch('/factory/api/chats/' + encodeURIComponent(id) + '/share', {method: 'DELETE'})
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d || !d.ok) { toast(EN ? 'Could not revoke' : '取消分享没成'); return; }
+        if (S.shares) delete S.shares[id];
+        toast(EN ? 'Sharing revoked — the old link is dead' : '已取消分享，旧链接现在打不开');
+        loadList();
+      })
+      .catch(function(){});
   }
   function setArchived(id, on){
     fetch('/factory/api/chats/' + encodeURIComponent(id) + '/archive', {
