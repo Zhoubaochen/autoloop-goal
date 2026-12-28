@@ -148,6 +148,12 @@ class ChatStore:
             "chat_id TEXT PRIMARY KEY, slug TEXT UNIQUE, at TEXT)")
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_share_slug ON chat_share(slug)")
+        # chat_share_slice：只分享选中的那几条（「把这几句发给他看」）。
+        # ids 存成逗号分隔的消息 id：读的时候按 id 取，删掉的那条自然就不在了，
+        # 不需要在别处同步维护。
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS chat_share_slice("
+            "slug TEXT PRIMARY KEY, chat_id TEXT NOT NULL, ids TEXT, at TEXT)")
 
     # ---------- 会话 ----------
     def create(self, title: str = "", agent: str = "", actor: str = "local",
@@ -409,6 +415,7 @@ class ChatStore:
             self._conn.execute("DELETE FROM chat_subs WHERE chat_id=?", (str(cid or ""),))
             # 会话删了，分享链接也必须一起失效，否则分享页还能翻到内容
             self._conn.execute("DELETE FROM chat_share WHERE chat_id=?", (str(cid or ""),))
+            self._conn.execute("DELETE FROM chat_share_slice WHERE chat_id=?", (str(cid or ""),))
             cur = self._conn.execute("DELETE FROM chats WHERE id=?", (str(cid or ""),))
             self._conn.commit()
         return bool(cur.rowcount)
@@ -456,6 +463,61 @@ class ChatStore:
         with self._lock:
             rows = self._conn.execute("SELECT chat_id, slug FROM chat_share").fetchall()
         return {str(r["chat_id"]): str(r["slug"] or "") for r in rows}
+
+    # ---------- 只读分享：选中的那几条 ----------
+    def share_slice(self, cid: str, ids, slug: str) -> dict:
+        """把「选中的这几句」单独做成一条只读链接。
+
+        跟整段会话分享分开存：整段是长期开着的那一条（一个会话一条），摘录是
+        一次性的（每次都新建，谁发的谁自己撤）。ids 按传入顺序去重后落库。
+        """
+        keep: list[int] = []
+        for raw in (ids or []):
+            try:
+                n = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if n > 0 and n not in keep:
+                keep.append(n)
+        if not keep:
+            return {"slug": "", "ids": [], "count": 0}
+        ts = _now()
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO chat_share_slice (slug, chat_id, ids, at) "
+                "VALUES (?,?,?,?)",
+                (str(slug or ""), str(cid or ""),
+                 ",".join(str(n) for n in keep), ts))
+            self._conn.commit()
+        return {"slug": str(slug or ""), "ids": keep, "count": len(keep), "at": ts}
+
+    def slice_by_slug(self, slug: str) -> dict:
+        """按摘录链接反查：{chat_id, ids}。查不到就是空的。"""
+        if not str(slug or ""):
+            return {"chat_id": "", "ids": []}
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT chat_id, ids FROM chat_share_slice WHERE slug=?",
+                (str(slug or ""),)).fetchone()
+        if not row:
+            return {"chat_id": "", "ids": []}
+        ids = []
+        for bit in str(row["ids"] or "").split(","):
+            try:
+                n = int(bit)
+            except (TypeError, ValueError):
+                continue
+            if n > 0:
+                ids.append(n)
+        return {"chat_id": str(row["chat_id"] or ""), "ids": ids}
+
+    def drop_slices(self, cid: str) -> int:
+        """会话没了，它的摘录链接也必须一起失效。"""
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM chat_share_slice WHERE chat_id=?",
+                                     (str(cid or ""),))
+            self._conn.commit()
+        return int(cur.rowcount or 0)
 
     # ---------- 消息 ----------
     def append(self, cid: str, role: str, content: str, meta: str = "",

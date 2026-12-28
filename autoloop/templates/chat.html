@@ -850,6 +850,33 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
    一眼能看出这句是机器在答谁，而不是谁又引用了谁 */
 .m .ch-quote.auto{border-left-color:var(--blue,#3370FF);background:rgba(51,112,255,.045)}
 .m .ch-quote.auto b{color:var(--blue,#3370FF)}
+/* 一次引用多条：上面那块「正要引用」按行铺，发出去之后贴的消息里也一样一行一条。
+   条数多的时候只铺前几条，剩下的报个数——摆一屏引用等于把消息本身埋了。 */
+.ch-quote-bar{flex-wrap:wrap}
+.ch-quote-bar .qrows{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.ch-quote-bar .qrow{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.ch-quote-bar .qrow .qt{flex:1;min-width:0}
+.ch-quote-bar .qx{flex:0 0 auto}
+.ch-quote-bar .qmore{flex:0 0 100%;font-size:11.5px;color:var(--faint);padding-left:2px}
+/* 多选：进入多选后每条消息左边多一个勾选框，正文照旧可读，只是点它等于选中这一条 */
+.ch-selbar{display:none;position:sticky;bottom:0;z-index:12;margin:0 0 8px;padding:8px 10px;
+  align-items:center;gap:8px;border:1px solid var(--line-strong);border-radius:10px;
+  background:var(--surface,#fff);box-shadow:0 6px 20px rgba(31,35,41,.12)}
+.ch-selbar.on{display:flex}
+.ch-selbar .n{font-size:12.5px;color:var(--ink-2);flex:1;min-width:0}
+.ch-selbar button{border:1px solid var(--line-strong);background:var(--surface);color:var(--ink-2);
+  font-size:12px;line-height:1.5;padding:3px 10px;border-radius:7px;cursor:pointer}
+.ch-selbar button:hover{background:var(--surface-2);color:var(--ink)}
+.ch-selbar button.primary{border-color:var(--blue,#3370FF);color:var(--blue,#3370FF)}
+.ch-selbar button.primary:hover{background:rgba(51,112,255,.08)}
+.ch-selbar button:disabled{opacity:.45;cursor:default}
+.ch-selmode .m{position:relative;padding-left:26px;cursor:pointer}
+.ch-selmode .m .selbox{position:absolute;left:2px;top:10px;width:16px;height:16px;border-radius:4px;
+  border:1.5px solid var(--line-strong);background:var(--surface);display:flex;align-items:center;
+  justify-content:center;font-size:11px;line-height:1;color:#fff}
+.ch-selmode .m.sel .selbox{background:var(--blue,#3370FF);border-color:var(--blue,#3370FF)}
+.ch-selmode .m.sel .selbox::after{content:'✓'}
+.ch-selmode .m .acts{display:none}
 .m.flash{animation:chflash 1.1s ease-out}
 @keyframes chflash{0%{background:rgba(51,112,255,.14)}100%{background:transparent}}
 .m .ch-pics img{max-width:220px;max-height:180px;width:auto;object-fit:contain;background:var(--surface-2);display:block}
@@ -1452,6 +1479,12 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
           <span>{{ 'Memory' if ui_lang == 'en' else '记忆' }}</span>
           <span class="n" id="memCount">0</span>
         </button>
+        <button class="mem-btn" id="selBtn" type="button"
+          title="{{ 'Pick several messages to quote or share' if ui_lang == 'en' else '多选几条消息：一起引用给 Agent，或摘出来只读分享' }}">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"
+            stroke-width="1.4" stroke-linecap="round"><path d="M3 4.4h10M3 8h10M3 11.6h6"/><path d="M11.6 11.6l1.4 1.4 2-2"/></svg>
+          <span>{{ 'Select' if ui_lang == 'en' else '多选' }}</span>
+        </button>
         <button class="me-btn" id="meBtn" type="button"
           title="{{ 'How others in this chat see you' if ui_lang == 'en' else '同一段会话里别人看到你的名字' }}">
           <span class="dot"></span><span id="meName">{{ 'Me' if ui_lang == 'en' else '我是…' }}</span>
@@ -1515,6 +1548,15 @@ body.ch-rail-off .ch-room-hd{padding-left:34px}
       </div>
 
       <div class="ch-composer">
+        <!-- 多选条：选了哪几条、能拿它们干什么，都摆在这一条上。
+             悬浮在输入框上方（sticky），滚回去挑后面的消息时它不会跑掉。 -->
+        <div class="ch-selbar" id="selBar">
+          <span class="n" id="selN">{{ 'Nothing selected' if ui_lang == 'en' else '还没选' }}</span>
+          <button type="button" id="selAll">{{ 'All' if ui_lang == 'en' else '全选' }}</button>
+          <button type="button" id="selQuote" disabled>{{ 'Quote' if ui_lang == 'en' else '引用这 N 条' }}</button>
+          <button type="button" class="primary" id="selShare" disabled>{{ 'Share' if ui_lang == 'en' else '分享这几条' }}</button>
+          <button type="button" id="selOff">{{ 'Done' if ui_lang == 'en' else '退出多选' }}</button>
+        </div>
         <!-- 写操作回执：贴在输入框上方，跟 Slack 那个 Undo 条同一个位置感 -->
         <div class="ch-receipt" id="receipt" hidden>
           <span class="rc-ic" aria-hidden="true">✓</span>
@@ -1732,7 +1774,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // busyN：在跑 + 排队的条数，只用来判断「页面上还有几件事没回来」。
   var S = {chat: null, busy: false, busyN: 0, runTurns: [], list: [], chats: [], turn: '',
            stopping: false, pin: false,
-           project: '', quote: null,
+           project: '', quotes: [],
            q: '', counts: {active: 0, archived: 0}, archOpen: false, arcRows: [],
            group: 'time', att: null, pins: {} };
 
@@ -2279,13 +2321,14 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     box.appendChild(actBtn('copy',
       EN ? 'Copy this message' : '复制这段内容',
       function(btn){ copyText(el.dataset.raw == null ? bodyText(el) : el.dataset.raw, btn); }));
-    // 引用这条：把原文摆到输入框上方，等你说下一句时一起带上
+    // 引用这条：把原文摆到输入框上方，等你说下一句时一起带上。
+    // 再点另一条就是加进去（不是替换）——一起引几句常常是一件事的两半。
     box.appendChild(actBtn('quote',
       EN ? 'Quote this message' : '引用这条消息',
       function(){
         var who = el.dataset.role === 'me'
           ? ((m && m.by) || (EN ? 'me' : '我')) : 'Agent';
-        setQuote({id: el.dataset.id || '', by: String(who),
+        addQuote({id: el.dataset.id || '', by: String(who),
                   text: (el.dataset.raw == null ? bodyText(el) : el.dataset.raw).slice(0, 200)});
         if (input) input.focus();
       }));
@@ -2463,32 +2506,73 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       })
       .catch(function(){ flash(EN ? 'Could not start a sub-chat' : '子会话没建成，再点一下'); });
   }
-  // ---------- 引用某条消息 ----------
-  // 只做一件事：把被引用的那句原文记在 S.quote 里，发送时随这句话一起交给后端。
+  // ---------- 引用消息（可以多条） ----------
+  // 只做一件事：把被引用的那几句原文记在 S.quotes 里，发送时随这句话一起交给后端。
   // 落库的仍是用户原话，引用单独存在消息的 meta 里，所以历史消息能原样再贴一次。
+  var QUOTE_MAX = 6;                 // 跟后端 _quotes_meta 的上限一致：再多就不是「哪几句」了
   var quoteBar = document.getElementById('quoteBar');
-  function setQuote(q){
-    S.quote = q || null;
+  function quoteList(){ return Array.isArray(S.quotes) ? S.quotes : []; }
+  function setQuotes(list){
+    var out = [], seen = {};
+    (list || []).forEach(function(q){
+      if (!q || !q.text) return;
+      var k = String(q.id || '') + '|' + q.text;
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push(q);
+    });
+    S.quotes = out.slice(0, QUOTE_MAX);
     renderQuoteBar();
+  }
+  // 点「引用这条」就是往里加一条：再加一条不该把上一条顶掉，人常常要一起引几句。
+  function addQuote(q){
+    if (!q || !q.text) return;
+    var list = quoteList();
+    if (list.length >= QUOTE_MAX) {
+      flash(EN ? 'Up to ' + QUOTE_MAX + ' messages at a time' : '一次最多引 ' + QUOTE_MAX + ' 条');
+      return;
+    }
+    setQuotes(list.concat([q]));
+  }
+  function dropQuote(idx){
+    var list = quoteList().slice();
+    list.splice(idx, 1);
+    setQuotes(list);
   }
   function renderQuoteBar(){
     if (!quoteBar) return;
-    var q = S.quote;
-    if (!q || !q.text) { quoteBar.hidden = true; quoteBar.innerHTML = ''; return; }
+    var list = quoteList();
+    if (!list.length) { quoteBar.hidden = true; quoteBar.innerHTML = ''; return; }
     quoteBar.hidden = false;
     quoteBar.innerHTML = '';
-    var t = document.createElement('div');
-    t.className = 'qt';
-    var b = document.createElement('b');
-    b.textContent = (EN ? 'Quoting ' : '引用 ') + (q.by || (EN ? 'previous message' : '上一条'));
-    var s = document.createElement('span');
-    s.textContent = q.text;
-    t.appendChild(b); t.appendChild(s);
-    var x = document.createElement('button');
-    x.type = 'button'; x.className = 'qx'; x.textContent = '✕';
-    x.title = EN ? 'Cancel quote' : '不用引用了';
-    x.onclick = function(){ setQuote(null); if (input) input.focus(); };
-    quoteBar.appendChild(t); quoteBar.appendChild(x);
+    var rows = document.createElement('div');
+    rows.className = 'qrows';
+    list.forEach(function(q, i){
+      var row = document.createElement('div');
+      row.className = 'qrow';
+      var t = document.createElement('div');
+      t.className = 'qt';
+      var b = document.createElement('b');
+      b.textContent = (EN ? 'Quoting ' : '引用 ') + (q.by || (EN ? 'previous message' : '上一条'));
+      var s = document.createElement('span');
+      s.textContent = q.text;
+      t.appendChild(b); t.appendChild(s);
+      var x = document.createElement('button');
+      x.type = 'button'; x.className = 'qx'; x.textContent = '✕';
+      x.title = EN ? 'Drop this quote' : '不引这一条了';
+      x.onclick = function(){
+        dropQuote(i);
+        if (!quoteList().length && input) input.focus();
+      };
+      row.appendChild(t); row.appendChild(x);
+      rows.appendChild(row);
+    });
+    quoteBar.appendChild(rows);
+    var all = document.createElement('button');
+    all.type = 'button'; all.className = 'qx'; all.textContent = '✕';
+    all.title = EN ? 'Cancel all quotes' : '全部不引用了';
+    all.onclick = function(){ setQuotes([]); if (input) input.focus(); };
+    quoteBar.appendChild(all);
   }
   // 引用块：贴在消息正文上面，点一下跳回被引用的那条
   function quoteBlock(q){
@@ -2513,6 +2597,169 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     };
     return box;
   }
+  // 一次引用多条：一条一块，竖着叠在正文上方（顺序跟发送时一致）
+  function quoteBlocks(list, el){
+    (list || []).forEach(function(q){
+      if (!q || !q.text) return;
+      el.insertAdjacentElement('beforebegin', quoteBlock(q));
+    });
+  }
+
+  // ---------- 多选：一起引用 / 一起分享 ----------
+  // 「引用」和「分享」本来都是单条消息上的动作。可实际用起来常常是「这几句一起」：
+  // 一段排查过程要整体交代给 Agent，或者把结论那几条单独发给别人看。挨个点三遍
+  // 既慢又容易漏一条，所以给一个多选模式，选完再决定干什么。
+  var selBtn = document.getElementById('selBtn');
+  var selBar = document.getElementById('selBar');
+  var selN = document.getElementById('selN');
+  var selAllBtn = document.getElementById('selAll');
+  var selQuoteBtn = document.getElementById('selQuote');
+  var selShareBtn = document.getElementById('selShare');
+  var selOffBtn = document.getElementById('selOff');
+  var SEL = {on: false, ids: {}};
+  function selCount(){ return Object.keys(SEL.ids).length; }
+  function selSorted(){
+    return Object.keys(SEL.ids).map(Number).sort(function(a, b){ return a - b; });
+  }
+  function paintSelBoxes(){
+    var nodes = thread.querySelectorAll('.m');
+    Array.prototype.forEach.call(nodes, function(el){
+      var box = el.querySelector('.selbox');
+      if (!SEL.on) {
+        el.classList.remove('sel');
+        if (box) box.remove();
+        return;
+      }
+      if (!box) {
+        box = document.createElement('span');
+        box.className = 'selbox';
+        el.insertBefore(box, el.firstChild);
+      }
+      if (SEL.ids[String(el.dataset.id || '')]) el.classList.add('sel');
+      else el.classList.remove('sel');
+    });
+  }
+  function renderSelBar(){
+    if (!selBar) return;
+    selBar.classList.toggle('on', SEL.on);
+    var n = selCount();
+    if (selN) selN.textContent = SEL.on
+      ? (EN ? n + ' selected' : (n ? '已选 ' + n + ' 条' : '点消息勾选，可以选好几条'))
+      : '';
+    if (selQuoteBtn) {
+      selQuoteBtn.disabled = !n;
+      selQuoteBtn.textContent = EN ? ('Quote ' + n) : ('引用这 ' + n + ' 条');
+    }
+    if (selShareBtn) {
+      selShareBtn.disabled = !n;
+      selShareBtn.textContent = EN ? ('Share ' + (n || 0)) : ('分享这 ' + (n || 0) + ' 条');
+    }
+  }
+  function setSelMode(on){
+    SEL.on = !!on;
+    if (!SEL.on) SEL.ids = {};
+    thread.classList.toggle('ch-selmode', SEL.on);
+    if (selBtn) selBtn.classList.toggle('on', SEL.on);
+    paintSelBoxes();
+    renderSelBar();
+  }
+  function toggleSelMsg(el){
+    var mid = String((el && el.dataset.id) || '');
+    if (!mid) {
+      flash(EN ? 'This one is not saved yet' : '这条还没存进会话，等一下再选');
+      return false;
+    }
+    if (SEL.ids[mid]) delete SEL.ids[mid];
+    else SEL.ids[mid] = 1;
+    el.classList.toggle('sel', !!SEL.ids[mid]);
+    renderSelBar();
+    return true;
+  }
+  // 多选模式下点整条消息就是勾选（按钮和链接照旧按自己的行为走）
+  thread.addEventListener('click', function(ev){
+    if (!SEL.on) return;
+    var t = ev.target;
+    if (t.closest && t.closest('a,button,input,textarea,select')) return;
+    var el = t.closest && t.closest('.m');
+    if (el) toggleSelMsg(el);
+  }, true);
+  if (selBtn) selBtn.onclick = function(){ setSelMode(!SEL.on); };
+  if (selOffBtn) selOffBtn.onclick = function(){ setSelMode(false); };
+  if (selAllBtn) selAllBtn.onclick = function(){
+    var nodes = thread.querySelectorAll('.m[data-id]');
+    var all = selCount() >= nodes.length;
+    SEL.ids = {};
+    if (!all) Array.prototype.forEach.call(nodes, function(el){
+      if (el.dataset.id) SEL.ids[String(el.dataset.id)] = 1;
+    });
+    paintSelBoxes();
+    renderSelBar();
+  };
+  function selQuotes(){
+    var out = [];
+    selSorted().forEach(function(mid){
+      var el = thread.querySelector('.m[data-id="' + mid + '"]');
+      if (!el) return;
+      var who = el.dataset.role === 'me' ? (EN ? 'me' : '我') : 'Agent';
+      var w = el.querySelector('.who');
+      if (el.dataset.role === 'me' && w && w.textContent) who = w.textContent;
+      out.push({id: String(mid), by: String(who),
+                text: String(el.dataset.raw == null ? bodyText(el) : el.dataset.raw).slice(0, 200)});
+    });
+    return out;
+  }
+  if (selQuoteBtn) selQuoteBtn.onclick = function(){
+    var list = selQuotes();
+    if (!list.length) return;
+    setQuotes(list);
+    setSelMode(false);
+    setQuoteHint(list.length);
+    if (input) input.focus();
+  };
+  function setQuoteHint(n){
+    if (!n) return;
+    flash(EN ? ('Quoting ' + n + ' message(s) — say what you want about them')
+             : ('已引用 ' + n + ' 条，接着说你要做什么'));
+  }
+  function copyPlain(text){
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) {}
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-999px;top:0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      return true;
+    } catch (e) { return false; }
+  }
+  if (selShareBtn) selShareBtn.onclick = function(){
+    var ids = selSorted();
+    if (!ids.length || !S.chat) return;
+    selShareBtn.disabled = true;
+    fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/share-slice', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ids: ids})
+    }).then(function(r){ return r.json(); }).then(function(d){
+      selShareBtn.disabled = false;
+      if (!d || !d.ok) { toast((EN ? 'Share failed: ' : '分享没成：') + ((d && d.error) || '')); return; }
+      copyPlain(d.url || '');
+      setSelMode(false);
+      // 链接必须能点开：只弹一句「已复制」的话，人回头想再看一眼就得重新选一遍
+      toastAction(EN ? ('Read-only link for ' + d.count + ' messages — copied')
+                     : ('这 ' + d.count + ' 条已做成只读链接，已复制'), EN ? 'Open' : '打开',
+                  function(){ window.open(d.url, '_blank'); });
+    }).catch(function(){
+      selShareBtn.disabled = false;
+      toast(EN ? 'Share failed' : '分享没成，再点一次');
+    });
+  };
   // 小字只放人话。老数据里存过 not_understood / project_ambiguous 这种错误码，一律不显示
   function cleanMeta(s){
     var t = String(s == null ? '' : s).trim();
@@ -2524,13 +2771,15 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   // 老消息是纯字符串，按原样当小字用。
   function parseMeta(s){
     var t = String(s == null ? '' : s).trim();
-    if (!t || t.charAt(0) !== '{') return {line: t, refs: null, images: null, quote: null, reply: null, kb: null};
+    if (!t || t.charAt(0) !== '{') return {line: t, refs: null, images: null, quote: null, quotes: null, reply: null, kb: null};
     try {
       var o = JSON.parse(t);
       if (o && typeof o === 'object') {
         return {line: String(o.line || ''), refs: o.refs || null,
                 images: Array.isArray(o.images) ? o.images : null,
                 quote: o.quote && o.quote.text ? o.quote : null,
+                // 一次引用多条：一条一块，按顺序贴上去
+                quotes: Array.isArray(o.quotes) ? o.quotes.filter(function(x){ return x && x.text; }) : null,
                 // 系统标出来的「这句回的是谁、回的哪句」：模型不写 @ 也照样看得出来
                 reply: o.reply && o.reply.text ? o.reply : null,
                 kb: o.kb && Array.isArray(o.kb.cards) ? o.kb : null,
@@ -2538,7 +2787,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
                 automation: o.automation && typeof o.automation === 'object' ? o.automation : null};
       }
     } catch (e) {}
-    return {line: t, refs: null, images: null, quote: null, reply: null, kb: null};
+    return {line: t, refs: null, images: null, quote: null, quotes: null, reply: null, kb: null};
   }
   // 消息里带的图：本机刚发的用 dataURL 先显示，刷新后换成服务端的图片地址
   function attachPics(el, imgs){
@@ -2647,9 +2896,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     if (pm.kb) drawKbCards(el, pm.kb);
     // 引用块贴在正文上方：先看到「我说的是哪句」，再读这句话本身。
     // 回答自带的「回复 @谁」优先——那是系统标的，说明这句是冲着哪句话去的；
-    // 人手动引用的那条仍按原样显示，两者同时存在时不叠两层，取更准的那个。
+    // 人手动引用的一条或多条按原顺序铺开，两者同时存在时不叠两层，取更准的那个。
     var quoted = pm.reply || pm.quote;
     if (quoted) el.querySelector('.body').insertAdjacentElement('beforebegin', quoteBlock(quoted));
+    else if (pm.quotes && pm.quotes.length) quoteBlocks(pm.quotes, el.querySelector('.body'));
     return el;
   }
   // 时间戳：今天只给时分，早于今天就带上月日，跨年再带上年
@@ -2687,6 +2937,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function push(role, text, meta, bad, m){
     var el = msgNode(role, text, meta, bad, m);
     thread.appendChild(el);
+    // 多选开着的时候新来的消息也得带勾选框，否则选了之后再来一条就断了手
+    if (typeof paintSelBoxes === 'function' && SEL && SEL.on) paintSelBoxes();
     down();
     return el;
   }
@@ -5369,6 +5621,10 @@ window.__UI_LANG = {{ ui_lang|tojson }};
         if (m.id && Number(m.pin)) rememberPin(m, el);
       });
       renderPinBar();
+      // 换会话：上一段正在引用的那几句不能跟过来（它们属于另一段会话），
+      // 多选也一并退出——勾的是刚才那段的消息，留着只会选到看不见的东西
+      setQuotes([]);
+      setSelMode(false);
       S.lastId = lastId;
       if (d.me) paintMe(d.me);
       if (d.live) showLive(d.live);            // 后台还在跑：先把已经生成的那段接上
@@ -5413,6 +5669,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     DOCS = []; renderDocChips();     // 新会话没有附件，别把上一段的 chip 留着
     renderGoalBar(null);             // 新会话也还没钉目标
     S.pins = {}; renderPinBar();     // 上一段的钉住的话不能跟着串到新会话
+    setQuotes([]); setSelMode(false);
     renderList();
     input.focus();
   }
@@ -7118,7 +7375,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   }
 
   // 群聊一句：本地先显示，再落库。不等 Agent，也不置忙。
-  function sayGroup(text, shots, quote){
+  function sayGroup(text, shots, quotes){
+    quotes = quotes || [];
     var meObj = {id: '', role: 'user', content: text,
                  by: (S.me && S.me.label) || ''};
     var now = new Date();
@@ -7128,10 +7386,11 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     var empty = thread.querySelector('.ch-empty');
     if (empty) thread.innerHTML = '';
     var meta = '';
-    if (shots.length || quote) {
+    if (shots.length || quotes.length) {
       meta = JSON.stringify({
         images: shots.length ? shots.map(function(s){ return {name: s.name, url: s.data}; }) : undefined,
-        quote: quote || undefined});
+        quote: quotes.length === 1 ? quotes[0] : undefined,
+        quotes: quotes.length > 1 ? quotes : undefined});
     }
     var el = push('me', text, meta, false, meObj);
     S.pin = false;
@@ -7145,7 +7404,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       fetch('/factory/api/chats/' + encodeURIComponent(S.chat) + '/messages', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({text: text, quote: quote || null,
+        body: JSON.stringify({text: text, quotes: quotes,
                               images: shots.map(function(s){ return {name: s.name, data: s.data}; })})
       }).then(function(r){ return r.json(); }).then(function(d){
         if (!d || !d.ok) throw new Error((d && d.error) || 'save failed');
@@ -7187,21 +7446,22 @@ window.__UI_LANG = {{ ui_lang|tojson }};
     // 谁来接手这句话：默认就是 Agent（走上面那个「交给 Agent」开关），@Agent 只是显式点名；
     // 切成「只发会话」才当群聊留着——@目标 / @项目 / @工单 仍然只是引用，不改变去向。
     var hit = agentMention(text);
+    var qs = quoteList();
     if (hit.hit && agentBare(text)) {
-      sayGroup(text, shots, S.quote);
-      setQuote(null);
+      sayGroup(text, shots, qs);
+      setQuotes([]);
       toast(EN ? 'Add the task after @Agent, e.g. "@Agent what is running".'
                : '在 @Agent 后面接着说事，比如「@Agent 现在有哪些在跑」。');
       return;
     }
     if (!hit.hit && routeMode === 'group') {
-      sayGroup(text, shots, S.quote);
-      setQuote(null);
+      sayGroup(text, shots, qs);
+      setQuotes([]);
       return;
     }
     // 没打 @ 也照走 agent：routeMode 为 agent 时把名字留空，交给默认 agent
-    runTurn(text, {echo: true, images: shots, quote: S.quote, agent: hit.name});
-    setQuote(null);
+    runTurn(text, {echo: true, images: shots, quotes: qs, agent: hit.name});
+    setQuotes([]);
   }
 
   // 一轮对话：echo=true 才把这句话当新消息存下来；编辑后重发、重新生成都走 echo=false
@@ -7621,7 +7881,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
   function runTurn(text, opts){
     opts = opts || {};
     var shots = opts.images || [];
-    var quote = opts.quote || null;
+    var quote = opts.quotes && opts.quotes.length ? opts.quotes : null;
     // 同上：跑着也允许再发一句，排队由后端管；这里只挡住真正的空话
     if (!text && !shots.length) return;
     var echo = opts.echo !== false;
@@ -7640,7 +7900,8 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       // 本地这一条先用 dataURL 把图显示出来；页面刷新后再从服务端地址读
       var echoMeta = (shots.length || quote)
         ? JSON.stringify({images: shots.length ? shots.map(function(s){ return {name: s.name, url: s.data}; }) : undefined,
-                          quote: quote || undefined})
+                          quote: quote && quote.length === 1 ? quote[0] : undefined,
+                          quotes: quote && quote.length > 1 ? quote : undefined})
         : '';
       push('me', text, echoMeta, false, meObj);
     }
@@ -7751,7 +8012,7 @@ window.__UI_LANG = {{ ui_lang|tojson }};
       body: JSON.stringify({text: text, project: S.project || '', ticket: '', actor: '',
                             agent: (opts.agent || agentValue()), chat: S.chat || '', echo: echo,
                             turn: myTurn,
-                            quote: quote || null,
+                            quotes: quote || [],
                             images: shots.map(function(s){ return {name: s.name, data: s.data}; })})
     }).then(function(res){
       if (!res.ok) {

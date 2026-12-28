@@ -2411,6 +2411,26 @@ def _task_guarded(svc: FactoryService, raw: str, pid: str, ticket_id: str, actor
                     history=history, on_line=on_line, images=images, pins=pins)
 
 
+def _session_gone(err) -> bool:
+    """这句报错是不是「你要续的那个会话不在了」。
+
+    不同 Agent 的说法不一样：OpenCode 说 Session not found，iCode 报 session 不存在，
+    包装脚本还可能把整段 stderr 原样带出来。只认「session」+「不在了」这一对信号，
+    别的错（鉴权、超时、模型不可用）一律照原样抛出去——那些重开一次也不会好。
+    """
+    text = str(err or "").lower()
+    if not text:
+        return False
+    if ("session" not in text) and ("会话" not in text):
+        return False
+    for word in ("not found", "no such", "not exist", "unknown session", "invalid session",
+                 "does not exist", "missing session", "never existed",
+                 "找不到会话", "会话不存在", "会话已失效"):
+        if word in text:
+            return True
+    return False
+
+
 def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = "",
               actor: str = "local", timeout: int = 300, correction: str = "",
               agent: str = "", history: list[dict] | None = None,
@@ -2456,6 +2476,14 @@ def ask_agent(svc: FactoryService, text: str, pid: str = "", ticket_id: str = ""
     res = svc._agent(shim, cwd, f"chat-{int(time.time() * 1000)}", agent=agent,
                      timeout=timeout, on_line=on_line, extra_env=conn_env or None,
                      session_id=resume, with_memory=False)
+    if resume and not res.get("ok") and _session_gone(res.get("error")):
+        # 库里记着的那个原生会话在 Agent 那边已经没了（进程重启、升级不兼容、
+        # 会话目录被清）。这种错不该让人去「检查 Agent 配置」——丢掉旧 id 重跑一次，
+        # 现场和历史本来就在提示词里，答得出来；策略上只重试一次，别把人卡在循环里。
+        session_state.note_reopened()
+        res = svc._agent(shim, cwd, f"chat-{int(time.time() * 1000)}", agent=agent,
+                         timeout=timeout, on_line=on_line, extra_env=conn_env or None,
+                         session_id="", with_memory=False)
     # 这轮 Agent 用的会话 id（首次对话就是它新建的那个）：记在进程里，
     # 调用方（会话页）回头落到 chat.sqlite3，下一句才续得上。
     session_state.note(str(res.get("session") or ""))

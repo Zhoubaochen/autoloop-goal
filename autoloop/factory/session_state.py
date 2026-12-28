@@ -20,6 +20,20 @@ def reset(session_id: str = "") -> None:
     """每轮开始时调一次：带上这段会话上次续到的 id，清掉上一轮抓到的。"""
     _L.base = str(session_id or "")
     _L.captured = ""
+    _L.reopened = False
+
+
+def note_reopened() -> None:
+    """这一轮的会话 id 在 Agent 那边已经没了，丢掉重开过一次。
+
+    只用来给答复补一句「前文是从会话记录里重新载入的」：不这么写，人看到上下文
+    突然接不上，会以为是系统丢了消息。
+    """
+    _L.reopened = True
+
+
+def reopened() -> bool:
+    return bool(getattr(_L, "reopened", False))
 
 
 def note(session_id: str) -> None:

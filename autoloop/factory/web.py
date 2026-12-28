@@ -584,6 +584,62 @@ def share_chat_page(slug: str):
     return resp
 
 
+def _slice_payload(slug: str) -> dict:
+    """摘录分享：只把选中的那几条摆出来，标题带上「摘录」。
+
+    跟整段分享读的是同一张消息表，所以被删掉的那条自然就不出现；一条都不剩
+    就等于这个链接已经没内容可看，按失效处理——别给一个空页面让人猜。
+    """
+    slug = str(slug or "").strip()
+    if not slug:
+        raise FactoryError("share_missing", "分享链接不完整", "让对方把整条链接发过来", 404)
+    chats = _chats()
+    got = chats.slice_by_slug(slug)
+    cid, ids = got["chat_id"], got["ids"]
+    chat = chats.get(cid) if cid else None
+    if not chat:
+        raise FactoryError("share_gone", "这个摘录已经撤下了",
+                           "让发起的人重新选几条再分享一次", 404)
+    want = [int(x) for x in ids]
+    rows = {int(m.get("id") or 0): m for m in (chats.messages(cid) or [])}
+    out = []
+    for mid in want:
+        m = rows.get(mid)
+        if not m:
+            continue
+        out.append({"role": str(m.get("role") or ""), "by": str(m.get("by") or ""),
+                    "ts": str(m.get("ts") or ""), "dur": m.get("dur") or 0,
+                    "text": str(m.get("content") or "")})
+    if not out:
+        raise FactoryError("share_gone", "这几句已经被删掉了",
+                           "让发起的人重新选几条再分享一次", 404)
+    title = str(chat.get("title") or "")
+    return {"chat": {"id": cid, "title": (title + " · 摘录") if title else "会话摘录",
+                     "actor": str(chat.get("actor") or ""),
+                     "created": str(chat.get("created") or ""),
+                     "updated": str(chat.get("updated") or ""),
+                     "slice": True, "of": len(want)},
+            "messages": out, "count": len(out)}
+
+
+@share_bp.get("/s/m/<slug>")
+def share_slice_page(slug: str):
+    """摘录只读页：和整段分享同一个模板，只是内容少、标题带「摘录」。"""
+    try:
+        payload = _slice_payload(slug)
+        body = render_template("share_chat.html", gone=False, **payload)
+        code = 200
+    except FactoryError as exc:
+        body = render_template("share_chat.html", gone=True, message=exc.message,
+                               hint=exc.hint, chat={}, messages=[], count=0)
+        code = exc.status if exc.status in (404, 410) else 404
+    resp = make_response(body, code)
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
 @bp.get("/api/projects/<pid>/artifacts")
 def api_artifacts(pid: str):
     """这个项目里 Agent 产出的交付文档（html / md / 表格 / 图片）。"""
@@ -1088,12 +1144,41 @@ def _quote_meta(raw, store=None, cid: str = "") -> dict | None:
             "text": text[:160]}
 
 
-def _meta_with(images: list | None = None, quote: dict | None = None) -> str:
-    """消息 meta：图和引用都塞在这一个 JSON 里，老页面读到不认识的键会自己忽略。"""
+def _quotes_meta(raw, store=None, cid: str = "", limit: int = 6) -> list[dict]:
+    """一次引用多条消息：前端可以传一条（对象）也可以传一组（数组）。
+
+    只留画得出来的三样——哪条、谁说的、说了什么；一条都没有就返回空列表。
+    上限 6 条：再多就不是「我说的是哪几句」，而是把半段会话塞进一句提问里。
+    """
+    items = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+    out: list[dict] = []
+    seen: set = set()
+    for item in items:
+        one = _quote_meta(item, store, cid)
+        if not one:
+            continue
+        key = (one.get("id") or 0, one.get("text") or "")
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(one)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _meta_with(images: list | None = None, quote: dict | None = None,
+               quotes: list | None = None) -> str:
+    """消息 meta：图和引用都塞在这一个 JSON 里，老页面读到不认识的键会自己忽略。
+
+    一条引用仍写成 quote（老消息、老页面照旧读得懂），多条才写 quotes。
+    """
     box: dict = {}
     if images:
         box["images"] = images
-    if quote:
+    if quotes and len(quotes) > 1:
+        box["quotes"] = list(quotes)
+    elif quote:
         box["quote"] = quote
     return json.dumps(box, ensure_ascii=False) if box else ""
 
@@ -1339,6 +1424,43 @@ def api_chat_share_off(cid: str):
     return jsonify(_tr_payload({"ok": True, "on": False, "url": "", "slug": "", "at": ""}))
 
 
+@bp.post("/api/chats/<cid>/share-slice")
+def api_chat_share_slice(cid: str):
+    """只分享选中的那几条：给「把这几句发给他看」，不是整段会话。
+
+    每次都新建一条链接（不复用）：摘录是临时的一次性东西，选的内容不同就该是
+    不同的地址；同一个地址第二次选的内容不一样，收到链接的人会看到和上次不一样的东西。
+    """
+    if not _chat_visible(cid):
+        return _error(FactoryError("chat_unknown", "没有这段会话", "可能已被删掉", 404))
+    payload = request.get_json(silent=True) or {}
+    raw = payload.get("ids") or []
+    if not isinstance(raw, list) or not raw:
+        return _error(FactoryError("slice_empty", "没选中任何一条", "先勾选几条再分享", 400))
+    chats = _chats()
+    # 只认这段会话里真有的 id：别人会话的编号、删掉的那条，一律跳过
+    have = {int(m.get("id") or 0) for m in (chats.messages(cid) or [])}
+    ids = [int(x) for x in raw if str(x).isdigit() and int(x) in have]
+    if not ids:
+        return _error(FactoryError("slice_empty", "选中的这几条已经不在了",
+                                   "刷新一下会话再选", 404))
+    slug = secrets.token_urlsafe(9)
+    chats.share_slice(cid, ids, slug)
+    # 地址算法跟整段分享完全一致：本机只监听时退回当前 host，别给一个打不开的域名
+    base = ""
+    fn = current_app.extensions.get("al_link_base")
+    if callable(fn):
+        try:
+            base = str(fn() or "").rstrip("/")
+        except Exception:
+            base = ""
+    base = base or request.host_url.rstrip("/")
+    url = f"{base}/s/m/{slug}"
+    log_info("factory", "生成了会话摘录分享链接", chat=str(cid), n=len(ids), url=url)
+    return jsonify(_tr_payload({"ok": True, "slug": slug, "url": url,
+                                "count": len(ids), "ids": ids}))
+
+
 @bp.post("/api/chats")
 def api_chat_create():
     payload = request.get_json(silent=True) or {}
@@ -1393,8 +1515,10 @@ def api_chat_message(cid: str):
     if not text:
         text = (f"（发了 {len(shots)} 张图，没写字）" if not _en()
                 else f"(sent {len(shots)} image(s), no text)")
-    quote = _quote_meta(payload.get("quote"), chats, cid)
-    meta = _meta_with(([{"name": s["name"], "url": s["url"]} for s in shots] or None), quote)
+    quotes = _quotes_meta(payload.get("quotes") if payload.get("quotes") is not None
+                          else payload.get("quote"), chats, cid)
+    meta = _meta_with(([{"name": s["name"], "url": s["url"]} for s in shots] or None),
+                      quotes[0] if quotes else None, quotes)
     # 气泡上挂的名字跟工单提单人、审计操作人同一个来源：有令牌就是令牌持有人，
     # 没令牌才轮到 IP 昵称。会话里谁说的，和「这单谁提的」对得上，事后才追得回人。
     row = chats.append(cid, "user", text, meta, by=_actor())
@@ -1899,10 +2023,13 @@ def api_assistant_stream():
     by_name = _actor()
     # echo=False：这句已经在这段会话里了（编辑后重发、重新生成），别再存一遍
     echo = payload.get("echo", True) is not False
-    # 引用某条消息：界面上是「回它这句」，Agent 那边得看见被引用的原文才知道在说哪句
-    quote = _quote_meta(payload.get("quote"), chats, cid)
-    # 引用了哪句就把它摆在这句话前面：只把「你说的是哪句」交给 Agent，落库的仍是原话
-    ask = text if not quote else (f"（引用{quote['by'] or '上一条'}：{quote['text']}）\n{text}")
+    # 引用消息：界面上是「回这几句」，Agent 那边得看见被引用的原文才知道在说哪句。
+    # 支持一次引用多条（多选后一起引用），按原顺序摆在正文前面。
+    quotes = _quotes_meta(payload.get("quotes") if payload.get("quotes") is not None
+                          else payload.get("quote"), chats, cid)
+    quote = quotes[0] if quotes else None
+    ask = text if not quotes else (
+        "".join(f"（引用{q['by'] or '上一条'}：{q['text']}）\n" for q in quotes) + text)
     # 每条消息都先检索一次，资料单独交给 handle 垫给 Agent——不拼进这句话里。
     # 拼进 text 的后果是：资料片段里的「待办」「删掉」会被意图识别当成用户说的话，
     # 于是「这张表里有谁」被当成「我要记待办」，秒回一句跟问题无关的帮助文案。
@@ -1927,8 +2054,16 @@ def api_assistant_stream():
         # 只贴了图没写字也要留一条：否则历史里看不见这句，会话标题也永远是「新会话」
         body_text = text or ((f"（发了 {len(shots)} 张图，没写字）" if not _en()
                               else f"(sent {len(shots)} image(s), no text)") if shots else "")
-        meta = _meta_with(shot_meta, quote)
+        meta = _meta_with(shot_meta, quote, quotes)
         usermid = chats.append(cid, "user", body_text, meta, by=by_name).get("id") or 0
+    elif history and not echo:
+        # 编辑后重发、重新生成：这句已经在库里了，历史里最后一条就是它。
+        # 再当「前文」交给 Agent，等于同一句在提示词里出现两遍（【用户原话】一次、
+        # 【对话历史】一次），模型会以为人连着说了两遍。
+        last = history[-1] if history else {}
+        if str(last.get("role") or "") == "user" and \
+                " ".join(str(last.get("content") or "").split()) == " ".join(text.split()):
+            history = history[:-1]
 
     actor = _actor()
     # 归属名要在请求线程里算好：下面这段跑在后台线程，那儿没有 request 上下文
@@ -2056,6 +2191,12 @@ def api_assistant_stream():
             q.put(None)
             return
         reply = str(result.get("reply") or result.get("message") or "(no reply)")
+        if session_state.reopened():
+            # 会话 id 在 Agent 那边没了、这轮是无 session 重跑的：说清楚，别让人以为
+            # 上下文凭空接上了——它确实接上了，但是从会话记录里重新载入的。
+            reply += ("\n\n" + ("(The agent no longer had the old native session, so this "
+                                "round was reloaded from the chat history.)" if _en()
+                      else "（Agent 那边已经没有上次的原生会话了，这一轮的上下文是从会话记录里重新载入的。）"))
         acts = result.get("actions") or []
         # 底下那行小字只说「做了什么」，不拼工单号/项目 id：那些在回复正文里已经有了
         meta = _acts_line(acts)

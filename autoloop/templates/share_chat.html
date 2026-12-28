@@ -100,13 +100,16 @@
 {% else %}
   <div class="bar">
     <span class="badge">只读</span>
-    <span class="meta">共 {{ count }} 句{% if chat.updated %} · 最后更新 {{ chat.updated }}{% endif %}</span>
+    <span class="meta">{% if chat.slice %}摘录 {{ count }} 句（原会话里选的）{% else %}共 {{ count }} 句{% endif %}{% if chat.updated %} · 最后更新 {{ chat.updated }}{% endif %}</span>
   </div>
   <h1>{{ chat.title or '未命名会话' }}</h1>
   <div class="sub">
     {% if chat.actor %}发起人 {{ chat.actor }} · {% endif %}
     {% if chat.created %}开始于 {{ chat.created }}{% endif %}
   </div>
+  {% if chat.slice %}
+    <div class="sub" style="color:#8a9099">从一段会话里摘出来的几条，不是完整对话。完整上下文请找发起人。</div>
+  {% endif %}
 
   {% for m in messages %}
     {% set mine = (m.role == 'user') %}
