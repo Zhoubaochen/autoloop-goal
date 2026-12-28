@@ -5,7 +5,8 @@ import time
 
 import pytest
 
-from autoloop.factory.assistant import _title_and_brief, detect, handle, prompt_templates
+from autoloop.factory.assistant import (QueuedCancelled, _title_and_brief, detect, handle,
+                                        prompt_templates)
 from autoloop.factory.service import FactoryError, FactoryService
 
 
@@ -412,9 +413,10 @@ def test_cancel_while_queued_does_not_run(tmp_path):
     assert started.wait(3)
     gone = threading.Event()
     gone.set()
-    with pytest.raises(FactoryError) as e:
+    # 排队里被撤：抛 QueuedCancelled（这一轮压根没跑），不是「跑到一半被打断」的 AgentCancelled，
+    # 也不是以前那种报错——那条会让人以为 Agent 干了活又被停。
+    with pytest.raises(QueuedCancelled):
         handle(svc, "这句不要了", "p1", use_agent=True, cancel=gone)
-    assert e.value.code == "chat_cancelled"
     t.join(10)
 
 

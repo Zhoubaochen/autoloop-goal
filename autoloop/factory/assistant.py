@@ -742,6 +742,16 @@ def _slot_key(actor: str) -> str:
     return actor or "local"
 
 
+def wake_waiters() -> None:
+    """把正在排队的人立刻叫醒一次。
+
+    等待循环本来两秒醒一次：不叫醒的话，点了「取消」要等下一轮醒来才生效，
+    看着像没反应。这里只是提前叫醒，判断仍然在循环里做。
+    """
+    with _CHAT_COND:
+        _CHAT_COND.notify_all()
+
+
 def running(actor: str = "") -> bool:
     """这个人现在有没有一轮在真正跑（排队的不算）。"""
     with _CHAT_COND:

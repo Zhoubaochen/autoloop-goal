@@ -1979,6 +1979,7 @@ def api_assistant_stream():
 @bp.post("/api/assistant/stop")
 def api_assistant_stop():
     """终止正在跑的这一轮对话：把开关举起来，Agent 进程会被收掉，页面收到 stopped。"""
+    from . import assistant as _assistant
     payload = request.get_json(silent=True) or {}
     turn = str(payload.get("turn") or "").strip()
     with _CHAT_LOCK:
@@ -1987,6 +1988,8 @@ def api_assistant_stop():
         # 已经跑完或页面重开过：不当错误，页面自己会把按钮复位
         return jsonify({"ok": True, "running": False})
     ev.set()
+    # 排队中的那条在等槽位：叫醒一次，取消立刻生效，不用等下一次轮询
+    _assistant.wake_waiters()
     return jsonify({"ok": True, "running": True})
 
 
